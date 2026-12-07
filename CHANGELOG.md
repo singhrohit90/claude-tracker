@@ -1,13 +1,16 @@
 # Changelog
 
-## v1.1.0 (not released yet)
+## v1.1.0 (2026-12-07)
 
 - Windows diff runs are watched until the viewer closes. When git-pushdiff reports that the repo changed while
-  the viewer was open (exit 3), its warning lines show in a red box at the top of the page and the row's diff
-  button turns red, until dismissed; kept across server restarts (`diff-warnings.json`). Issue #2.
-- A second diff of the same repo while its viewer is open is refused; the button reads "diff (open)".
+  the viewer was open (exit 3), its warning lines show in a red box at the top of the page and the diff button
+  of every row of that repo turns red, until dismissed; kept across server restarts (`diff-warnings.json`).
+  A red button points to the box instead of starting a diff. Issue #2.
+- While a diff of a repo is open, every row of that repo reads "diff (open)" and another diff of it is refused.
 - `docs/diff-provider.md` section 5 describes this (contract version 1; nothing for providers to change).
 - README: git-pushdiff is public now (v1.0.0); install command added.
+
+Tested on Windows 11 (WSL runs are not watched and did not change).
 
 ## v1.0.0 (2026-12-07)
 
