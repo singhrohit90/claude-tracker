@@ -167,7 +167,9 @@ async function showDiff(i,repo){const k=key(i)+"|"+repo;if(diffing.has(k))return
  const t=$("#toast");t.textContent="Working out the diff (can take up to a minute)…";t.classList.add("show");
  try{const r=await fetch("/api/diff",{method:"POST",headers:{"Content-Type":"application/json","X-Tracker-Token":TOKEN},
  body:JSON.stringify(Object.assign(rowBody(i),{repo}))});
- if(r.status===403)return toast("Server was restarted: reload this page first");const j=await r.json();toast(j.ok?"Opening diff: "+j.message:j.message||"failed");if(j.ok)setTimeout(()=>load(true),1500)}
+ if(r.status===403)return toast("Server was restarted: reload this page first");const j=await r.json();toast(j.ok?"Opening diff: "+j.message:j.message||"failed");
+ if(j.ok){if(env(i)!=="wsl"){const d=i.diff||(i.diff={running:[],warnings:[]});if(!d.running.includes(repo))d.running.push(repo)}
+  setTimeout(()=>load(true),1500)}}
  catch(e){toast("Page server not reachable")}finally{diffing.delete(k);render()}}
 // Warnings from a diff run (the repo changed while its viewer was open): shown at the top whatever the filters,
 // until dismissed, because they can mean lost work.
@@ -187,7 +189,7 @@ function status(i){if(i.kind==="legacy")return"old Notion row";switch(i.state){c
 function key(i){return i.kind+":"+(i.id||i.name)}
 function kv(box,k,v,mono){if(!v&&v!==0)return;box.append(el("div","k",k));box.append(el("div","v"+(mono?" mono":""),v))}
 // ---- live status (polled every 2 s; patches the rows in place, never rebuilds the list) ----
-let stale=false;  // newer data is loaded but holding() kept it from being shown
+let stale=false;  // a rebuild is wanted but holding() kept it back (new data waits in `pending`)
 const leaving={}; // session ID -> when its live status went away (it is closing)
 const fresh=new Set(); // closing sessions whose mark was reloaded since
 const tries={};   // reloads spent on a Running row that has no live status
@@ -222,7 +224,7 @@ function setNote(t){liveNote=t;const f=$("#livenote");if(f)f.textContent=t}
 let pollTimer=0,polling=false;
 async function poll(){clearTimeout(pollTimer);if(stopped||polling)return;polling=true;try{const r=await fetch("/api/status"+($("#wsl").checked?"":"?wsl=0"),{cache:"no-store"});if(!r.ok)throw new Error(r.status);
   const d=await r.json();if(stopped){polling=false;return}
-  for(const id in live)if(d.available&&!d.sessions[id]){leaving[id]=Date.now();fresh.delete(id);setTimeout(()=>{if(holding())stale=true;else render()},HOLD+50)}
+  for(const id in live)if(d.available&&!d.sessions[id]){leaving[id]=Date.now();fresh.delete(id);setTimeout(()=>{if(holding())later();else render()},HOLD+50)}
   live=d.sessions;for(const id in leaving)if(live[id]||Date.now()-leaving[id]>30000)delete leaving[id];
   const ids=Object.keys(live).sort();let dirty=false;
   for(const id of ids)if(!(id in seen)){seen[id]=Math.max(Date.now(),sinceMs(live[id]));dirty=true}
@@ -236,19 +238,28 @@ async function poll(){clearTimeout(pollTimer);if(stopped||polling)return;polling
    if(live[i.id])delete tries[i.id];else if((tries[i.id]=(tries[i.id]||0)+1)<=15)late=true}
   // wait for the reload, so the ending label uses the newest mark
   const moved=idKey!==null&&k!==idKey;idKey=k;if(late||moved)await load(true);
-  if(wk!==waitKey&&data&&!holding()){waitKey=wk;stale=false;render()}else patch();
+  if(wk!==waitKey&&data){waitKey=wk;if(holding()){later();patch()}else render()}else patch();
  }catch(e){live={};waitKey="";setNote(" · live status not reachable");patch()}
  polling=false;clearTimeout(pollTimer);if(!stopped)pollTimer=setTimeout(poll,2000)}
 window.addEventListener("storage",e=>{if(e.key==="seen"){try{seen=JSON.parse(e.newValue||"{}")||{}}catch(x){}patch()}});
 function selecting(){const x=getSelection();return!x.isCollapsed&&$("#main").contains(x.anchorNode)}
-// A rebuild re-sorts the rows, so a click landing during one can hit another row (issue #3). Hold timed
-// rebuilds while text is selected, a repo menu is open, or the pointer is over the list and moved in the last
-// AIM ms; a held rebuild is shown within a second of that ending. A pointer resting on the list does not hold.
-const AIM=5000;let lastAim=0;
-for(const ev of["pointermove","pointerdown","wheel"])$("#main").addEventListener(ev,()=>{lastAim=Date.now()},{passive:true});
-function aiming(){return Date.now()-lastAim<AIM&&$("#main").matches(":hover")}
-function holding(){return selecting()||aiming()||!!document.querySelector(".repomenu")}
-setInterval(()=>{if(stale&&data&&!holding()){stale=false;render()}},1000);
+// New data re-sorts the rows, so a click landing during a rebuild can hit another row (issue #3). Timed
+// rebuilds wait while holding(): a button is pressed, text is selected, a repo menu is open, a row control has
+// keyboard focus, or the pointer is over the list, the header or the warnings. Newer data waits in `pending`
+// (renders meanwhile use the shown data, so rows stay put); it is shown within a second of the hold ending, or
+// after MAXHOLD of holding, but never mid-press.
+const MAXHOLD=60000;let pressing=false,pending=null,heldSince=0;
+addEventListener("pointerdown",()=>{pressing=true},true);
+for(const ev of["pointerup","pointercancel"])addEventListener(ev,()=>{pressing=false},true);
+addEventListener("blur",()=>{pressing=false;closeMenu()});
+function over(){return["#main","header","#diffwarn"].some(x=>{const e=$(x);return e&&e.matches(":hover")})}
+function holding(){const a=document.activeElement;return pressing||selecting()||over()||!!document.querySelector(".repomenu")||
+ !!(a&&a!==document.body&&$("#main").contains(a)&&a.matches(":focus-visible"))}
+function later(){if(!heldSince)heldSince=Date.now();stale=true}
+function apply(d){data=d;setAreas(d.areas);$("#wslbox").hidden=!d.wsl;for(const id in leaving)fresh.add(id)}
+function show(){if(pending){apply(pending);pending=null}render()}
+setInterval(()=>{if(!(pending||stale)||!data)return;
+ if(!holding()||(!pressing&&heldSince&&Date.now()-heldSince>MAXHOLD))show()},1000);
 function row(i){const r=el("div","row "+(i.state||"legacy")+(open.has(key(i))?" open":""));
  const l=el("div","line");l.title="Click to expand, drag to select text";
  l.append(el("span","caret","▶"));l.append(el("span","dot"));l.append(el("span","name",i.name||"(no name)"));const ev=el("span","env "+env(i));{const g=el("span","logo");g.innerHTML=env(i)==="wsl"?UBUNTU:WINLOGO;ev.append(g)}ev.append(env(i)==="wsl"?"WSL":"Windows");l.append(ev);l.append(el("span","sig"));
@@ -297,7 +308,7 @@ function sets(){const showDone=$("#done").checked;return GROUPS.filter(g=>g[0]!=
   [...data.groups.running,...Object.values(data.groups).flat().filter(held).map(i=>({...i,state:"running"}))];
  return[g,g[0]==="running"?[...items].sort((a,b)=>isWaiting(b)-isWaiting(a)):items]})
  .filter(([g,items])=>(g[0]!=="batch"&&g[0]!=="legacy")||items.length)}
-function render(){if(!data)return;const m=$("#main");m.replaceChildren();diffWarnings();
+function render(){if(!data)return;stale=false;if(!pending)heldSince=0;const m=$("#main");m.replaceChildren();diffWarnings();
  const shown=sets();for(const k of[...only])if(!shown.some(([g])=>g[0]===k))only.delete(k);
  // Done is the last chip; while it is off an invisible one keeps its place, so nothing moves when it is ticked.
  const last=shown.filter(([g])=>g[0]==="done");
@@ -341,7 +352,8 @@ $("#collapse").onclick=()=>{open.clear();render()};
 // auto: a timed refresh, which must not drop a text selection
 function q(){const p=[];if($("#headless").checked)p.push("all=1");if(!$("#wsl").checked)p.push("wsl=0");return p.length?"?"+p.join("&"):""}
 async function load(auto){if(stopped)return;try{const r=await fetch("/api/sessions"+q(),{cache:"no-store"});
- if(!r.ok)throw new Error(r.status);data=await r.json();setAreas(data.areas);$("#wslbox").hidden=!data.wsl;for(const id in leaving)fresh.add(id);$("#banner").classList.remove("show");stale=auto&&holding();if(!stale)render()}
+ if(!r.ok)throw new Error(r.status);const d=await r.json();$("#banner").classList.remove("show");
+ if(auto&&holding()){pending=d;later();return}pending=null;apply(d);render()}
  catch(e){const b=$("#banner");b.textContent="Page server not reachable - showing the last list. Start it with the claude-session-tracker shortcut (Start menu); this page reconnects by itself.";
   b.classList.add("show");clearTimeout(retry);retry=setTimeout(()=>load(true),5000)}}
 $("#stop").onclick=async()=>{if(!confirm("Stop the sessions page server?\nStart it again with the claude-session-tracker shortcut (Start menu)."))return;
@@ -352,5 +364,5 @@ $("#stop").onclick=async()=>{if(!confirm("Stop the sessions page server?\nStart 
 $("#q").oninput=render;$("#done").onchange=render;$("#headless").onchange=()=>load();
 try{$("#wsl").checked=localStorage.getItem("wsl")!=="0"}catch(e){$("#wsl").checked=true}
 $("#wsl").onchange=()=>{try{localStorage.setItem("wsl",$("#wsl").checked?"1":"0")}catch(e){}load();poll()};load();poll();setInterval(()=>load(true),30000);
-document.addEventListener("visibilitychange",()=>{if(!document.hidden){load(true);poll()}});
+document.addEventListener("visibilitychange",()=>{if(document.hidden)closeMenu();else{load(true);poll()}});
 </script></body></html>
