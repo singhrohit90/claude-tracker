@@ -7,6 +7,7 @@
   button turns red, until dismissed; kept across server restarts (`diff-warnings.json`). Issue #2.
 - A second diff of the same repo while its viewer is open is refused; the button reads "diff (open)".
 - `docs/diff-provider.md` section 5 describes this (contract version 1; nothing for providers to change).
+- README: git-pushdiff is public now (v1.0.0); install command added.
 
 ## v1.0.0 (2026-12-07)
 

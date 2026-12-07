@@ -38,7 +38,7 @@ private Git repo of yours; the **diff** button and `git pushdiff` fetch from you
   The python.org installer with "Add python.exe to PATH" ticked is enough. The Microsoft Store shortcut is not.
 - Git for Windows. The optional backup also needs `git config --global user.name` / `user.email` set.
 - Optional: WSL 2 (to track sessions you run in a Linux distro), Windows Terminal (for diffs of WSL repos),
-  [git-pushdiff](https://github.com/singhrohit90/git-pushdiff) (not public yet) with VS Code or IntelliJ (for the **diff** button),
+  [git-pushdiff](https://github.com/singhrohit90/git-pushdiff) with VS Code or IntelliJ (for the **diff** button),
   the GitHub CLI `gh`.
 
 Commands below are for PowerShell unless a line says otherwise. Replace every `<...>`, brackets included.
@@ -200,8 +200,12 @@ python tracker.py open                 # open the page if the server runs
   the diff command with `--plan` (30 s limit) and starts the diff only when something is ahead; otherwise the
   page says why nothing opened. The viewer appears after about 10 s, because both runs fetch first.
   The diff itself comes from a separate program, by default
-  [git-pushdiff](https://github.com/singhrohit90/git-pushdiff) (not public yet; install it from its README once it is; for WSL rows, install
-  it in WSL too). The button appears only where that program is installed (checked every 5 minutes, so reload a
+  [git-pushdiff](https://github.com/singhrohit90/git-pushdiff). Install it in Git Bash (Windows rows), and again
+  in WSL for WSL rows:
+  ```bash
+  git clone https://github.com/singhrohit90/git-pushdiff.git && cd git-pushdiff && sh install.sh
+  ```
+  The button appears only where that program is installed (checked every 5 minutes, so reload a
   few minutes after installing it); without it the rest of the page works the same. To use another program, or
   to turn the buttons off, set `"diff": {"command": "..."}` in `tracker-config.json`
   ([Project areas](#project-areas-optional) shows where that file is); any program that follows
