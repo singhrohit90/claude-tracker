@@ -167,7 +167,7 @@ async function showDiff(i,repo){const k=key(i)+"|"+repo;if(diffing.has(k))return
  const t=$("#toast");t.textContent="Working out the diff (can take up to a minute)…";t.classList.add("show");
  try{const r=await fetch("/api/diff",{method:"POST",headers:{"Content-Type":"application/json","X-Tracker-Token":TOKEN},
  body:JSON.stringify(Object.assign(rowBody(i),{repo}))});
- if(r.status===403)return toast("Server was restarted: reload this page first");const j=await r.json();toast(j.ok?"Opening diff: "+j.message:j.message||"failed");if(j.ok)setTimeout(load,1500)}
+ if(r.status===403)return toast("Server was restarted: reload this page first");const j=await r.json();toast(j.ok?"Opening diff: "+j.message:j.message||"failed");if(j.ok)setTimeout(()=>load(true),1500)}
  catch(e){toast("Page server not reachable")}finally{diffing.delete(k);render()}}
 // Warnings from a diff run (the repo changed while its viewer was open): shown at the top whatever the filters,
 // until dismissed, because they can mean lost work.
@@ -187,7 +187,7 @@ function status(i){if(i.kind==="legacy")return"old Notion row";switch(i.state){c
 function key(i){return i.kind+":"+(i.id||i.name)}
 function kv(box,k,v,mono){if(!v&&v!==0)return;box.append(el("div","k",k));box.append(el("div","v"+(mono?" mono":""),v))}
 // ---- live status (polled every 2 s; patches the rows in place, never rebuilds the list) ----
-let stale=false;  // newer data is loaded but a text selection kept it from being shown
+let stale=false;  // newer data is loaded but holding() kept it from being shown
 const leaving={}; // session ID -> when its live status went away (it is closing)
 const fresh=new Set(); // closing sessions whose mark was reloaded since
 const tries={};   // reloads spent on a Running row that has no live status
@@ -222,7 +222,7 @@ function setNote(t){liveNote=t;const f=$("#livenote");if(f)f.textContent=t}
 let pollTimer=0,polling=false;
 async function poll(){clearTimeout(pollTimer);if(stopped||polling)return;polling=true;try{const r=await fetch("/api/status"+($("#wsl").checked?"":"?wsl=0"),{cache:"no-store"});if(!r.ok)throw new Error(r.status);
   const d=await r.json();if(stopped){polling=false;return}
-  for(const id in live)if(d.available&&!d.sessions[id]){leaving[id]=Date.now();fresh.delete(id);setTimeout(()=>{if(selecting())stale=true;else render()},HOLD+50)}
+  for(const id in live)if(d.available&&!d.sessions[id]){leaving[id]=Date.now();fresh.delete(id);setTimeout(()=>{if(holding())stale=true;else render()},HOLD+50)}
   live=d.sessions;for(const id in leaving)if(live[id]||Date.now()-leaving[id]>30000)delete leaving[id];
   const ids=Object.keys(live).sort();let dirty=false;
   for(const id of ids)if(!(id in seen)){seen[id]=Math.max(Date.now(),sinceMs(live[id]));dirty=true}
@@ -236,12 +236,19 @@ async function poll(){clearTimeout(pollTimer);if(stopped||polling)return;polling
    if(live[i.id])delete tries[i.id];else if((tries[i.id]=(tries[i.id]||0)+1)<=15)late=true}
   // wait for the reload, so the ending label uses the newest mark
   const moved=idKey!==null&&k!==idKey;idKey=k;if(late||moved)await load(true);
-  if(stale&&!selecting()){stale=false;render()}
-  if(wk!==waitKey&&data&&!selecting()){waitKey=wk;render()}else patch();
+  if(wk!==waitKey&&data&&!holding()){waitKey=wk;stale=false;render()}else patch();
  }catch(e){live={};waitKey="";setNote(" · live status not reachable");patch()}
  polling=false;clearTimeout(pollTimer);if(!stopped)pollTimer=setTimeout(poll,2000)}
 window.addEventListener("storage",e=>{if(e.key==="seen"){try{seen=JSON.parse(e.newValue||"{}")||{}}catch(x){}patch()}});
 function selecting(){const x=getSelection();return!x.isCollapsed&&$("#main").contains(x.anchorNode)}
+// A rebuild re-sorts the rows, so a click landing during one can hit another row (issue #3). Hold timed
+// rebuilds while text is selected, a repo menu is open, or the pointer is over the list and moved in the last
+// AIM ms; a held rebuild is shown within a second of that ending. A pointer resting on the list does not hold.
+const AIM=5000;let lastAim=0;
+for(const ev of["pointermove","pointerdown","wheel"])$("#main").addEventListener(ev,()=>{lastAim=Date.now()},{passive:true});
+function aiming(){return Date.now()-lastAim<AIM&&$("#main").matches(":hover")}
+function holding(){return selecting()||aiming()||!!document.querySelector(".repomenu")}
+setInterval(()=>{if(stale&&data&&!holding()){stale=false;render()}},1000);
 function row(i){const r=el("div","row "+(i.state||"legacy")+(open.has(key(i))?" open":""));
  const l=el("div","line");l.title="Click to expand, drag to select text";
  l.append(el("span","caret","▶"));l.append(el("span","dot"));l.append(el("span","name",i.name||"(no name)"));const ev=el("span","env "+env(i));{const g=el("span","logo");g.innerHTML=env(i)==="wsl"?UBUNTU:WINLOGO;ev.append(g)}ev.append(env(i)==="wsl"?"WSL":"Windows");l.append(ev);l.append(el("span","sig"));
@@ -334,7 +341,7 @@ $("#collapse").onclick=()=>{open.clear();render()};
 // auto: a timed refresh, which must not drop a text selection
 function q(){const p=[];if($("#headless").checked)p.push("all=1");if(!$("#wsl").checked)p.push("wsl=0");return p.length?"?"+p.join("&"):""}
 async function load(auto){if(stopped)return;try{const r=await fetch("/api/sessions"+q(),{cache:"no-store"});
- if(!r.ok)throw new Error(r.status);data=await r.json();setAreas(data.areas);$("#wslbox").hidden=!data.wsl;for(const id in leaving)fresh.add(id);$("#banner").classList.remove("show");stale=auto&&selecting();if(!stale)render()}
+ if(!r.ok)throw new Error(r.status);data=await r.json();setAreas(data.areas);$("#wslbox").hidden=!data.wsl;for(const id in leaving)fresh.add(id);$("#banner").classList.remove("show");stale=auto&&holding();if(!stale)render()}
  catch(e){const b=$("#banner");b.textContent="Page server not reachable - showing the last list. Start it with the claude-session-tracker shortcut (Start menu); this page reconnects by itself.";
   b.classList.add("show");clearTimeout(retry);retry=setTimeout(()=>load(true),5000)}}
 $("#stop").onclick=async()=>{if(!confirm("Stop the sessions page server?\nStart it again with the claude-session-tracker shortcut (Start menu)."))return;
