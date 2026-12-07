@@ -51,7 +51,9 @@ gap:10px;align-items:center;padding:8px 12px;cursor:pointer}.line .name,.line .d
 .name{font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .dir{font-family:var(--mono);font-size:12px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .dirc{display:flex;align-items:center;gap:6px;min-width:0}.dirc .dir{flex:1;min-width:0}
-button.diff{padding:1px 7px;font-size:11px;flex:none}
+button.diff{padding:1px 7px;font-size:11px;flex:none}button.diff.warn{border-color:var(--warn);color:var(--warn);font-weight:600}
+#diffwarn{margin:0 24px}.dw{border:2px solid var(--warn);border-radius:8px;padding:8px 12px;margin-top:10px}
+.dw h3{margin:0 0 4px;font-size:14px;color:var(--warn)}.dw pre{margin:4px 0;white-space:pre-wrap;font-family:var(--mono);font-size:12px}
 .repomenu{position:fixed;z-index:50;background:var(--card,#1c2128);border:1px solid var(--line,#444);border-radius:8px;padding:4px;box-shadow:0 6px 24px #0008;display:flex;flex-direction:column;min-width:160px}
 .repomenu .hd{font-size:11px;opacity:.7;padding:4px 8px}.repomenu button{text-align:left;margin:1px 0}.line .dir.link{cursor:pointer}.dir.link:hover{color:var(--accent);text-decoration:underline}
 .fold{margin-right:6px;cursor:pointer;user-select:none;text-decoration:none;display:inline-block}.v .fold:hover{transform:scale(1.2)}
@@ -86,6 +88,7 @@ padding:8px 14px;border-radius:8px;opacity:0;transition:opacity .2s;pointer-even
   </div></div>
 </header>
 <div id="banner"></div>
+<div id="diffwarn"></div>
 <main id="main"></main>
 <div id="toast"></div>
 <script>
@@ -136,26 +139,48 @@ const diffing=new Set();  // rows whose diff is being worked out; their buttons 
 // One diff button per repo the server found for the row: "" = the folder itself, else a child repo's name.
 // Row button: one repo = "diff"; several = "diff ▾ n", which opens a small menu of the repos (keeps the folder visible).
 function rowDiff(i){const rs=i.repos||[];if(rs.length<2)return rs.map(r=>diffBtn(i,r));
- const busy=rs.some(r=>diffing.has(key(i)+"|"+r));const b=el("button","btn diff","diff ▾ "+rs.length+(busy?"…":""));
+ const busy=rs.some(r=>diffing.has(key(i)+"|"+r)),warn=rs.some(r=>diffState(i,r)==="warn");
+ const b=el("button","btn diff"+(warn?" warn":""),(warn?"⚠ ":"")+"diff ▾ "+rs.length+(busy?"…":""));
  b.title="Show diff: "+rs.length+" repos in this folder ("+rs.join(", ")+")";b.onclick=e=>{e.stopPropagation();repoMenu(i,b)};return [b]}
 function closeMenu(){document.querySelectorAll(".repomenu").forEach(m=>m.remove())}
 function repoMenu(i,b){const open=document.querySelector(".repomenu");closeMenu();if(open&&open.dataset.k===key(i))return;
  const m=el("div","repomenu");m.dataset.k=key(i);m.append(el("div","hd","Show diff for"));
- for(const repo of i.repos){const x=diffBtn(i,repo,"");x.textContent=repo+(diffing.has(key(i)+"|"+repo)?"…":"");x.classList.remove("diff");
-  x.onclick=e=>{e.stopPropagation();closeMenu();showDiff(i,repo)};m.append(x)}
+ for(const repo of i.repos){const x=diffBtn(i,repo,"");const st=diffState(i,repo);
+  x.textContent=(st==="warn"?"⚠ ":"")+repo+(diffing.has(key(i)+"|"+repo)?"…":st==="open"?" (open)":"");x.classList.remove("diff");
+  x.onclick=e=>{e.stopPropagation();closeMenu();diffClick(i,repo)};m.append(x)}
  m.onclick=e=>e.stopPropagation();document.body.append(m);const r=b.getBoundingClientRect();
  m.style.top=Math.min(r.bottom+4,innerHeight-m.offsetHeight-8)+"px";m.style.left=Math.max(8,Math.min(r.left,innerWidth-m.offsetWidth-8))+"px"}
 document.addEventListener("click",closeMenu);document.addEventListener("keydown",e=>{if(e.key==="Escape")closeMenu()});
 addEventListener("scroll",closeMenu,true);
-function diffBtn(i,repo,label){const k=key(i)+"|"+repo,busy=diffing.has(k);const b=el("button","btn diff",(label||"diff")+(repo?" "+repo:"")+(busy?"…":""));
- b.disabled=busy;b.title="Show diff: what "+(repo||"this repo")+" has committed and not pushed (git pushdiff)"+(env(i)==="wsl"?", in a Windows Terminal tab":"");
- b.onclick=e=>{e.stopPropagation();showDiff(i,repo)};return b}
+function diffState(i,repo){const d=i.diff||{};return (d.warnings||[]).includes(repo)?"warn":(d.running||[]).includes(repo)?"open":""}
+function diffBtn(i,repo,label){const k=key(i)+"|"+repo,busy=diffing.has(k),st=diffState(i,repo);
+ const b=el("button","btn diff"+(st==="warn"?" warn":""),(st==="warn"?"⚠ ":"")+(label||"diff")+(repo?" "+repo:"")+(busy?"…":st==="open"?" (open)":""));
+ b.disabled=busy;b.title=st==="warn"?"The repo changed while its diff was open: click to see the red box at the top; Dismiss it to diff again":
+  st==="open"?"Its diff viewer is still open; close it there":
+  "Show diff: what "+(repo||"this repo")+" has committed and not pushed"+(env(i)==="wsl"?", in a Windows Terminal tab":"");
+ b.onclick=e=>{e.stopPropagation();diffClick(i,repo)};return b}
+// A red (warned) button shows its warning instead of starting another diff: Dismiss first, then diff again.
+function diffClick(i,repo){if(diffState(i,repo)!=="warn")return showDiff(i,repo);
+ const box=$("#diffwarn");box.scrollIntoView({behavior:"smooth",block:"start"});
+ toast("This repo changed while its last diff was open: read the red box at the top, then Dismiss it to diff again")}
 async function showDiff(i,repo){const k=key(i)+"|"+repo;if(diffing.has(k))return;diffing.add(k);render();
  const t=$("#toast");t.textContent="Working out the diff (can take up to a minute)…";t.classList.add("show");
  try{const r=await fetch("/api/diff",{method:"POST",headers:{"Content-Type":"application/json","X-Tracker-Token":TOKEN},
  body:JSON.stringify(Object.assign(rowBody(i),{repo}))});
- if(r.status===403)return toast("Server was restarted: reload this page first");const j=await r.json();toast(j.ok?"Opening diff: "+j.message:j.message||"failed")}
+ if(r.status===403)return toast("Server was restarted: reload this page first");const j=await r.json();toast(j.ok?"Opening diff: "+j.message:j.message||"failed");if(j.ok)setTimeout(load,1500)}
  catch(e){toast("Page server not reachable")}finally{diffing.delete(k);render()}}
+// Warnings from a diff run (the repo changed while its viewer was open): shown at the top whatever the filters,
+// until dismissed, because they can mean lost work.
+function diffWarnings(){const box=$("#diffwarn");box.replaceChildren();
+ for(const w of data.diff_warnings||[]){const d=el("div","dw");
+  d.append(el("h3",null,"⚠ "+(w.name||"repo")+": the repo changed while its diff was open"),
+   el("div","small",(w.folder||"")+" · "+full(w.at)),el("pre",null,(w.lines||[]).join("\n")));
+  const b=el("button","btn","Dismiss");b.title="Hide this warning once you have checked the repo";
+  b.onclick=async()=>{try{const r=await fetch("/api/diff-dismiss",{method:"POST",headers:{"Content-Type":"application/json","X-Tracker-Token":TOKEN},
+   body:JSON.stringify({id:w.id})});
+   if(r.status===403)return toast("Server was restarted: reload this page first");const j=await r.json();toast(j.message||"done")}
+   catch(e){toast("Page server not reachable")}load()};
+  d.append(b);box.append(d)}}
 function status(i){if(i.kind==="legacy")return"old Notion row";switch(i.state){case"running":return"running, "+ago(i.start);
  case"parked":return"parked "+ago(i.marked);case"done":return"done "+ago(i.marked);
  case"exited":return"exited "+ago(i.end);default:return"no exit (crash/reboot)"}}
@@ -265,7 +290,7 @@ function sets(){const showDone=$("#done").checked;return GROUPS.filter(g=>g[0]!=
   [...data.groups.running,...Object.values(data.groups).flat().filter(held).map(i=>({...i,state:"running"}))];
  return[g,g[0]==="running"?[...items].sort((a,b)=>isWaiting(b)-isWaiting(a)):items]})
  .filter(([g,items])=>(g[0]!=="batch"&&g[0]!=="legacy")||items.length)}
-function render(){if(!data)return;const m=$("#main");m.replaceChildren();
+function render(){if(!data)return;const m=$("#main");m.replaceChildren();diffWarnings();
  const shown=sets();for(const k of[...only])if(!shown.some(([g])=>g[0]===k))only.delete(k);
  // Done is the last chip; while it is off an invisible one keeps its place, so nothing moves when it is ticked.
  const last=shown.filter(([g])=>g[0]==="done");

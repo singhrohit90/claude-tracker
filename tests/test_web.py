@@ -167,6 +167,21 @@ class Web(unittest.TestCase):
         self.assertEqual(c.exception.code, 403)
         c.exception.close()
 
+    def test_diff_dismiss_route(self):
+        req = urllib.request.Request(self.base + "/api/diff-dismiss", data=b'{"kind":"session","id":"x","repo":""}',
+                                     method="POST", headers={"X-Tracker-Token": "wrong"})
+        with self.assertRaises(urllib.error.HTTPError) as c:
+            urllib.request.urlopen(req, timeout=10)
+        self.assertEqual(c.exception.code, 403)
+        c.exception.close()
+        req = urllib.request.Request(self.base + "/api/diff-dismiss", data=b'{"kind":"session","id":"x","repo":""}',
+                                     method="POST", headers={"X-Tracker-Token": self.token()})
+        with self.assertRaises(urllib.error.HTTPError) as c:
+            urllib.request.urlopen(req, timeout=10)
+        self.assertEqual(c.exception.code, 400)
+        self.assertEqual(json.loads(c.exception.read())["message"], "no warning to dismiss")
+        c.exception.close()
+
     def test_diff_needs_token_and_local_host(self):
         for headers in ({"X-Tracker-Token": "wrong"}, {"X-Tracker-Token": self.token(), "Host": "evil.example"}):
             req = urllib.request.Request(self.base + "/api/diff", data=b'{"kind":"session","id":"bbbb2222"}',
@@ -615,6 +630,171 @@ class ShowDiff(OpenFolder):
             self.assertEqual(self.w.open_folder({"kind": "session", "id": "w1"}), (False, "WSL not set up"))
         self.run_mock.assert_not_called()
         self.popen.assert_not_called()
+
+    # The Windows real run is watched (issue #2): exit 3 keeps its WARNING lines for the page until dismissed
+    WARN_ERR = ("pushdiff: WARNING: the repo C:/x changed while the viewer was open (by you, another program or the viewer):\n"
+                "pushdiff: WARNING: status lines new since the viewer opened (1):\n"
+                "  ?? new.txt\n"
+                "unrelated line\n"
+                "  not part of it\n"
+                "pushdiff: WARNING: if you did not make these changes, check 'git -C \"C:/x\" status' before anything else\n")
+
+    def fake_run(self, code, err=""):
+        """Popen for the real run: writes err into the stderr file at start, and wait() blocks until self.done
+        is set, then returns code (like a viewer that stays open)."""
+        import threading
+        import unittest.mock
+        self.done = threading.Event()
+
+        def popen(args, **kw):
+            if hasattr(kw.get("stderr"), "write"):
+                kw["stderr"].write(err.encode("utf-8"))
+            p = unittest.mock.Mock()
+            p.wait.side_effect = lambda: (self.done.wait(10), code)[1]
+            self.files = getattr(self, "files", []) + [kw.get("stderr")]
+            return p
+        self.popen.side_effect = popen
+
+    def finish(self):
+        import time
+        self.done.set()
+        for _ in range(200):
+            with self.w._runs_lock:
+                if not self.w._runs:
+                    return
+            time.sleep(0.01)
+        self.fail("the watch thread did not finish")
+
+    def rows(self):
+        return {r["id"]: r for g in self.w.snapshot()["groups"].values() for r in g}
+
+    def test_warning_lines(self):
+        self.assertEqual(self.w.warning_lines(self.WARN_ERR), [
+            "WARNING: the repo C:/x changed while the viewer was open (by you, another program or the viewer):",
+            "WARNING: status lines new since the viewer opened (1):", "  ?? new.txt",
+            "WARNING: if you did not make these changes, check 'git -C \"C:/x\" status' before anything else"])
+        self.assertEqual(self.w.warning_lines("pushdiff: fetch failed\n  hint\n"), [])
+
+    def test_exit_3_is_kept_until_dismissed(self):
+        self.plan(0, out=self.PLAN)
+        self.fake_run(3, self.WARN_ERR)
+        self.assertTrue(self.diff()[0])
+        self.assertEqual(self.rows()["cccc3333"]["diff"], {"running": [""], "warnings": []})
+        self.finish()
+        snap = self.w.snapshot()
+        row = {r["id"]: r for g in snap["groups"].values() for r in g}["cccc3333"]
+        self.assertEqual(row["diff"], {"running": [], "warnings": [""]})
+        [w] = snap["diff_warnings"]
+        self.assertEqual((w["key"], w["folder"], w["name"]), (self.w.folder_key(self.proj), self.proj, "proj"))
+        self.assertEqual(len(w["lines"]), 4)
+        self.assertTrue(os.path.exists(os.path.join(self.home, "diff-warnings.json")))   # survives a restart
+        stderr_file = self.files[0].name
+        self.assertFalse(os.path.exists(stderr_file))                                  # temp file removed
+        self.assertEqual(self.w.dismiss_warning({"id": "nope"}), (False, "no warning to dismiss"))
+        self.assertEqual(self.w.dismiss_warning({"id": w["id"]}), (True, "warning dismissed"))
+        self.assertEqual(self.w.snapshot()["diff_warnings"], [])
+        self.assertEqual(self.w.dismiss_warning({"id": w["id"]}), (False, "no warning to dismiss"))
+
+    def test_exit_0_and_other_codes_keep_nothing(self):
+        for code in (0, 130, 1):
+            with self.subTest(code=code):
+                self.plan(0, out=self.PLAN)
+                self.fake_run(code, "pushdiff: WARNING: looks like one\n" if code else "")
+                self.assertTrue(self.diff()[0])
+                self.finish()
+                self.assertEqual(self.w.snapshot()["diff_warnings"], [])
+                self.assertEqual(self.rows()["cccc3333"]["diff"], {"running": [], "warnings": []})
+
+    def test_second_click_while_open_is_refused(self):
+        self.plan(0, out=self.PLAN)
+        self.fake_run(0)
+        self.assertTrue(self.diff()[0])
+        self.assertEqual(self.diff(), (False, "a diff of this repo is still open: close its viewer first"))
+        self.assertEqual(self.popen.call_count, 1)
+        self.finish()
+        self.fake_run(0)
+        self.assertTrue(self.diff()[0])                   # free again once the viewer closed
+        self.finish()
+
+    def second_row_same_folder(self):
+        with open(os.path.join(self.home, "session-events.jsonl"), "a") as f:
+            f.write(json.dumps(start("dddd4444", 1, cwd=self.proj)) + "\n")
+
+    def test_same_folder_from_another_row_is_one_repo(self):
+        self.second_row_same_folder()
+        self.plan(0, out=self.PLAN)
+        self.fake_run(3, self.WARN_ERR)
+        self.assertTrue(self.diff("cccc3333")[0])
+        self.assertEqual(self.diff("dddd4444"), (False, "a diff of this repo is still open: close its viewer first"))
+        rows = self.rows()
+        self.assertEqual([rows[i]["diff"]["running"] for i in ("cccc3333", "dddd4444")], [[""], [""]])
+        self.finish()
+        rows = self.rows()
+        self.assertEqual([rows[i]["diff"]["warnings"] for i in ("cccc3333", "dddd4444")], [[""], [""]])
+
+    def test_a_click_during_the_plan_is_refused(self):
+        # the folder is reserved before the plan runs (up to 30 s), so a second click cannot start a second viewer
+        import subprocess as sp
+        seen = []
+
+        def plan(argv, cwd=None):
+            seen.append(self.diff())
+            return sp.CompletedProcess([], 0, self.PLAN, "")
+        self.plan()
+        self.run_mock.side_effect = plan
+        self.fake_run(0)
+        self.assertTrue(self.diff()[0])
+        self.assertEqual(seen, [(False, "a diff of this repo is still open: close its viewer first")])
+        self.finish()
+
+    def test_folder_is_freed_when_nothing_starts(self):
+        import threading
+        import unittest.mock
+        for setup in ("stop", "popen fails", "no thread"):
+            with self.subTest(setup=setup):
+                self.plan(1 if setup == "stop" else 0, out=self.PLAN, err="pushdiff: not inside a git repository\n")
+                if setup == "popen fails":
+                    self.popen.side_effect = OSError("denied")
+                if setup == "no thread":
+                    self.fake_run(0)
+                    with unittest.mock.patch.object(threading.Thread, "start", side_effect=RuntimeError("no")):
+                        self.assertTrue(self.diff()[0])     # the viewer opened; only the watching is lost
+                    self.done.set()
+                else:
+                    self.assertFalse(self.diff()[0])
+                self.assertEqual(self.w._runs, {})
+
+    def test_bad_entries_in_the_warnings_file_are_skipped(self):
+        with open(os.path.join(self.home, "diff-warnings.json"), "w", encoding="utf-8") as f:
+            json.dump([{"key": "x", "lines": ["a"]}, {"id": "1", "lines": ["a"]}, "junk",
+                       {"id": "2", "key": self.w.folder_key(self.proj), "lines": ["WARNING: kept"]}], f)
+        snap = self.w.snapshot()
+        self.assertEqual([w["id"] for w in snap["diff_warnings"]], ["2"])
+        self.assertEqual(self.rows()["cccc3333"]["diff"]["warnings"], [""])
+
+    def test_old_temp_files_are_swept(self):
+        import tempfile
+        import time
+        d = tempfile.gettempdir()
+        old = os.path.join(d, "tracker-diff-oldtest.txt")
+        new = os.path.join(d, "tracker-diff-newtest.txt")
+        for f in (old, new):
+            open(f, "w").close()
+        os.utime(old, (time.time() - 2 * 86400,) * 2)
+        self.w.sweep_temp()
+        self.assertFalse(os.path.exists(old))
+        self.assertTrue(os.path.exists(new))
+        os.remove(new)
+
+    def test_wsl_run_is_not_watched(self):
+        import unittest.mock
+        self.wsl_rows()
+        os.makedirs(os.path.join(self.root, "home", "u", "work", ".git"))
+        self.plan(0, out=self.PLAN)
+        with unittest.mock.patch.object(self.w.shutil, "which", return_value="wt.exe"):
+            self.assertTrue(self.diff("w1")[0])
+        self.assertEqual(self.popen.call_args.kwargs["stderr"], self.w.subprocess.DEVNULL)
+        self.assertEqual(self.w._runs, {})
 
     def test_unticked_wsl_box_does_not_read_wsl(self):
         import tracker as t

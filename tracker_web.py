@@ -4,7 +4,8 @@ Serves one page on http://127.0.0.1:<port> (default 47321, env TRACKER_PORT). Lo
 binds 127.0.0.1, rejects other Host headers, and POSTs need the per-run token in the page.
 Reads the same files as `tracker.py list`, plus the sessions' transcripts for the links of artifacts they
 published (and, after `tracker.py wsl-setup`, the same files of one WSL user through \\wsl.localhost,
-unless the page's WSL box is unticked); the only writes are the Dismiss buttons and Back up now (POST /api/backup), which runs
+unless the page's WSL box is unticked); the only writes are the Dismiss buttons, diff-warnings.json (warnings from watched Windows diff runs,
+until dismissed) and Back up now (POST /api/backup), which runs
 `tracker.py backup`: git commits and pushes to the private backup repo. Clicking a folder (POST /api/open) opens
 that session's own folder in File Explorer (os.startfile); Show diff (POST /api/diff) runs the diff command (docs/diff-provider.md; default `git pushdiff`) in that
 session's own folder, or in a child repo of it that the server itself found: for a Windows session it opens the
@@ -23,6 +24,7 @@ import secrets
 import shutil
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 import urllib.request
@@ -42,7 +44,7 @@ def iso(v):
 def snapshot(show_all=False, wsl=True):
     rows, legacy, bad = t.collect(show_all=True, wsl=wsl)
     by_id = {r["id"]: r for r in rows}
-    cfg, memo, cmd = t.wsl_config(), {}, diff_command()
+    cfg, memo, cmd, warns = t.wsl_config(), {}, diff_command(), diff_warnings()
 
     def repos(cwd, host):
         """Diff buttons for a folder, worked out once per distinct folder per refresh (WSL stats are slow);
@@ -62,7 +64,8 @@ def snapshot(show_all=False, wsl=True):
                 "handoff": h.get("file", ""), "resume": t.resume_cmd(r),
                 "artifacts": t.artifacts_of(t.artifact_sources(by_id, r)),
                 "headless": r["entrypoint"] not in ("", "cli"), "host": r["host"],
-                "repos": repos(r["cwd"], r["host"])}
+                "repos": repos(r["cwd"], r["host"]),
+                "diff": runs_of(r["cwd"] if r["host"] != "wsl" else None, repos(r["cwd"], r["host"]), warns)}
         key = {"running": "running", "parked": "parked", "done": "done"}.get(r["state"], "notparked")
         groups[key].append(item)
     for k in groups:
@@ -71,10 +74,14 @@ def snapshot(show_all=False, wsl=True):
     old = [{"kind": "legacy", "name": l.get("name"), "cwd": l.get("cwd"), "id": l.get("session_id") or "",
             "artifacts": t.artifacts_of([(t.transcript_of(l.get("session_id"), ""), None)]),
             "resume": t.legacy_resume(l), "batch": t.is_batch(l),
-            "repos": repos(l.get("cwd") if isinstance(l.get("cwd"), str) else None, "windows")} for l in legacy]
+            "repos": repos(l.get("cwd") if isinstance(l.get("cwd"), str) else None, "windows"),
+            "diff": runs_of(l.get("cwd") if isinstance(l.get("cwd"), str) else None,
+                            repos(l.get("cwd") if isinstance(l.get("cwd"), str) else None, "windows"), warns)}
+           for l in legacy]
     return {"generated": t.stamp(), "groups": groups, "legacy": [o for o in old if not o["batch"]],
             "batch": [o for o in old if o["batch"]], "bad_lines": bad, "last_error": t.last_error(),
-            "backup": t.last_backup(), "wsl": t.wsl_config() is not None, "areas": areas()}
+            "backup": t.last_backup(), "wsl": t.wsl_config() is not None, "areas": areas(),
+            "diff_warnings": warns}
 
 
 _areas_seen = {}
@@ -372,6 +379,143 @@ def wt_escape(s):
     return s.replace(";", "\\;")
 
 
+_runs = {}               # repo folder (folder_key) -> start time of a Windows diff run still open, or None while
+_runs_lock = threading.Lock()   # its plan runs (reserved); this server only
+_warn_lock = threading.Lock()   # every read and write of WARN_FILE (Windows cannot replace a file being read)
+WARN_FILE = "diff-warnings.json"   # warnings kept across server restarts until dismissed
+TEMP_PREFIX = "tracker-diff-"
+
+
+def folder_key(path):
+    """One key per repo folder, whichever row it was clicked from."""
+    return os.path.normcase(os.path.abspath(path))
+
+
+def diff_warnings():
+    """Stored warnings: [{"id", "key", "name", "folder", "at", "lines"}], oldest first; [] when none. Entries
+    without a str id and key and a list of lines are skipped."""
+    with _warn_lock:
+        try:
+            with open(t.path(WARN_FILE), encoding="utf-8") as f:
+                w = json.load(f)
+        except (OSError, ValueError):
+            return []
+    if not isinstance(w, list):
+        return []
+    return [x for x in w if isinstance(x, dict) and isinstance(x.get("id"), str) and
+            isinstance(x.get("key"), str) and isinstance(x.get("lines"), list)]
+
+
+def _change_warnings(change):
+    """Read, change (a function of the list) and save the warnings under one lock; returns change's result."""
+    with _warn_lock:
+        try:
+            with open(t.path(WARN_FILE), encoding="utf-8") as f:
+                w = json.load(f)
+            w = w if isinstance(w, list) else []
+        except (OSError, ValueError):
+            w = []
+        result = change(w)
+        tmp = t.path(WARN_FILE) + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(w, f, indent=1)
+        for attempt in range(5):   # an antivirus or indexer may hold the file for a moment
+            try:
+                os.replace(tmp, t.path(WARN_FILE))
+                break
+            except PermissionError:
+                if attempt == 4:
+                    raise
+                time.sleep(0.2)
+        return result
+
+
+def warning_lines(stderr):
+    """The provider's warning block from a run's stderr: `pushdiff: WARNING:` lines and the indented lines
+    under them (lists, a restore command); other lines are dropped."""
+    out, inside = [], False
+    for x in stderr.splitlines():
+        if x.startswith("pushdiff: WARNING:"):
+            out.append(x[len("pushdiff: "):])
+            inside = True
+        elif inside and x[:1].isspace() and x.strip():
+            out.append(x.rstrip())
+        else:
+            inside = False
+    return out
+
+
+def _watch(proc, errfile, fkey, name, where):
+    """Wait for a Windows real run (it lasts as long as the viewer is open), then keep its result: exit 3 with
+    warning lines is stored for the page until dismissed; any other non-zero exit is logged."""
+    try:
+        code = proc.wait()
+        try:
+            with open(errfile, encoding="utf-8", errors="replace") as f:
+                err = f.read()
+        except OSError:
+            err = ""
+        lines = warning_lines(err)
+        if code == 3 and lines:
+            t.log(f"web diff: WARNING from {where}: " + " | ".join(lines))
+            _change_warnings(lambda w: w.append({"id": secrets.token_hex(6), "key": fkey, "name": name,
+                                                 "folder": where, "at": t.stamp(), "lines": lines}))
+        elif code:
+            t.log(f"web diff: run in {where} ended with exit {code}: {err.strip().splitlines()[-1:]}")
+    except Exception as e:
+        t.log(f"web diff: watching the run in {where} failed: {e!r}")
+    finally:
+        try:
+            os.remove(errfile)
+        except OSError:
+            pass   # a viewer that inherited the handle still holds it; sweep_temp removes it later
+        with _runs_lock:
+            _runs.pop(fkey, None)
+
+
+def sweep_temp(max_age=86400):
+    """Remove stderr files of diff runs older than a day (left by a viewer holding them, or a server restart)."""
+    d = tempfile.gettempdir()
+    try:
+        names = [n for n in os.listdir(d) if n.startswith(TEMP_PREFIX) and n.endswith(".txt")]
+    except OSError:
+        return
+    for n in names:
+        f = os.path.join(d, n)
+        try:
+            if time.time() - os.path.getmtime(f) > max_age:
+                os.remove(f)
+        except OSError:
+            pass
+
+
+def runs_of(local, repos, warns):
+    """{"running": [repo, ...], "warnings": [repo, ...]} for one Windows row whose folder is local, for the page;
+    warns is diff_warnings(), read once per refresh."""
+    if not local:
+        return {"running": [], "warnings": []}
+    keys = {r: folder_key(os.path.join(local, r) if r else local) for r in repos}
+    warned = {w["key"] for w in warns}
+    with _runs_lock:
+        running = [r for r, k in keys.items() if k in _runs]
+    return {"running": sorted(running), "warnings": sorted(r for r, k in keys.items() if k in warned)}
+
+
+def dismiss_warning(body):
+    """POST /api/diff-dismiss {"id"}: forget one stored warning (the page shows it until then)."""
+    wid = body.get("id")
+
+    def drop(w):
+        keep = [x for x in w if not (isinstance(x, dict) and x.get("id") == wid)]
+        gone = len(w) - len(keep)
+        w[:] = keep
+        return gone
+    if not isinstance(wid, str) or not wid or not _change_warnings(drop):
+        return False, "no warning to dismiss"
+    t.log(f"web diff: warning {wid} dismissed")
+    return True, "warning dismissed"
+
+
 def show_diff(body):
     """Show diff: `<diff command> --plan` in the session's folder (or the clicked child repo) decides; only when
     there is something to show does the real `<diff command>` start, not waited on. Windows rows run it hidden (it
@@ -409,6 +553,24 @@ def show_diff(body):
             t.log(f"web diff: cannot start {cmd!r} on Windows (not on PATH as an .exe)")
             return False, not_installed(cmd)
         argv, where = base + ["--plan"], run_cwd
+        fkey = folder_key(run_cwd)
+        with _runs_lock:
+            if fkey in _runs:
+                return False, "a diff of this repo is still open: close its viewer first"
+            _runs[fkey] = None
+        held = [True]
+        try:
+            return _diff_run(host, cfg, cmd, argv, run_cwd, where, base, None, None, repo, fkey, held)
+        finally:
+            if held[0]:
+                with _runs_lock:
+                    _runs.pop(fkey, None)
+    return _diff_run(host, cfg, cmd, argv, run_cwd, where, None, linux, cwd, repo, None, [False])
+
+
+def _diff_run(host, cfg, cmd, argv, run_cwd, where, base, linux, cwd, repo, fkey, held):
+    """The plan run, then the real run (show_diff's second half). held[0] is set False once a watch thread owns
+    the reserved folder fkey (Windows)."""
     try:
         p = _plan(argv, run_cwd)
     except FileNotFoundError as e:
@@ -434,11 +596,30 @@ def show_diff(body):
         start_cwd = None
     else:
         wt, run, start_cwd = True, base, run_cwd
+    errfile = None
     try:
         if not wt:
             raise FileNotFoundError("wt.exe")
-        subprocess.Popen(run, cwd=start_cwd, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                         stderr=subprocess.DEVNULL, creationflags=NO_WINDOW)
+        if host == "wsl":
+            subprocess.Popen(run, cwd=start_cwd, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                             stderr=subprocess.DEVNULL, creationflags=NO_WINDOW)
+        else:
+            # Windows: stderr goes to a file, not a pipe (a viewer that outlives the provider would keep a pipe
+            # open), and a daemon thread waits for the run, which lasts as long as the viewer is open.
+            fd, errfile = tempfile.mkstemp(prefix=TEMP_PREFIX, suffix=".txt")
+            with os.fdopen(fd, "wb") as ef:
+                proc = subprocess.Popen(run, cwd=start_cwd, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                                        stderr=ef, creationflags=NO_WINDOW)
+            name = repo or os.path.basename(run_cwd.rstrip("\\/")) or run_cwd
+            with _runs_lock:
+                _runs[fkey] = time.time()
+            try:
+                threading.Thread(target=_watch, args=(proc, errfile, fkey, name, where), daemon=True).start()
+            except RuntimeError as e:   # no thread: the run goes on unwatched, the folder is freed
+                t.log(f"web diff: cannot watch the run in {where}: {e!r}")
+                return True, msg
+            held[0] = False
+            errfile = None
     except FileNotFoundError as e:
         if host == "wsl":
             t.log(f"web diff: Windows Terminal not found: {e!r}")
@@ -448,6 +629,12 @@ def show_diff(body):
     except OSError as e:
         t.log(f"web diff: cannot start {cmd} in {where}: {e!r}")
         return False, "diff failed, see tracker.log"
+    finally:
+        if errfile:
+            try:
+                os.remove(errfile)
+            except OSError:
+                pass
     t.log(f"web diff: started in {where}: {msg}")
     return True, msg
 
@@ -603,7 +790,8 @@ class Handler(BaseHTTPRequestHandler):
                 t.log(f"web backup error: {e!r}")
                 ok, msg = False, "error, see tracker.log"
             return self._send(200 if ok else 400, json.dumps({"ok": ok, "message": msg}))
-        actions = {"/api/dismiss": dismiss, "/api/open": open_folder, "/api/diff": show_diff}
+        actions = {"/api/dismiss": dismiss, "/api/open": open_folder, "/api/diff": show_diff,
+                   "/api/diff-dismiss": dismiss_warning}
         if self.path not in actions:
             return self._send(404, '{"error":"not found"}')
         action = actions[self.path]
@@ -661,6 +849,7 @@ def _serve(args):
             if attempt == 4:
                 raise
             time.sleep(1)
+    sweep_temp()
     say(f"Claude sessions page: {url}  (runs until log-off, the Stop server button, or Ctrl+C)")
     if "--no-browser" not in args:
         webbrowser.open(url)

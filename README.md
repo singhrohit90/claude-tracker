@@ -38,7 +38,7 @@ private Git repo of yours; the **diff** button and `git pushdiff` fetch from you
   The python.org installer with "Add python.exe to PATH" ticked is enough. The Microsoft Store shortcut is not.
 - Git for Windows. The optional backup also needs `git config --global user.name` / `user.email` set.
 - Optional: WSL 2 (to track sessions you run in a Linux distro), Windows Terminal (for diffs of WSL repos),
-  [git-pushdiff](https://github.com/singhrohit90/git-pushdiff) (not public yet) with VS Code or IntelliJ (for the **diff** button),
+  [git-pushdiff](https://github.com/singhrohit90/git-pushdiff) with VS Code or IntelliJ (for the **diff** button),
   the GitHub CLI `gh`.
 
 Commands below are for PowerShell unless a line says otherwise. Replace every `<...>`, brackets included.
@@ -200,12 +200,18 @@ python tracker.py open                 # open the page if the server runs
   the diff command with `--plan` (30 s limit) and starts the diff only when something is ahead; otherwise the
   page says why nothing opened. The viewer appears after about 10 s, because both runs fetch first.
   The diff itself comes from a separate program, by default
-  [git-pushdiff](https://github.com/singhrohit90/git-pushdiff) (not public yet; install it from its README once it is; for WSL rows, install
-  it in WSL too). The button appears only where that program is installed (checked every 5 minutes, so reload a
+  [git-pushdiff](https://github.com/singhrohit90/git-pushdiff). Install it in Git Bash (Windows rows), and again
+  in WSL for WSL rows:
+  ```bash
+  git clone https://github.com/singhrohit90/git-pushdiff.git && cd git-pushdiff && sh install.sh
+  ```
+  The button appears only where that program is installed (checked every 5 minutes, so reload a
   few minutes after installing it); without it the rest of the page works the same. To use another program, or
   to turn the buttons off, set `"diff": {"command": "..."}` in `tracker-config.json`
   ([Project areas](#project-areas-optional) shows where that file is); any program that follows
   [docs/diff-provider.md](docs/diff-provider.md) works.
+  On Windows the page watches each diff until its viewer closes: if the repo changed meanwhile (git-pushdiff
+  then exits 3), a red box at the top of the page shows its warning until you dismiss it.
 - **Back up now** and the last backup time appear once a backup is set up (below).
 - The page is served to `127.0.0.1` only. Its buttons send a token that changes each time the server starts,
   so after a server restart reload the page.
@@ -376,7 +382,7 @@ To use another port than 47321, set it for your user:
    ```
 6. Delete the clone. If you want no trace, also delete these from `$env:USERPROFILE\.claude`:
    `session-events.jsonl`, `session-intent.jsonl`, `tracker-legacy.json`, `tracker.log`, `tracker-config.json`,
-   `tracker-wsl.json`, `tracker-backup\` and `settings.json.bak-*`. Do **not** delete `sessions\` or `projects\`:
+   `tracker-wsl.json`, `diff-warnings.json`, `tracker-backup\` and `settings.json.bak-*`. Do **not** delete `sessions\` or `projects\`:
    they are Claude Code's own (your session history).
 
 Check: `tracker.py hook` no longer appears in `settings.json`, and a new session says `/park` is unknown.
@@ -392,6 +398,7 @@ Check: `tracker.py hook` no longer appears in `settings.json`, and a new session
 | `~/.claude/session-intent.jsonl` | Park and done marks (`/park`, `/close`, dismiss) |
 | `~/.claude/tracker-legacy.json` | Old rows with no session ID (from an earlier version; most installs have none) |
 | `~/.claude/tracker.log` | Hook errors, backup results, page actions (`web diff:`, `web dismiss:` ...), config problems |
+| `~/.claude/diff-warnings.json` | Windows only: warnings from diff runs (the repo changed while the viewer was open), until dismissed on the page |
 | `~/.claude/tracker-config.json` | Your settings: project areas and ignored folders (optional) |
 | `~/.claude/tracker-wsl.json` | Windows only: which WSL distro and user to read (written by `wsl-setup`) |
 | `~/.claude/tracker/session-rules.md` | The rules the session commands follow (written by `install` / `wsl-setup`) |
@@ -436,6 +443,11 @@ opening a browser.
 - **No diff button:** the diff program is not installed for that row's side (Windows or WSL), it is turned off
   (`"diff": {"command": ""}`), or the folder is not a git repo. For git-pushdiff check that
   `git config --global --get alias.pushdiff` prints something, then reload after 5 minutes.
+- **A red box "the repo changed while its diff was open":** on Windows the repo changed (a commit, staged or
+  deleted files, new files) while the diff viewer was open. Read its lines (they may name a restore command),
+  check `git status` in that repo, then press **Dismiss**.
+- **diff (open) and a second click is refused:** that repo's diff viewer is still open; close its windows or
+  tabs in VS Code or IntelliJ.
 - **diff says "nothing opened" or "diff failed":** read the message; details are in `tracker.log` (`web diff:`
   lines). Check `git pushdiff --plan` works in that folder.
 
