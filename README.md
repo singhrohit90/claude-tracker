@@ -190,7 +190,9 @@ python tracker.py open                 # open the page if the server runs
 - **Filters** at the top: by group, by Windows / WSL, by project area (see below), and "Waiting for me".
   Ticking the **headless** checkbox also shows `claude -p` runs (Claude Code run by scripts, with no window) and the session IDs a
   session leaves behind when you type `/clear`. Click a group heading to collapse it. A session that just
-  ended stays in Running for 4 s with "exiting…", "parking…" or "closing…". The page refreshes every 30 s.
+  ended stays in Running for 4 s with "exiting…", "parking…" or "closing…". The page refreshes every 30 s;
+  while the pointer is over the list or a button is pressed the rows stay put, and the new list shows once you
+  move away (if the pointer rests there, at the next move after a minute).
 - **Folder (📂).** Click a row's folder path to open it in File Explorer (brought to the front). WSL folders
   open through `\\wsl.localhost\<distro>`.
 - **diff.** Shows what a repo has committed and not pushed. A row gets a **diff** button when its folder is a
