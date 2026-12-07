@@ -194,7 +194,8 @@ python tracker.py open                 # open the page if the server runs
   So that a click never lands on a row that just moved, the rows stay put while the pointer is over the page's
   list or header, a button is pressed, text is selected, a repo menu is open or a row button has keyboard focus;
   the new list shows within a second after that. A pointer resting still on the list holds it for at most 2
-  minutes. Status labels and diff buttons keep updating in place meanwhile.
+  minutes. Status labels and diff buttons keep updating in place meanwhile. With **Waiting for me** ticked, the
+  list updates as soon as a session starts or stops waiting (unless a button is pressed or a repo menu is open).
 - **Folder (📂).** Click a row's folder path to open it in File Explorer (brought to the front). WSL folders
   open through `\\wsl.localhost\<distro>`.
 - **diff.** Shows what a repo has committed and not pushed. A row gets a **diff** button when its folder is a
