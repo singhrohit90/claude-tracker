@@ -204,7 +204,7 @@ function isWaiting(i){return i.kind==="session"&&(live[i.id]||{}).status==="wait
 const HOLD=4000;
 function held(i){return i.state!=="running"&&leaving[i.id]&&Date.now()-leaving[i.id]<HOLD}
 // Where a closing session is about to land, from its last /park or /close mark.
-function endingSig(id){const i=leaving[id]&&data&&Object.values(data.groups).flat().find(i=>i.id===id);
+function endingSig(id){const c=pending||data,i=leaving[id]&&c&&Object.values(c.groups).flat().find(i=>i.id===id);
  if(!i||Date.now()-leaving[id]>30000||(i.state!=="running"&&!held(i)))return["",""];if(!fresh.has(id))return null;
  return i.mark==="park"?["ending","parking…"]:i.mark==="done"?["ending","closing…"]:["unmarked","exiting…"]}
 function sigOf(id){const v=live[id];if(!v)return endingSig(id);switch(v.status){
@@ -234,7 +234,7 @@ async function poll(){clearTimeout(pollTimer);if(stopped||polling)return;polling
   const wk=ids.filter(i=>live[i].status==="waiting").join(),k=ids.join();
   // A closing session loses its status file before its end line is written, so one reload can come too early:
   // keep reloading (up to 15 times) while a Running row has no live status.
-  let late=false;if(d.available&&data)for(const i of data.groups.running){
+  let late=false;const c=pending||data;if(d.available&&c)for(const i of c.groups.running){
    if(live[i.id])delete tries[i.id];else if((tries[i.id]=(tries[i.id]||0)+1)<=15)late=true}
   // wait for the reload, so the ending label uses the newest mark
   const moved=idKey!==null&&k!==idKey;idKey=k;if(late||moved)await load(true);
@@ -248,18 +248,29 @@ function selecting(){const x=getSelection();return!x.isCollapsed&&$("#main").con
 // keyboard focus, or the pointer is over the list, the header or the warnings. Newer data waits in `pending`
 // (renders meanwhile use the shown data, so rows stay put); it is shown within a second of the hold ending, or
 // after MAXHOLD of holding, but never mid-press.
-const MAXHOLD=60000;let pressing=false,pending=null,heldSince=0;
-addEventListener("pointerdown",()=>{pressing=true},true);
-for(const ev of["pointerup","pointercancel"])addEventListener(ev,()=>{pressing=false},true);
-addEventListener("blur",()=>{pressing=false;closeMenu()});
-function over(){return["#main","header","#diffwarn"].some(x=>{const e=$(x);return e&&e.matches(":hover")})}
-function holding(){const a=document.activeElement;return pressing||selecting()||over()||!!document.querySelector(".repomenu")||
- !!(a&&a!==document.body&&$("#main").contains(a)&&a.matches(":focus-visible"))}
+const MAXHOLD=60000;let pressAt=0,pending=null,heldSince=0,lastMove=0;
+const press=v=>()=>{pressAt=v?Date.now():0};
+addEventListener("pointerdown",press(true),true);
+for(const ev of["pointerup","pointercancel","lostpointercapture","dragend"])addEventListener(ev,press(false),true);
+addEventListener("pointermove",()=>{lastMove=Date.now()},{capture:true,passive:true});
+addEventListener("blur",()=>{pressAt=0;closeMenu()});
+function pressing(){return pressAt&&Date.now()-pressAt<10000}   // a press with no release (scrollbar) ends after 10 s
+function over(){return document.hasFocus()&&["#main","header","#diffwarn"].some(x=>{const e=$(x);return e&&e.matches(":hover")})}
+function focused(){const a=document.activeElement;return!!(a&&a!==document.body&&$("#main").contains(a)&&a.matches(":focus-visible"))}
+function holding(){return pressing()||selecting()||over()||!!document.querySelector(".repomenu")||focused()}
+// After MAXHOLD a pointer resting on the list stops holding: the held data is shown on the next pointer move (the
+// user sees the new layout before landing), or after 2 x MAXHOLD; never mid-press, with a menu open or a focused control.
+function overdue(){const h=Date.now()-heldSince;return heldSince&&h>MAXHOLD&&!pressing()&&!selecting()&&
+ !document.querySelector(".repomenu")&&!focused()&&(Date.now()-lastMove<1000||h>2*MAXHOLD)}
 function later(){if(!heldSince)heldSince=Date.now();stale=true}
 function apply(d){data=d;setAreas(d.areas);$("#wslbox").hidden=!d.wsl;for(const id in leaving)fresh.add(id)}
 function show(){if(pending){apply(pending);pending=null}render()}
-setInterval(()=>{if(!(pending||stale)||!data)return;
- if(!holding()||(!pressing&&heldSince&&Date.now()-heldSince>MAXHOLD))show()},1000);
+setInterval(()=>{if(!(pending||stale)||!data)return;if(!holding()||overdue())show()},1000);
+// Diff state changes no row's place: copy it from held data at once ("(open)", the red warning box).
+function allOf(d){return[...Object.values(d.groups).flat(),...(d.legacy||[]),...(d.batch||[])]}
+function mergeDiff(d){const m=new Map(allOf(d).map(i=>[key(i),i.diff]));const J=JSON.stringify;
+ let changed=J(data.diff_warnings||[])!==J(d.diff_warnings||[]);data.diff_warnings=d.diff_warnings;
+ for(const i of allOf(data)){const n=m.get(key(i));if(n&&J(n)!==J(i.diff)){i.diff=n;changed=true}}return changed}
 function row(i){const r=el("div","row "+(i.state||"legacy")+(open.has(key(i))?" open":""));
  const l=el("div","line");l.title="Click to expand, drag to select text";
  l.append(el("span","caret","▶"));l.append(el("span","dot"));l.append(el("span","name",i.name||"(no name)"));const ev=el("span","env "+env(i));{const g=el("span","logo");g.innerHTML=env(i)==="wsl"?UBUNTU:WINLOGO;ev.append(g)}ev.append(env(i)==="wsl"?"WSL":"Windows");l.append(ev);l.append(el("span","sig"));
@@ -345,15 +356,17 @@ function showBackup(){const b=data&&data.backup||{},s=$("#bkinfo");$("#backup").
 $("#backup").onclick=async()=>{const btn=$("#backup");btn.disabled=true;btn.textContent="Backing up…";
  try{const r=await fetch("/api/backup",{method:"POST",headers:{"X-Tracker-Token":TOKEN}});
   const j=await r.json().catch(()=>({}));toast(r.status===403?"Not backed up. Server was restarted: reload this page first":j.message||("error "+r.status))}
- catch(e){toast("Page server not reachable")}btn.disabled=false;btn.textContent="Back up now";load(true)};
+ catch(e){toast("Page server not reachable")}btn.disabled=false;btn.textContent="Back up now";load()};
 function allItems(){return sets().flatMap(([g,items])=>inGroup(g[0])?items.filter(match):[])}
 $("#expand").onclick=()=>{shut.clear();saveShut();allItems().forEach(i=>open.add(key(i)));render()};
 $("#collapse").onclick=()=>{open.clear();render()};
 // auto: a timed refresh, which must not drop a text selection
 function q(){const p=[];if($("#headless").checked)p.push("all=1");if(!$("#wsl").checked)p.push("wsl=0");return p.length?"?"+p.join("&"):""}
-async function load(auto){if(stopped)return;try{const r=await fetch("/api/sessions"+q(),{cache:"no-store"});
- if(!r.ok)throw new Error(r.status);const d=await r.json();$("#banner").classList.remove("show");
- if(auto&&holding()){pending=d;later();return}pending=null;apply(d);render()}
+let loadSeq=0,newestSeq=0;   // replies can overlap: an older one never replaces a newer one
+async function load(auto){if(stopped)return;const my=++loadSeq;try{const r=await fetch("/api/sessions"+q(),{cache:"no-store"});
+ if(!r.ok)throw new Error(r.status);const d=await r.json();if(my<newestSeq)return;newestSeq=my;$("#banner").classList.remove("show");
+ if(auto&&data&&holding()){pending=d;later();for(const id in leaving)fresh.add(id);if(mergeDiff(d))render();patch();return}
+ pending=null;apply(d);render()}
  catch(e){const b=$("#banner");b.textContent="Page server not reachable - showing the last list. Start it with the claude-session-tracker shortcut (Start menu); this page reconnects by itself.";
   b.classList.add("show");clearTimeout(retry);retry=setTimeout(()=>load(true),5000)}}
 $("#stop").onclick=async()=>{if(!confirm("Stop the sessions page server?\nStart it again with the claude-session-tracker shortcut (Start menu)."))return;
@@ -364,5 +377,5 @@ $("#stop").onclick=async()=>{if(!confirm("Stop the sessions page server?\nStart 
 $("#q").oninput=render;$("#done").onchange=render;$("#headless").onchange=()=>load();
 try{$("#wsl").checked=localStorage.getItem("wsl")!=="0"}catch(e){$("#wsl").checked=true}
 $("#wsl").onchange=()=>{try{localStorage.setItem("wsl",$("#wsl").checked?"1":"0")}catch(e){}load();poll()};load();poll();setInterval(()=>load(true),30000);
-document.addEventListener("visibilitychange",()=>{if(document.hidden)closeMenu();else{load(true);poll()}});
+document.addEventListener("visibilitychange",()=>{pressAt=0;if(document.hidden)closeMenu();else{load(true);poll()}});
 </script></body></html>
