@@ -139,8 +139,8 @@ const diffing=new Set();  // rows whose diff is being worked out; their buttons 
 // One diff button per repo the server found for the row: "" = the folder itself, else a child repo's name.
 // Row button: one repo = "diff"; several = "diff ▾ n", which opens a small menu of the repos (keeps the folder visible).
 function rowDiff(i){const rs=i.repos||[];if(rs.length<2)return rs.map(r=>diffBtn(i,r));
- const busy=rs.some(r=>diffing.has(key(i)+"|"+r)),warn=rs.some(r=>diffState(i,r)==="warn");
- const b=el("button","btn diff"+(warn?" warn":""),(warn?"⚠ ":"")+"diff ▾ "+rs.length+(busy?"…":""));
+ const b=el("button");b.upd=()=>{const busy=rs.some(r=>diffing.has(key(i)+"|"+r)),warn=rs.some(r=>diffState(i,r)==="warn");
+  b.className="btn diff"+(warn?" warn":"");b.textContent=(warn?"⚠ ":"")+"diff ▾ "+rs.length+(busy?"…":"")};b.upd();
  b.title="Show diff: "+rs.length+" repos in this folder ("+rs.join(", ")+")";b.onclick=e=>{e.stopPropagation();repoMenu(i,b)};return [b]}
 function closeMenu(){document.querySelectorAll(".repomenu").forEach(m=>m.remove())}
 function repoMenu(i,b){const open=document.querySelector(".repomenu");closeMenu();if(open&&open.dataset.k===key(i))return;
@@ -153,24 +153,27 @@ function repoMenu(i,b){const open=document.querySelector(".repomenu");closeMenu(
 document.addEventListener("click",closeMenu);document.addEventListener("keydown",e=>{if(e.key==="Escape")closeMenu()});
 addEventListener("scroll",closeMenu,true);
 function diffState(i,repo){const d=i.diff||{};return (d.warnings||[]).includes(repo)?"warn":(d.running||[]).includes(repo)?"open":""}
-function diffBtn(i,repo,label){const k=key(i)+"|"+repo,busy=diffing.has(k),st=diffState(i,repo);
- const b=el("button","btn diff"+(st==="warn"?" warn":""),(st==="warn"?"⚠ ":"")+(label||"diff")+(repo?" "+repo:"")+(busy?"…":st==="open"?" (open)":""));
+function diffBtn(i,repo,label){const k=key(i)+"|"+repo,b=el("button");
+ b.upd=()=>{const busy=diffing.has(k),st=diffState(i,repo);b.className="btn diff"+(st==="warn"?" warn":"");
+ b.textContent=(st==="warn"?"⚠ ":"")+(label||"diff")+(repo?" "+repo:"")+(busy?"…":st==="open"?" (open)":"");
  b.disabled=busy;b.title=st==="warn"?"The repo changed while its diff was open: click to see the red box at the top; Dismiss it to diff again":
   st==="open"?"Its diff viewer is still open; close it there":
-  "Show diff: what "+(repo||"this repo")+" has committed and not pushed"+(env(i)==="wsl"?", in a Windows Terminal tab":"");
+  "Show diff: what "+(repo||"this repo")+" has committed and not pushed"+(env(i)==="wsl"?", in a Windows Terminal tab":"")};b.upd();
  b.onclick=e=>{e.stopPropagation();diffClick(i,repo)};return b}
 // A red (warned) button shows its warning instead of starting another diff: Dismiss first, then diff again.
 function diffClick(i,repo){if(diffState(i,repo)!=="warn")return showDiff(i,repo);
  const box=$("#diffwarn");box.scrollIntoView({behavior:"smooth",block:"start"});
  toast("This repo changed while its last diff was open: read the red box at the top, then Dismiss it to diff again")}
-async function showDiff(i,repo){const k=key(i)+"|"+repo;if(diffing.has(k))return;diffing.add(k);render();
+// Diff buttons change in place (no rebuild, so no row moves under the pointer).
+function updDiff(){document.querySelectorAll("#main button.diff").forEach(b=>b.upd&&b.upd())}
+async function showDiff(i,repo){const k=key(i)+"|"+repo;if(diffing.has(k))return;diffing.add(k);updDiff();
  const t=$("#toast");t.textContent="Working out the diff (can take up to a minute)…";t.classList.add("show");
  try{const r=await fetch("/api/diff",{method:"POST",headers:{"Content-Type":"application/json","X-Tracker-Token":TOKEN},
  body:JSON.stringify(Object.assign(rowBody(i),{repo}))});
  if(r.status===403)return toast("Server was restarted: reload this page first");const j=await r.json();toast(j.ok?"Opening diff: "+j.message:j.message||"failed");
- if(j.ok){if(env(i)!=="wsl"){const d=i.diff||(i.diff={running:[],warnings:[]});if(!d.running.includes(repo))d.running.push(repo)}
+ if(j.ok){if(env(i)!=="wsl"){const d=i.diff||(i.diff={running:[],warnings:[]});if(!d.running.includes(repo)){d.running.push(repo);d.running.sort()}}
   setTimeout(()=>load(true),1500)}}
- catch(e){toast("Page server not reachable")}finally{diffing.delete(k);render()}}
+ catch(e){toast("Page server not reachable")}finally{diffing.delete(k);updDiff()}}
 // Warnings from a diff run (the repo changed while its viewer was open): shown at the top whatever the filters,
 // until dismissed, because they can mean lost work.
 function diffWarnings(){const box=$("#diffwarn");box.replaceChildren();
@@ -204,9 +207,10 @@ function isWaiting(i){return i.kind==="session"&&(live[i.id]||{}).status==="wait
 const HOLD=4000;
 function held(i){return i.state!=="running"&&leaving[i.id]&&Date.now()-leaving[i.id]<HOLD}
 // Where a closing session is about to land, from its last /park or /close mark.
-function endingSig(id){const c=pending||data,i=leaving[id]&&c&&Object.values(c.groups).flat().find(i=>i.id===id);
+function endingSig(id){const f=d=>d&&Object.values(d.groups).flat().find(i=>i.id===id),i=leaving[id]&&f(data);
  if(!i||Date.now()-leaving[id]>30000||(i.state!=="running"&&!held(i)))return["",""];if(!fresh.has(id))return null;
- return i.mark==="park"?["ending","parking…"]:i.mark==="done"?["ending","closing…"]:["unmarked","exiting…"]}
+ const m=(f(pending)||i).mark;   // the shown row, with the newest mark (held data may already have it)
+ return m==="park"?["ending","parking…"]:m==="done"?["ending","closing…"]:["unmarked","exiting…"]}
 function sigOf(id){const v=live[id];if(!v)return endingSig(id);switch(v.status){
  case"waiting":return["waiting","✋ "+(v.waitingFor||"waiting")];case"busy":return["working","working"];
  case"idle":return sinceMs(v)>(seen[id]||0)?["fresh","● new reply"]:["","idle"];default:return["",""]}}
@@ -224,7 +228,7 @@ function setNote(t){liveNote=t;const f=$("#livenote");if(f)f.textContent=t}
 let pollTimer=0,polling=false;
 async function poll(){clearTimeout(pollTimer);if(stopped||polling)return;polling=true;try{const r=await fetch("/api/status"+($("#wsl").checked?"":"?wsl=0"),{cache:"no-store"});if(!r.ok)throw new Error(r.status);
   const d=await r.json();if(stopped){polling=false;return}
-  for(const id in live)if(d.available&&!d.sessions[id]){leaving[id]=Date.now();fresh.delete(id);setTimeout(()=>{if(holding())later();else render()},HOLD+50)}
+  for(const id in live)if(d.available&&!d.sessions[id]){leaving[id]=Date.now();fresh.delete(id);setTimeout(rebuild,HOLD+50)}
   live=d.sessions;for(const id in leaving)if(live[id]||Date.now()-leaving[id]>30000)delete leaving[id];
   const ids=Object.keys(live).sort();let dirty=false;
   for(const id of ids)if(!(id in seen)){seen[id]=Math.max(Date.now(),sinceMs(live[id]));dirty=true}
@@ -238,11 +242,11 @@ async function poll(){clearTimeout(pollTimer);if(stopped||polling)return;polling
    if(live[i.id])delete tries[i.id];else if((tries[i.id]=(tries[i.id]||0)+1)<=15)late=true}
   // wait for the reload, so the ending label uses the newest mark
   const moved=idKey!==null&&k!==idKey;idKey=k;if(late||moved)await load(true);
-  if(wk!==waitKey&&data){waitKey=wk;if(holding()){later();patch()}else render()}else patch();
+  if(wk!==waitKey&&data){waitKey=wk;rebuild();patch()}else patch();
  }catch(e){live={};waitKey="";setNote(" · live status not reachable");patch()}
  polling=false;clearTimeout(pollTimer);if(!stopped)pollTimer=setTimeout(poll,2000)}
 window.addEventListener("storage",e=>{if(e.key==="seen"){try{seen=JSON.parse(e.newValue||"{}")||{}}catch(x){}patch()}});
-function selecting(){const x=getSelection();return!x.isCollapsed&&$("#main").contains(x.anchorNode)}
+function selecting(){const x=getSelection();return!x.isCollapsed&&($("#main").contains(x.anchorNode)||$("#diffwarn").contains(x.anchorNode))}
 // New data re-sorts the rows, so a click landing during a rebuild can hit another row (issue #3). Timed
 // rebuilds wait while holding(): a button is pressed, text is selected, a repo menu is open, a row control has
 // keyboard focus, or the pointer is over the list, the header or the warnings. Newer data waits in `pending`
@@ -255,22 +259,18 @@ for(const ev of["pointerup","pointercancel","lostpointercapture","dragend"])addE
 addEventListener("pointermove",()=>{lastMove=Date.now()},{capture:true,passive:true});
 addEventListener("blur",()=>{pressAt=0;closeMenu()});
 function pressing(){return pressAt&&Date.now()-pressAt<10000}   // a press with no release (scrollbar) ends after 10 s
-function over(){return document.hasFocus()&&["#main","header","#diffwarn"].some(x=>{const e=$(x);return e&&e.matches(":hover")})}
+function over(){return(document.hasFocus()||Date.now()-lastMove<3000)&&["#main","header","#diffwarn"].some(x=>{const e=$(x);return e&&e.matches(":hover")})}
 function focused(){const a=document.activeElement;return!!(a&&a!==document.body&&$("#main").contains(a)&&a.matches(":focus-visible"))}
 function holding(){return pressing()||selecting()||over()||!!document.querySelector(".repomenu")||focused()}
 // After MAXHOLD a pointer resting on the list stops holding: the held data is shown on the next pointer move (the
 // user sees the new layout before landing), or after 2 x MAXHOLD; never mid-press, with a menu open or a focused control.
 function overdue(){const h=Date.now()-heldSince;return heldSince&&h>MAXHOLD&&!pressing()&&!selecting()&&
- !document.querySelector(".repomenu")&&!focused()&&(Date.now()-lastMove<1000||h>2*MAXHOLD)}
+ !document.querySelector(".repomenu")&&(Date.now()-lastMove<1000&&!focused()||h>2*MAXHOLD)}
 function later(){if(!heldSince)heldSince=Date.now();stale=true}
 function apply(d){data=d;setAreas(d.areas);$("#wslbox").hidden=!d.wsl;for(const id in leaving)fresh.add(id)}
 function show(){if(pending){apply(pending);pending=null}render()}
 setInterval(()=>{if(!(pending||stale)||!data)return;if(!holding()||overdue())show()},1000);
-// Diff state changes no row's place: copy it from held data at once ("(open)", the red warning box).
-function allOf(d){return[...Object.values(d.groups).flat(),...(d.legacy||[]),...(d.batch||[])]}
-function mergeDiff(d){const m=new Map(allOf(d).map(i=>[key(i),i.diff]));const J=JSON.stringify;
- let changed=J(data.diff_warnings||[])!==J(d.diff_warnings||[]);data.diff_warnings=d.diff_warnings;
- for(const i of allOf(data)){const n=m.get(key(i));if(n&&J(n)!==J(i.diff)){i.diff=n;changed=true}}return changed}
+function rebuild(){if(data&&holding())later();else render()}   // every automatic rebuild goes through here
 function row(i){const r=el("div","row "+(i.state||"legacy")+(open.has(key(i))?" open":""));
  const l=el("div","line");l.title="Click to expand, drag to select text";
  l.append(el("span","caret","▶"));l.append(el("span","dot"));l.append(el("span","name",i.name||"(no name)"));const ev=el("span","env "+env(i));{const g=el("span","logo");g.innerHTML=env(i)==="wsl"?UBUNTU:WINLOGO;ev.append(g)}ev.append(env(i)==="wsl"?"WSL":"Windows");l.append(ev);l.append(el("span","sig"));
@@ -356,7 +356,7 @@ function showBackup(){const b=data&&data.backup||{},s=$("#bkinfo");$("#backup").
 $("#backup").onclick=async()=>{const btn=$("#backup");btn.disabled=true;btn.textContent="Backing up…";
  try{const r=await fetch("/api/backup",{method:"POST",headers:{"X-Tracker-Token":TOKEN}});
   const j=await r.json().catch(()=>({}));toast(r.status===403?"Not backed up. Server was restarted: reload this page first":j.message||("error "+r.status))}
- catch(e){toast("Page server not reachable")}btn.disabled=false;btn.textContent="Back up now";load()};
+ catch(e){toast("Page server not reachable")}btn.disabled=false;btn.textContent="Back up now";load(true)};
 function allItems(){return sets().flatMap(([g,items])=>inGroup(g[0])?items.filter(match):[])}
 $("#expand").onclick=()=>{shut.clear();saveShut();allItems().forEach(i=>open.add(key(i)));render()};
 $("#collapse").onclick=()=>{open.clear();render()};
@@ -364,8 +364,9 @@ $("#collapse").onclick=()=>{open.clear();render()};
 function q(){const p=[];if($("#headless").checked)p.push("all=1");if(!$("#wsl").checked)p.push("wsl=0");return p.length?"?"+p.join("&"):""}
 let loadSeq=0,newestSeq=0;   // replies can overlap: an older one never replaces a newer one
 async function load(auto){if(stopped)return;const my=++loadSeq;try{const r=await fetch("/api/sessions"+q(),{cache:"no-store"});
- if(!r.ok)throw new Error(r.status);const d=await r.json();if(my<newestSeq)return;newestSeq=my;$("#banner").classList.remove("show");
- if(auto&&data&&holding()){pending=d;later();for(const id in leaving)fresh.add(id);if(mergeDiff(d))render();patch();return}
+ if(!r.ok)throw new Error(r.status);const d=await r.json();$("#banner").classList.remove("show");
+ if(auto&&my<newestSeq)return;newestSeq=Math.max(newestSeq,my);   // a user load always shows; an older timed one never does
+ if(auto&&data&&holding()){pending=d;later();for(const id in leaving)fresh.add(id);data.backup=d.backup;showBackup();patch();return}
  pending=null;apply(d);render()}
  catch(e){const b=$("#banner");b.textContent="Page server not reachable - showing the last list. Start it with the claude-session-tracker shortcut (Start menu); this page reconnects by itself.";
   b.classList.add("show");clearTimeout(retry);retry=setTimeout(()=>load(true),5000)}}
