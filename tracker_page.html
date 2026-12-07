@@ -146,7 +146,7 @@ function closeMenu(){document.querySelectorAll(".repomenu").forEach(m=>m.remove(
 function repoMenu(i,b){const open=document.querySelector(".repomenu");closeMenu();if(open&&open.dataset.k===key(i))return;
  const m=el("div","repomenu");m.dataset.k=key(i);m.append(el("div","hd","Show diff for"));
  for(const repo of i.repos){const x=diffBtn(i,repo,"");
-  x.upd=()=>{const st=diffState(i,repo),busy=diffing.has(key(i)+"|"+repo);x.disabled=busy;
+  const base=x.upd;x.upd=()=>{base();const st=diffState(i,repo),busy=diffing.has(key(i)+"|"+repo);
    x.textContent=(st==="warn"?"⚠ ":"")+repo+(busy?"…":st==="open"?" (open)":"")};x.upd();x.classList.remove("diff");
   x.onclick=e=>{e.stopPropagation();closeMenu();diffClick(i,repo)};m.append(x)}
  m.onclick=e=>e.stopPropagation();document.body.append(m);const r=b.getBoundingClientRect();
@@ -170,14 +170,17 @@ function updDiff(){document.querySelectorAll("#main button[data-diff],.repomenu 
 // Diff state from held data goes onto the shown rows at once (buttons only; the red box waits with the list).
 function diffKey(i){return key(i)+"|"+(i.cwd||"")}
 function rowsOf(d){return[...Object.values(d.groups).flat(),...(d.legacy||[]),...(d.batch||[])]}
-function takeDiff(d){const m=new Map(rowsOf(d).map(i=>[diffKey(i),i.diff]));for(const i of rowsOf(data)){const n=m.get(diffKey(i));if(n){if(i.diff)Object.assign(i.diff,n);else i.diff=n}}updDiff()}   // in place: held copies share it
+const started={};   // diffKey|repo -> when a diff started here; a reply requested before that cannot clear it
+function keepStarted(d){for(const k in started){if(Date.now()-started[k]>10000){delete started[k];continue}
+ const c=k.lastIndexOf("|"),s=rowsOf(d).find(x=>diffKey(x)===k.slice(0,c));if(!s)continue;const repo=k.slice(c+1);
+ const v=s.diff||(s.diff={running:[],warnings:[]});if(!v.running.includes(repo)){v.running.push(repo);v.running.sort()}}}
+function takeDiff(d){keepStarted(d);const m=new Map(rowsOf(d).map(i=>[diffKey(i),i.diff]));for(const i of rowsOf(data)){const n=m.get(diffKey(i));if(n){if(i.diff)Object.assign(i.diff,n);else i.diff=n}}updDiff()}   // in place: held copies share it
 async function showDiff(i,repo){const k=key(i)+"|"+repo;if(diffing.has(k))return;diffing.add(k);updDiff();
  const t=$("#toast");t.textContent="Working out the diff (can take up to a minute)…";t.classList.add("show");
  try{const r=await fetch("/api/diff",{method:"POST",headers:{"Content-Type":"application/json","X-Tracker-Token":TOKEN},
  body:JSON.stringify(Object.assign(rowBody(i),{repo}))});
  if(r.status===403)return toast("Server was restarted: reload this page first");const j=await r.json();toast(j.ok?"Opening diff: "+j.message:j.message||"failed");
- if(j.ok){if(env(i)!=="wsl")for(const src of[data,pending]){const s=src&&rowsOf(src).find(x=>diffKey(x)===diffKey(i));if(!s)continue;
-   const d=s.diff||(s.diff={running:[],warnings:[]});if(!d.running.includes(repo)){d.running.push(repo);d.running.sort()}}updDiff();
+ if(j.ok){if(env(i)!=="wsl"){started[diffKey(i)+"|"+repo]=Date.now();for(const src of[data,pending])if(src)keepStarted(src)}updDiff();
   setTimeout(()=>load(true),1500)}}
  catch(e){toast("Page server not reachable")}finally{diffing.delete(k);updDiff()}}
 // Warnings from a diff run (the repo changed while its viewer was open): shown at the top whatever the filters,
@@ -198,6 +201,7 @@ function status(i){if(i.kind==="legacy")return"old Notion row";switch(i.state){c
 function key(i){return i.kind+":"+(i.id||i.name)}
 function kv(box,k,v,mono){if(!v&&v!==0)return;box.append(el("div","k",k));box.append(el("div","v"+(mono?" mono":""),v))}
 // ---- live status (polled every 2 s; patches the rows in place, never rebuilds the list) ----
+let shownRunning=new Set();   // ids shown in the Running group by the last render
 let stale=false;  // a rebuild is wanted but holding() kept it back (new data waits in `pending`)
 const leaving={}; // session ID -> when its live status went away (it is closing)
 const fresh=new Set(); // closing sessions whose mark was reloaded since
@@ -214,7 +218,7 @@ const HOLD=4000;
 function held(i){return i.state!=="running"&&leaving[i.id]&&Date.now()-leaving[i.id]<HOLD}
 // Where a closing session is about to land, from its last /park or /close mark.
 function endingSig(id){const f=d=>d&&Object.values(d.groups).flat().find(i=>i.id===id),i=leaving[id]&&f(data);
- if(!i||Date.now()-leaving[id]>30000||(i.state!=="running"&&!held(i)&&!(stale||pending)))return["",""];if(!fresh.has(id))return null;
+ if(!i||Date.now()-leaving[id]>30000||!shownRunning.has(id))return["",""];if(!fresh.has(id))return null;
  const m=(f(pending)||i).mark;   // the shown row, with the newest mark (held data may already have it)
  return m==="park"?["ending","parking…"]:m==="done"?["ending","closing…"]:["unmarked","exiting…"]}
 function sigOf(id){const v=live[id];if(!v)return endingSig(id);switch(v.status){
@@ -248,7 +252,7 @@ async function poll(){clearTimeout(pollTimer);if(stopped||polling)return;polling
    if(live[i.id])delete tries[i.id];else if((tries[i.id]=(tries[i.id]||0)+1)<=15)late=true}
   // wait for the reload, so the ending label uses the newest mark
   const moved=idKey!==null&&k!==idKey;idKey=k;if(late||moved)await load(true);
-  if(wk!==waitKey&&data){waitKey=wk;if(onlyWaiting&&!pressing()&&!document.querySelector(".repomenu"))show();else{rebuild();patch()}}else patch();
+  if(wk!==waitKey&&data){waitKey=wk;if(onlyWaiting)waitDue=true;else{rebuild();patch()}}else patch();
  }catch(e){live={};waitKey="";setNote(" · live status not reachable");patch()}
  polling=false;clearTimeout(pollTimer);if(!stopped)pollTimer=setTimeout(poll,2000)}
 window.addEventListener("storage",e=>{if(e.key==="seen"){try{seen=JSON.parse(e.newValue||"{}")||{}}catch(x){}patch()}});
@@ -267,15 +271,17 @@ addEventListener("blur",()=>{pressAt=0;closeMenu()});
 function pressing(){return pressAt&&Date.now()-pressAt<10000}   // a press with no release (scrollbar) ends after 10 s
 function over(){return(document.hasFocus()||Date.now()-lastMove<3000)&&["#main","header","#diffwarn"].some(x=>{const e=$(x);return e&&e.matches(":hover")})}
 function focused(){const a=document.activeElement;return document.hasFocus()&&!!(a&&a!==document.body&&$("#main").contains(a)&&a.matches(":focus-visible"))}
-function holding(){return pressing()||(document.hasFocus()&&selecting())||over()||!!document.querySelector(".repomenu")||focused()}
+function holding(){return pressing()||selecting()||over()||!!document.querySelector(".repomenu")||focused()}
 // A pointer resting on the list stops holding after MAXHOLD, once it has been still for 3 s (resting, not aiming):
-// never mid-press, with text selected, a menu open or a keyboard-focused control.
+// a keyboard-focused control stops holding then too; never mid-press, with text selected or a menu open.
 function overdue(){return heldSince&&Date.now()-heldSince>MAXHOLD&&Date.now()-lastMove>3000&&!pressing()&&!selecting()&&
- !document.querySelector(".repomenu")&&!focused()}
+ !document.querySelector(".repomenu")}
 function later(){if(!heldSince)heldSince=Date.now();stale=true}
-function apply(d){data=d;setAreas(d.areas);$("#wslbox").hidden=!d.wsl;for(const id in leaving)fresh.add(id)}
+function apply(d){keepStarted(d);data=d;setAreas(d.areas);$("#wslbox").hidden=!d.wsl;for(const id in leaving)fresh.add(id)}
 function show(){if(pending){apply(pending);pending=null}render()}
-setInterval(()=>{if(!(pending||stale)||!data)return;if(!holding()||overdue())show()},1000);
+let waitDue=false;   // "Waiting for me" is ticked and the waiting set changed: show unless pressing or a menu is open
+setInterval(()=>{if(!data)return;if(waitDue&&!pressing()&&!document.querySelector(".repomenu")){waitDue=false;show();return}
+ if((pending||stale)&&(!holding()||overdue()))show()},1000);
 function rebuild(){if(data&&holding())later();else show()}   // every automatic rebuild goes through here
 function row(i){const r=el("div","row "+(i.state||"legacy")+(open.has(key(i))?" open":""));
  const l=el("div","line");l.title="Click to expand, drag to select text";
@@ -325,7 +331,8 @@ function sets(){const showDone=$("#done").checked;return GROUPS.filter(g=>g[0]!=
   [...data.groups.running,...Object.values(data.groups).flat().filter(held).map(i=>({...i,state:"running"}))];
  return[g,g[0]==="running"?[...items].sort((a,b)=>isWaiting(b)-isWaiting(a)):items]})
  .filter(([g,items])=>(g[0]!=="batch"&&g[0]!=="legacy")||items.length)}
-function render(){if(!data)return;stale=false;if(!pending)heldSince=0;const m=$("#main");m.replaceChildren();diffWarnings();
+function render(){if(!data)return;stale=false;if(!pending)heldSince=0;
+ shownRunning=new Set([...data.groups.running,...Object.values(data.groups).flat().filter(held)].map(i=>i.id));const m=$("#main");m.replaceChildren();diffWarnings();
  const shown=sets();for(const k of[...only])if(!shown.some(([g])=>g[0]===k))only.delete(k);
  // Done is the last chip; while it is off an invisible one keeps its place, so nothing moves when it is ticked.
  const last=shown.filter(([g])=>g[0]==="done");
