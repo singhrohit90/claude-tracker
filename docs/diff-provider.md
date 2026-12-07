@@ -79,12 +79,14 @@ Other stdout or stderr lines (notes, warnings) are ignored. The plan run may fet
 - Windows: the provider opens its own viewer and may block for as long as the viewer is open. The tracker does
   not wait in the request: a background thread waits for the run. stdout is discarded; stderr goes to a temp
   file (not a pipe, since a viewer that outlives the provider could keep a pipe open), deleted afterwards.
-  It needs no terminal. While the run is going, the row's button reads "diff (open)" and a second click on the
-  same repo is refused ("a diff of this repo is still open: close its viewer first").
+  It needs no terminal. From the click until the run ends, the repo's folder is taken: every row of that repo
+  reads "diff (open)" and another click on it, from any row, is refused ("a diff of this repo is still open:
+  close its viewer first").
 - Windows, when the run ends:
   - exit 3 with `pushdiff: WARNING:` lines on stderr: those lines, with the indented lines under each (lists, a
-    restore command), are shown in a red box at the top of the page, whatever the filters, and the row's
-    button turns red, until **Dismiss** is pressed. They are kept in `diff-warnings.json` in the tracker's
+    restore command), are shown in a red box at the top of the page, whatever the filters, and the button of
+    every row of that repo turns red, until **Dismiss** is pressed (a red button does not start a diff; it points
+    to the box). They are kept in `diff-warnings.json` in the tracker's
     folder, so a server restart keeps them, and logged in `tracker.log`;
   - exit 3 without such lines, or any other non-zero exit (for git-pushdiff: 130 interrupted, a viewer's own
     code): one `web diff:` line in `tracker.log`, nothing on the page;

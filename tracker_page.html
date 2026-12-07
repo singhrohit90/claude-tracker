@@ -145,7 +145,8 @@ function rowDiff(i){const rs=i.repos||[];if(rs.length<2)return rs.map(r=>diffBtn
 function closeMenu(){document.querySelectorAll(".repomenu").forEach(m=>m.remove())}
 function repoMenu(i,b){const open=document.querySelector(".repomenu");closeMenu();if(open&&open.dataset.k===key(i))return;
  const m=el("div","repomenu");m.dataset.k=key(i);m.append(el("div","hd","Show diff for"));
- for(const repo of i.repos){const x=diffBtn(i,repo,"");x.textContent=repo+(diffing.has(key(i)+"|"+repo)?"…":"");x.classList.remove("diff");
+ for(const repo of i.repos){const x=diffBtn(i,repo,"");const st=diffState(i,repo);
+  x.textContent=(st==="warn"?"⚠ ":"")+repo+(diffing.has(key(i)+"|"+repo)?"…":st==="open"?" (open)":"");x.classList.remove("diff");
   x.onclick=e=>{e.stopPropagation();closeMenu();diffClick(i,repo)};m.append(x)}
  m.onclick=e=>e.stopPropagation();document.body.append(m);const r=b.getBoundingClientRect();
  m.style.top=Math.min(r.bottom+4,innerHeight-m.offsetHeight-8)+"px";m.style.left=Math.max(8,Math.min(r.left,innerWidth-m.offsetWidth-8))+"px"}
@@ -166,7 +167,7 @@ async function showDiff(i,repo){const k=key(i)+"|"+repo;if(diffing.has(k))return
  const t=$("#toast");t.textContent="Working out the diff (can take up to a minute)…";t.classList.add("show");
  try{const r=await fetch("/api/diff",{method:"POST",headers:{"Content-Type":"application/json","X-Tracker-Token":TOKEN},
  body:JSON.stringify(Object.assign(rowBody(i),{repo}))});
- if(r.status===403)return toast("Server was restarted: reload this page first");const j=await r.json();toast(j.ok?"Opening diff: "+j.message:j.message||"failed")}
+ if(r.status===403)return toast("Server was restarted: reload this page first");const j=await r.json();toast(j.ok?"Opening diff: "+j.message:j.message||"failed");if(j.ok)setTimeout(load,1500)}
  catch(e){toast("Page server not reachable")}finally{diffing.delete(k);render()}}
 // Warnings from a diff run (the repo changed while its viewer was open): shown at the top whatever the filters,
 // until dismissed, because they can mean lost work.
@@ -176,7 +177,7 @@ function diffWarnings(){const box=$("#diffwarn");box.replaceChildren();
    el("div","small",(w.folder||"")+" · "+full(w.at)),el("pre",null,(w.lines||[]).join("\n")));
   const b=el("button","btn","Dismiss");b.title="Hide this warning once you have checked the repo";
   b.onclick=async()=>{try{const r=await fetch("/api/diff-dismiss",{method:"POST",headers:{"Content-Type":"application/json","X-Tracker-Token":TOKEN},
-   body:JSON.stringify({kind:w.key.split(":")[0],id:w.key.slice(w.key.indexOf(":")+1),repo:w.repo})});
+   body:JSON.stringify({id:w.id})});
    if(r.status===403)return toast("Server was restarted: reload this page first");const j=await r.json();toast(j.message||"done")}
    catch(e){toast("Page server not reachable")}load()};
   d.append(b);box.append(d)}}
