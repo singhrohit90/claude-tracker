@@ -6,7 +6,8 @@ to the tracker. The default provider is [git-pushdiff](https://github.com/singhr
 this contract as of its commit `bcd9eae`. The two are released separately: a change on either side that keeps
 this contract needs no change on the other.
 
-Contract version 1 (claude-tracker 1.0.0).
+Contract version 1 (claude-tracker 1.0.0). Addition in claude-tracker 1.1.0, nothing for providers to change:
+the tracker reads the Windows real run's exit 3 (section 5).
 
 ## 1. Choosing the provider
 
@@ -75,14 +76,24 @@ Other stdout or stderr lines (notes, warnings) are ignored. The plan run may fet
 
 ## 5. The real run
 
-- Windows: the provider opens its own viewer and may block for as long as the viewer is open; the tracker does
-  not wait and discards its output and exit code. It needs no terminal.
+- Windows: the provider opens its own viewer and may block for as long as the viewer is open. The tracker does
+  not wait in the request: a background thread waits for the run. stdout is discarded; stderr goes to a temp
+  file (not a pipe, since a viewer that outlives the provider could keep a pipe open), deleted afterwards.
+  It needs no terminal. While the run is going, the row's button reads "diff (open)" and a second click on the
+  same repo is refused ("a diff of this repo is still open: close its viewer first").
+- Windows, when the run ends:
+  - exit 3 with `pushdiff: WARNING:` lines on stderr: those lines, with the indented lines under each (lists, a
+    restore command), are shown in a red box at the top of the page, whatever the filters, and the row's
+    button turns red, until **Dismiss** is pressed. They are kept in `diff-warnings.json` in the tracker's
+    folder, so a server restart keeps them, and logged in `tracker.log`;
+  - exit 3 without such lines, or any other non-zero exit (for git-pushdiff: 130 interrupted, a viewer's own
+    code): one `web diff:` line in `tracker.log`, nothing on the page;
+  - exit 0: nothing.
+  - If the page server stops while a viewer is open, that run's result is not seen.
 - WSL: it runs in an interactive Windows Terminal tab and may use a pager; the tab stays open afterwards
-  (`exit` closes it).
-- Not read yet: on Windows, git-pushdiff's real run can end with exit 3 and `pushdiff: WARNING:` lines when the
-  repo changed while the viewer was open. The tracker discards that output, so today the warning from a button
-  click is not shown anywhere; showing it is the claude-tracker issue "show pushdiff exit 3 and WARNING lines".
-  WSL runs never produce it (they only page a diff and cannot change the repo).
+  (`exit` closes it). The tracker does not watch it (git-pushdiff's WSL runs only page a diff and cannot change
+  the repo, so they never exit 3).
+- A provider that never exits 3 needs nothing of this section.
 
 ## 6. Changing the contract
 

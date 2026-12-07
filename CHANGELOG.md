@@ -1,5 +1,13 @@
 # Changelog
 
+## v1.1.0 (not released yet)
+
+- Windows diff runs are watched until the viewer closes. When git-pushdiff reports that the repo changed while
+  the viewer was open (exit 3), its warning lines show in a red box at the top of the page and the row's diff
+  button turns red, until dismissed; kept across server restarts (`diff-warnings.json`). Issue #2.
+- A second diff of the same repo while its viewer is open is refused; the button reads "diff (open)".
+- `docs/diff-provider.md` section 5 describes this (contract version 1; nothing for providers to change).
+
 ## v1.0.0 (2026-12-07)
 
 First public release.
