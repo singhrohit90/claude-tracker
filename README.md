@@ -298,8 +298,9 @@ with you.
 - Sessions in no area go to **Others** (Windows) or **Others (WSL)**. Without areas there are only those two,
   and the page shows the `areas --suggest` hint next to them.
 - `ignore` uses the same folder rules, plus: `*` stands for any text within one folder name, and a name without
-  `/` (like `node_modules`) matches a folder of that name anywhere. An ignored session is not written by the
-  hook and not shown on the page. The page applies your Windows `ignore` to WSL sessions too; to stop WSL
+  `/` (like `node_modules`) matches a folder of that name anywhere. The hook does not write the start of an
+  ignored session, and the page does not show it. Its end line is still written (one short line), because a
+  session can move to another folder after it starts. The page applies your Windows `ignore` to WSL sessions too; to stop WSL
   writing them, put the same `ignore` in the WSL user's `~/.claude/tracker-config.json`.
 - An entry without a name, a valid `env` or a `folders` list is ignored. If the file is not valid JSON, the
   page shows no areas, `selftest` says so, and `tracker.log` says why. Changes show at the next refresh.
