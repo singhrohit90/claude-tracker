@@ -259,7 +259,7 @@ window.addEventListener("storage",e=>{if(e.key==="seen"){try{seen=JSON.parse(e.n
 function selecting(){const x=getSelection();return!x.isCollapsed&&($("#main").contains(x.anchorNode)||$("#diffwarn").contains(x.anchorNode))}
 // New data re-sorts the rows, so a click landing during a rebuild can hit another row (issue #3). Timed
 // rebuilds wait while holding(): a button is pressed, text is selected, a repo menu is open, a row control has
-// keyboard focus, or the pointer is over a row, the header or the warnings. Newer data waits in `pending`
+// keyboard focus, or the pointer is over a row, heading or button, the header or the warnings. Newer data waits in `pending`
 // (renders meanwhile use the shown data, so rows stay put); it is shown within a second of the hold ending, or
 // after MAXHOLD of holding, but never mid-press.
 const MAXHOLD=120000;let pressAt=0,pending=null,heldSince=0,lastMove=0;
@@ -269,18 +269,18 @@ for(const ev of["pointerup","pointercancel","lostpointercapture","dragend"])addE
 addEventListener("pointermove",()=>{lastMove=Date.now()},{capture:true,passive:true});
 addEventListener("blur",()=>{pressAt=0;closeMenu()});
 function pressing(){return pressAt&&Date.now()-pressAt<10000}   // a press with no release (scrollbar) ends after 10 s
-function over(){return(document.hasFocus()||Date.now()-lastMove<3000)&&!!document.querySelector("#main .row:hover,header:hover,#diffwarn:hover")}
+function over(){return!!document.querySelector("#main :is(.row,h2,button):hover,header:hover,#diffwarn:hover")}   // stale :hover is bounded by overdue()
 function focused(){const a=document.activeElement;return document.hasFocus()&&!!(a&&a!==document.body&&$("#main").contains(a)&&a.matches(":focus-visible"))}
 function holding(){return pressing()||selecting()||over()||!!document.querySelector(".repomenu")||focused()}
 // A pointer resting on the list stops holding after MAXHOLD, once it has been still for 3 s (resting, not aiming):
 // a keyboard-focused control stops holding then too; never mid-press, with text selected or a menu open.
-function overdue(){return heldSince&&Date.now()-heldSince>MAXHOLD&&Date.now()-lastMove>3000&&!pressing()&&!selecting()&&
+function overdue(){return heldSince&&Date.now()-heldSince>MAXHOLD&&(!over()||Date.now()-lastMove>3000)&&!pressing()&&!selecting()&&
  !document.querySelector(".repomenu")}
 function later(){if(!heldSince)heldSince=Date.now();stale=true}
 function apply(d){keepStarted(d);data=d;setAreas(d.areas);$("#wslbox").hidden=!d.wsl;for(const id in leaving)fresh.add(id)}
 function show(){if(pending){apply(pending);pending=null}render()}
 let waitDue=false;   // "Waiting for me" is ticked and the waiting set changed: show unless pressing, selecting or a menu is open
-setInterval(()=>{if(!data)return;if(waitDue&&!pressing()&&!selecting()&&!document.querySelector(".repomenu")){waitDue=false;show();return}
+setInterval(()=>{if(!data)return;if(onlyWaiting&&waitDue&&!pressing()&&!selecting()&&!document.querySelector(".repomenu")){waitDue=false;show();return}
  if((pending||stale)&&(!holding()||overdue()))show()},1000);
 function rebuild(){if(data&&holding())later();else show()}   // every automatic rebuild goes through here
 function row(i){const r=el("div","row "+(i.state||"legacy")+(open.has(key(i))?" open":""));
@@ -377,8 +377,8 @@ $("#collapse").onclick=()=>{open.clear();render()};
 function q(){const p=[];if($("#headless").checked)p.push("all=1");if(!$("#wsl").checked)p.push("wsl=0");return p.length?"?"+p.join("&"):""}
 let loadSeq=0,newestSeq=0;   // replies can overlap: an older one never replaces a newer one
 async function load(auto){if(stopped)return;const my=++loadSeq;try{const r=await fetch("/api/sessions"+q(),{cache:"no-store"});
- if(!r.ok)throw new Error(r.status);const d=await r.json();$("#banner").classList.remove("show");
- if(my<newestSeq){if(!auto&&pending)show();return}newestSeq=my;   // an older reply never replaces a newer one
+ if(!r.ok)throw new Error(r.status);const d=await r.json();
+ if(my<newestSeq){if(!auto&&pending)show();return}newestSeq=my;$("#banner").classList.remove("show");   // an older reply never replaces a newer one
  if(auto&&data&&holding()){pending=d;later();for(const id in leaving)fresh.add(id);data.backup=d.backup;showBackup();takeDiff(d);patch();return}
  pending=null;apply(d);render()}
  catch(e){if(my<newestSeq)return;const b=$("#banner");b.textContent="Page server not reachable - showing the last list. Start it with the claude-session-tracker shortcut (Start menu); this page reconnects by itself.";
