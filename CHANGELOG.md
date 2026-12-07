@@ -1,5 +1,17 @@
 # Changelog
 
+## v1.1.1 (2026-12-08)
+
+- Page: a click no longer lands on a row that just moved (issue #3). The 30 s refresh waits while the pointer is
+  over a row, a heading, the header or the warnings box, a button is pressed, text is selected, a repo menu is
+  open or a control in the list has keyboard focus; the new list shows within a second after that, and a
+  resting pointer or keyboard focus holds it for at most 2 minutes. Status labels and diff buttons keep updating
+  in place meanwhile. With "Waiting for me" ticked the list still updates as soon as the waiting set changes.
+- A slow diff reply, a session ending or a "waiting" change no longer rebuilds the list under the pointer; an
+  older list reply can no longer replace a newer one.
+
+Tested on Windows 11 (Chrome).
+
 ## v1.1.0 (2026-12-07)
 
 - Windows diff runs are watched until the viewer closes. When git-pushdiff reports that the repo changed while

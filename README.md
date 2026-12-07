@@ -191,6 +191,11 @@ python tracker.py open                 # open the page if the server runs
   Ticking the **headless** checkbox also shows `claude -p` runs (Claude Code run by scripts, with no window) and the session IDs a
   session leaves behind when you type `/clear`. Click a group heading to collapse it. A session that just
   ended stays in Running for 4 s with "exiting…", "parking…" or "closing…". The page refreshes every 30 s.
+  So that a click never lands on a row that just moved, the rows stay put while the pointer is over a row,
+  a heading, the header or the red warnings box, a button is pressed, text is selected, a repo menu is open or a control
+  in the list has keyboard focus; the new list shows within a second after that. A resting pointer or keyboard
+  focus holds it for at most 2 minutes. Status labels and diff buttons keep updating in place meanwhile. With **Waiting for me** ticked, the
+  list updates as soon as a session starts or stops waiting (unless a button is pressed, text is selected or a repo menu is open).
 - **Folder (📂).** Click a row's folder path to open it in File Explorer (brought to the front). WSL folders
   open through `\\wsl.localhost\<distro>`.
 - **diff.** Shows what a repo has committed and not pushed. A row gets a **diff** button when its folder is a
