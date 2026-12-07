@@ -1,0 +1,486 @@
+# claude-tracker
+
+When you run many Claude Code sessions at once, it is easy to lose track: which one is waiting for your
+answer, which one you meant to come back to, and what the next step there was. claude-tracker keeps that list
+for you, locally, for Claude Code CLI sessions on Windows and in WSL.
+
+It shows, on a page at `http://127.0.0.1:47321/`:
+
+- which sessions are **running**, which are **waiting for you**, and which have a new reply;
+- which sessions you **parked** to come back to later (see `/park` below), each with its next step and the
+  command to resume it;
+- which sessions **ended without /park or /close**, so nothing is forgotten;
+- for each session: its folder (one click opens it), links to its artifacts (pages Claude published on
+  claude.ai from that session), and a
+  **diff** button for commits not pushed yet.
+
+It also adds commands you type inside a Claude Code session to leave it safely: `/park`, `/can-close`,
+`/close` (`/done`), `/handoff`, plus `/sessions` to open the page. Claude itself carries them out, which is why
+some take a minute.
+
+**What it touches.** Two Claude Code *hooks* (commands Claude Code runs when a session starts and ends) append
+one line each to a file in your `.claude` folder. The page reads those files, Claude Code's own status files,
+and the sessions' transcripts (for titles and artifact links). `/park` and `/close` rename the session the
+same way `/rename` does. No database, no account. Network use, all optional: the daily backup pushes to a
+private Git repo of yours; the **diff** button and `git pushdiff` fetch from your remotes; `/can-close` and
+`/close` run `gh pr list` when the GitHub CLI is installed.
+
+**Contents:** [Requirements](#requirements) · [Install on Windows](#install-on-windows) ·
+[Using it](#using-it) · [The page](#the-page) · [Add WSL](#add-wsl-optional) ·
+[Project areas](#project-areas-optional) · [Back up](#back-up-optional) · [Update](#update) ·
+[Uninstall](#uninstall) · [Files](#files) · [Troubleshooting](#troubleshooting) · [Develop](#develop)
+
+## Requirements
+
+- Windows 10 or 11, with the [Claude Code CLI](https://github.com/anthropics/claude-code)
+  (`claude`) installed and run at least once.
+- Python 3.8 or newer on the PATH as `python` and `pythonw` (standard library only, nothing to `pip install`).
+  The python.org installer with "Add python.exe to PATH" ticked is enough. The Microsoft Store shortcut is not.
+- Git for Windows. The optional backup also needs `git config --global user.name` / `user.email` set.
+- Optional: WSL 2 (to track sessions you run in a Linux distro), Windows Terminal (for diffs of WSL repos),
+  [git-pushdiff](https://github.com/singhrohit90/git-pushdiff) (not public yet) with VS Code or IntelliJ (for the **diff** button),
+  the GitHub CLI `gh`.
+
+Commands below are for PowerShell unless a line says otherwise. Replace every `<...>`, brackets included.
+
+## Install on Windows
+
+About 10 minutes.
+
+1. **Check Python.**
+   ```powershell
+   python --version
+   (Get-Command pythonw).Source
+   ```
+   The first line must print `Python 3.8` or newer; the second a path that is **not** under `WindowsApps`.
+   If either fails, install Python from python.org with "Add python.exe to PATH" ticked. If a `WindowsApps`
+   path still wins, turn the Python entries off in Settings > Apps > Advanced app settings > App execution
+   aliases. Then open a new PowerShell window.
+
+2. **Clone the repo** to a folder whose path has **no spaces** (`install` refuses one, because the installed
+   commands use the path as is):
+   ```powershell
+   git clone https://github.com/singhrohit90/claude-tracker.git C:\tools\claude-tracker
+   cd C:\tools\claude-tracker
+   ```
+   Any folder works; `C:\tools\claude-tracker` is only an example. Keep the clone where it is: the hooks,
+   commands and shortcuts point at it (see [Update](#update) if you move it).
+
+3. **Install the hooks and commands.**
+   ```powershell
+   python tracker.py install
+   ```
+   This does two things in your `$env:USERPROFILE\.claude` folder (Claude Code's folder; if you moved it with
+   `CLAUDE_CONFIG_DIR`, the tracker follows; set it as a user variable so the page server sees it too):
+   - sets the `SessionStart` and `SessionEnd` hooks in `settings.json` to run `tracker.py hook`. A dated backup
+     `settings.json.bak-<time>` is made first; your other hooks and settings are kept. A `tracker.py hook`
+     from an earlier install (a clone you moved, an older Python) is pointed at this clone and Python.
+   - writes `/park`, `/close`, `/done`, `/can-close`, `/handoff` and `/sessions` to `commands\`, and the rules
+     they follow to `tracker\session-rules.md`. These files end with a `written by claude-tracker` line. A
+     command file of yours with the same name (no such line) is kept as `<name>.bak-<time>`.
+
+   The hook only appends one line to `session-events.jsonl` and exits: no network, no other process.
+
+4. **Check it works.**
+   ```powershell
+   python tracker.py selftest
+   ```
+   No line may say `FAIL` (`INFO` lines are information). Then:
+   - In a new terminal, in an empty folder, start a test session (`-n` sets its name; accept the folder-trust
+     question):
+     ```powershell
+     mkdir $env:TEMP\setup-test; cd $env:TEMP\setup-test; claude -n setup-test
+     ```
+   - Back in PowerShell, run `python tracker.py`: `setup-test` is listed under RUNNING.
+   - In the test session type `/can-close`. Within a minute it answers with a line such as
+     `🟢 GOOD TO CLOSE` and ends with `Next: ...`, without asking for permission to run `tracker.py`.
+   - Type `/exit` there and run `python tracker.py` again: it moved to NOT PARKED (the page calls this group
+     "Ended without /park or /close").
+   - Remove it from the list: `python tracker.py dismiss setup-test`.
+
+   Sessions that were already open before step 3 show under Running, but their end is not recorded, so they
+   vanish instead of moving on. `/exit` each one and resume it with `claude --resume <id>`.
+
+5. **Open the page.** Double-click `sessions.cmd` in the clone. It starts the page server (no window stays
+   open) and opens `http://127.0.0.1:47321/` in your browser. The server listens on `127.0.0.1` only, uses about
+   25 MB, and runs until you sign out or press **Stop server** on the page. If no page opens, see
+   [Troubleshooting](#troubleshooting). In Claude Code, `/sessions` opens the page
+   while the server runs.
+
+   Optional: shortcuts named `claude-session-tracker`, one in the Startup folder (starts the server when you
+   sign in, without a browser window) and one in the Start menu (opens the page):
+   ```powershell
+   powershell -NoProfile -ExecutionPolicy Bypass -File .\install-shortcuts.ps1
+   ```
+   (`-ExecutionPolicy Bypass` applies to this one run; Windows blocks `.ps1` files by default.)
+
+## Using it
+
+### Leaving a session
+
+Type these inside a Claude Code session. A HANDOFF is the file in your project where `/park` saves the goal
+and next steps (more below).
+
+```text
+while working:    /handoff  = checkpoint the HANDOFF (optional; /park does it too)
+not sure?         /can-close -> its last line says what to type
+come back later:  /park -> wait for "Park complete" -> /exit
+finished:         /close -> /exit        (/close anyway closes with items still open)
+see sessions:     /sessions  (opens the page; /sessions text prints the list here)
+```
+
+Files these commands write in your project's folder (the git repo root, or the current folder outside git):
+
+- **HANDOFF.md**: what a new session needs to continue the work: goal, current state, decisions, dead ends,
+  next steps, open questions. Line 1 says which session owns it: `Owner: <session id> (<session name>)`.
+  The next session (or you, days later) reads it first.
+- **LEARN.md**: a journal of problems met and lessons learned, one entry per real issue.
+- **CLAUDE.md**: `/park` adds the line `@LEARN.md` (so Claude reads your lessons) only when CLAUDE.md is not
+  committed in that repo, and proposes repo rules for it, written only with your yes.
+
+HANDOFF.md and LEARN.md are added to the repo's `.git/info/exclude`, so they are not committed by accident,
+and so is a CLAUDE.md that `/park` created. A CLAUDE.md you wrote is never excluded.
+
+Claude Code may ask before the commands edit these files; that is normal. A permission prompt to run
+`tracker.py status`, `mark`, `intents` or `exclude` is not (see [Troubleshooting](#troubleshooting)).
+
+| Command | What it does |
+|---|---|
+| `/park` | Marks the session parked, updates its HANDOFF (old pending items are carried over or marked done), adds a LEARN.md entry, and prints a card with the next step and the resume command. |
+| `/can-close` | Read-only check of what is still open: HANDOFF items, uncommitted or unpushed work, an open pull request, running background tasks, unanswered questions. Each is marked saved (it survives `/exit`) or not saved. The first line is the verdict (below); the last line is `Next: <what to type>`. |
+| `/close`, `/done` | The same check. If anything is open it stops and tells you whether to `/park` first. Otherwise it renames the session `Done - <name>`, marks it done, and adds a final LEARN entry. `/close anyway` closes regardless. It offers to delete a HANDOFF with nothing pending, and never deletes one without your yes. |
+| `/handoff` | Lists every HANDOFF*.md in the folder with pending counts, flags a file as STALE when it is for another branch or older than 7 days, updates this session's own, and proposes how to merge extra ones. Changes nothing else without your yes. |
+| `/sessions` | Opens the page. `/sessions text` prints the list in Claude instead. |
+
+| `/can-close` first line | Meaning | Type next |
+|---|---|---|
+| 🟢 `GOOD TO CLOSE` | nothing open | `/close` |
+| 🟡 `NOT YET: N items, all saved in HANDOFF.md. Safe to exit.` | open work, all written down, already parked | `/exit` |
+| 🟡 `NOT YET: N items, all saved in HANDOFF.md. Park to save the session, then exit.` | open work, all written down, not parked yet | `/park`, then `/exit` |
+| 🔴 `NOT YET: N items, U not saved.` | something would be lost | save it (usually `/park`), then `/exit` |
+
+**Which HANDOFF a session writes.** `/park` updates the file this session owns and never touches another
+session's file unless you name it: `/park HANDOFF.md` takes that file over. With no file of its own, it takes
+over the one HANDOFF that has no owner and the same goal, if there is one; else it writes `HANDOFF.md`, or
+`HANDOFF-<name>-<id8>.md` when other HANDOFF files already exist.
+
+**Resume a parked session** with the command on its card or on the page, for example
+`cd "C:\work\app"; claude --resume "<session id>"`.
+
+### From the command line
+
+```powershell
+python tracker.py                      # running, parked and not-parked sessions
+python tracker.py list --all           # also done ones and headless runs (--json for machine-readable)
+python tracker.py dismiss <name or id> # hide a session from the lists (it moves to Done)
+python tracker.py lineage <id>         # earlier IDs of a session that used /clear
+python tracker.py areas --suggest      # propose project areas for the page (Project areas)
+python tracker.py open                 # open the page if the server runs
+```
+
+## The page
+
+| Group | Means |
+|---|---|
+| Running | Claude Code is open for that session. Status: working, waiting for you (hand), new reply, idle |
+| Parked | `/park` was typed, then the window was closed. Shows the next step and a resume command |
+| Ended without /park or /close | The window was closed without either (`python tracker.py` calls it NOT PARKED) |
+| Done | `/close` or `/done` was typed, or the row was dismissed. Hidden until the **done** checkbox is ticked |
+
+- **Filters** at the top: by group, by Windows / WSL, by project area (see below), and "Waiting for me".
+  Ticking the **headless** checkbox also shows `claude -p` runs (Claude Code run by scripts, with no window) and the session IDs a
+  session leaves behind when you type `/clear`. Click a group heading to collapse it. A session that just
+  ended stays in Running for 4 s with "exiting…", "parking…" or "closing…". The page refreshes every 30 s.
+- **Folder (📂).** Click a row's folder path to open it in File Explorer (brought to the front). WSL folders
+  open through `\\wsl.localhost\<distro>`.
+- **diff.** Shows what a repo has committed and not pushed. A row gets a **diff** button when its folder is a
+  git repo (or inside one). A folder holding several repos gets one **diff ▾ n** button with a menu of them.
+  A folder with no repo gets none. Windows repos open as a side-by-side diff in VS Code or IntelliJ; WSL repos
+  open a new Windows Terminal tab (`q` quits the diff, `exit` closes the tab). The server first runs
+  the diff command with `--plan` (30 s limit) and starts the diff only when something is ahead; otherwise the
+  page says why nothing opened. The viewer appears after about 10 s, because both runs fetch first.
+  The diff itself comes from a separate program, by default
+  [git-pushdiff](https://github.com/singhrohit90/git-pushdiff) (not public yet; install it from its README once it is; for WSL rows, install
+  it in WSL too). The button appears only where that program is installed (checked every 5 minutes, so reload a
+  few minutes after installing it); without it the rest of the page works the same. To use another program, or
+  to turn the buttons off, set `"diff": {"command": "..."}` in `tracker-config.json`
+  ([Project areas](#project-areas-optional) shows where that file is); any program that follows
+  [docs/diff-provider.md](docs/diff-provider.md) works.
+- **Back up now** and the last backup time appear once a backup is set up (below).
+- The page is served to `127.0.0.1` only. Its buttons send a token that changes each time the server starts,
+  so after a server restart reload the page.
+
+## Add WSL (optional)
+
+Track the Claude Code sessions of one Linux user in a WSL 2 distro on the same page, tagged **WSL**. Windows
+reads that user's `~/.claude` through `\\wsl.localhost\<distro>`; nothing is synced and no second server runs.
+
+1. In WSL, install Claude Code and run `claude` once as a regular (not root) user whose home is
+   `/home/<linux-user>`, so `~/.claude` exists. Distro and user names may hold letters, digits, `.`, `_` and `-`
+   (anything else prints the usage line). Windows must offer `\\wsl.localhost` (Windows 11, or Windows 10 with a
+   current WSL from the Microsoft Store; check with `Test-Path \\wsl.localhost\<distro>`). WSL needs
+   `python3` at `/usr/bin/python3` (Ubuntu and Debian have it).
+2. In PowerShell, from the clone (find the distro name with `wsl -l -v`):
+   ```powershell
+   python tracker.py wsl-setup <distro> <linux-user>
+   ```
+   For example `python tracker.py wsl-setup Ubuntu-24.04 alex`. It copies `tracker.py` to that user's
+   `~/.claude/tracker/`, sets the same start/end hook in their `~/.claude/settings.json` (backup first, other
+   hooks kept), writes `/park`, `/close`, `/done`, `/can-close` and `/handoff` for WSL (not `/sessions`), and
+   records the distro and user in `$env:USERPROFILE\.claude\tracker-wsl.json`.
+3. Check it, inside WSL (a bash command):
+   ```bash
+   /usr/bin/python3 ~/.claude/tracker/tracker.py selftest
+   ```
+   No line may say `FAIL`. Then start `claude -n wsl-test` in WSL: the page lists it under Running, tagged WSL.
+4. Restart other open WSL sessions so the hook runs for them.
+
+If step 2 says `Not found: \\wsl.localhost\...`, the user name or distro is wrong, or Claude Code was never run
+as that user. Run `wsl-setup` again after each [Update](#update). `python tracker.py wsl-setup off` stops
+reading WSL; the hook inside WSL stays until you remove it ([Uninstall](#uninstall)).
+
+Notes:
+- A WSL session counts as running when Claude Code's status file is there and that process (its
+  `/proc/<pid>/stat` start time) still runs. This is read as a file; nothing is started inside WSL.
+- The **WSL** box at the top of the page (shown once set up) stops the page's refreshes from reading WSL while
+  unticked. While it is ticked, the page keeps WSL running, because reading `\\wsl.localhost` starts a stopped
+  distro. Dismiss and Back up now still read WSL once.
+- Resume commands shown for WSL rows are PowerShell commands, for example
+  `wsl -d <distro> -u <linux-user> --cd "/home/<linux-user>/project" -- bash -lic "claude --resume <id>"`.
+
+## Project areas (optional)
+
+The filters at the top of the page are the same for everyone: group, Windows / WSL and "Waiting for me".
+Your own settings go in one file, `$env:USERPROFILE\.claude\tracker-config.json`, which is not in the repo:
+
+- **areas**: extra filter buttons by where a session's folder is, for example "work" and "personal";
+- **ignore**: folders whose sessions are never tracked, for example throwaway test folders.
+- **diff**: which program the **diff** button runs (default `git pushdiff`; `""` turns the button off), see
+  [docs/diff-provider.md](docs/diff-provider.md).
+
+**Let the tracker propose the areas.** It looks at the folders your past sessions ran in and proposes one area
+per folder used two or more times:
+```powershell
+python tracker.py areas --suggest            # shows the proposal, changes nothing
+python tracker.py areas --suggest --write    # saves it (an existing file is kept as .bak-<time>)
+```
+Then rename, merge or delete areas by editing the file. You can also ask Claude in any session, for example
+"set up my tracker areas, one for work and one for my own projects": it can run the command and edit the file
+with you.
+
+**Or write the file by hand:**
+```json
+{
+  "areas": [
+    {"name": "work", "env": "windows", "folders": ["C:/work"]},
+    {"name": "personal", "env": "windows", "folders": ["C:/code", "~/projects"]},
+    {"name": "linux", "env": "wsl", "folders": ["~/src"]}
+  ],
+  "ignore": ["node_modules", "~/scratch", "C:/temp/eval-*"]
+}
+```
+
+- Each area becomes a filter button. `env` is `windows` or `wsl`. `folders` is a list of folders whose sessions
+  (in them or below them) belong to the area; upper and lower case are the same. `~/` means the home folder of
+  any user (`C:/Users/<name>` on Windows, `/home/<name>` in WSL).
+- The first matching area wins, so list a narrower folder before a wider one.
+- Sessions in no area go to **Others** (Windows) or **Others (WSL)**. Without areas there are only those two,
+  and the page shows the `areas --suggest` hint next to them.
+- `ignore` uses the same folder rules, plus: `*` stands for any text within one folder name, and a name without
+  `/` (like `node_modules`) matches a folder of that name anywhere. An ignored session is not written by the
+  hook and not shown on the page. The page applies your Windows `ignore` to WSL sessions too; to stop WSL
+  writing them, put the same `ignore` in the WSL user's `~/.claude/tracker-config.json`.
+- An entry without a name, a valid `env` or a `folders` list is ignored. If the file is not valid JSON, the
+  page shows no areas, `selftest` says so, and `tracker.log` says why. Changes show at the next refresh.
+
+## Back up (optional)
+
+The data files (`session-events.jsonl`, `session-intent.jsonl`, `tracker-legacy.json`) are all the tracker
+needs to rebuild its lists. To keep a daily copy in a private Git repo of your own:
+
+1. Create an empty **private** repo, for example on GitHub. The backup contains session names and folder
+   paths, so do not make it public. Git must be able to push to it without asking (for example, you pushed to
+   GitHub from this laptop before, so the login is saved).
+2. In PowerShell, from the clone:
+   ```powershell
+   powershell -NoProfile -ExecutionPolicy Bypass -File .\install-backup-task.ps1 -Repo https://github.com/<you>/<your-private-repo>.git
+   ```
+   It clones that repo to `$env:USERPROFILE\.claude\tracker-backup`, creates the scheduled task
+   `claude-tracker-backup` (every day at 13:00, or at the next chance if the laptop was off), and runs one
+   backup right away. The last line should start with `backup:`; `backup failed: ...` says what to fix.
+   With WSL set up, the WSL files go under `wsl/` in the backup.
+3. Check: `Get-ScheduledTask -TaskName claude-tracker-backup` shows `Ready`. Each run adds a `backup: ...` line
+   to `tracker.log`, and the page shows the last backup (red if it failed) and a **Back up now** button.
+
+HANDOFF and LEARN files are not backed up; they live in each project folder.
+
+The restore below uses the default folder `$env:USERPROFILE\.claude`; with `CLAUDE_CONFIG_DIR` set, use that folder.
+
+**Restore on a new laptop** (it replaces any data files already there):
+1. Do steps 1 and 2 of [Install on Windows](#install-on-windows).
+2. Get the backup and copy the files into place:
+   ```powershell
+   git clone https://github.com/<you>/<your-private-repo>.git "$env:USERPROFILE\.claude\tracker-backup"
+   Copy-Item "$env:USERPROFILE\.claude\tracker-backup\*.json*" "$env:USERPROFILE\.claude\"
+   ```
+3. Continue the install at step 3.
+4. Recreate the daily task (no `-Repo` needed, the clone exists):
+   `powershell -NoProfile -ExecutionPolicy Bypass -File .\install-backup-task.ps1`
+5. WSL, after `wsl-setup`:
+   `Copy-Item "$env:USERPROFILE\.claude\tracker-backup\wsl\*.json*" "\\wsl.localhost\<distro>\home\<linux-user>\.claude\"`
+
+Then `python tracker.py list --all` shows your parked and done sessions again.
+
+## Update
+
+```powershell
+cd C:\tools\claude-tracker      # your clone
+git pull
+python tracker.py install       # refreshes the commands and the hook
+python tracker.py wsl-setup <distro> <linux-user>   # only if you use WSL
+python tracker.py selftest
+```
+Then restart the page server: press **Stop server** on the page and double-click `sessions.cmd` (or use the
+Start-menu shortcut). Open Claude Code sessions keep the old command text until restarted.
+
+**After moving the clone or upgrading Python,** run the same steps from the new place, and run
+`install-shortcuts.ps1` and `install-backup-task.ps1` again if you use them: they also store both paths.
+`selftest` reports a hook whose Python or clone is gone.
+
+**Pin a version or go back:** every release has a tag (`v1.0.0`, ...; see [CHANGELOG.md](CHANGELOG.md)).
+`git fetch --tags` then `git checkout v1.0.0` instead of `git pull`, followed by the same install steps;
+`git checkout main` and `git pull` return to the latest.
+
+To use another port than 47321, set it for your user:
+`[Environment]::SetEnvironmentVariable('TRACKER_PORT', '47400', 'User')`. Sign out and in again.
+
+## Uninstall
+
+1. Press **Stop server** on the page.
+2. In `$env:USERPROFILE\.claude\settings.json`, under `"hooks"`, in `SessionStart` and `SessionEnd`, delete
+   each entry whose `command` ends with `tracker.py hook`, for example
+   `{"hooks": [{"type": "command", "command": "<python.exe> -I -S <clone>/tracker.py hook", "timeout": 10}]}`.
+   Check the file is still valid: `Get-Content $env:USERPROFILE\.claude\settings.json | ConvertFrom-Json`.
+3. Delete `park.md`, `close.md`, `done.md`, `can-close.md`, `handoff.md` and `sessions.md` from
+   `$env:USERPROFILE\.claude\commands\` (rename back any `<name>.bak-<time>` of yours), and the folder
+   `$env:USERPROFILE\.claude\tracker\`.
+4. If you use them, remove the shortcuts and the backup task:
+   ```powershell
+   Remove-Item "$env:APPDATA\Microsoft\Windows\Start Menu\Programs\claude-session-tracker.lnk", "$env:APPDATA\Microsoft\Windows\Start Menu\Programs\Startup\claude-session-tracker.lnk"
+   Unregister-ScheduledTask -TaskName claude-tracker-backup
+   ```
+5. WSL, if set up: run `python tracker.py wsl-setup off`. Inside WSL, delete the `tracker.py hook` entries from
+   `~/.claude/settings.json` as in step 2, then (bash):
+   ```bash
+   rm ~/.claude/commands/{park,close,done,can-close,handoff}.md; rm -r ~/.claude/tracker
+   ```
+6. Delete the clone. If you want no trace, also delete these from `$env:USERPROFILE\.claude`:
+   `session-events.jsonl`, `session-intent.jsonl`, `tracker-legacy.json`, `tracker.log`, `tracker-config.json`,
+   `tracker-wsl.json`, `tracker-backup\` and `settings.json.bak-*`. Do **not** delete `sessions\` or `projects\`:
+   they are Claude Code's own (your session history).
+
+Check: `tracker.py hook` no longer appears in `settings.json`, and a new session says `/park` is unknown.
+
+## Files
+
+`~/.claude` means `$env:USERPROFILE\.claude` on Windows and `/home/<linux-user>/.claude` in WSL. Paths without
+`~/.claude` are in the clone.
+
+| Path | What |
+|---|---|
+| `~/.claude/session-events.jsonl` | Start and end lines, written by the hook |
+| `~/.claude/session-intent.jsonl` | Park and done marks (`/park`, `/close`, dismiss) |
+| `~/.claude/tracker-legacy.json` | Old rows with no session ID (from an earlier version; most installs have none) |
+| `~/.claude/tracker.log` | Hook errors, backup results, page actions (`web diff:`, `web dismiss:` ...), config problems |
+| `~/.claude/tracker-config.json` | Your settings: project areas and ignored folders (optional) |
+| `~/.claude/tracker-wsl.json` | Windows only: which WSL distro and user to read (written by `wsl-setup`) |
+| `~/.claude/tracker/session-rules.md` | The rules the session commands follow (written by `install` / `wsl-setup`) |
+| `~/.claude/tracker-backup/` | Windows only: clone of your private backup repo (optional) |
+| `~/.claude/sessions/<pid>.json` | Claude Code's own live status (read only; the `.key` files are never opened) |
+| `~/.claude/projects/*/<id>.jsonl` | Claude Code's transcripts: read for titles and artifact links; `/park` and `/close` append the title lines `/rename` writes |
+| `tracker.py` | Hook, installer, session list, the commands' helper (`status`, `mark`, `intents`, `exclude`) |
+| `tracker_web.py`, `tracker_page.html` | Page server and page |
+| `commands/*.md`, `docs/session-rules.md` | Templates for the session commands and their rules (`install` and `wsl-setup` fill in `{{TRACKER}}`, `{{RULES}}`, `{{RESUME}}`) |
+| `docs/diff-provider.md` | What the **diff** button runs and reads: the contract any diff program must meet |
+| `sessions.cmd`, `install-shortcuts.ps1` | Start the server; create the sign-in and Start-menu shortcuts |
+| `install-backup-task.ps1` | Create the daily backup task |
+
+Environment variables: `TRACKER_PORT` the page's port. The tracker reads Claude Code's folder from
+`CLAUDE_CONFIG_DIR` like Claude Code does. (`TRACKER_HOME` and `TRACKER_BACKUP` exist for the tests.) `python tracker.py serve --no-browser` starts the server without
+opening a browser.
+
+## Troubleshooting
+
+- **"running scripts is disabled on this system":** run the `.ps1` file as shown, with
+  `powershell -NoProfile -ExecutionPolicy Bypass -File .\<script>.ps1`.
+- **`python` opens the Microsoft Store, or `pythonw` is under `WindowsApps`:** see install step 1.
+- **A session open in a window is not under Running:** check its status file exists in
+  `$env:USERPROFILE\.claude\sessions\`. A session started before `install` shows but its end is not recorded;
+  restart it.
+- **Nothing is tracked at all:** run `python tracker.py selftest` and read `tracker.log`. A hook whose Python or
+  clone was moved fails before tracker.py runs, so the log stays empty; `selftest` reports it, and
+  `python tracker.py install` fixes it.
+- **`/park` or `/can-close` is unknown, or asks to run `tracker.py status|mark|intents|exclude`:** run
+  `python tracker.py install` again from the clone, then start a new session (open sessions keep the old
+  command text). A prompt to edit HANDOFF.md, LEARN.md or CLAUDE.md is normal.
+- **`install` says the clone path has a space:** move the clone to a path without spaces and run it there.
+- **`wsl-setup` says `Not found`:** see [Add WSL](#add-wsl-optional), step 2.
+- **`backup failed: ...` in `tracker.log` or red on the page:** "no clone" means step 2 of Back up was not run;
+  a commit error means Git has no `user.name` / `user.email`; a push error means Git cannot log in to the repo
+  without asking. Fix it and press **Back up now**.
+- **Page not reachable, or `sessions.cmd` opens nothing:** run `python tracker.py serve` in PowerShell to see
+  the error (or look for `serve failed` in `tracker.log`). If port 47321 is in use, set `TRACKER_PORT`
+  ([Update](#update)). **Stop server** keeps it stopped until you start it again (or the next sign-in, with the
+  Startup shortcut).
+- **Page buttons say "Server was restarted":** reload the page.
+- **No diff button:** the diff program is not installed for that row's side (Windows or WSL), it is turned off
+  (`"diff": {"command": ""}`), or the folder is not a git repo. For git-pushdiff check that
+  `git config --global --get alias.pushdiff` prints something, then reload after 5 minutes.
+- **diff says "nothing opened" or "diff failed":** read the message; details are in `tracker.log` (`web diff:`
+  lines). Check `git pushdiff --plan` works in that folder.
+
+## Develop
+
+- Tests: `python -m unittest discover -s tests` (Windows; some tests start a local server). The result starts
+  with `OK`; one page test is skipped without Node.js.
+- The page (`tracker_page.html`) is read on every request; changes to the Python files need a server restart.
+- After changing `commands/*.md` or `docs/session-rules.md`, run `python tracker.py install` (and `wsl-setup`)
+  to install them.
+- Design rules:
+  - the hook writes one line and starts no process (on laptops with endpoint security every process launch can
+    take a second, and PowerShell several);
+  - the page server binds `127.0.0.1`, checks the Host header and a per-run token on every POST, and takes only
+    a row's ID from the page (the server looks up the folder itself; for diff also a repo name, checked
+    against the repos it finds in that folder);
+  - child processes start with `CREATE_NO_WINDOW`, never detached;
+  - the diff button knows only [docs/diff-provider.md](docs/diff-provider.md); a change to what it runs or reads
+    changes that page, `tracker_web.py` and the `ShowDiff` tests together;
+  - the session commands pre-approve only `tracker.py status`, `mark`, `intents`, `exclude` (`list`, `open`
+    for `/sessions`), plus `git status`, `git log` and `gh pr list` for the check, and reading
+    `session-rules.md`; `install`, `backup` and the
+    rest of tracker.py still ask.
+
+## Release
+
+Versions follow semantic versioning, `vMAJOR.MINOR.PATCH`:
+- **major:** a change that needs action from users: a renamed or removed command, setting or file, or a new
+  version of [docs/diff-provider.md](docs/diff-provider.md)'s contract;
+- **minor:** a new feature, setting or page element that needs no action;
+- **patch:** a fix with no new behaviour.
+
+The version lives in the git tag and in [CHANGELOG.md](CHANGELOG.md) only (no version file). To release
+(needs push rights and the GitHub CLI `gh`, logged in):
+1. Add a `## vX.Y.Z (YYYY-MM-DD)` section at the top of CHANGELOG.md, commit it on `main`, push `main`.
+2. Tag and push only that tag (PowerShell):
+   ```powershell
+   git tag -a vX.Y.Z -m "vX.Y.Z"
+   git push origin vX.Y.Z
+   ```
+3. Publish the notes from that CHANGELOG section:
+   ```powershell
+   gh release create vX.Y.Z --title "vX.Y.Z" --notes "<the section's text>"
+   ```
+
+## License
+
+MIT, see [LICENSE](LICENSE).

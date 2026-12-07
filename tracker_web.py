@@ -1,0 +1,679 @@
+"""Browser view for tracker.py: python tracker.py serve
+
+Serves one page on http://127.0.0.1:<port> (default 47321, env TRACKER_PORT). Local only:
+binds 127.0.0.1, rejects other Host headers, and POSTs need the per-run token in the page.
+Reads the same files as `tracker.py list`, plus the sessions' transcripts for the links of artifacts they
+published (and, after `tracker.py wsl-setup`, the same files of one WSL user through \\wsl.localhost,
+unless the page's WSL box is unticked); the only writes are the Dismiss buttons and Back up now (POST /api/backup), which runs
+`tracker.py backup`: git commits and pushes to the private backup repo. Clicking a folder (POST /api/open) opens
+that session's own folder in File Explorer (os.startfile); Show diff (POST /api/diff) runs the diff command (docs/diff-provider.md; default `git pushdiff`) in that
+session's own folder, or in a child repo of it that the server itself found: for a Windows session it opens the
+unpushed changes in VS Code or IntelliJ; for a WSL session it opens a Windows Terminal tab (wt.exe, then wsl.exe)
+running it there. For both the page sends only the row (and a repo name the server checks against its
+own list), never a path. The diff buttons appear only where that command is installed (checked every 5 minutes, in WSL through
+wsl.exe) and not turned off in tracker-config.json. Nothing else calls out or starts a child process. Runs until log-off or the page's Stop server button (POST /api/stop).
+If a tracker page is already running on the port, it just opens the browser and exits.
+"""
+import datetime as dt
+import json
+import os
+import posixpath
+import re
+import secrets
+import shutil
+import subprocess
+import sys
+import threading
+import time
+import urllib.request
+import webbrowser
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+import tracker as t
+
+PORT = int(os.environ.get("TRACKER_PORT") or 47321)
+TOKEN = secrets.token_urlsafe(16)
+
+
+def iso(v):
+    return v.isoformat() if isinstance(v, dt.datetime) else None
+
+
+def snapshot(show_all=False, wsl=True):
+    rows, legacy, bad = t.collect(show_all=True, wsl=wsl)
+    by_id = {r["id"]: r for r in rows}
+    cfg, memo, cmd = t.wsl_config(), {}, diff_command()
+
+    def repos(cwd, host):
+        """Diff buttons for a folder, worked out once per distinct folder per refresh (WSL stats are slow);
+        none when the diff command is not installed for that host or is turned off."""
+        if (cwd, host) not in memo:
+            memo[(cwd, host)] = repos_cached(local_dir(cwd, host, cfg)) \
+                if cwd and diff_installed(host, cfg, cmd) else []
+        return memo[(cwd, host)]
+    groups = {"running": [], "parked": [], "notparked": [], "done": []}
+    for r in rows:
+        if (r["hidden"] or r["entrypoint"] not in ("", "cli")) and not show_all:
+            continue
+        h = r.get("handoff") or {}
+        item = {"kind": "session", "id": r["id"], "name": r["name"], "cwd": r["cwd"], "state": r["state"],
+                "start": iso(r["start"]), "end": iso(r["end"]), "marked": iso(r["intent_at"]),
+                "end_reason": r["end_reason"], "mark": r["intent"], "next": h.get("next", ""), "pending": h.get("pending"),
+                "handoff": h.get("file", ""), "resume": t.resume_cmd(r),
+                "artifacts": t.artifacts_of(t.artifact_sources(by_id, r)),
+                "headless": r["entrypoint"] not in ("", "cli"), "host": r["host"],
+                "repos": repos(r["cwd"], r["host"])}
+        key = {"running": "running", "parked": "parked", "done": "done"}.get(r["state"], "notparked")
+        groups[key].append(item)
+    for k in groups:
+        field = {"running": "start", "parked": "marked", "done": "marked"}.get(k, "end")
+        groups[k].sort(key=lambda i: i[field] or i["start"] or "", reverse=True)
+    old = [{"kind": "legacy", "name": l.get("name"), "cwd": l.get("cwd"), "id": l.get("session_id") or "",
+            "artifacts": t.artifacts_of([(t.transcript_of(l.get("session_id"), ""), None)]),
+            "resume": t.legacy_resume(l), "batch": t.is_batch(l),
+            "repos": repos(l.get("cwd") if isinstance(l.get("cwd"), str) else None, "windows")} for l in legacy]
+    return {"generated": t.stamp(), "groups": groups, "legacy": [o for o in old if not o["batch"]],
+            "batch": [o for o in old if o["batch"]], "bad_lines": bad, "last_error": t.last_error(),
+            "backup": t.last_backup(), "wsl": t.wsl_config() is not None, "areas": areas()}
+
+
+_areas_seen = {}
+
+
+def areas():
+    """The page's project-area filters, from ~/.claude/tracker-config.json (optional, never committed):
+    {"areas": [{"name": "pma", "env": "windows" | "wsl", "folders": ["C:/work/pma", "~/github"]}, ...]}.
+    A session belongs to the first area with a folder that is its folder or a parent of it; "~/" is any user's
+    home folder. Without the file the page groups only by Windows / WSL ("Others")."""
+    p = t.path("tracker-config.json")
+    try:
+        with open(p, encoding="utf-8-sig") as f:
+            raw = json.load(f).get("areas")
+    except FileNotFoundError:
+        return []
+    except (OSError, ValueError, AttributeError) as e:
+        if _areas_seen.get("bad") != repr(e):  # once per new problem, not on every 30 s refresh
+            _areas_seen["bad"] = repr(e)
+            t.log(f"web: tracker-config.json not read, so no project areas: {e!r}")
+        return []
+    _areas_seen.pop("bad", None)
+    out = []
+    for a in raw if isinstance(raw, list) else []:
+        if not isinstance(a, dict) or not isinstance(a.get("name"), str) or not a["name"].strip() \
+                or a.get("env") not in ("windows", "wsl"):
+            continue
+        if not isinstance(a.get("folders"), list):
+            continue
+        folders = [f for f in a["folders"] if isinstance(f, str) and f.strip()]
+        if folders:
+            out.append({"name": a["name"][:40], "env": a["env"], "folders": folders})
+    return out
+
+
+def dismiss(body):
+    kind = body.get("kind")
+    if kind == "session":
+        rows, _, _ = t.collect(show_all=True)
+        r = next((r for r in rows if r["id"] == body.get("id")), None)
+        if not r or r["state"] == "running":
+            return False, "not found or still running"
+        t.append_json(t.path("session-intent.jsonl"), {"at": t.stamp(), "session_id": r["id"], "intent": "done",
+                                                       "name": r["name"], "cwd": r["cwd"], "by": "dismiss"})
+        return True, f"dismissed {r['name']}"
+    try:
+        rows = t.legacy_rows(strict=True)
+    except (OSError, ValueError) as e:
+        t.log(f"web dismiss: cannot read tracker-legacy.json: {e!r}")
+        return False, "cannot read the old rows file, nothing changed"
+    if kind == "legacy":
+        for l in rows:
+            if not l.get("dismissed") and l.get("name") == body.get("name") and \
+                    (l.get("session_id") or "") == (body.get("id") or ""):
+                l["dismissed"] = t.stamp()
+                t.save_legacy(rows)
+                return True, f"dismissed {l.get('name')}"
+        return False, "not found"
+    if kind == "batch":
+        n = 0
+        for l in rows:
+            if not l.get("dismissed") and t.is_batch(l):
+                l["dismissed"] = t.stamp()
+                n += 1
+        if n:
+            t.save_legacy(rows)
+        return True, f"dismissed {n} batch rows"
+    return False, "unknown kind"
+
+
+def row_of(body):
+    """(folder as recorded, host) of the row the page clicked, looked up in the tracker's own rows so the page can
+    only name a folder one of its sessions ran in; (None, "") when there is no such row. Old Notion rows are host
+    "windows". WSL is read only when the page's WSL box is ticked (body "wsl"), as for the list itself."""
+    rows, legacy, _ = t.collect(show_all=True, wsl=body.get("wsl") is not False)
+    if body.get("kind") == "session":
+        r = next((r for r in rows if r["id"] == body.get("id")), None)
+        return (r["cwd"], r["host"]) if r else (None, "")
+    if body.get("kind") == "legacy":
+        cwd = next((l.get("cwd") for l in legacy if l.get("name") == body.get("name")
+                    and (l.get("session_id") or "") == (body.get("id") or "")), None)
+        return cwd, "windows"
+    return None, ""
+
+
+def _checked(cwd):
+    if not isinstance(cwd, str) or not cwd:
+        return None, "folder unknown"
+    if not os.path.isdir(cwd):
+        return None, f"folder not found: {cwd}"
+    return cwd, ""
+
+
+def folder_of(body):
+    """The folder of the row the page clicked, as Windows opens it, or (None, why)."""
+    cwd, host = row_of(body)
+    if host == "wsl":
+        cfg = t.wsl_config()
+        if not cfg:
+            return None, "WSL not set up"
+        cwd = t.wsl_path(cfg, cwd)
+    return _checked(cwd)
+
+
+NO_WINDOW = 0x08000000  # CREATE_NO_WINDOW. Never DETACHED_PROCESS (see HANDOFF: no spawnDetached).
+PLAN_TIMEOUT = 30
+
+
+MAX_CHILDREN = 200      # a folder with more entries is not searched for child repos (a home folder, a drive)
+REPOS_TTL = 300         # seconds a folder's repos are remembered across page refreshes
+_repos_cache = {}
+
+
+def repos_of(path, stop=None):
+    """Where a diff can run for a session folder, with os.path only (no git):
+    [""] when the folder itself is a repo (a .git dir or file, so worktrees count); else the sorted names of its
+    child folders that are repos (a workspace folder), so a repo further up (a dotfiles home) does not hide them;
+    else [""] when a parent folder is a repo (stop: the last parent looked at, for tests); else []."""
+    try:
+        if not path or not os.path.isdir(path):
+            return []
+        p = os.path.abspath(path)
+        if os.path.exists(os.path.join(p, ".git")):
+            return [""]
+        names = os.listdir(p)
+        if len(names) <= MAX_CHILDREN:
+            kids = sorted(n for n in names
+                          if os.path.isdir(os.path.join(p, n)) and os.path.exists(os.path.join(p, n, ".git")))
+            if kids:
+                return kids
+        top = os.path.abspath(stop) if stop else None
+        while p != top:
+            parent = os.path.dirname(p)
+            if parent == p:
+                break
+            p = parent
+            if os.path.exists(os.path.join(p, ".git")):
+                return [""]
+        return []
+    except OSError:
+        return []
+
+
+def repos_cached(path):
+    """repos_of, remembered for REPOS_TTL seconds: /api/sessions refreshes every 30 s over every row, and a
+    \\wsl.localhost or network folder costs a round trip per check."""
+    now = time.monotonic()
+    hit = _repos_cache.get(path)
+    if hit and now - hit[0] < REPOS_TTL:
+        return hit[1]
+    r = repos_of(path)
+    _repos_cache[path] = (now, r)
+    return r
+
+
+_diff_cache = {}
+_refused = [None]       # the last refused diff.command logged, so a bad value is logged once, not every refresh
+DEFAULT_DIFF = "git pushdiff"
+SAFE_CMD = re.compile(r"[A-Za-z0-9_.:/ -]+")  # a ; quote or \ would be split or eaten by wt.exe / bash
+CHECK_RETRY = 60        # seconds before a check that could not run is tried again
+
+
+def diff_command():
+    """The diff provider command (docs/diff-provider.md): tracker-config.json "diff": {"command": "..."}, default
+    "git pushdiff"; "" turns the diff buttons off. A value with characters other than letters, digits, space and
+    _ . : / - is refused (logged once) and turns them off, so it can be passed to wt.exe and bash -lc unquoted."""
+    c = t.read_config().get("diff")
+    cmd = c.get("command", DEFAULT_DIFF) if isinstance(c, dict) else DEFAULT_DIFF
+    if not isinstance(cmd, str) or (cmd.strip() and not SAFE_CMD.fullmatch(cmd)):
+        if _refused[0] != repr(cmd):
+            _refused[0] = repr(cmd)
+            t.log(f"web diff: diff.command in tracker-config.json refused: {cmd!r}")
+        return ""
+    return " ".join(cmd.split())
+
+
+def _presence(cmd):
+    """The shell test for "is the diff command installed", and the command's words: for `git <sub>` a git alias
+    <sub> or a git-<sub> program; otherwise the first word as a program."""
+    w = cmd.split()
+    if len(w) == 2 and w[0] == "git":
+        return f"git config --get alias.{w[1]} >/dev/null || command -v git-{w[1]} >/dev/null", w
+    return f"command -v {w[0]} >/dev/null", w
+
+
+def win_argv(cmd):
+    """The command as Windows starts it, or None when it cannot start: `git <sub>` as is; any other first word
+    must resolve on PATH to an .exe or .com (no shell is used, so a .cmd, .bat or .ps1 cannot run)."""
+    w = cmd.split()
+    if len(w) == 2 and w[0] == "git":
+        return w
+    found = shutil.which(w[0])
+    if not found or os.path.splitext(found)[1].lower() not in (".exe", ".com"):
+        return None
+    return [found] + w[1:]
+
+
+def diff_installed(host, cfg=None, cmd=None):
+    """Whether the diff command (diff_command(), or cmd) exists for this host (Windows, or the tracked WSL user);
+    see _presence and win_argv. Remembered for REPOS_TTL seconds. When the check itself fails (WSL slow to start,
+    git missing) the answer is True, remembered for CHECK_RETRY seconds, so a hiccup never hides a button and
+    is not retried for every folder; the click then says why."""
+    cmd = diff_command() if cmd is None else cmd
+    if not cmd:
+        return False
+    key = (host, (cfg or {}).get("distro"), (cfg or {}).get("user"), cmd)
+    now = time.monotonic()
+    hit = _diff_cache.get(key)
+    if hit and now < hit[0]:
+        return hit[1]
+    check, w = _presence(cmd)
+    try:
+        if host == "wsl":
+            if not cfg:
+                return False
+            p = subprocess.run(["wsl.exe", "-d", cfg["distro"], "-u", cfg["user"], "--", "bash", "-lc", check],
+                               stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                               creationflags=NO_WINDOW, timeout=20)
+            ok = p.returncode == 0
+        elif len(w) == 2 and w[0] == "git":
+            ok = bool(shutil.which(f"git-{w[1]}")) or subprocess.run(
+                ["git", "config", "--get", f"alias.{w[1]}"], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL, creationflags=NO_WINDOW, timeout=10).returncode == 0
+        else:
+            ok = win_argv(cmd) is not None
+    except (subprocess.TimeoutExpired, OSError) as e:
+        t.log(f"web diff: cannot check for {cmd} ({host}): {e!r}")
+        _diff_cache[key] = (now + CHECK_RETRY, True)
+        return True
+    _diff_cache[key] = (now + REPOS_TTL, ok)
+    return ok
+
+
+def not_installed(cmd=None):
+    """The message for a click when the diff command is missing or turned off."""
+    cmd = diff_command() if cmd is None else cmd
+    if not cmd:
+        return 'diff is turned off (tracker-config.json, "diff")'
+    return f"{cmd} is not installed, so there is no diff (README: Show diff)"
+
+
+def local_dir(cwd, host, cfg=None):
+    """A row's folder as Windows reads it; None for a WSL row when WSL is not set up."""
+    if host != "wsl":
+        return cwd
+    cfg = cfg if cfg is not None else t.wsl_config()
+    return t.wsl_path(cfg, cwd) if cfg and isinstance(cwd, str) else None
+
+
+def _plan(argv, cwd=None):
+    """Run the diff command's `--plan` with a real time limit: the git alias runs sh (and wsl.exe runs a
+    whole Linux side), which keeps the pipes open after the first process is killed, so on timeout the whole
+    process tree is ended (taskkill /T) before the output is collected."""
+    p = subprocess.Popen(argv, cwd=cwd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                         encoding="utf-8", errors="replace", creationflags=NO_WINDOW)
+    try:
+        out, err = p.communicate(timeout=PLAN_TIMEOUT)
+    except subprocess.TimeoutExpired:
+        subprocess.run(["taskkill", "/T", "/F", "/PID", str(p.pid)], stdin=subprocess.DEVNULL,
+                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, creationflags=NO_WINDOW, timeout=10)
+        p.communicate(timeout=10)
+        raise
+    return subprocess.CompletedProcess(p.args, p.returncode, out, err)
+
+
+def _plan_says(p):
+    """("go", stdout line 1), ("stop", message) or ("fail", log text) for a finished plan run."""
+    out = [x for x in (p.stdout or "").splitlines() if x.strip()]
+    err = [x for x in (p.stderr or "").splitlines() if x.strip()]
+    own = [x for x in out if x.startswith("pushdiff:")]  # a login shell's .profile may print first
+    if p.returncode == 0 and any("nothing to show" in x for x in own):
+        return "stop", "nothing to show: no unpushed commits"
+    if p.returncode == 0 and own:
+        return "go", own[0]
+    hints = [x.strip() for x in err if x[:1].isspace()]
+    if p.returncode == 2 and hints:
+        return "stop", "nothing opened: no remote branch to compare with. " + \
+            " / ".join(" ".join(h.split()) for h in hints)
+    if p.returncode == 1 and any("is not a git command" in x for x in err):
+        return "stop", not_installed()
+    if p.returncode == 127:
+        return "stop", "a program the diff needs was not found: " + (err[-1].strip() if err else "exit 127")
+    if p.returncode == 1 and err:
+        return "stop", err[-1]
+    return "fail", f"plan exit {p.returncode}: {err[-1:] or out[-1:]}"
+
+
+# wt.exe re-joins its arguments into wsl.exe's command line; a quote or a control character in a folder name
+# could then split it into extra wsl.exe options, so such folders are refused for the terminal diff.
+UNSAFE = '"\r\n\t\x00'
+
+
+def wt_escape(s):
+    """wt.exe splits its command line at every ';', even inside quotes."""
+    return s.replace(";", "\\;")
+
+
+def show_diff(body):
+    """Show diff: `<diff command> --plan` in the session's folder (or the clicked child repo) decides; only when
+    there is something to show does the real `<diff command>` start, not waited on. Windows rows run it hidden (it
+    opens its own viewer); WSL rows run it in a Windows Terminal tab in that folder. Contract: docs/diff-provider.md."""
+    cwd, host = row_of(body)
+    cfg = t.wsl_config() if host == "wsl" else None
+    if host == "wsl" and not cfg:
+        t.log("web diff: WSL not set up")
+        return False, "WSL not set up"
+    local, why = _checked(local_dir(cwd, host, cfg))
+    if not local:
+        t.log(f"web diff: {why}")
+        return False, why
+    cmd = diff_command()
+    if not diff_installed(host, cfg):
+        t.log(f"web diff: not installed or turned off ({host}): {cmd!r}")
+        return False, not_installed(cmd)
+    repo = body.get("repo") or ""
+    repos = repos_of(local)
+    if repo not in repos:
+        why = "no git repository in this folder" if not repos else f"not a repo here: {repo}"
+        t.log(f"web diff: {why} ({local})")
+        return False, why
+    if host == "wsl":
+        linux = posixpath.join(cwd, repo) if repo else cwd
+        if any(c in linux for c in UNSAFE):
+            t.log(f"web diff: refused, unsafe characters in {linux!r}")
+            return False, f"this folder name cannot be passed to Windows Terminal: run {cmd} in WSL"
+        argv, run_cwd, where = ["wsl.exe", "-d", cfg["distro"], "-u", cfg["user"], "--cd", linux, "--", "bash",
+                                "-lc", f"{cmd} --plan"], None, f"{cfg['distro']}:{linux}"
+    else:
+        run_cwd = os.path.join(local, repo) if repo else local
+        base = win_argv(cmd)
+        if not base:
+            t.log(f"web diff: cannot start {cmd!r} on Windows (not on PATH as an .exe)")
+            return False, not_installed(cmd)
+        argv, where = base + ["--plan"], run_cwd
+    try:
+        p = _plan(argv, run_cwd)
+    except FileNotFoundError as e:
+        t.log(f"web diff: plan failed in {where}: {e!r}")
+        return False, not_installed(cmd)
+    except (subprocess.TimeoutExpired, OSError) as e:
+        t.log(f"web diff: plan failed in {where}: {e!r}")
+        return False, "diff failed, see tracker.log"
+    what, msg = _plan_says(p)
+    if what == "fail":
+        t.log(f"web diff: {msg} in {where}")
+        return False, "diff failed, see tracker.log"
+    if what == "stop":
+        t.log(f"web diff: {msg} ({where})")
+        return False, msg
+    if host == "wsl":
+        wt = shutil.which("wt.exe")
+        name = repo or os.path.basename(cwd.rstrip("/")) or cwd
+        run = [wt, "-w", "0", "new-tab", "--title", wt_escape(f"diff {name}"), "--suppressApplicationTitle",
+               "wsl.exe", "-d", wt_escape(cfg["distro"]), "-u", wt_escape(cfg["user"]), "--cd", wt_escape(linux),
+               "--", "bash", "-lc",
+               f"{cmd}\\; exec bash"]
+        start_cwd = None
+    else:
+        wt, run, start_cwd = True, base, run_cwd
+    try:
+        if not wt:
+            raise FileNotFoundError("wt.exe")
+        subprocess.Popen(run, cwd=start_cwd, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                         stderr=subprocess.DEVNULL, creationflags=NO_WINDOW)
+    except FileNotFoundError as e:
+        if host == "wsl":
+            t.log(f"web diff: Windows Terminal not found: {e!r}")
+            return False, f"Windows Terminal not found: run {cmd} in your WSL terminal"
+        t.log(f"web diff: cannot start {cmd} in {where}: {e!r}")
+        return False, "diff failed, see tracker.log"
+    except OSError as e:
+        t.log(f"web diff: cannot start {cmd} in {where}: {e!r}")
+        return False, "diff failed, see tracker.log"
+    t.log(f"web diff: started in {where}: {msg}")
+    return True, msg
+
+
+def _explorer_windows():
+    """Handles of the visible File Explorer windows (class CabinetWClass). Lists windows, not processes."""
+    import ctypes
+    from ctypes import wintypes
+    u = ctypes.windll.user32
+    found = []
+    buf = ctypes.create_unicode_buffer(64)
+
+    @ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+    def each(h, _):
+        if u.IsWindowVisible(h) and u.GetClassNameW(h, buf, 64) and buf.value == "CabinetWClass":
+            found.append(h)
+        return True
+    u.EnumWindows(each, 0)
+    return found
+
+
+def _title(h):
+    import ctypes
+    buf = ctypes.create_unicode_buffer(512)
+    ctypes.windll.user32.GetWindowTextW(h, buf, 512)
+    return buf.value
+
+
+def _to_front(before, cwd):
+    """The page server runs in the background, so Windows opens File Explorer behind the browser. Wait up to 3 s
+    for a new File Explorer window, or (Windows 11 reuses windows and tabs) one whose title is the folder's name,
+    and switch to it, as Alt+Tab does."""
+    import ctypes
+    name = os.path.basename(cwd.rstrip("\\/")) or cwd
+    for n in range(30):
+        time.sleep(0.1)
+        wins = _explorer_windows()
+        pick = [h for h in wins if h not in before]
+        if not pick and n >= 5:
+            pick = [h for h in wins if _title(h).rsplit(" - ", 1)[0] in (name, cwd)]
+        if pick:
+            _activate(pick[0])
+            return True
+    return False
+
+
+def _activate(h):
+    """Bring window h to the front. A background process may not do that on its own, so share input with the
+    window in front (the browser) for the moment of the switch: the usual AttachThreadInput way."""
+    import ctypes
+    u, k = ctypes.windll.user32, ctypes.windll.kernel32
+    if u.IsIconic(h):
+        u.ShowWindow(h, 9)  # SW_RESTORE
+    fg = u.GetForegroundWindow()
+    them, me = u.GetWindowThreadProcessId(fg, None), k.GetCurrentThreadId()
+    joined = bool(them and them != me and u.AttachThreadInput(me, them, True))
+    try:
+        u.BringWindowToTop(h)
+        u.SetForegroundWindow(h)
+    finally:
+        if joined:
+            u.AttachThreadInput(me, them, False)
+
+
+def open_folder(body):
+    cwd, why = folder_of(body)
+    if not cwd:
+        return False, why
+    before = set()
+    if os.name == "nt":
+        try:
+            before = set(_explorer_windows())
+        except Exception as e:
+            t.log(f"web open: cannot list windows: {e!r}")
+    os.startfile(cwd)
+    if os.name == "nt":
+        threading.Thread(target=_safe_front, args=(before, cwd), daemon=True).start()
+    return True, f"opened {cwd}"
+
+
+def _safe_front(before, cwd):
+    try:
+        _to_front(before, cwd)
+    except Exception as e:
+        t.log(f"web open: cannot bring the window to the front: {e!r}")
+
+
+BACKUP_LOCK = threading.Lock()
+
+
+def backup():
+    if not BACKUP_LOCK.acquire(blocking=False):
+        return False, "a backup is already running"
+    try:
+        return t.run_backup()
+    finally:
+        BACKUP_LOCK.release()
+
+
+class Handler(BaseHTTPRequestHandler):
+    server_version = "tracker"
+
+    def log_message(self, *a):
+        pass
+
+    def _host_ok(self):
+        return self.headers.get("Host", "") in (f"127.0.0.1:{PORT}", f"localhost:{PORT}")
+
+    def _send(self, code, body, ctype="application/json"):
+        data = body if isinstance(body, bytes) else body.encode("utf-8")
+        self.send_response(code)
+        self.send_header("Content-Type", ctype + "; charset=utf-8")
+        self.send_header("Content-Length", str(len(data)))
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.end_headers()
+        self.wfile.write(data)
+
+    def do_GET(self):
+        if not self._host_ok():
+            return self._send(403, '{"error":"host"}')
+        route, _, query = self.path.partition("?")
+        if route in ("/", "/index.html"):
+            return self._send(200, page().replace("__TOKEN__", TOKEN), "text/html")
+        wsl = "wsl=0" not in query.split("&")
+        if route == "/api/sessions":
+            return self._send(200, json.dumps(snapshot("all=1" in query.split("&"), wsl), default=str))
+        if route == "/api/status":
+            return self._send(200, json.dumps(t.live_status(wsl=wsl)))
+        if self.path == "/ping":
+            return self._send(200, '{"app":"claude-tracker"}')
+        self._send(404, '{"error":"not found"}')
+
+    def do_POST(self):
+        # Read the body before any answer: on Windows, closing a socket with unread data resets the connection,
+        # so a refused request would reach the client as "connection reset" instead of 403.
+        try:
+            n = min(max(int(self.headers.get("Content-Length") or 0), 0), 10000)
+        except ValueError:
+            n = 0
+        raw = self.rfile.read(n) if n else b""
+        if not self._host_ok() or self.headers.get("X-Tracker-Token") != TOKEN:
+            return self._send(403, '{"error":"forbidden"}')
+        if self.path == "/api/stop":
+            t.log("page server stopped from the page")
+            self._send(200, '{"ok":true,"message":"Server stopped"}')
+            threading.Thread(target=self.server.shutdown, daemon=True).start()
+            return
+        if self.path == "/api/backup":
+            try:
+                ok, msg = backup()
+            except Exception as e:
+                t.log(f"web backup error: {e!r}")
+                ok, msg = False, "error, see tracker.log"
+            return self._send(200 if ok else 400, json.dumps({"ok": ok, "message": msg}))
+        actions = {"/api/dismiss": dismiss, "/api/open": open_folder, "/api/diff": show_diff}
+        if self.path not in actions:
+            return self._send(404, '{"error":"not found"}')
+        action = actions[self.path]
+        try:
+            ok, msg = action(json.loads(raw or b"{}"))
+        except Exception as e:
+            t.log(f"web {self.path} error: {e!r}")
+            ok, msg = False, "error"
+        self._send(200 if ok else 400, json.dumps({"ok": ok, "message": msg}))
+
+
+class Server(ThreadingHTTPServer):
+    # SO_REUSEADDR on Windows would let a second server bind the port of a running one.
+    allow_reuse_address = os.name != "nt"
+
+
+def already_running():
+    try:
+        with urllib.request.urlopen(f"http://127.0.0.1:{PORT}/ping", timeout=1) as r:
+            return b"claude-tracker" in r.read()
+    except Exception:
+        return False
+
+
+def say(msg):
+    """print, but safe under pythonw (double-click), where there is no console and sys.stdout is None."""
+    if sys.stdout is not None:
+        try:
+            print(msg)
+        except Exception:
+            pass
+
+
+def serve(args):
+    try:
+        return _serve(args)
+    except Exception as e:
+        t.log(f"serve failed: {e!r}")
+        say(f"serve failed: {e!r}")
+        return 1
+
+
+def _serve(args):
+    url = f"http://127.0.0.1:{PORT}/"
+    for attempt in range(5):
+        if already_running():
+            if "--no-browser" not in args:
+                webbrowser.open(url)
+            say(f"Already running: {url}")
+            return 0
+        try:
+            server = Server(("127.0.0.1", PORT), Handler)
+            break
+        except OSError:  # another server is just starting, or the old one is just stopping
+            if attempt == 4:
+                raise
+            time.sleep(1)
+    say(f"Claude sessions page: {url}  (runs until log-off, the Stop server button, or Ctrl+C)")
+    if "--no-browser" not in args:
+        webbrowser.open(url)
+    try:
+        server.serve_forever()
+    except KeyboardInterrupt:
+        pass
+    finally:
+        server.server_close()
+    return 0
+
+
+def page():
+    """The page template (tracker_page.html next to this file), read on each request."""
+    with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "tracker_page.html"), encoding="utf-8") as f:
+        return f.read()

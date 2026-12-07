@@ -1,0 +1,324 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Claude sessions</title>
+<style>
+:root{--bg:#f6f7f9;--card:#fff;--ink:#1d2330;--muted:#667085;--line:#e4e7ec;--hover:#eef1f6;--accent:#3b5bdb;
+--run:#12b76a;--park:#f79009;--gone:#98a2b3;--warn:#d92d20;--work:#079455;--sweep:#6ce9a6;--mono:ui-monospace,Consolas,monospace}
+@media (prefers-color-scheme:dark){:root{--bg:#0f1218;--card:#171b23;--ink:#e6e9ef;--muted:#98a2b3;
+--line:#262c38;--hover:#1e2430;--accent:#7c95ff;--work:#12b76a;--sweep:#c4fadf}}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);
+font:14px/1.45 system-ui,-apple-system,"Segoe UI",sans-serif}
+header{position:sticky;top:0;z-index:2;background:var(--bg);border-bottom:1px solid var(--line);
+padding:12px 24px;display:flex;gap:12px;align-items:flex-start;flex-wrap:wrap}
+html{scrollbar-gutter:stable}
+h1{font-size:18px;margin:0 6px 0 0}.counts{display:flex;gap:6px;flex-wrap:wrap}
+.filters{flex:1 1 500px;min-width:0;display:flex;flex-direction:column;gap:6px}
+.chip{border:1px solid var(--line);border-radius:999px;padding:3px 8px;background:var(--card);cursor:pointer;
+color:var(--ink);font:inherit}.chip b{display:inline-block;min-width:3ch;margin-left:4px;font-variant-numeric:tabular-nums}.chip input{margin:0 6px 0 0;vertical-align:-1px;accent-color:var(--accent)}.chip.on{border-color:var(--accent);color:var(--accent)}
+.tools{flex:none;margin-left:auto;display:flex;flex-direction:column;gap:6px;align-items:flex-end}
+.tools div{display:flex;gap:12px;align-items:center}.chip.room{visibility:hidden}input[type=search]{border:1px solid var(--line);background:var(--card);color:var(--ink);
+border-radius:8px;padding:6px 10px;width:180px;font:inherit}label.small{color:var(--muted);font-size:12px}
+button.btn{border:1px solid var(--line);background:var(--card);color:var(--ink);border-radius:7px;
+padding:4px 10px;cursor:pointer;font:inherit;font-size:12px}button.btn:hover{border-color:var(--accent)}
+button.primary{background:var(--accent);border-color:var(--accent);color:#fff}
+#bkinfo{font-size:12px;font-weight:600}#bkinfo.fresh{color:var(--run)}#bkinfo.aging{color:var(--park)}
+#bkinfo.old,#bkinfo.stale{color:var(--warn)}#bkinfo.stale{animation:blink 1s steps(2,start) infinite}
+#bkinfo .fail{color:var(--warn)}@keyframes blink{to{visibility:hidden}}
+@media (prefers-reduced-motion:reduce){#bkinfo.stale{animation:none;text-decoration:underline wavy}}
+#banner{display:none;background:var(--warn);color:#fff;padding:8px 24px;font-size:13px}#banner.show{display:block}
+main{padding:4px 24px 48px;max-width:1300px}
+section h2{font-size:12px;text-transform:uppercase;letter-spacing:.06em;color:var(--muted);margin:20px 0 6px}
+section h2 button{all:unset;cursor:pointer;display:inline-flex;gap:8px;align-items:center;padding:2px 6px 2px 0;border-radius:4px}
+section h2 button:hover{color:var(--ink)}section h2 button:focus-visible{outline:2px solid var(--accent)}
+section h2 .caret{transform:rotate(90deg)}section.shut h2 .caret{transform:none}section.shut>:not(h2){display:none}
+.list{background:var(--card);border:1px solid var(--line);border-radius:10px;overflow:hidden}
+.row{border-top:1px solid var(--line)}.row:first-child{border-top:0}
+.line{display:grid;grid-template-columns:16px 14px minmax(160px,1.2fr) 112px 130px minmax(160px,2fr) 170px 80px 80px;
+gap:10px;align-items:center;padding:8px 12px;cursor:pointer}.line .name,.line .dir{cursor:text}.caret,.dot{user-select:none}
+.sig{font-size:12px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.sig.waiting{color:var(--park);font-weight:600}.sig.fresh{color:var(--accent);font-weight:600}
+.sig.ending{font-style:italic}.sig.unmarked{font-style:italic;font-weight:600;color:var(--park)}
+.sig.working{justify-self:start;font-weight:600;color:transparent;background:linear-gradient(90deg,var(--work) 0 35%,var(--sweep) 50%,var(--work) 65% 100%) 0 0/300% 100%;
+-webkit-background-clip:text;background-clip:text;animation:sweep 2.2s linear infinite}
+@keyframes sweep{from{background-position:100% 0}to{background-position:0 0}}
+@media (prefers-reduced-motion:reduce){.sig.working{animation:none;background:none;color:var(--work)}}
+.row.hand{box-shadow:inset 3px 0 0 var(--park)}
+.line:hover{background:var(--hover)}
+.caret{color:var(--muted);font-size:11px;transition:transform .15s}.row.open .caret{transform:rotate(90deg)}
+.dot{width:10px;height:10px;border-radius:50%;background:var(--gone)}
+.running .dot{background:var(--run)}.parked .dot{background:var(--park)}.crashed .dot{background:var(--warn)}
+.env{padding-left:44px;display:flex;align-items:center;gap:5px;font-size:12px;color:var(--muted);white-space:nowrap}.logo{display:inline-flex}.env.wsl{color:var(--accent);font-weight:600}
+.name{font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.dir{font-family:var(--mono);font-size:12px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.dirc{display:flex;align-items:center;gap:6px;min-width:0}.dirc .dir{flex:1;min-width:0}
+button.diff{padding:1px 7px;font-size:11px;flex:none}
+.repomenu{position:fixed;z-index:50;background:var(--card,#1c2128);border:1px solid var(--line,#444);border-radius:8px;padding:4px;box-shadow:0 6px 24px #0008;display:flex;flex-direction:column;min-width:160px}
+.repomenu .hd{font-size:11px;opacity:.7;padding:4px 8px}.repomenu button{text-align:left;margin:1px 0}.line .dir.link{cursor:pointer}.dir.link:hover{color:var(--accent);text-decoration:underline}
+.fold{margin-right:6px;cursor:pointer;user-select:none;text-decoration:none;display:inline-block}.v .fold:hover{transform:scale(1.2)}
+.art{font-size:12px;color:var(--accent);text-align:right;white-space:nowrap}
+.links{display:flex;flex-direction:column;gap:2px}.links a{color:var(--accent)}.links span{color:var(--muted);font-size:12px}
+.when{font-size:12px;color:var(--muted);white-space:nowrap}.pend{font-size:12px;color:var(--muted);text-align:right}
+.detail{display:none;padding:4px 16px 14px 52px;gap:8px;flex-direction:column}.row.open .detail{display:flex}
+.kv{display:grid;grid-template-columns:110px 1fr;gap:4px 12px;font-size:13px}
+.kv .k{color:var(--muted)}.kv .v{overflow-wrap:anywhere}.mono{font-family:var(--mono);font-size:12px}
+.actions{display:flex;gap:8px;flex-wrap:wrap;margin-top:4px}
+.empty{color:var(--muted);font-size:13px;padding:8px 12px}
+.foot{color:var(--muted);font-size:12px;margin-top:24px}
+#toast{position:fixed;bottom:18px;left:50%;transform:translateX(-50%);background:var(--ink);color:var(--bg);
+padding:8px 14px;border-radius:8px;opacity:0;transition:opacity .2s;pointer-events:none}#toast.show{opacity:1}
+@media (max-width:1020px){.line{grid-template-columns:16px 14px minmax(140px,1fr) 104px 120px 150px 75px 75px}.dirc{display:none}}
+@media (max-width:800px){.line{grid-template-columns:16px 14px 1fr 110px 110px}.dirc,.pend,.art,.env{display:none}}
+</style></head><body>
+<header>
+  <h1>Claude sessions</h1>
+  <div class="filters"><div class="counts" id="counts"></div><div class="counts" id="envs"></div><div class="counts" id="areas"></div><div class="counts" id="waits"></div></div>
+  <div class="tools"><div>
+  <button class="btn" id="expand">Expand all</button>
+  <button class="btn" id="collapse">Collapse all</button>
+  <input type="search" id="q" placeholder="Filter by name or folder">
+  </div><div>
+  <label class="small" title="Sessions closed with /close or dismissed"><input type="checkbox" id="done"> done</label>
+  <label class="small" title="Automated runs (claude -p), and session IDs left behind by /clear"><input type="checkbox" id="headless"> headless</label>
+  <label class="small" id="wslbox" hidden title="Show Claude sessions running in WSL. Reading them starts WSL if it has stopped, and keeps it running while this page is open."><input type="checkbox" id="wsl"> WSL</label>
+  <span class="small" id="bkinfo"></span>
+  <button class="btn" id="backup" title="Copy the session files to your private backup repo now (README, Back up). The scheduled task does this every day at 13:00." hidden>Back up now</button>
+  <button class="btn" id="stop" title="Stop the local page server. Start it again with the claude-session-tracker shortcut.">Stop server</button>
+  </div></div>
+</header>
+<div id="banner"></div>
+<main id="main"></main>
+<div id="toast"></div>
+<script>
+const TOKEN="__TOKEN__";
+const GROUPS=[["running","Running"],["parked","Parked"],["notparked","Ended without /park or /close"],["done","Done"],
+ ["legacy","Old Notion rows"],["batch","Skill batch sessions (v4.x)"]];
+// Where a session runs: Windows, or WSL (host "wsl").
+const ENVS=[["win","Windows"],["wsl","WSL"]];
+function env(i){return i.host==="wsl"?"wsl":"win"}
+// Preview (?icons=1): a logo before Windows / WSL. Static SVG, no network.
+
+const WINLOGO='<svg width="13" height="13" viewBox="0 0 16 16" aria-hidden="true"><rect x="0" y="0" width="7.5" height="7.5" fill="#0078d4"/><rect x="8.5" y="0" width="7.5" height="7.5" fill="#0078d4"/><rect x="0" y="8.5" width="7.5" height="7.5" fill="#0078d4"/><rect x="8.5" y="8.5" width="7.5" height="7.5" fill="#0078d4"/></svg>';
+const UBUNTU='<svg width="14" height="14" viewBox="0 0 32 32" aria-hidden="true"><circle cx="16" cy="16" r="16" fill="#e95420"/><circle cx="16" cy="16" r="7.2" fill="none" stroke="#fff" stroke-width="3.2"/><g fill="#fff" stroke="#e95420" stroke-width="1.6"><circle cx="24.6" cy="16" r="3.4"/><circle cx="11.7" cy="8.55" r="3.4"/><circle cx="11.7" cy="23.45" r="3.4"/></g></svg>';
+// Project area, from the session's folder, per environment: the "areas" of ~/.claude/tracker-config.json
+// (README, "Project areas"). First match wins; else that environment's "Others".
+const OTHERS=[["other","Others",null,"win"],["wother","Others (WSL)",null,"wsl"]];let AREAS=OTHERS;
+function areaRe(f,e){const s=f.replace(/\\/g,"/").replace(/\/+$/,"").toLowerCase();const home=(s==="~"||s.startsWith("~/"))?(e==="wsl"?"/home/[^/]+":"[a-z]:/users/[^/]+"):"";
+ return new RegExp("^"+home+(home?s.slice(1):s).replace(/[.*+?^${}()|[\]\\]/g,"\\$&")+"(/|$)")}
+function setAreas(list){AREAS=[...(list||[]).map((a,n)=>{const e=a.env==="wsl"?"wsl":"win";const re=a.folders.map(f=>areaRe(f,e));
+ return["a:"+e+":"+a.name,a.name,{test:p=>re.some(r=>r.test(p))},e]}),...OTHERS]}
+function area(i){const p=(i.cwd||"").replace(/\\/g,"/").toLowerCase(),e=env(i);
+ const a=AREAS.find(a=>a[3]===e&&a[2]&&a[2].test(p));return a?a[0]:e==="wsl"?"wother":"other"}
+let data=null, stopped=false; let retry=0;const only=new Set(), onlyArea=new Set(), onlyEnv=new Set();  // empty = All
+ const open=new Set();
+let shut=new Set();try{shut=new Set(JSON.parse(localStorage.getItem("shut")||"[]"))}catch(e){}  // collapsed groups
+function saveShut(){try{localStorage.setItem("shut",JSON.stringify([...shut]))}catch(e){}}
+const $=s=>document.querySelector(s);
+function el(tag,cls,text){const e=document.createElement(tag);if(cls)e.className=cls;if(text!=null)e.textContent=text;return e}
+function ago(iso){if(!iso)return"";const d=new Date(iso),s=(Date.now()-d)/1000;
+ if(s<90)return"just now";if(s<3600)return Math.round(s/60)+" min ago";if(s<86400)return Math.round(s/3600)+" h ago";
+ return d.toLocaleDateString(undefined,{day:"numeric",month:"short"})+" "+d.toLocaleTimeString([],{hour:"2-digit",minute:"2-digit"})}
+function full(iso){return iso?new Date(iso).toLocaleString():""}
+let toastT;function toast(m){const t=$("#toast");t.textContent=m;t.classList.add("show");clearTimeout(toastT);toastT=setTimeout(()=>t.classList.remove("show"),Math.max(1800,Math.min(12000,m.length*70)))}
+async function copy(text,where){try{await navigator.clipboard.writeText(text)}catch(e){const a=el("textarea");a.value=text;
+ document.body.append(a);a.select();document.execCommand("copy");a.remove()}toast("Copied - paste it in "+(where||"PowerShell"))}
+async function dismiss(body,label){if(!confirm("Hide "+label+" from the list?\n(Undo: resume it and /park.)"))return;
+ try{const r=await fetch("/api/dismiss",{method:"POST",headers:{"Content-Type":"application/json","X-Tracker-Token":TOKEN},
+ body:JSON.stringify(body)});if(r.status===403)return toast("Server was restarted: reload this page first");const j=await r.json();toast(j.message||"done")}catch(e){toast("Page server not reachable")}load()}
+function rowBody(i){return Object.assign(i.kind==="legacy"?{kind:"legacy",name:i.name,id:i.id}:{kind:"session",id:i.id},{wsl:$("#wsl").checked})}
+async function openDir(i){try{const r=await fetch("/api/open",{method:"POST",headers:{"Content-Type":"application/json","X-Tracker-Token":TOKEN},
+ body:JSON.stringify(rowBody(i))});
+ if(r.status===403)return toast("Server was restarted: reload this page first");const j=await r.json();toast(j.ok?"Opened in File Explorer":j.message||"failed")}
+ catch(e){toast("Page server not reachable")}}
+// 📂 before a folder: opens it in File Explorer. In the row the whole path is the link; in the details only the icon.
+function folderIcon(i,own){const f=el("span","fold","\u{1F4C2}");f.title="Open in File Explorer: "+i.cwd;
+ if(own)f.onclick=e=>{e.stopPropagation();openDir(i)};return f}
+const diffing=new Set();  // rows whose diff is being worked out; their buttons stay disabled across re-renders
+// One diff button per repo the server found for the row: "" = the folder itself, else a child repo's name.
+// Row button: one repo = "diff"; several = "diff ▾ n", which opens a small menu of the repos (keeps the folder visible).
+function rowDiff(i){const rs=i.repos||[];if(rs.length<2)return rs.map(r=>diffBtn(i,r));
+ const busy=rs.some(r=>diffing.has(key(i)+"|"+r));const b=el("button","btn diff","diff ▾ "+rs.length+(busy?"…":""));
+ b.title="Show diff: "+rs.length+" repos in this folder ("+rs.join(", ")+")";b.onclick=e=>{e.stopPropagation();repoMenu(i,b)};return [b]}
+function closeMenu(){document.querySelectorAll(".repomenu").forEach(m=>m.remove())}
+function repoMenu(i,b){const open=document.querySelector(".repomenu");closeMenu();if(open&&open.dataset.k===key(i))return;
+ const m=el("div","repomenu");m.dataset.k=key(i);m.append(el("div","hd","Show diff for"));
+ for(const repo of i.repos){const x=diffBtn(i,repo,"");x.textContent=repo+(diffing.has(key(i)+"|"+repo)?"…":"");x.classList.remove("diff");
+  x.onclick=e=>{e.stopPropagation();closeMenu();showDiff(i,repo)};m.append(x)}
+ m.onclick=e=>e.stopPropagation();document.body.append(m);const r=b.getBoundingClientRect();
+ m.style.top=Math.min(r.bottom+4,innerHeight-m.offsetHeight-8)+"px";m.style.left=Math.max(8,Math.min(r.left,innerWidth-m.offsetWidth-8))+"px"}
+document.addEventListener("click",closeMenu);document.addEventListener("keydown",e=>{if(e.key==="Escape")closeMenu()});
+addEventListener("scroll",closeMenu,true);
+function diffBtn(i,repo,label){const k=key(i)+"|"+repo,busy=diffing.has(k);const b=el("button","btn diff",(label||"diff")+(repo?" "+repo:"")+(busy?"…":""));
+ b.disabled=busy;b.title="Show diff: what "+(repo||"this repo")+" has committed and not pushed (git pushdiff)"+(env(i)==="wsl"?", in a Windows Terminal tab":"");
+ b.onclick=e=>{e.stopPropagation();showDiff(i,repo)};return b}
+async function showDiff(i,repo){const k=key(i)+"|"+repo;if(diffing.has(k))return;diffing.add(k);render();
+ const t=$("#toast");t.textContent="Working out the diff (can take up to a minute)…";t.classList.add("show");
+ try{const r=await fetch("/api/diff",{method:"POST",headers:{"Content-Type":"application/json","X-Tracker-Token":TOKEN},
+ body:JSON.stringify(Object.assign(rowBody(i),{repo}))});
+ if(r.status===403)return toast("Server was restarted: reload this page first");const j=await r.json();toast(j.ok?"Opening diff: "+j.message:j.message||"failed")}
+ catch(e){toast("Page server not reachable")}finally{diffing.delete(k);render()}}
+function status(i){if(i.kind==="legacy")return"old Notion row";switch(i.state){case"running":return"running, "+ago(i.start);
+ case"parked":return"parked "+ago(i.marked);case"done":return"done "+ago(i.marked);
+ case"exited":return"exited "+ago(i.end);default:return"no exit (crash/reboot)"}}
+function key(i){return i.kind+":"+(i.id||i.name)}
+function kv(box,k,v,mono){if(!v&&v!==0)return;box.append(el("div","k",k));box.append(el("div","v"+(mono?" mono":""),v))}
+// ---- live status (polled every 2 s; patches the rows in place, never rebuilds the list) ----
+let stale=false;  // newer data is loaded but a text selection kept it from being shown
+const leaving={}; // session ID -> when its live status went away (it is closing)
+const fresh=new Set(); // closing sessions whose mark was reloaded since
+const tries={};   // reloads spent on a Running row that has no live status
+let live={}, liveNote="", onlyWaiting=false, waitKey="", idKey=null, seen={};
+try{seen=JSON.parse(localStorage.getItem("seen")||"{}")||{}}catch(e){}
+const sinceMs=v=>v.since?Date.parse(v.since):0;
+function saveSeen(){try{localStorage.setItem("seen",JSON.stringify(seen))}catch(e){}}
+function look(id){if(live[id]){seen[id]=Date.now();saveSeen();patch()}}
+function isWaiting(i){return i.kind==="session"&&(live[i.id]||{}).status==="waiting"}
+// A session that just ended stays in Running for a few seconds, so its closing label can be read: its end line is
+// often written before its status goes away, and then the row would leave Running without any label.
+const HOLD=4000;
+function held(i){return i.state!=="running"&&leaving[i.id]&&Date.now()-leaving[i.id]<HOLD}
+// Where a closing session is about to land, from its last /park or /close mark.
+function endingSig(id){const i=leaving[id]&&data&&Object.values(data.groups).flat().find(i=>i.id===id);
+ if(!i||Date.now()-leaving[id]>30000||(i.state!=="running"&&!held(i)))return["",""];if(!fresh.has(id))return null;
+ return i.mark==="park"?["ending","parking…"]:i.mark==="done"?["ending","closing…"]:["unmarked","exiting…"]}
+function sigOf(id){const v=live[id];if(!v)return endingSig(id);switch(v.status){
+ case"waiting":return["waiting","✋ "+(v.waitingFor||"waiting")];case"busy":return["working","working"];
+ case"idle":return sinceMs(v)>(seen[id]||0)?["fresh","● new reply"]:["","idle"];default:return["",""]}}
+function paint(r){const g=sigOf(r.dataset.sid);if(!g)return;const[c,t]=g,e=r.querySelector(".sig");
+ if(e.textContent!==t)e.textContent=t;e.className="sig "+c;r.classList.toggle("hand",c==="waiting");
+ e.title=c==="waiting"?"Blocked: answer in its window":c==="fresh"?"Click the row to mark as seen":c==="unmarked"?"Closing without /park or /close":""}
+function patch(){document.querySelectorAll(".row[data-sid]").forEach(paint);waitChip();
+ const n=waitingCount();document.title=(n?"("+n+") ":"")+"Claude sessions"}
+function waitingCount(){return Object.values(live).filter(v=>v.status==="waiting").length}
+function waitChip(){const n=waitingCount(),box=$("#waits");if(!box.firstChild){const ch=el("label","chip"),c=el("input");
+  c.type="checkbox";c.onchange=()=>{onlyWaiting=c.checked;render()};ch.append(c,"✋ Waiting for me",el("b",null,0));box.append(ch)}
+ const ch=box.firstChild;ch.querySelector("b").textContent=n;ch.classList.toggle("on",onlyWaiting);
+ ch.querySelector("input").checked=onlyWaiting}
+function setNote(t){liveNote=t;const f=$("#livenote");if(f)f.textContent=t}
+let pollTimer=0,polling=false;
+async function poll(){clearTimeout(pollTimer);if(stopped||polling)return;polling=true;try{const r=await fetch("/api/status"+($("#wsl").checked?"":"?wsl=0"),{cache:"no-store"});if(!r.ok)throw new Error(r.status);
+  const d=await r.json();if(stopped){polling=false;return}
+  for(const id in live)if(d.available&&!d.sessions[id]){leaving[id]=Date.now();fresh.delete(id);setTimeout(()=>{if(selecting())stale=true;else render()},HOLD+50)}
+  live=d.sessions;for(const id in leaving)if(live[id]||Date.now()-leaving[id]>30000)delete leaving[id];
+  const ids=Object.keys(live).sort();let dirty=false;
+  for(const id of ids)if(!(id in seen)){seen[id]=Math.max(Date.now(),sinceMs(live[id]));dirty=true}
+  if(ids.length)for(const id of Object.keys(seen))if(!live[id]){delete seen[id];dirty=true}
+  if(dirty)saveSeen();
+  setNote(!d.available?" · live status unavailable (Claude Code changed its files?)":d.unknown?" · "+d.unknown+" open without a status":"");
+  const wk=ids.filter(i=>live[i].status==="waiting").join(),k=ids.join();
+  // A closing session loses its status file before its end line is written, so one reload can come too early:
+  // keep reloading (up to 15 times) while a Running row has no live status.
+  let late=false;if(d.available&&data)for(const i of data.groups.running){
+   if(live[i.id])delete tries[i.id];else if((tries[i.id]=(tries[i.id]||0)+1)<=15)late=true}
+  // wait for the reload, so the ending label uses the newest mark
+  const moved=idKey!==null&&k!==idKey;idKey=k;if(late||moved)await load(true);
+  if(stale&&!selecting()){stale=false;render()}
+  if(wk!==waitKey&&data&&!selecting()){waitKey=wk;render()}else patch();
+ }catch(e){live={};waitKey="";setNote(" · live status not reachable");patch()}
+ polling=false;clearTimeout(pollTimer);if(!stopped)pollTimer=setTimeout(poll,2000)}
+window.addEventListener("storage",e=>{if(e.key==="seen"){try{seen=JSON.parse(e.newValue||"{}")||{}}catch(x){}patch()}});
+function selecting(){const x=getSelection();return!x.isCollapsed&&$("#main").contains(x.anchorNode)}
+function row(i){const r=el("div","row "+(i.state||"legacy")+(open.has(key(i))?" open":""));
+ const l=el("div","line");l.title="Click to expand, drag to select text";
+ l.append(el("span","caret","▶"));l.append(el("span","dot"));l.append(el("span","name",i.name||"(no name)"));const ev=el("span","env "+env(i));{const g=el("span","logo");g.innerHTML=env(i)==="wsl"?UBUNTU:WINLOGO;ev.append(g)}ev.append(env(i)==="wsl"?"WSL":"Windows");l.append(ev);l.append(el("span","sig"));
+ const d=el("span","dir");if(i.cwd)d.append(folderIcon(i));d.append(i.cwd||"(folder unknown)");
+ if(i.cwd){d.classList.add("link");d.title="Open in File Explorer: "+i.cwd;let pend;d.onclick=e=>{e.stopPropagation();clearTimeout(pend);if(e.detail===1)pend=setTimeout(()=>{if(!selecting())openDir(i)},300)}}
+ // Show diff sits next to the folder, outside .dir (a click inside .dir opens File Explorer).
+ const dc=el("span","dirc");dc.append(d);
+ dc.append(...rowDiff(i));l.append(dc);
+ l.append(el("span","when",status(i)));l.append(el("span","pend",i.pending!=null?i.pending+" pending":""));
+ const arts=(i.artifacts||[]).filter(a=>a.url.startsWith("https://claude.ai/"));
+ l.append(el("span","art",arts.length?arts.length+(arts.length>1?" artifacts":" artifact"):""));
+ const flip=()=>{const k=key(i);open.has(k)?open.delete(k):open.add(k);r.classList.toggle("open",open.has(k))};
+ // Drag selects text without expanding; a double-click selects a word and undoes its first click.
+ l.onclick=e=>{if(!selecting()&&i.id)look(i.id);if(e.detail===2){if(l.flipped)flip();l.flipped=false}
+  else if(e.detail<2){l.flipped=!selecting();if(l.flipped)flip()}};r.append(l);
+ const det=el("div","detail");const box=el("div","kv");
+ kv(box,"Next step",i.next);kv(box,"Folder",i.cwd,true);if(i.cwd){const v=box.lastChild;v.prepend(folderIcon(i,true))}kv(box,"Resume",i.resume,true);kv(box,"Session id",i.id,true);
+ kv(box,"HANDOFF",i.handoff,true);kv(box,"Started",full(i.start));
+ kv(box,"Ended",i.end?full(i.end)+(i.end_reason?" ("+i.end_reason+")":""):"");
+ kv(box,"Marked",i.marked?(i.state==="done"?"done ":"parked ")+full(i.marked):"");
+ if(arts.length){box.append(el("div","k",arts.length>1?"Artifacts":"Artifact"));const v=el("div","v links");
+  for(const x of arts){const d=el("div"),n=el("a",null,x.title);n.href=x.url;n.target="_blank";n.rel="noopener noreferrer";
+   d.append(n,el("span",null,"  "+ago(x.at)));v.append(d)}box.append(v)}
+ det.append(box);
+ const a=el("div","actions");
+ if(i.state!=="running"){const b=el("button","btn primary","Copy resume command");b.onclick=()=>copy(i.resume);a.append(b)}
+ if(i.state==="running"&&i.name&&!/^done - /i.test(i.name)){const b=el("button","btn primary","Copy rename to Done");
+  b.title="Paste in the session's window, then /close and /exit";b.onclick=()=>copy("/rename Done - "+i.name,"the session's window");a.append(b)}
+ if(i.id){const b=el("button","btn","Copy session id");b.onclick=()=>copy(i.id);a.append(b)}
+ for(const repo of i.repos||[]){const b=diffBtn(i,repo,"Show diff");b.classList.remove("diff");a.append(b)}
+ if(i.state!=="running"&&i.state!=="done"){const b=el("button","btn","Dismiss");
+  b.onclick=()=>dismiss(i.kind==="legacy"?{kind:"legacy",name:i.name,id:i.id}:{kind:"session",id:i.id},i.name);a.append(b)}
+ det.append(a);r.append(det);if(i.kind==="session"){r.dataset.sid=i.id;paint(r)}return r}
+function inArea(i){return(!onlyEnv.size||onlyEnv.has(env(i)))&&(!onlyArea.size||onlyArea.has(area(i)))}
+function inGroup(g){return!only.size||only.has(g)}
+// One row of checkbox filters. "All" clears the others; the others can be combined.
+function chips(box,sel,opts){const total=opts.reduce((n,o)=>n+o[2],0);
+ const focus=box.contains(document.activeElement)?document.activeElement.dataset.k:null;box.replaceChildren();
+ for(const[k,label,n]of[["","All",total],...opts]){const on=k?sel.has(k):!sel.size;
+  const ch=el("label","chip"+(on?" on":"")),c=el("input");c.type="checkbox";c.checked=on;c.dataset.k=k;
+  c.onchange=()=>{if(!k)sel.clear();else sel.has(k)?sel.delete(k):sel.add(k);render()};
+  ch.append(c,label,el("b",null,n));box.append(ch);if(focus===k)c.focus()}}
+function match(i){if(!inArea(i)||(onlyWaiting&&!isWaiting(i)))return false;const q=$("#q").value.trim().toLowerCase();return!q||((i.name||"")+" "+(i.cwd||"")).toLowerCase().includes(q)}
+function sets(){const showDone=$("#done").checked;return GROUPS.filter(g=>g[0]!=="done"||showDone).map(g=>{
+ const items=g[0]==="legacy"?data.legacy:g[0]==="batch"?data.batch:g[0]!=="running"?data.groups[g[0]].filter(i=>!held(i)):
+  [...data.groups.running,...Object.values(data.groups).flat().filter(held).map(i=>({...i,state:"running"}))];
+ return[g,g[0]==="running"?[...items].sort((a,b)=>isWaiting(b)-isWaiting(a)):items]})
+ .filter(([g,items])=>(g[0]!=="batch"&&g[0]!=="legacy")||items.length)}
+function render(){if(!data)return;const m=$("#main");m.replaceChildren();
+ const shown=sets();for(const k of[...only])if(!shown.some(([g])=>g[0]===k))only.delete(k);
+ // Done is the last chip; while it is off an invisible one keeps its place, so nothing moves when it is ticked.
+ const last=shown.filter(([g])=>g[0]==="done");
+ chips($("#counts"),only,[...shown.filter(([g])=>g[0]!=="done"),...last].map(([g,items])=>[g[0],g[1],items.filter(inArea).length]));
+ if(!last.length){const r=el("span","chip room"),c=el("input");c.type="checkbox";c.disabled=true;
+  r.append(c,"Done",el("b",null,data.groups.done.filter(inArea).length));$("#counts").append(r)}
+ const inGroups=shown.flatMap(([g,items])=>inGroup(g[0])?items:[]);
+ if(data.wsl||inGroups.some(i=>env(i)==="wsl"))chips($("#envs"),onlyEnv,ENVS.map(e=>[e[0],e[1],inGroups.filter(i=>env(i)===e[0]).length]));
+ else{onlyEnv.clear();$("#envs").replaceChildren()}
+ const areas=AREAS.filter(a=>!onlyEnv.size||onlyEnv.has(a[3]));for(const k of[...onlyArea])if(!areas.some(a=>a[0]===k))onlyArea.delete(k);
+ chips($("#areas"),onlyArea,areas.map(a=>[a[0],a[1],inGroups.filter(i=>area(i)===a[0]&&(!onlyEnv.size||onlyEnv.has(env(i)))).length]));
+ if(AREAS.length===OTHERS.length){const h=el("span","small");h.textContent="Group by project: python tracker.py areas --suggest";
+  h.title="Proposes project areas from your past sessions (README, Project areas)";$("#areas").append(h)}
+ for(const[g,items]of sets()){if(!inGroup(g[0]))continue;
+  const s=el("section"),list=items.filter(match);
+  const h=el("h2"),hb=el("button");hb.append(el("span","caret","▶"),g[1]+" ("+(list.length<items.length?list.length+" of ":"")+items.length+")");
+  const fold=()=>{s.classList.toggle("shut",shut.has(g[0]));hb.setAttribute("aria-expanded",!shut.has(g[0]))};
+  hb.onclick=()=>{shut.has(g[0])?shut.delete(g[0]):shut.add(g[0]);saveShut();fold()};fold();h.append(hb);s.append(h);
+  const box=el("div","list");if(!list.length)box.append(el("div","empty",items.length?"No match for the filter.":"None."));
+  else list.forEach(i=>box.append(row(i)));s.append(box);
+  if(g[0]==="batch"&&items.length&&list.length===items.length){const b=el("button","btn","Dismiss all batch rows");b.style.marginTop="8px";
+   b.onclick=()=>dismiss({kind:"batch"},"all "+items.length+" batch rows");s.append(b)}
+  m.append(s)}
+ m.append(el("div","foot","Updated "+new Date(data.generated).toLocaleTimeString()+" · refreshes every 30 s"+
+  (data.bad_lines?" · "+data.bad_lines+" unreadable lines skipped":"")+(data.last_error?" · last hook error: "+data.last_error:"")));
+ const n=el("span",null,liveNote);n.id="livenote";m.lastChild.append(n);showBackup();patch()}
+// Age of the last good backup: up to 12 h green, 12-24 h amber, 24-48 h red, over 48 h (or none) blinking red.
+function showBackup(){const b=data&&data.backup||{},s=$("#bkinfo");$("#backup").hidden=s.hidden=!b.set;if(!b.set)return;
+ const bad=b.last&&b.last.startsWith("backup failed"),h=b.ok_at?(Date.now()-new Date(b.ok_at))/3600000:Infinity;
+ s.className=h<12?"fresh":h<24?"aging":h<48?"old":"stale";
+ s.textContent=b.ok_at?"Last backup "+ago(b.ok_at):"No backup yet";
+ if(bad)s.append(el("span","fail"," · last attempt failed"));
+ s.title=(b.ok_at?"Last good backup: "+full(b.ok_at)+"\n":"")+(b.last?"Last attempt: "+full(b.last_at)+"\n"+b.last:"")}
+$("#backup").onclick=async()=>{const btn=$("#backup");btn.disabled=true;btn.textContent="Backing up…";
+ try{const r=await fetch("/api/backup",{method:"POST",headers:{"X-Tracker-Token":TOKEN}});
+  const j=await r.json().catch(()=>({}));toast(r.status===403?"Not backed up. Server was restarted: reload this page first":j.message||("error "+r.status))}
+ catch(e){toast("Page server not reachable")}btn.disabled=false;btn.textContent="Back up now";load(true)};
+function allItems(){return sets().flatMap(([g,items])=>inGroup(g[0])?items.filter(match):[])}
+$("#expand").onclick=()=>{shut.clear();saveShut();allItems().forEach(i=>open.add(key(i)));render()};
+$("#collapse").onclick=()=>{open.clear();render()};
+// auto: a timed refresh, which must not drop a text selection
+function q(){const p=[];if($("#headless").checked)p.push("all=1");if(!$("#wsl").checked)p.push("wsl=0");return p.length?"?"+p.join("&"):""}
+async function load(auto){if(stopped)return;try{const r=await fetch("/api/sessions"+q(),{cache:"no-store"});
+ if(!r.ok)throw new Error(r.status);data=await r.json();setAreas(data.areas);$("#wslbox").hidden=!data.wsl;for(const id in leaving)fresh.add(id);$("#banner").classList.remove("show");stale=auto&&selecting();if(!stale)render()}
+ catch(e){const b=$("#banner");b.textContent="Page server not reachable - showing the last list. Start it with the claude-session-tracker shortcut (Start menu); this page reconnects by itself.";
+  b.classList.add("show");clearTimeout(retry);retry=setTimeout(()=>load(true),5000)}}
+$("#stop").onclick=async()=>{if(!confirm("Stop the sessions page server?\nStart it again with the claude-session-tracker shortcut (Start menu)."))return;
+ try{const r=await fetch("/api/stop",{method:"POST",headers:{"X-Tracker-Token":TOKEN}});
+  if(!r.ok)return toast(r.status===403?"Not stopped. Server was restarted: reload this page first":"Not stopped: error "+r.status)}
+ catch(e){return toast("Page server not reachable")}stopped=true;live={};patch();
+ const b=$("#banner");b.textContent="Server stopped. Start it again with the claude-session-tracker shortcut (Start menu), then reload this page.";b.classList.add("show")};
+$("#q").oninput=render;$("#done").onchange=render;$("#headless").onchange=()=>load();
+try{$("#wsl").checked=localStorage.getItem("wsl")!=="0"}catch(e){$("#wsl").checked=true}
+$("#wsl").onchange=()=>{try{localStorage.setItem("wsl",$("#wsl").checked?"1":"0")}catch(e){}load();poll()};load();poll();setInterval(()=>load(true),30000);
+document.addEventListener("visibilitychange",()=>{if(!document.hidden){load(true);poll()}});
+</script></body></html>

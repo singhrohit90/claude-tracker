@@ -1,0 +1,715 @@
+"""Tests for the browser page (tracker_web.py). Run: python -m unittest discover -s tests"""
+import json
+import os
+import re
+import socket
+import subprocess
+import sys
+import tempfile
+import time
+import unittest
+import urllib.error
+import urllib.request
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+ROOT = os.path.dirname(HERE)
+sys.path.insert(0, HERE)
+from test_tracker import end, publish, start  # noqa: E402
+
+OLD_ID, TRACKED_ID = "11111111-1111-1111-1111-111111111111", "22222222-2222-2222-2222-222222222222"
+
+
+def free_port():
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        return s.getsockname()[1]
+
+
+class Web(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.dir = tempfile.TemporaryDirectory()
+        d = cls.dir.name
+        with open(os.path.join(d, "session-events.jsonl"), "w") as f:
+            f.write(json.dumps(start("bbbb2222", 0, cwd=d)) + "\n" + json.dumps(end("bbbb2222", 5)) + "\n")
+        os.makedirs(os.path.join(d, "projects", "p"))
+        for sid, n in ((OLD_ID, 1), (TRACKED_ID, 2)):
+            with open(os.path.join(d, "projects", "p", sid + ".jsonl"), "w") as f:
+                f.write("".join(publish(f"https://claude.ai/artifact/{n}{i}", f"t{i}", i) for i in range(n)))
+        with open(os.path.join(d, "tracker-legacy.json"), "w") as f:
+            json.dump([{"name": "Old one", "session_id": OLD_ID, "cwd": r"C:\old"}, {"name": "v4.29.0 x v1", "cwd": r"C:\b"},
+                       {"name": "Bad ID", "session_id": ["x"], "cwd": r"C:\c"}, {"name": "Bad ID 2", "session_id": 5}], f)
+        with open(os.path.join(d, "session-intent.jsonl"), "w") as f:
+            f.write(json.dumps({"at": "2026-11-29T10:00:00+08:00", "session_id": TRACKED_ID, "intent": "park",
+                                "name": "tracked", "cwd": d}) + "\n")
+        cls.port = free_port()
+        env = dict(os.environ, TRACKER_HOME=d, TRACKER_PORT=str(cls.port))
+        cls.proc = subprocess.Popen([sys.executable, os.path.join(ROOT, "tracker.py"), "serve", "--no-browser"],
+                                    env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        cls.base = f"http://127.0.0.1:{cls.port}"
+        for _ in range(50):
+            try:
+                urllib.request.urlopen(cls.base + "/ping", timeout=1)
+                break
+            except OSError:
+                time.sleep(0.1)
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.proc.terminate()
+        cls.proc.wait(5)
+        cls.dir.cleanup()
+
+    def get(self, p):
+        with urllib.request.urlopen(self.base + p, timeout=5) as r:
+            return r.read().decode()
+
+    def post(self, body, token, host=None):
+        req = urllib.request.Request(self.base + "/api/dismiss", data=json.dumps(body).encode(), method="POST",
+                                     headers={"Content-Type": "application/json", "X-Tracker-Token": token})
+        if host:
+            req.add_header("Host", host)
+        try:
+            with urllib.request.urlopen(req, timeout=5) as r:
+                return r.status
+        except urllib.error.HTTPError as e:
+            return e.code
+
+    def token(self):
+        return re.search(r'const TOKEN="([^"]+)"', self.get("/")).group(1)
+
+    @unittest.skipUnless(__import__("shutil").which("node"), "node not installed")
+    def test_page_script_parses(self):
+        js = re.search(r"<script>(.*)</script>", self.get("/"), re.S).group(1)
+        with tempfile.NamedTemporaryFile("w", suffix=".js", delete=False, encoding="utf-8") as f:
+            f.write(js)
+        try:
+            r = subprocess.run(["node", "--check", f.name], capture_output=True, text=True)
+            self.assertEqual(r.returncode, 0, r.stderr)
+        finally:
+            os.unlink(f.name)
+
+    def test_api_groups(self):
+        d = json.loads(self.get("/api/sessions"))
+        self.assertEqual([i["id"] for i in d["groups"]["notparked"]], ["bbbb2222"])
+        self.assertEqual(d["groups"]["notparked"][0]["mark"], "")
+        self.assertEqual([i["name"] for i in d["legacy"]], ["Old one", "Bad ID", "Bad ID 2"])
+        self.assertEqual(len(d["batch"]), 1)
+
+    def test_status_shape_and_host_check(self):
+        self.assertEqual(json.loads(self.get("/api/status")), {"available": True, "unknown": 0, "sessions": {}})
+        self.assertEqual(json.loads(self.get("/api/status?wsl=0")), {"available": True, "unknown": 0, "sessions": {}})
+        self.assertFalse(json.loads(self.get("/api/sessions?all=1&wsl=0"))["wsl"])
+        req = urllib.request.Request(self.base + "/api/status", headers={"Host": "evil.example:80"})
+        with self.assertRaises(urllib.error.HTTPError) as c:
+            urllib.request.urlopen(req, timeout=5)
+        self.assertEqual(c.exception.code, 403)
+        c.exception.close()
+
+    def test_artifacts_in_session_and_old_rows(self):
+        d = json.loads(self.get("/api/sessions"))
+        self.assertEqual([a["title"] for a in d["legacy"][0]["artifacts"]], ["t0"])
+        s = [i for i in d["groups"]["parked"] if i["id"] == TRACKED_ID][0]
+        self.assertEqual([a["title"] for a in s["artifacts"]], ["t1", "t0"])
+
+    def test_post_needs_token_and_local_host(self):
+        self.assertEqual(self.post({"kind": "legacy", "name": "x"}, "wrong"), 403)
+        self.assertEqual(self.post({"kind": "legacy", "name": "x"}, self.token(), host="evil.example:80"), 403)
+
+    def test_dismiss_batch_never_overwrites_an_unreadable_rows_file(self):
+        p = os.path.join(self.dir.name, "tracker-legacy.json")
+        with open(p) as f:
+            good = f.read()
+        try:
+            with open(p, "w") as f:
+                f.write("[{")
+            self.assertEqual(self.post({"kind": "batch"}, self.token()), 400)
+            with open(p) as f:
+                self.assertEqual(f.read(), "[{")
+        finally:
+            with open(p, "w") as f:
+                f.write(good)
+
+    def test_backup_button_without_a_clone_fails_and_is_shown(self):
+        req = urllib.request.Request(self.base + "/api/backup", data=b"", method="POST",
+                                     headers={"X-Tracker-Token": self.token()})
+        with self.assertRaises(urllib.error.HTTPError) as c:
+            urllib.request.urlopen(req, timeout=10)
+        self.assertEqual(c.exception.code, 400)
+        self.assertIn("no clone", json.loads(c.exception.read())["message"])
+        c.exception.close()
+        b = json.loads(self.get("/api/sessions"))["backup"]
+        self.assertTrue(b["last"].startswith("backup failed: no clone"))
+        self.assertEqual(b["ok_at"], "")
+
+    def test_dismiss_moves_rows(self):
+        tok = self.token()
+        self.assertEqual(self.post({"kind": "session", "id": "bbbb2222"}, tok), 200)
+        self.assertEqual(self.post({"kind": "batch"}, tok), 200)
+        d = json.loads(self.get("/api/sessions"))
+        self.assertEqual(d["groups"]["notparked"], [])
+        self.assertEqual(d["batch"], [])
+
+
+    def test_open_folder_only_for_a_known_row_and_existing_folder(self):
+        tok = self.token()
+        for body in ({"kind": "session", "id": "nope"}, {"kind": "legacy", "name": "Old one", "id": OLD_ID},
+                     {"kind": "x"}):
+            req = urllib.request.Request(self.base + "/api/open", data=json.dumps(body).encode(), method="POST",
+                                         headers={"Content-Type": "application/json", "X-Tracker-Token": tok})
+            with self.assertRaises(urllib.error.HTTPError) as c:
+                urllib.request.urlopen(req, timeout=10)
+            self.assertEqual(c.exception.code, 400)
+            c.exception.close()
+        req = urllib.request.Request(self.base + "/api/open", data=b"{}", method="POST")
+        with self.assertRaises(urllib.error.HTTPError) as c:
+            urllib.request.urlopen(req, timeout=10)
+        self.assertEqual(c.exception.code, 403)
+        c.exception.close()
+
+    def test_diff_needs_token_and_local_host(self):
+        for headers in ({"X-Tracker-Token": "wrong"}, {"X-Tracker-Token": self.token(), "Host": "evil.example"}):
+            req = urllib.request.Request(self.base + "/api/diff", data=b'{"kind":"session","id":"bbbb2222"}',
+                                         method="POST", headers=headers)
+            with self.assertRaises(urllib.error.HTTPError) as c:
+                urllib.request.urlopen(req, timeout=10)
+            self.assertEqual(c.exception.code, 403)
+            c.exception.close()
+
+
+class OpenFolder(unittest.TestCase):
+    """folder_of/open_folder in-process, with os.startfile mocked so no Explorer window opens."""
+
+    def setUp(self):
+        import unittest.mock
+        self.tmp = tempfile.TemporaryDirectory()
+        self.home = os.path.join(self.tmp.name, "home")
+        self.proj = os.path.join(self.tmp.name, "proj")
+        self.root = os.path.join(self.tmp.name, "wslroot")
+        os.makedirs(self.home)
+        os.makedirs(self.proj)
+        os.makedirs(os.path.join(self.root, "home", "u", "work"))
+        with open(os.path.join(self.home, "session-events.jsonl"), "w") as f:
+            f.write(json.dumps(start("cccc3333", 0, cwd=self.proj)) + "\n")
+        with open(os.path.join(self.home, "tracker-legacy.json"), "w") as f:
+            json.dump([{"name": "Gone", "session_id": OLD_ID, "cwd": os.path.join(self.tmp.name, "gone")}], f)
+        self.env = unittest.mock.patch.dict(os.environ, {"TRACKER_HOME": self.home})
+        self.env.start()
+        import tracker_web
+        self.w = tracker_web
+        self.opened = []
+        self.sf = unittest.mock.patch("os.startfile", self.opened.append, create=True)
+        self.sf.start()
+        self.front = unittest.mock.patch.object(tracker_web, "_safe_front")
+        self.front.start()
+        self.win = unittest.mock.patch.object(tracker_web, "_explorer_windows", return_value=[])
+        self.win.start()
+
+    def tearDown(self):
+        self.win.stop()
+        self.front.stop()
+        self.sf.stop()
+        self.env.stop()
+        self.tmp.cleanup()
+
+    def test_opens_the_sessions_own_folder(self):
+        self.assertEqual(self.w.open_folder({"kind": "session", "id": "cccc3333"}), (True, f"opened {self.proj}"))
+        self.assertEqual(self.opened, [self.proj])
+
+    def test_missing_folder_or_unknown_row_opens_nothing(self):
+        ok, msg = self.w.open_folder({"kind": "legacy", "name": "Gone", "id": OLD_ID})
+        self.assertFalse(ok)
+        self.assertTrue(msg.startswith("folder not found"), msg)
+        self.assertEqual(self.w.open_folder({"kind": "session", "id": "zzz", "cwd": self.proj}), (False, "folder unknown"))
+        self.assertEqual(self.opened, [])
+
+    def test_wsl_folder_is_opened_through_the_wsl_share(self):
+        import tracker as t
+        rows = [{"id": "w1", "host": "wsl", "cwd": "/home/u/work"}]
+        cfg = {"distro": "D", "user": "u", "root": self.root, "home": ""}
+        import unittest.mock
+        with unittest.mock.patch.object(t, "collect", return_value=(rows, [], 0)), \
+                unittest.mock.patch.object(t, "wsl_config", return_value=cfg):
+            self.assertTrue(self.w.open_folder({"kind": "session", "id": "w1"})[0])
+        self.assertEqual(self.opened, [os.path.join(self.root, "home", "u", "work")])
+
+
+class ShowDiff(OpenFolder):
+    """show_diff and repos_of with subprocess mocked: no real git, no viewer, no terminal."""
+    test_opens_the_sessions_own_folder = test_missing_folder_or_unknown_row_opens_nothing = None
+    test_wsl_folder_is_opened_through_the_wsl_share = None
+    PLAN = "pushdiff: windows | branch main | origin/main...HEAD | 2 file(s) | viewer vscode"
+
+    def setUp(self):
+        import unittest.mock
+        super().setUp()
+        os.makedirs(os.path.join(self.proj, ".git"))
+        self.inst = unittest.mock.patch.object(self.w, "diff_installed", return_value=True)
+        self.installed = self.inst.start()
+        self.addCleanup(lambda: self.w.diff_installed is self.installed and self.inst.stop())
+
+    # git pushdiff not installed: no button, and a click says so without running anything
+    def test_not_installed_hides_the_button_and_runs_nothing(self):
+        self.plan()
+        self.installed.return_value = False
+        self.assertEqual(self.diff(), (False, self.w.not_installed()))
+        self.run_mock.assert_not_called()
+        self.popen.assert_not_called()
+        rows = [r for g in self.w.snapshot()["groups"].values() for r in g]
+        self.assertTrue(rows)
+        self.assertTrue(all(r["repos"] == [] for r in rows))
+        self.installed.return_value = True
+        rows = [r for g in self.w.snapshot()["groups"].values() for r in g]
+        self.assertIn([""], [r["repos"] for r in rows])
+
+    def test_git_without_pushdiff_is_explained(self):
+        self.plan(1, err="git: 'pushdiff' is not a git command. See 'git --help'.\n")
+        self.assertEqual(self.diff(), (False, self.w.not_installed()))
+        self.popen.assert_not_called()
+
+    def test_exit_127_shows_the_real_line(self):
+        # 127 can be the provider itself or a program it calls: show the shell's line, do not guess
+        self.plan(127, err="pushdiff.sh: line 9: delta: command not found\n")
+        self.assertEqual(self.diff(), (False, "a program the diff needs was not found: "
+                                              "pushdiff.sh: line 9: delta: command not found"))
+        self.popen.assert_not_called()
+
+    def test_missing_program_at_click_says_not_installed(self):
+        self.plan(exc=FileNotFoundError("git"))
+        self.assertEqual(self.diff(), (False, self.w.not_installed()))
+        self.popen.assert_not_called()
+
+    # the diff command is a setting (docs/diff-provider.md)
+    def config(self, value):
+        p = os.path.join(self.home, "tracker-config.json")
+        with open(p, "w", encoding="utf-8") as f:
+            json.dump(value, f)
+        self.addCleanup(lambda: os.path.exists(p) and os.remove(p))
+
+    def test_diff_command_setting(self):
+        w = self.w
+        self.assertEqual(w.diff_command(), "git pushdiff")                      # no settings file
+        for value, want in [({"diff": {"command": "mydiff  --side"}}, "mydiff --side"),
+                            ({"diff": {"command": "C:/tools/d.exe"}}, "C:/tools/d.exe"),
+                            ({"diff": {"command": "C:\\tools\\d.exe"}}, ""),     # refused: bash eats a \\
+                            ({"diff": {"command": ""}}, ""),                     # turned off
+                            ({"diff": {"command": "x; rm -rf ~"}}, ""),          # refused: ; would split the command
+                            ({"diff": {"command": 'x "y"'}}, ""),
+                            ({"diff": {"command": 5}}, ""),
+                            ({"diff": "nonsense"}, "git pushdiff"),
+                            ({"diff": {}}, "git pushdiff")]:
+            self.config(value)
+            with self.subTest(value=value):
+                self.assertEqual(w.diff_command(), want)
+
+    def test_custom_command_is_what_runs(self):
+        import unittest.mock
+        self.config({"diff": {"command": "mydiff --x"}})
+        self.plan(0, out=self.PLAN)
+        with unittest.mock.patch.object(self.w.shutil, "which", return_value=r"C:\bin\mydiff.EXE"):
+            self.assertTrue(self.diff()[0])
+        self.assertEqual(self.run_mock.call_args.args[0], [r"C:\bin\mydiff.EXE", "--x", "--plan"])
+        self.assertEqual(self.popen.call_args.args[0], [r"C:\bin\mydiff.EXE", "--x"])
+
+    def test_windows_needs_an_exe(self):
+        import unittest.mock
+        w = self.w
+        for found, want in [(r"C:\bin\d.exe", [r"C:\bin\d.exe", "-a"]), (r"C:\bin\d.cmd", None),
+                            (r"C:\bin\d.ps1", None), (None, None)]:
+            with self.subTest(found=found), unittest.mock.patch.object(w.shutil, "which", return_value=found):
+                self.assertEqual(w.win_argv("d -a"), want)
+        self.assertEqual(w.win_argv("git pushdiff"), ["git", "pushdiff"])
+        self.config({"diff": {"command": "d"}})
+        self.plan(0, out=self.PLAN)
+        with unittest.mock.patch.object(w.shutil, "which", return_value=r"C:\bin\d.cmd"):
+            self.assertEqual(self.diff(), (False, w.not_installed()))
+        self.run_mock.assert_not_called()
+
+    def test_failed_check_is_not_repeated_per_folder(self):
+        import subprocess as sp
+        import unittest.mock
+        self.inst.stop()
+        w = self.w
+        w._diff_cache.clear()
+        with unittest.mock.patch.object(w.subprocess, "run", side_effect=sp.TimeoutExpired("wsl.exe", 20)) as run:
+            for _ in range(5):
+                self.assertTrue(w.diff_installed("wsl", {"distro": "D", "user": "u"}))
+            self.assertEqual(run.call_count, 1)
+        w._diff_cache.clear()
+
+    def test_refused_command_is_logged_once(self):
+        import unittest.mock
+        import tracker as t
+        self.config({"diff": {"command": "x; y"}})
+        self.w._refused[0] = None
+        with unittest.mock.patch.object(t, "log") as log:
+            for _ in range(4):
+                self.assertEqual(self.w.diff_command(), "")
+        self.assertEqual(log.call_count, 1)
+
+    def test_turned_off_shows_no_button(self):
+        self.inst.stop()
+        self.config({"diff": {"command": ""}})
+        self.assertFalse(self.w.diff_installed("windows"))
+        self.assertEqual(self.w.not_installed(), 'diff is turned off (tracker-config.json, "diff")')
+        rows = [r for g in self.w.snapshot()["groups"].values() for r in g]
+        self.assertTrue(rows and all(r["repos"] == [] for r in rows))
+
+    def test_presence_check_per_command(self):
+        w = self.w
+        self.assertEqual(w._presence("git pushdiff")[0],
+                         "git config --get alias.pushdiff >/dev/null || command -v git-pushdiff >/dev/null")
+        self.assertEqual(w._presence("mydiff --x")[0], "command -v mydiff >/dev/null")
+
+    def test_pushdiff_check(self):
+        import subprocess as sp
+        import unittest.mock
+        self.inst.stop()
+        w = self.w
+        cfg = {"distro": "D", "user": "u"}
+        cases = [  # host, which(), run() result or exception, expected
+            ("windows", "C:/bin/git-pushdiff", None, True),
+            ("windows", None, sp.CompletedProcess([], 0), True),
+            ("windows", None, sp.CompletedProcess([], 1), False),
+            ("windows", None, FileNotFoundError("git"), True),    # cannot check: keep the button
+            ("wsl", None, sp.CompletedProcess([], 0), True),
+            ("wsl", None, sp.CompletedProcess([], 1), False),
+            ("wsl", None, sp.TimeoutExpired("wsl.exe", 20), True),
+        ]
+        for host, which, res, want in cases:
+            w._diff_cache.clear()
+            kw = {"side_effect": res} if isinstance(res, Exception) else {"return_value": res}
+            with self.subTest(host=host, which=which, res=res), \
+                    unittest.mock.patch.object(w.shutil, "which", return_value=which), \
+                    unittest.mock.patch.object(w.subprocess, "run", **kw) as run:
+                self.assertEqual(w.diff_installed(host, cfg), want)
+                if host == "wsl":
+                    self.assertEqual(run.call_args[0][0][:5], ["wsl.exe", "-d", "D", "-u", "u"])
+        w._diff_cache.clear()
+        with unittest.mock.patch.object(w.subprocess, "run") as run:
+            self.assertFalse(w.diff_installed("wsl", None))   # WSL not set up
+            run.assert_not_called()
+        w._diff_cache.clear()
+
+    def plan(self, code=0, out="", err="", exc=None):
+        import subprocess as sp
+        import unittest.mock
+        r = sp.CompletedProcess([], code, out, err)
+        run = unittest.mock.patch.object(self.w, "_plan", side_effect=exc, return_value=r)
+        pop = unittest.mock.patch.object(self.w.subprocess, "Popen")
+        self.run_mock, self.popen = run.start(), pop.start()
+        self.addCleanup(run.stop)
+        self.addCleanup(pop.stop)
+
+    def diff(self, sid="cccc3333", repo=None):
+        body = {"kind": "session", "id": sid}
+        if repo is not None:
+            body["repo"] = repo
+        return self.w.show_diff(body)
+
+    def wsl_rows(self, cwd="/home/u/work"):
+        """One WSL row whose folder is <root>/home/u/work, with WSL set up."""
+        import tracker as t
+        import unittest.mock
+        rows = [{"id": "w1", "host": "wsl", "cwd": cwd}]
+        cfg = {"distro": "Ubuntu-24.04", "user": "u", "root": self.root, "home": ""}
+        for p in (unittest.mock.patch.object(t, "collect", return_value=(rows, [], 0)),
+                  unittest.mock.patch.object(t, "wsl_config", return_value=cfg)):
+            p.start()
+            self.addCleanup(p.stop)
+        return os.path.join(self.root, "home", "u", "work")
+
+    # repos_of: where a diff can run
+    def test_repos_of(self):
+        ws = os.path.join(self.tmp.name, "ws")
+        for d in ("ws/b-repo/.git", "ws/a-repo/.git", "ws/plain/sub", "wt", "plain2"):
+            os.makedirs(os.path.join(self.tmp.name, d))
+        with open(os.path.join(self.tmp.name, "wt", ".git"), "w") as f:
+            f.write("gitdir: elsewhere\n")
+        nested = os.path.join(self.proj, "src", "pkg")
+        os.makedirs(nested)
+        self.assertEqual(self.w.repos_of(self.proj), [""])                       # the folder is a repo
+        self.assertEqual(self.w.repos_of(nested), [""])                          # inside a repo
+        self.assertEqual(self.w.repos_of(os.path.join(self.tmp.name, "wt")), [""])  # .git file: a worktree
+        self.assertEqual(self.w.repos_of(ws), ["a-repo", "b-repo"])               # workspace: child repos
+        top = self.tmp.name   # the parent search stops here, so a .git above the temp folder cannot count
+        self.assertEqual(self.w.repos_of(os.path.join(self.tmp.name, "plain2"), stop=top), [])
+        self.assertEqual(self.w.repos_of(os.path.join(self.tmp.name, "missing"), stop=top), [])
+        os.makedirs(os.path.join(ws, ".x"))
+        os.makedirs(os.path.join(self.tmp.name, ".git"))
+        self.assertEqual(self.w.repos_of(ws), ["a-repo", "b-repo"])              # a parent repo does not hide them
+        self.assertEqual(self.w.repos_of(os.path.join(self.tmp.name, "plain2")), [""])  # inside the parent repo
+        import unittest.mock
+        with unittest.mock.patch.object(self.w, "MAX_CHILDREN", 1):
+            self.assertEqual(self.w.repos_of(ws), [""])                           # too many entries: not listed
+        self.assertEqual(self.w.repos_of(None), [])
+
+    def test_snapshot_works_out_repos_once_per_folder_and_remembers_them(self):
+        import unittest.mock
+        self.w._repos_cache.clear()
+        with unittest.mock.patch.object(self.w, "repos_of", wraps=self.w.repos_of) as ro:
+            s = self.w.snapshot(show_all=True, wsl=False)
+            n = ro.call_count
+            self.w.snapshot(show_all=True, wsl=False)
+        items = [i for g in s["groups"].values() for i in g]
+        self.assertEqual([i["repos"] for i in items if i["id"] == "cccc3333"], [[""]])
+        self.assertEqual(n, len({c.args for c in ro.call_args_list}))
+        self.assertEqual(ro.call_count, n)   # the second refresh used the remembered results
+
+    def test_wsl_folder_repos_through_the_share(self):
+        wsl_dir = self.wsl_rows()
+        os.makedirs(os.path.join(wsl_dir, ".git"))
+        import tracker as t
+        self.assertEqual(self.w.repos_of(self.w.local_dir("/home/u/work", "wsl", t.wsl_config())), [""])
+        self.assertIsNone(self.w.local_dir("/home/u/work", "wsl", {}))
+
+    # Windows rows
+    def test_normal_plan_starts_one_pushdiff_in_the_session_folder(self):
+        self.plan(0, self.PLAN + "\npushdiff: note: uncommitted changes are not included\n")
+        self.assertEqual(self.diff(), (True, self.PLAN))
+        self.assertEqual(self.run_mock.call_args.args, (["git", "pushdiff", "--plan"], self.proj))
+        self.assertEqual(self.popen.call_count, 1)
+        a = self.popen.call_args
+        self.assertEqual(a.args[0], ["git", "pushdiff"])
+        self.assertEqual((a.kwargs["cwd"], a.kwargs["creationflags"]), (self.proj, 0x08000000))
+
+    def test_workspace_click_runs_in_that_child_repo_only(self):
+        import shutil
+        shutil.rmtree(os.path.join(self.proj, ".git"))
+        for n in ("repo-a", "repo-b"):
+            os.makedirs(os.path.join(self.proj, n, ".git"))
+        self.plan(0, self.PLAN + "\n")
+        self.assertTrue(self.diff(repo="repo-b")[0])
+        child = os.path.join(self.proj, "repo-b")
+        self.assertEqual(self.run_mock.call_args.args[1], child)
+        self.assertEqual(self.popen.call_args.kwargs["cwd"], child)
+        for bad in ("", "other", "..", "../x", "repo-a\\..\\.."):
+            with self.subTest(repo=bad):
+                self.assertFalse(self.diff(repo=bad)[0])
+        self.assertEqual(self.popen.call_count, 1)
+
+    def test_plain_folder_runs_nothing(self):
+        import shutil
+        shutil.rmtree(os.path.join(self.proj, ".git"))
+        self.plan(0, self.PLAN + "\n")
+        self.assertEqual(self.diff(), (False, "no git repository in this folder"))
+        self.run_mock.assert_not_called()
+        self.popen.assert_not_called()
+
+    def test_outcomes_that_start_nothing(self):
+        import subprocess as sp
+        cases = [(dict(code=0, out="pushdiff: nothing to show\n"), "nothing to show: no unpushed commits"),
+                 (dict(code=2, err="pushdiff: fetch failed; comparing with the last fetched copy\n"
+                                   "pushdiff: branch 'x' has no remote copy\n  compare with a ref:  git pushdiff <ref>\n"
+                                   "  or push it first:    git push -u origin x\n"),
+                  "nothing opened: no remote branch to compare with. compare with a ref: git pushdiff <ref> / "
+                  "or push it first: git push -u origin x"),
+                 (dict(code=1, err="fatal: something\npushdiff: viewer not found\n"), "pushdiff: viewer not found"),
+                 (dict(exc=sp.TimeoutExpired("git", 30)), "diff failed, see tracker.log"),
+                 (dict(exc=OSError("no git")), "diff failed, see tracker.log"),
+                 (dict(code=3, err="odd\n"), "diff failed, see tracker.log")]
+        for kw, msg in cases:
+            with self.subTest(msg=msg):
+                self.plan(**kw)
+                self.assertEqual(self.diff(), (False, msg))
+                self.popen.assert_not_called()
+
+    def test_plan_timeout_ends_the_whole_tree(self):
+        import subprocess as sp
+        import unittest.mock
+        proc = unittest.mock.Mock(pid=42, args=[], returncode=None)
+        proc.communicate.side_effect = [sp.TimeoutExpired("git", 30), ("", "")]
+        with unittest.mock.patch.object(self.w.subprocess, "Popen", return_value=proc) as pop, \
+                unittest.mock.patch.object(self.w.subprocess, "run") as run:
+            with self.assertRaises(sp.TimeoutExpired):
+                self.w._plan(["git", "pushdiff", "--plan"], self.proj)
+        self.assertEqual(pop.call_args.args[0], ["git", "pushdiff", "--plan"])
+        self.assertEqual((pop.call_args.kwargs["creationflags"], pop.call_args.kwargs["errors"]), (0x08000000, "replace"))
+        self.assertEqual(run.call_args.args[0], ["taskkill", "/T", "/F", "/PID", "42"])
+
+    def test_unknown_row_runs_nothing(self):
+        self.plan(0, self.PLAN + "\n")
+        self.assertEqual(self.diff("zzz"), (False, "folder unknown"))
+        self.run_mock.assert_not_called()
+        self.popen.assert_not_called()
+
+    # WSL rows
+    def test_wsl_plan_then_one_windows_terminal_tab(self):
+        import unittest.mock
+        os.makedirs(os.path.join(self.wsl_rows("/home/u/work"), "a;b", ".git"))
+        plan = "pushdiff: linux | branch main | origin/main...HEAD | 1 file(s) | viewer delta"
+        self.plan(0, "Welcome banner from .profile\n" + plan + "\n")
+        with unittest.mock.patch.object(self.w.shutil, "which", return_value=r"C:\wt\wt.exe"):
+            self.assertEqual(self.diff("w1", "a;b"), (True, plan))
+        self.assertEqual(self.run_mock.call_args.args, (["wsl.exe", "-d", "Ubuntu-24.04", "-u", "u", "--cd", "/home/u/work/a;b",
+                                                         "--", "bash", "-lc", "git pushdiff --plan"], None))
+        self.assertEqual(self.popen.call_count, 1)
+        self.assertEqual(self.popen.call_args.args[0],
+                         [r"C:\wt\wt.exe", "-w", "0", "new-tab", "--title", "diff a\\;b", "--suppressApplicationTitle",
+                          "wsl.exe", "-d", "Ubuntu-24.04", "-u", "u", "--cd", "/home/u/work/a\\;b", "--", "bash", "-lc",
+                          "git pushdiff\\; exec bash"])
+        self.assertEqual(self.popen.call_args.kwargs["creationflags"], 0x08000000)
+
+    def test_wsl_folder_with_a_quote_is_refused(self):
+        wsl_dir = self.wsl_rows()
+        os.makedirs(os.path.join(wsl_dir, "x'y", ".git"))
+        self.plan(0, "pushdiff: linux | x\n")
+        import tracker as t
+        import unittest.mock
+        rows = [{"id": "w1", "host": "wsl", "cwd": '/home/u/work/x"y'}]
+        with unittest.mock.patch.object(t, "collect", return_value=(rows, [], 0)), \
+                unittest.mock.patch.object(self.w, "repos_of", return_value=[""]), \
+                unittest.mock.patch.object(self.w, "_checked", return_value=("C:\\x", "")):
+            ok, msg = self.diff("w1")
+        self.assertFalse(ok)
+        self.assertIn("cannot be passed to Windows Terminal", msg)
+        self.run_mock.assert_not_called()
+        self.popen.assert_not_called()
+
+    def test_wsl_root_folder_keeps_a_slash(self):
+        import unittest.mock
+        import tracker as t
+        self.plan(0, "pushdiff: linux | x\n")
+        rows = [{"id": "w1", "host": "wsl", "cwd": "/"}]
+        cfg = {"distro": "D", "user": "u", "root": self.root, "home": ""}
+        with unittest.mock.patch.object(t, "collect", return_value=(rows, [], 0)), \
+                unittest.mock.patch.object(t, "wsl_config", return_value=cfg), \
+                unittest.mock.patch.object(self.w, "repos_of", return_value=[""]), \
+                unittest.mock.patch.object(self.w.shutil, "which", return_value="wt.exe"):
+            self.diff("w1")
+        self.assertEqual(self.run_mock.call_args.args[0][5:7], ["--cd", "/"])
+
+    def test_wsl_outcomes_that_start_nothing(self):
+        import subprocess as sp
+        import unittest.mock
+        os.makedirs(os.path.join(self.wsl_rows(), ".git"))
+        for kw, msg in [(dict(code=0, out="pushdiff: nothing to show\n"), "nothing to show: no unpushed commits"),
+                        (dict(code=1, err="pushdiff: not inside a git repository\n"), "pushdiff: not inside a git repository"),
+                        (dict(exc=sp.TimeoutExpired("wsl", 30)), "diff failed, see tracker.log")]:
+            with self.subTest(msg=msg):
+                self.plan(**kw)
+                with unittest.mock.patch.object(self.w.shutil, "which", return_value="wt.exe"):
+                    self.assertEqual(self.diff("w1"), (False, msg))
+                self.popen.assert_not_called()
+
+    def test_wsl_without_windows_terminal(self):
+        import unittest.mock
+        os.makedirs(os.path.join(self.wsl_rows(), ".git"))
+        msg = "Windows Terminal not found: run git pushdiff in your WSL terminal"
+        self.plan(0, "pushdiff: linux | x | viewer delta\n")
+        with unittest.mock.patch.object(self.w.shutil, "which", return_value=None):
+            self.assertEqual(self.diff("w1"), (False, msg))
+        self.popen.assert_not_called()
+        self.popen.side_effect = FileNotFoundError("wt.exe")
+        with unittest.mock.patch.object(self.w.shutil, "which", return_value="wt.exe"):
+            self.assertEqual(self.diff("w1"), (False, msg))
+
+    def test_wsl_row_without_wsl_setup_runs_nothing(self):
+        import tracker as t
+        import unittest.mock
+        self.plan(0, self.PLAN + "\n")
+        rows = [{"id": "w1", "host": "wsl", "cwd": "/home/u/work"}]
+        with unittest.mock.patch.object(t, "collect", return_value=(rows, [], 0)), \
+                unittest.mock.patch.object(t, "wsl_config", return_value=None):
+            self.assertEqual(self.diff("w1"), (False, "WSL not set up"))
+            self.assertEqual(self.w.open_folder({"kind": "session", "id": "w1"}), (False, "WSL not set up"))
+        self.run_mock.assert_not_called()
+        self.popen.assert_not_called()
+
+    def test_unticked_wsl_box_does_not_read_wsl(self):
+        import tracker as t
+        import unittest.mock
+        with unittest.mock.patch.object(t, "collect", return_value=([], [], 0)) as c:
+            self.w.row_of({"kind": "session", "id": "x", "wsl": False})
+        self.assertEqual(c.call_args.kwargs["wsl"], False)
+
+
+class Areas(unittest.TestCase):
+    """The page's project areas come from ~/.claude/tracker-config.json, which is optional."""
+
+    def setUp(self):
+        import unittest.mock
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        p = unittest.mock.patch.dict(os.environ, {"TRACKER_HOME": self.tmp.name})
+        p.start()
+        self.addCleanup(p.stop)
+        sys.path.insert(0, ROOT)
+        import tracker_web
+        self.w = tracker_web
+
+    def write(self, text):
+        with open(os.path.join(self.tmp.name, "tracker-config.json"), "w", encoding="utf-8") as f:
+            f.write(text)
+
+    def test_no_file_means_no_areas(self):
+        self.assertEqual(self.w.areas(), [])
+
+    def test_valid_areas_are_kept_and_bad_ones_skipped(self):
+        self.write(json.dumps({"areas": [
+            {"name": "work", "env": "windows", "folders": ["C:/work", ""]},
+            {"name": "linux", "env": "wsl", "folders": ["~/src"]},
+            {"name": "no env", "folders": ["C:/x"]}, {"name": "no folders", "env": "wsl", "folders": []},
+            {"name": 5, "env": "wsl", "folders": ["~/y"]}, "junk",
+            {"name": "a string", "env": "wsl", "folders": "~/z"}, {"name": " ", "env": "wsl", "folders": ["~/b"]}]}))
+        self.assertEqual(self.w.areas(), [{"name": "work", "env": "windows", "folders": ["C:/work"]},
+                                          {"name": "linux", "env": "wsl", "folders": ["~/src"]}])
+
+    def test_unreadable_file_means_no_areas_and_a_log_line(self):
+        self.write('{"areas": [')
+        self.assertEqual(self.w.areas(), [])
+        self.assertEqual(self.w.areas(), [])
+        with open(os.path.join(self.tmp.name, "tracker.log"), encoding="utf-8") as f:
+            self.assertEqual(f.read().count("tracker-config.json not read"), 1)   # once, not per refresh
+
+
+class OneServer(unittest.TestCase):
+    def test_second_bind_on_the_same_port_fails(self):
+        sys.path.insert(0, ROOT)
+        import tracker_web
+        cls = getattr(tracker_web, "Server", tracker_web.ThreadingHTTPServer)
+        first = cls(("127.0.0.1", 0), tracker_web.Handler)
+        try:
+            with self.assertRaises(OSError):
+                cls(first.server_address, tracker_web.Handler).server_close()
+        finally:
+            first.server_close()
+
+
+class Stop(unittest.TestCase):
+    def test_stop_needs_token_then_exits(self):
+        with tempfile.TemporaryDirectory() as d:
+            port = free_port()
+            env = dict(os.environ, TRACKER_HOME=d, TRACKER_PORT=str(port))
+            proc = subprocess.Popen([sys.executable, os.path.join(ROOT, "tracker.py"), "serve", "--no-browser"],
+                                    env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            base = f"http://127.0.0.1:{port}"
+            try:
+                for _ in range(50):
+                    try:
+                        page = urllib.request.urlopen(base + "/", timeout=1).read().decode()
+                        break
+                    except OSError:
+                        time.sleep(0.1)
+                tok = re.search(r'const TOKEN="([^"]+)"', page).group(1)
+
+                def stop(token):
+                    req = urllib.request.Request(base + "/api/stop", data=b"", method="POST",
+                                                 headers={"X-Tracker-Token": token})
+                    try:
+                        with urllib.request.urlopen(req, timeout=5) as r:
+                            return r.status
+                    except urllib.error.HTTPError as e:
+                        return e.code
+                self.assertEqual(stop("wrong"), 403)
+                self.assertIsNone(proc.poll())
+                self.assertEqual(stop(tok), 200)
+                self.assertEqual(proc.wait(10), 0)
+            finally:
+                if proc.poll() is None:
+                    proc.kill()
+                    proc.wait(5)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -1,0 +1,19 @@
+# Changelog
+
+## v1.0.0 (2026-12-07)
+
+First public release.
+
+- Hooks record every Claude Code CLI session on Windows and in WSL (start, end, folder, name); no database,
+  no account.
+- A local page (`sessions.cmd`, http://127.0.0.1:47321/) lists sessions as Running, Parked, Not parked and
+  Done, with resume commands, artifact links, folder buttons and filters by group, Windows/WSL and your own
+  project areas.
+- Session commands `/park`, `/can-close`, `/close`, `/done` and `/handoff` keep a HANDOFF.md and LEARN.md per
+  project; installed by `python tracker.py install` (Windows) and `wsl-setup` (WSL).
+- Settings in `tracker-config.json`: `areas` (with `tracker.py areas --suggest`), `ignore`, and `diff`.
+- **diff** button for unpushed commits through a separate diff program (default git-pushdiff), shown only
+  where it is installed; contract in `docs/diff-provider.md`.
+- Optional daily backup to a private Git repo (`install-backup-task.ps1`), sign-in shortcuts, `selftest`.
+
+Tested on Windows 11 and WSL 2 (Ubuntu 24.04).

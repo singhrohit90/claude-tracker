@@ -1,0 +1,1724 @@
+"""Local Claude Code session tracker (README.md).
+
+Commands:
+  python tracker.py install         set this Windows machine up: hooks and the session commands
+  python tracker.py                 list running, parked and not-parked sessions
+  python tracker.py list [--all] [--json]
+  python tracker.py hook            SessionStart / SessionEnd hook (JSON on stdin)
+  python tracker.py dismiss <name or session id prefix>
+  python tracker.py lineage <session id>   IDs this session had before /clear
+  python tracker.py selftest
+  python tracker.py serve           browser page on http://127.0.0.1:47321 (tracker_web.py)
+  python tracker.py backup          copy the three data files below into the backup clone, commit, push
+  python tracker.py wsl-setup <distro> <user>   also track the Claude sessions of that WSL user (README)
+  python tracker.py areas --suggest [--write]   propose project areas for the page from your past sessions
+  python tracker.py status | mark park|done | intents | exclude <file>...
+                                    used by the session commands /park, /close, /done, /can-close, /handoff
+
+Data (all in ~/.claude, override the folder with env TRACKER_HOME):
+  session-events.jsonl   start/end lines, written by the hook
+  session-intent.jsonl   park/done lines, written by `mark` (/park, /close) and dismiss
+  tracker-legacy.json    old Notion rows with no session ID, shown until parked or dismissed
+  tracker.log            hook errors
+  tracker-config.json    your settings (optional): "areas" (page filters) and "ignore" (folders never tracked)
+  tracker-wsl.json       {"distro": ..., "user": ...}, written by wsl-setup: also read that WSL user's ~/.claude
+                         through \\wsl.localhost (event, intent and status files, /proc/<pid>/stat for liveness)
+  sessions/<pid>.json    Claude Code's own live status per open session (read only; the .key files are never opened)
+  projects/*/<id>.jsonl  Claude Code's transcripts (read only): session titles, and links of published artifacts
+Each session's next step and pending count are read from the HANDOFF*.md in its folder whose
+first line is "Owner: <session id> (...)".
+
+Standard library only. No network. The hook touches no other process and starts no child.
+Only `backup` (a daily scheduled task, install-backup-task.ps1, or the page's Back up now button) runs git, which pushes to
+your own private backup repo; its clone is ~/.claude/tracker-backup (env TRACKER_BACKUP overrides it).
+"""
+import datetime as dt
+import glob
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+
+NO_PID_RUNNING_HOURS = 24
+CLEAR_GAP_SECONDS = 30
+START_TOLERANCE_SECONDS = 5
+
+
+# ---------------------------------------------------------------- paths and small helpers
+
+def home():
+    """Where Claude Code's files (sessions/, projects/) and the tracker's data are read: TRACKER_HOME (tests),
+    else Claude Code's own folder (CLAUDE_CONFIG_DIR or ~/.claude)."""
+    return os.environ.get("TRACKER_HOME") or claude_dir()
+
+
+def path(name):
+    return os.path.join(home(), name)
+
+
+def claude_dir():
+    """Claude Code's own folder (settings.json, commands/): CLAUDE_CONFIG_DIR, else ~/.claude. Unlike home(),
+    TRACKER_HOME does not move it."""
+    return os.environ.get("CLAUDE_CONFIG_DIR") or os.path.join(os.path.expanduser("~"), ".claude")
+
+
+def now_local():
+    return dt.datetime.now().astimezone()
+
+
+def stamp(t=None):
+    return (t or now_local()).isoformat(timespec="seconds")
+
+
+_TZ_FIX = re.compile(r"([+-]\d{2})(\d{2})$")
+
+
+def parse_time(s):
+    """Parse the timestamps the writers use: 2026-11-29T16:00:13+0800, ...+08:00, ...Z."""
+    if not s:
+        return None
+    s = s.strip().replace("Z", "+00:00")
+    s = _TZ_FIX.sub(r"\1:\2", s)
+    try:
+        t = dt.datetime.fromisoformat(s)
+    except ValueError:
+        return None
+    return t if t.tzinfo else t.astimezone()
+
+
+def log(msg):
+    try:
+        append_line(path("tracker.log"), (stamp() + " " + msg + "\n").encode("utf-8"))
+    except OSError:
+        pass
+
+
+def append_line(file, data):
+    """One atomic append. Python's O_APPEND on Windows is emulated by the C runtime (seek to the
+    end, then write) and lost 13 of 200 lines with 40 writers in phase 0. A handle opened with only
+    FILE_APPEND_DATA makes Windows itself append atomically."""
+    os.makedirs(os.path.dirname(file), exist_ok=True)
+    if os.name != "nt":
+        fd = os.open(file, os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o644)
+        try:
+            os.write(fd, data)
+        finally:
+            os.close(fd)
+        return
+    import ctypes
+    from ctypes import wintypes
+    k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    k32.CreateFileW.restype = wintypes.HANDLE
+    k32.CreateFileW.argtypes = [wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD, wintypes.LPVOID,
+                                wintypes.DWORD, wintypes.DWORD, wintypes.HANDLE]
+    k32.WriteFile.argtypes = [wintypes.HANDLE, wintypes.LPCVOID, wintypes.DWORD,
+                              ctypes.POINTER(wintypes.DWORD), wintypes.LPVOID]
+    k32.CloseHandle.argtypes = [wintypes.HANDLE]
+    h = k32.CreateFileW(file, 0x4, 0x7, None, 4, 0x80, None)  # FILE_APPEND_DATA, share all, OPEN_ALWAYS
+    if h is None or h == wintypes.HANDLE(-1).value:
+        raise OSError(ctypes.get_last_error(), "CreateFileW failed", file)
+    try:
+        n = wintypes.DWORD(0)
+        if not k32.WriteFile(h, data, len(data), ctypes.byref(n), None):
+            raise OSError(ctypes.get_last_error(), "WriteFile failed", file)
+    finally:
+        k32.CloseHandle(h)
+
+
+def append_json(file, obj):
+    append_line(file, (json.dumps(obj, ensure_ascii=False, separators=(",", ":")) + "\n").encode("utf-8"))
+
+
+def read_jsonl(file):
+    rows, bad = [], 0
+    try:
+        with open(file, "rb") as f:
+            for line in f:
+                if not line.strip():
+                    continue
+                try:
+                    rows.append(json.loads(line))
+                except ValueError:
+                    bad += 1
+    except OSError:
+        pass
+    return rows, bad
+
+
+# ---------------------------------------------------------------- settings (tracker-config.json)
+
+def read_config(file=None):
+    """The user's settings, {} when the file is missing or unreadable (the page and selftest report why)."""
+    try:
+        with open(file or path("tracker-config.json"), encoding="utf-8-sig") as f:
+            cfg = json.load(f)
+        return cfg if isinstance(cfg, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+_HOME_RE = "(?:[a-z]:/users/[^/]+|/home/[^/]+)"
+
+
+def folder_re(pattern):
+    """A folder setting as a regex for a lower-case, forward-slash path: the folder itself or anything below
+    it; "~" or "~/..." is any user's home (Windows or WSL); "*" is any text within one folder name; a name
+    without "/" (like "node_modules" or "eval-*") is a folder of that name anywhere."""
+    s = pattern.strip().replace("\\", "/").rstrip("/").lower()
+    home = s == "~" or s.startswith("~/")
+    body = re.escape(s[1:] if home else s).replace("\\*", "[^/]*")
+    start = _HOME_RE if home else ("" if "/" in s else "(?:.*/)?")
+    return re.compile("^" + start + body + "(/|$)")
+
+
+def ignore_patterns(cfg=None):
+    raw = (read_config() if cfg is None else cfg).get("ignore")
+    return [folder_re(p) for p in raw if isinstance(p, str) and p.strip()] if isinstance(raw, list) else []
+
+
+def ignored(cwd, pats):
+    p = str(cwd or "").replace("\\", "/").rstrip("/").lower()
+    return bool(p) and any(r.match(p) for r in pats)
+
+
+# ---------------------------------------------------------------- hook
+
+def hook_line(hook, env, t=None, ignore=()):
+    """The line to append for one hook call, or None to write nothing (no session ID, or a start in an ignored
+    folder; an end is always written, because a cd inside the session moves the folder it reports)."""
+    cwd = str(hook.get("cwd") or "")
+    if hook.get("hook_event_name") == "SessionStart" and ignored(cwd, ignore):
+        return None
+    sid = hook.get("session_id")
+    if not sid:
+        return None
+    name = hook.get("hook_event_name", "")
+    try:
+        pid = int(env.get("CLAUDE_PID") or 0)
+    except ValueError:
+        pid = 0
+    line = {"at": stamp(t), "session_id": sid, "cwd": cwd, "pid": pid}
+    if name == "SessionStart":
+        line.update(event="start", source=hook.get("source", ""),
+                    entrypoint=env.get("CLAUDE_CODE_ENTRYPOINT", ""),
+                    transcript=hook.get("transcript_path", ""))
+        if hook.get("session_title"):
+            line["name"] = hook["session_title"]
+    elif name == "SessionEnd":
+        line.update(event="end", reason=hook.get("reason", ""))
+    else:
+        return None
+    return line
+
+
+def cmd_hook():
+    try:
+        raw = sys.stdin.buffer.read(1 << 20)
+        line = hook_line(json.loads(raw or b"{}"), os.environ, ignore=ignore_patterns())
+        if line:
+            append_json(path("session-events.jsonl"), line)
+    except Exception as e:  # a hook must never break the session
+        log(f"hook error: {e!r}")
+    return 0
+
+
+# ---------------------------------------------------------------- liveness (list only)
+
+def is_claude_image(path):
+    """claude.exe, or the name Claude Code gives a running claude.exe when it updates itself:
+    claude.exe.old.<time>.<pid>. Every session open during an update keeps running from that file."""
+    name = os.path.basename(path).lower()
+    return name == "claude.exe" or name.startswith("claude.exe.old.")
+
+
+def claude_alive(pid, started):
+    """True when pid is a running claude.exe created no later than the session start.
+    Opens that one process by id; never lists processes."""
+    if not pid or os.name != "nt":
+        return None
+    import ctypes
+    from ctypes import wintypes
+    k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    k32.OpenProcess.restype = wintypes.HANDLE
+    k32.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
+    h = k32.OpenProcess(0x1000, False, int(pid))  # PROCESS_QUERY_LIMITED_INFORMATION
+    if not h:
+        return False
+    try:
+        code = wintypes.DWORD()
+        k32.GetExitCodeProcess(h, ctypes.byref(code))
+        if code.value != 259:  # STILL_ACTIVE
+            return False
+        buf = ctypes.create_unicode_buffer(1024)
+        size = wintypes.DWORD(1024)
+        if not k32.QueryFullProcessImageNameW(h, 0, buf, ctypes.byref(size)):
+            return False
+        if not is_claude_image(buf.value):
+            return False
+        ft = [wintypes.FILETIME() for _ in range(4)]
+        if not k32.GetProcessTimes(h, *[ctypes.byref(x) for x in ft]):
+            return True
+        ticks = (ft[0].dwHighDateTime << 32) | ft[0].dwLowDateTime
+        created = dt.datetime(1601, 1, 1, tzinfo=dt.timezone.utc) + dt.timedelta(microseconds=ticks // 10)
+        return started is None or created <= started + dt.timedelta(seconds=START_TOLERANCE_SECONDS)
+    finally:
+        k32.CloseHandle(h)
+
+
+# ---------------------------------------------------------------- WSL
+
+_WSL_NAME = re.compile(r"^[A-Za-z0-9._-]+$")
+
+
+def wsl_config():
+    """tracker-wsl.json (written by wsl-setup): {"distro": ..., "user": ...}, and "root" in tests only.
+    None when there is none, so nothing reads WSL by default."""
+    try:
+        with open(path("tracker-wsl.json"), encoding="utf-8") as f:
+            c = json.load(f)
+    except (OSError, ValueError):
+        return None
+    if not isinstance(c, dict) or not all(_WSL_NAME.match(str(c.get(k) or "")) for k in ("distro", "user")):
+        return None
+    root = c.get("root") or "\\\\wsl.localhost\\" + c["distro"]
+    return {"distro": c["distro"], "user": c["user"], "root": root,
+            "home": os.path.join(root, "home", c["user"], ".claude")}
+
+
+def wsl_path(cfg, p):
+    """A Linux path of that distro as Windows reads it: /home/u/x -> \\\\wsl.localhost\\<distro>\\home\\u\\x."""
+    if not cfg or not isinstance(p, str) or not p.startswith("/"):
+        return p
+    return os.path.join(cfg["root"], *[x for x in p.split("/") if x])
+
+
+def wsl_alive(cfg, pid, proc_start):
+    """True when the WSL process pid is claude and started at proc_start (the status file's procStart, which is
+    field 22 of /proc/<pid>/stat, so a reused pid does not count). Reads that one file; never lists /proc."""
+    if not cfg or not isinstance(pid, int) or pid <= 0 or proc_start in (None, ""):
+        return False
+    try:
+        with open(os.path.join(cfg["root"], "proc", str(pid), "stat"), encoding="utf-8", errors="replace") as f:
+            data = f.read(4096)
+    except OSError:
+        return False
+    head, _, rest = data.rpartition(")")
+    fields = rest.split()
+    comm = head.partition("(")[2]
+    return comm.startswith("claude") and len(fields) > 19 and fields[19] == str(proc_start)
+
+
+COMMANDS = ("park.md", "close.md", "done.md", "can-close.md", "handoff.md", "sessions.md")
+WSL_COMMANDS = COMMANDS[:-1]  # WSL has no page to open: no /sessions
+RESUME_WIN = 'cd "<folder>"; claude --resume "<session id>"'
+
+
+def _repo():
+    return os.path.dirname(os.path.abspath(__file__))
+
+
+MARK = "<!-- written by claude-tracker (tracker.py install / wsl-setup); edit the template in its repo -->"
+
+
+def read_rule(p):
+    """The permission pattern that lets a command read file p without asking: ~/... under the home folder
+    (Windows or Linux), else //<absolute path> (Claude Code's form for a path from the root)."""
+    p = p.replace("\\", "/")
+    home = os.path.expanduser("~").replace("\\", "/").rstrip("/")
+    if p.startswith("/home/") and p.count("/") >= 3:      # a WSL path rendered on Windows
+        return "~/" + p.split("/", 3)[3]
+    if p.lower().startswith(home.lower() + "/"):
+        return "~/" + p[len(home) + 1:]
+    if len(p) > 1 and p[1] == ":":
+        return "//" + p[0].lower() + p[2:]
+    return "/" + p if p.startswith("/") else p
+
+
+def render(text, run, rules, resume):
+    """Fill a command template (commands/*.md, docs/session-rules.md): {{TRACKER}} is how this machine runs
+    tracker.py, {{RULES}} where the session rules are installed, {{RESUME}} the resume line of the /park card.
+    The result ends with MARK, so a later install knows the file is its own."""
+    text = text.replace("{{TRACKER}}", run).replace("{{RULES}}", rules).replace("{{RESUME}}", resume)
+    text = text.replace("{{RULES_READ}}", read_rule(rules))
+    return text.rstrip("\n") + "\n\n" + MARK + "\n"
+
+
+def _template(*parts):
+    with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), *parts), encoding="utf-8") as f:
+        return f.read().replace("\r\n", "\n")
+
+
+def write_owned(files):
+    """Write {path: text}. A file that differs and was not written by an install before (no MARK line) is
+    kept as <name>.bak-<time> first. Returns the file names written."""
+    written = []
+    for dst, text in files.items():
+        old = _read_lines(dst)
+        if old is not None and "\n".join(old) == text.rstrip("\n"):
+            continue
+        os.makedirs(os.path.dirname(dst), exist_ok=True)
+        if old is not None and MARK not in old:
+            shutil.copyfile(dst, dst + ".bak-" + now_local().strftime("%Y%m%d-%H%M%S"))
+        with open(dst + ".tmp", "w", encoding="utf-8", newline="\n") as f:
+            f.write(text)
+        os.replace(dst + ".tmp", dst)
+        written.append(os.path.basename(dst))
+    return written
+
+
+def install_commands(home_dir, run, rules_path, resume, names):
+    """The session commands and the rules they read, filled in for one machine (Windows or a WSL user)."""
+    files = {os.path.join(home_dir, "tracker", "session-rules.md"):
+             render(_template("docs", "session-rules.md"), run, rules_path, resume)}
+    for n in names:
+        files[os.path.join(home_dir, "commands", n)] = render(_template("commands", n), run, rules_path, resume)
+    return write_owned(files)
+
+
+def add_hooks(settings, cmd):
+    """Make `cmd` the SessionStart and SessionEnd hook in a settings.json (dated backup first, other hooks
+    kept). A hook running some other `tracker.py hook` (a moved clone, an older python) is replaced by `cmd`.
+    Returns (changed events, error)."""
+    try:
+        with open(settings, encoding="utf-8-sig") as f:
+            s = json.load(f)
+        existed = True
+    except FileNotFoundError:
+        s, existed = {}, False
+    except (OSError, ValueError) as e:
+        return [], f"Cannot read {settings} ({e}); nothing changed. Fix that file first."
+    if not isinstance(s, dict) or not isinstance(s.get("hooks", {}), dict):
+        return [], f"{settings} is not the expected shape; nothing changed."
+    added = []
+    for ev in ("SessionStart", "SessionEnd"):
+        groups = s.setdefault("hooks", {}).setdefault(ev, [])
+        if not isinstance(groups, list):
+            return [], f"{settings}: hooks.{ev} is not a list; nothing changed."
+        ours = [h for g in groups if isinstance(g, dict) for h in g.get("hooks") or []
+                if isinstance(h, dict) and str(h.get("command", "")).rstrip().endswith("tracker.py hook")]
+        if not ours:
+            groups.append({"hooks": [{"type": "command", "command": cmd, "timeout": 10}]})
+            added.append(ev)
+        elif any(h.get("command") != cmd for h in ours):
+            for h in ours:
+                h["command"] = cmd
+            added.append(ev)
+    if added:
+        os.makedirs(os.path.dirname(settings), exist_ok=True)
+        if existed:
+            shutil.copyfile(settings, settings + ".bak-" + now_local().strftime("%Y%m%d-%H%M%S"))
+        with open(settings + ".tmp", "w", encoding="utf-8", newline="\n") as f:
+            json.dump(s, f, indent=2)
+            f.write("\n")
+        os.replace(settings + ".tmp", settings)
+    return added, ""
+
+
+def cmd_install(args):
+    """install: set this Windows machine up: the start/end hook in ~/.claude/settings.json and the session
+    commands (/park, /close, /done, /can-close, /handoff, /sessions) in ~/.claude/commands, filled in with this
+    clone's path. Run it again after moving the clone or pulling a new version."""
+    if args:
+        print("usage: python tracker.py install")
+        return 2
+    if os.name != "nt":
+        print("install sets up Windows. For WSL run, in Windows PowerShell: python tracker.py wsl-setup <distro> <user>")
+        return 1
+    repo = _repo().replace("\\", "/")
+    if any(c.isspace() for c in repo):
+        print(f"The clone is in a folder with a space ({repo}). Clone it to a path without spaces, "
+              "for example C:/tools/claude-tracker, and run install from there.")
+        return 1
+    py = sys.executable.replace("\\", "/")
+    if os.path.basename(py).lower().startswith("pythonw"):
+        py = py[: -len(os.path.basename(py))] + "python.exe"
+    q = (lambda s: f'"{s}"' if any(c.isspace() for c in s) else s)
+    cd = claude_dir()
+    settings = os.path.join(cd, "settings.json")
+    added, err = add_hooks(settings, f"{q(py)} -I -S {repo}/tracker.py hook")
+    if err:
+        print(err)
+        return 1
+    rules = os.path.join(cd, "tracker", "session-rules.md").replace("\\", "/")
+    written = install_commands(cd, f"python {repo}/tracker.py", rules, RESUME_WIN, COMMANDS)
+    print((f"Wrote {', '.join(written)} to {os.path.join(cd, 'commands')} and {os.path.join(cd, 'tracker')}. "
+           if written else "Session commands already up to date. ")
+          + (f"Set the hook for {', '.join(added)} in {settings} (backup next to it). " if added
+             else "The hook was already there. ")
+          + "New Claude Code sessions are tracked from now on; restart open ones to include them.")
+    return 0
+
+
+def cmd_wsl_setup(args):
+    """wsl-setup <distro> <user>: copy tracker.py to that user's ~/.claude/tracker/, add the start/end hook to their
+    settings.json (dated backup first, existing hooks kept), and write tracker-wsl.json here. Run it again after
+    tracker.py changes. wsl-setup off: stop reading WSL."""
+    if args == ["off"]:
+        try:
+            os.remove(path("tracker-wsl.json"))
+        except FileNotFoundError:
+            pass
+        print("WSL sessions are no longer read. The hook in WSL stays; remove it from its settings.json if wanted.")
+        return 0
+    if len(args) != 2 or not all(_WSL_NAME.match(a) for a in args):
+        print("usage: tracker.py wsl-setup <distro> <user>   e.g. wsl-setup Ubuntu-24.04 <your WSL user>   (or: wsl-setup off)")
+        return 2
+    distro, user = args
+    cfg = {"distro": distro, "user": user}
+    if os.environ.get("TRACKER_WSL_ROOT"):  # tests
+        cfg["root"] = os.environ["TRACKER_WSL_ROOT"]
+    home_w = os.path.join(cfg.get("root") or "\\\\wsl.localhost\\" + distro, "home", user, ".claude")
+    if not os.path.isdir(home_w):
+        print(f"Not found: {home_w}. Start that WSL user once (wsl -d {distro} -u {user}) and run Claude Code there.")
+        return 1
+    settings = os.path.join(home_w, "settings.json")
+    run = f"/usr/bin/python3 -I -S /home/{user}/.claude/tracker/tracker.py"
+    try:  # copy first, so the hook never points at a file that is not there
+        os.makedirs(os.path.join(home_w, "tracker"), exist_ok=True)
+        shutil.copyfile(os.path.abspath(__file__), os.path.join(home_w, "tracker", "tracker.py"))
+    except OSError as e:
+        print(f"Cannot copy tracker.py to {home_w}\\tracker: {e}. Nothing else changed.")
+        return 1
+    added, err = add_hooks(settings, run + " hook")
+    if err:
+        print(err)
+        return 1
+    with open(path("tracker-wsl.json"), "w", encoding="utf-8") as f:
+        json.dump(cfg, f)
+    resume = f'wsl -d {distro} -u {user} --cd "<folder>" -- bash -lic "claude --resume <session id>"   (PowerShell)'
+    commands = install_commands(home_w, run, f"/home/{user}/.claude/tracker/session-rules.md", resume, WSL_COMMANDS)
+    print(f"Copied tracker.py to {home_w}\\tracker\\. "
+          + (f"Wrote {', '.join(commands)} (/park, /close, /done, /can-close, /handoff for WSL). " if commands
+             else "WSL session commands already up to date. ")
+          + (f"Set the hook for {', '.join(added)} in {settings} (backup next to it). " if added
+             else "The hook was already there. ")
+          + "Sessions started in WSL from now on show on the page; restart open WSL sessions to include them.")
+    return 0
+
+
+# ---------------------------------------------------------------- areas --suggest
+
+def suggest_areas(events, limit=8):
+    """Project areas from past sessions: each session's folder counts for its parent folder (the folder itself
+    when the parent is a home folder, a drive or the system root). Folders with 2 or more sessions become
+    areas, most used first, a folder inside another listed before it (the first match wins on the page).
+    events: hook lines, with "host": "wsl" on WSL ones."""
+    temp = tempfile.gettempdir().replace("\\", "/").rstrip("/").lower()
+    seen, count, env_of = set(), {}, {}
+    for e in events:
+        if e.get("event") != "start" or e.get("entrypoint") not in ("", "cli", None) or e.get("source") == "clear":
+            continue
+        cwd = str(e.get("cwd") or "").replace("\\", "/").rstrip("/")
+        low, sid = cwd.lower(), e.get("session_id")
+        if not cwd or (sid, low) in seen or low.startswith(temp + "/") or low.startswith("/tmp/") or low == temp:
+            continue
+        seen.add((sid, low))
+        parent = cwd.rsplit("/", 1)[0]
+        top = re.fullmatch(_HOME_RE + "|[a-z]:|/home|/|[a-z]:/users", parent.lower() or "/")
+        folder = cwd if top else parent
+        key = folder.lower()
+        count[key] = count.get(key, 0) + 1
+        env_of.setdefault(key, ("wsl" if e.get("host") == "wsl" else "windows", folder))
+    picked = sorted((k for k, n in count.items() if n >= 2), key=lambda k: -count[k])[:limit]
+    moved = True
+    while moved:  # narrower before wider
+        moved = False
+        for i in range(len(picked)):
+            for j in range(i + 1, len(picked)):
+                if picked[j].startswith(picked[i] + "/"):
+                    picked.insert(i, picked.pop(j))
+                    moved = True
+    out, names = [], set()
+    for k in picked:
+        env, folder = env_of[k]
+        m = re.match(_HOME_RE, folder.lower())
+        shown = "~" + folder[m.end():] if m else folder
+        name = folder.rsplit("/", 1)[-1] or folder
+        base, n = name, 1
+        while name.lower() in names:  # unique, so the page's filter ids differ
+            n += 1
+            name = f"{base} ({env})" if n == 2 else f"{base} ({env} {n - 1})"
+        names.add(name.lower())
+        out.append({"name": name, "env": env, "folders": [shown], "sessions": count[k]})
+    return out
+
+
+def cmd_areas(args):
+    """areas --suggest [--write]: propose "areas" for tracker-config.json from the recorded sessions."""
+    if not args or args[0] != "--suggest" or args[1:] not in ([], ["--write"]):
+        print("usage: python tracker.py areas --suggest [--write]")
+        return 2
+    events, _ = read_jsonl(path("session-events.jsonl"))
+    cfg_w = wsl_config()
+    if cfg_w:
+        w, _ = read_jsonl(os.path.join(cfg_w["home"], "session-events.jsonl"))
+        events += [dict(e, host="wsl") for e in w]
+    file = path("tracker-config.json")
+    cfg = read_config(file)
+    existed = os.path.exists(file)
+    if existed and not cfg and args[1:] == ["--write"]:
+        with open(file, encoding="utf-8-sig", errors="replace") as f:
+            if f.read().strip():
+                print(f"{file} is not valid JSON (python tracker.py selftest says why). Fix it first, so its other "
+                      "settings are not lost; nothing written.")
+                return 1
+    ignore = ignore_patterns(cfg)
+    found = suggest_areas([e for e in events if not ignored(e.get("cwd"), ignore)])
+    if not found:
+        print("No folder has 2 or more recorded sessions yet. Use Claude Code for a while, or write the areas "
+              f"by hand in {file} (README, Project areas).")
+        return 0
+    new = dict(cfg, areas=[{k: a[k] for k in ("name", "env", "folders")} for a in found])
+    for a in found:
+        print(f"  {a['name']:<24} {a['env']:<8} {a['folders'][0]}   ({a['sessions']} sessions)")
+    if args[1:] != ["--write"]:
+        print(f"\nProposed {file}:\n" + json.dumps(new, indent=2)
+              + "\n\nSave it with: python tracker.py areas --suggest --write   (or edit the file by hand; rename or"
+              " merge areas freely)")
+        return 0
+    if existed:
+        shutil.copyfile(file, f"{file}.bak-{now_local():%Y%m%d-%H%M%S}")
+    with open(file, "w", encoding="utf-8") as f:
+        json.dump(new, f, indent=2)
+    print(f"\nWrote {file}" + (" (the old one is kept as .bak-<time>)" if existed else "")
+          + ". The page shows the areas at its next refresh.")
+    return 0
+
+
+# ---------------------------------------------------------------- session commands
+# status, mark, intents and exclude: what /park, /close, /done, /can-close and /handoff run (commands/*.md,
+# docs/session-rules.md), on Windows and in WSL alike.
+
+_OWNER_ANY = re.compile(r"^Owner: ([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}) "
+                        r"\((.*)\)\s*$")
+
+
+def _git(d, *a):
+    """git output, stripped, or None when git fails or is missing."""
+    try:
+        r = subprocess.run(["git", *a], cwd=d, capture_output=True, text=True, timeout=30,
+                           creationflags=0x08000000 if os.name == "nt" else 0)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    return r.stdout.strip() if r.returncode == 0 else None
+
+
+def find_transcript(sid):
+    hits = glob.glob(os.path.join(glob.escape(path("projects")), "*", glob.escape(sid) + ".jsonl"))
+    return hits[0] if hits else ""
+
+
+def transcript_facts(file):
+    """The latest custom title, and the first cwd and its timestamp."""
+    title, cwd, started = "", "", None
+    try:
+        with open(file, "rb") as f:
+            for line in f:
+                if b'"custom-title"' not in line and (cwd or b'"cwd"' not in line):
+                    continue
+                try:
+                    o = json.loads(line)
+                except ValueError:
+                    continue
+                if not isinstance(o, dict):
+                    continue
+                if o.get("type") == "custom-title" and o.get("customTitle"):
+                    title = o["customTitle"]
+                if not cwd and o.get("cwd"):
+                    cwd, started = o["cwd"], parse_time(o.get("timestamp"))
+    except OSError:
+        pass
+    return title, cwd, started
+
+
+def strip_done(name):
+    while name.lower().startswith("done - "):
+        name = name[7:]
+    return name
+
+
+def session_name(tr):
+    """(name without "Done - ", folder): the custom title, else <folder>-YYMMDD."""
+    title, cwd, started = transcript_facts(tr) if tr else ("", "", None)
+    cwd = cwd or os.getcwd()
+    name = strip_done(title)
+    if name:
+        return name, cwd
+    folder = os.path.basename(cwd.replace("\\", "/").rstrip("/")) or "session"
+    return folder + "-" + (started or now_local()).astimezone().strftime("%y%m%d"), cwd
+
+
+def own_file_name(name, sid):
+    slug = re.sub(r"[^a-z0-9]+", "-", strip_done(name).lower()).strip("-")
+    if len(slug) > 30:
+        slug = slug[:30].strip("-")
+    return f"HANDOFF-{slug}-{sid[:8]}.md" if slug else f"HANDOFF-{sid[:8]}.md"
+
+
+def parse_owner(lines):
+    """(id, name, found) from an Owner line among the first 5 non-empty lines. An Owner line that does not
+    parse gives ("", "unreadable Owner line", True): such a file is never taken over."""
+    seen = 0
+    for line in lines:
+        line = line.strip()
+        if not line:
+            continue
+        seen += 1
+        if seen > 5:
+            break
+        if not line.lower().startswith("owner:"):
+            continue
+        m = _OWNER_ANY.match(line)
+        return (m.group(1).lower(), m.group(2), True) if m else ("", "unreadable Owner line", True)
+    return "", "", False
+
+
+def last_mark(intents, sid):
+    out = ""
+    for i in intents:
+        if str(i.get("session_id") or "").lower() == sid:
+            t = parse_time(i.get("at"))
+            out = f"{i.get('intent')} {t.astimezone().strftime('%Y-%m-%d %H:%M') if t else i.get('at')}"
+    return out
+
+
+def _read_lines(file):
+    try:
+        with open(file, encoding="utf-8", errors="replace") as f:
+            return [line.rstrip("\r\n") for line in f]
+    except OSError:
+        return None
+
+
+def _modified(file):
+    try:
+        return dt.datetime.fromtimestamp(os.stat(file).st_mtime).strftime("%Y-%m-%d %H:%M")
+    except OSError:
+        return ""
+
+
+def session_status(d):
+    sid = (os.environ.get("CLAUDE_CODE_SESSION_ID") or "").lower()
+    me = None
+    if sid:
+        name, _ = session_name(find_transcript(sid))
+        me = {"id": sid, "name": name, "owner_line": f"Owner: {sid} ({name})", "own_file": own_file_name(name, sid)}
+    out = {"self": me, "root": d, "git": None, "handoffs": [], "learn": {"exists": False},
+           "claude_md": {"exists": False}}
+    top = _git(d, "rev-parse", "--show-toplevel")
+    if top:
+        out["root"] = os.path.normpath(top)
+        porcelain = _git(out["root"], "status", "--porcelain") or ""
+        unpushed = _git(out["root"], "rev-list", "--count", "@{u}..HEAD")
+        out["git"] = {"branch": _git(out["root"], "branch", "--show-current") or "",
+                      "uncommitted": len(porcelain.splitlines()),
+                      "unpushed": int(unpushed) if unpushed and unpushed.isdigit() else -1}
+    root, intents = out["root"], None
+    try:
+        names = sorted(os.listdir(root))
+    except OSError:
+        names = []
+    for n in names:
+        p = os.path.join(root, n)
+        if not n.lower().startswith("handoff") or not n.lower().endswith(".md") or os.path.isdir(p):
+            continue
+        lines = _read_lines(p) or []
+        h = {"file": n, "modified": _modified(p), "branch_line": "",
+             "next_steps": len(section_items(lines, "next step")),
+             "open_questions": len(section_items(lines, "open question")), "owner": "none"}
+        oid, oname, found = parse_owner(lines)
+        if found:
+            h.update(owner_id=oid, owner_name=oname, owner="other")
+            if me and oid and oid == me["id"]:
+                h["owner"] = "self"
+            elif oid:
+                if intents is None:
+                    intents = read_jsonl(path("session-intent.jsonl"))[0]
+                h["owner_last_mark"] = last_mark(intents, oid)
+        for line in lines:
+            if line.strip().lower().startswith("owner:"):
+                continue
+            if "branch" in line.lower():
+                b = line.strip()
+                h["branch_line"] = b if len(b) <= 120 else b[:119] + "~"
+                break
+        out["handoffs"].append(h)
+    out["handoffs"].sort(key=lambda h: h["modified"], reverse=True)
+    lines = _read_lines(os.path.join(root, "LEARN.md"))
+    if lines is not None:
+        out["learn"] = {"exists": True, "modified": _modified(os.path.join(root, "LEARN.md")),
+                        "entries": sum(1 for x in lines if x.startswith("## ")), "lines": len(lines)}
+    lines = _read_lines(os.path.join(root, "CLAUDE.md"))
+    if lines is not None:
+        tracked = bool(top) and _git(root, "ls-files", "--error-unmatch", "CLAUDE.md") is not None
+        out["claude_md"] = {"exists": True, "modified": _modified(os.path.join(root, "CLAUDE.md")),
+                            "tracked": tracked, "imports_learn": any(x.strip() == "@LEARN.md" for x in lines)}
+    return out
+
+
+def cmd_status():
+    print(json.dumps(session_status(os.getcwd()), indent=2, ensure_ascii=False))
+    return 0
+
+
+def cmd_mark(args):
+    """mark park|done: rename this session (done: "Done - <name>") and append the intent line. Exit code 0
+    always: a non-zero exit stops the slash command before Claude can explain the ERROR line."""
+    intent = args[0] if len(args) == 1 else ""
+    if intent not in ("park", "done"):
+        print("usage: tracker.py mark park|done")
+        return 0
+    sid = os.environ.get("CLAUDE_CODE_SESSION_ID") or ""
+    if not sid:
+        print("ERROR: CLAUDE_CODE_SESSION_ID is not set, so this session cannot be identified. Nothing changed.")
+        return 0
+    tr = find_transcript(sid)
+    for _ in range(6):  # /park as the first message can come before the transcript exists
+        if tr:
+            break
+        time.sleep(0.5)
+        tr = find_transcript(sid)
+    name, cwd = session_name(tr)
+    new = "Done - " + name if intent == "done" else name
+    note = ""
+    try:
+        if tr:  # what /rename writes: the resume list title and the prompt bar name
+            append_json(tr, {"type": "custom-title", "customTitle": new, "sessionId": sid})
+            append_json(tr, {"type": "agent-name", "agentName": new, "sessionId": sid})
+        else:
+            note = " (rename skipped: session file not written yet; run the command again after one message)"
+    except OSError as e:
+        print(f"ERROR: could not write the transcript: {e}. Nothing changed.")
+        return 0
+    at = stamp()
+    try:
+        append_json(path("session-intent.jsonl"), {"at": at, "session_id": sid, "intent": intent, "name": new,
+                                                   "cwd": cwd})
+    except OSError as e:
+        print(f"ERROR: session renamed but intent not recorded: {e}")
+        return 0
+    word = "DONE. Session renamed to" if intent == "done" else "PARKED. Session name is"
+    print(f'Marked {word} "{new}". Session ID {sid}. Folder {cwd}. At {at}{note}')
+    return 0
+
+
+def cmd_intents():
+    latest = {}
+    for i in read_jsonl(path("session-intent.jsonl"))[0]:
+        if isinstance(i, dict) and i.get("session_id"):
+            latest[i["session_id"]] = i
+    out = []
+    for i in latest.values():
+        row = {k: i.get(k, "") for k in ("at", "session_id", "intent", "name", "cwd")}
+        if not row["cwd"]:
+            tr = find_transcript(row["session_id"])
+            row["cwd"] = transcript_facts(tr)[1] if tr else ""
+        out.append(row)
+    out.sort(key=lambda r: parse_time(r["at"]) or dt.datetime.min.replace(tzinfo=dt.timezone.utc), reverse=True)
+    for r in out:
+        print(json.dumps(r, ensure_ascii=False, separators=(",", ":")))
+    if not out:
+        print("NO_INTENTS")
+    return 0
+
+
+def cmd_exclude(names):
+    """exclude <file>...: add each name to the repo's .git/info/exclude unless listed (Claude's file tools
+    treat .git/ as protected)."""
+    d = os.getcwd()
+    top = _git(d, "rev-parse", "--show-toplevel")
+    if not top:
+        print("SKIPPED: not a git repo")
+        return 0
+    git_dir = _git(top, "rev-parse", "--git-common-dir")  # a worktree's own git dir has no info/exclude git reads
+    if not git_dir:
+        print("ERROR: git rev-parse --git-common-dir failed")
+        return 0
+    file = os.path.join(git_dir if os.path.isabs(git_dir) else os.path.join(top, git_dir), "info", "exclude")
+    have = {x.strip() for x in (_read_lines(file) or [])}
+    add = []
+    for n in names:
+        n = n.strip().replace("\\", "/")
+        if n and n not in have and "/" + n not in have:
+            add.append(n)
+            have.add(n)
+    if not add:
+        print("OK: already excluded")
+        return 0
+    try:
+        os.makedirs(os.path.dirname(file), exist_ok=True)
+        prefix = ""
+        if os.path.isfile(file) and os.path.getsize(file):
+            with open(file, "rb") as f:
+                f.seek(-1, 2)
+                prefix = "" if f.read(1) == b"\n" else "\n"
+        with open(file, "a", encoding="utf-8", newline="\n") as f:
+            f.write(prefix + "\n".join(add) + "\n")
+    except OSError as e:
+        print(f"ERROR: {e}")
+        return 0
+    print("OK: excluded " + ", ".join(add))
+    return 0
+
+
+# ---------------------------------------------------------------- HANDOFF
+
+_HEADING = re.compile(r"^(#+)\s")
+_ITEM = re.compile(r"^\s*([-*]|\d+\.)\s+")
+_TOP_ITEM = re.compile(r"^([-*]|\d+\.)\s+(.*)")
+_NONE = re.compile(r"(?i)^\s*([-*]|\d+\.)\s+(none|nothing|n/a)\b")
+_OWNER = re.compile(r"^Owner: ([0-9a-fA-F-]{36}) \((.*)\)\s*$")
+
+
+def section_items(lines, pat):
+    """Same rule as status: list items under the first heading containing pat."""
+    pat, inside, found, level, items = pat.lower(), False, False, 0, []
+    for line in lines:
+        m = _HEADING.match(line)
+        if m:
+            if inside and len(m.group(1)) <= level:
+                inside = False
+            if not found and pat in line.lower():
+                inside, found, level = True, True, len(m.group(1))
+                continue
+        if inside and _ITEM.match(line) and not _NONE.match(line):
+            items.append(line)
+    return items
+
+
+def handoff_for(cwd, sids):
+    """The HANDOFF*.md in cwd whose Owner line names one of sids: (file, next step, pending)."""
+    if not cwd or not os.path.isdir(cwd):
+        return None
+    sids = {s.lower() for s in sids}
+    for f in sorted(glob.glob(os.path.join(cwd, "*.md"))):
+        if not os.path.basename(f).lower().startswith("handoff"):
+            continue
+        try:
+            with open(f, encoding="utf-8", errors="replace") as fh:
+                lines = fh.read().splitlines()
+        except OSError:
+            continue
+        m = _OWNER.match(lines[0]) if lines else None
+        if not m or m.group(1).lower() not in sids:
+            continue
+        steps = section_items(lines, "next step")
+        questions = section_items(lines, "open question")
+        first = ""
+        for s in steps:
+            t = _TOP_ITEM.match(s)
+            if t:
+                first = t.group(2).strip()
+                break
+        return {"file": f, "next": first, "pending": len(steps) + len(questions)}
+    return None
+
+
+# ---------------------------------------------------------------- fold
+
+_titles = {}  # transcript -> (size, mtime, title); transcripts are large, read one again only when it changed
+
+
+def transcript_title(file):
+    """Latest custom title (/rename or -n) in a transcript, or ''."""
+    title = ""
+    try:
+        st = os.stat(file)
+        key = (st.st_size, st.st_mtime_ns)
+        if _titles.get(file, ())[:2] == key:
+            return _titles[file][2]
+        with open(file, "rb") as f:
+            for line in f:
+                if b'"custom-title"' in line[:80]:
+                    try:
+                        title = json.loads(line).get("customTitle") or title
+                    except ValueError:
+                        pass
+        _titles[file] = key + (title,)
+    except (OSError, TypeError, ValueError):
+        pass
+    return title
+
+
+def blank_rec(sid):
+    return {"id": sid, "cwd": "", "pid": 0, "entrypoint": "", "name": "", "transcript": "", "first": None,
+            "start": None, "end": None, "end_reason": "", "intent": "", "intent_at": None,
+            "intent_name": "", "name_at": None, "names": [], "prev": [], "hidden": False,
+            "marks": [], "starts": [], "links": [], "host": ""}
+
+
+def fold(events, intents, alive=claude_alive, now=None, titles=transcript_title):
+    """Build one record per session from the event and intent lines."""
+    now = now or now_local()
+    s, drifted = {}, {}
+
+    def rec(sid):
+        return s.setdefault(sid, blank_rec(sid))
+
+    for e in sorted(events, key=lambda e: parse_time(e.get("at")) or now):
+        sid, t = e.get("session_id"), parse_time(e.get("at"))
+        if not sid or not t:
+            continue
+        r = rec(sid)
+        # Only a real start names the session's folder; a `cd` inside the session shifts the
+        # cwd that end, compact and clear events report.
+        if e.get("cwd"):
+            if e.get("event") == "start" and e.get("source") in ("startup", "resume"):
+                r["cwd"] = e["cwd"]
+            else:
+                drifted.setdefault(sid, e["cwd"])
+        if e.get("host"):
+            r["host"] = e["host"]
+        if e.get("event") == "start":
+            r["first"] = r["first"] or t
+            r["start"], r["pid"] = t, e.get("pid") or 0
+            r["entrypoint"] = e.get("entrypoint") or r["entrypoint"]
+            r["transcript"] = e.get("transcript") or r["transcript"]
+            if e.get("name"):
+                r["name"], r["name_at"] = e["name"], t
+                r["names"].append(e["name"])
+            if e.get("source") == "clear":
+                link_clear(s, r, t)
+            elif e.get("source") in ("startup", "resume"):
+                r["starts"].append(t)
+                r["hidden"] = False  # an ID left with /clear and resumed is a session of its own again
+        elif e.get("event") == "end":
+            r["end"], r["end_reason"] = t, e.get("reason", "")
+            r["pid"] = r["pid"] or e.get("pid") or 0
+
+    for i in intents:
+        sid, t = i.get("session_id"), parse_time(i.get("at"))
+        if not sid or not t or i.get("intent") not in ("park", "done"):
+            continue
+        r = rec(sid)
+        r["marks"].append((t, i["intent"], i.get("name") or ""))
+        if r["intent_at"] is None or t >= r["intent_at"]:
+            r["intent"], r["intent_at"] = i["intent"], t
+            r["intent_name"] = i.get("name") or ""
+        if i.get("cwd") and not r["cwd"]:
+            r["cwd"] = i["cwd"]
+
+    for r in s.values():
+        r["cwd"] = r["cwd"] or drifted.get(r["id"], "")
+        if not r["marks"]:
+            m = inherited_mark(s, r)
+            if m:
+                r["intent_at"], r["intent"], r["intent_name"] = m
+        r["state"] = state_of(r, alive, now)
+        # the newer of the /park or /close name and the name at the last start, as the title bar has it
+        r["names"].append(r["intent_name"])
+        if r["name_at"] and r["intent_at"] and r["name_at"] > r["intent_at"]:
+            r["intent_name"] = ""
+        r["name"] = (r["intent_name"] or r["name"] or titles(r["transcript"])
+                     or os.path.basename(r["cwd"].rstrip("\\/")) or r["id"][:8])
+    return s
+
+
+def link_clear(s, new, t):
+    """/clear ends one ID and starts another in the same process; link them."""
+    if not new["pid"]:
+        return
+    old = [o for o in s.values()
+           if o is not new and not o["hidden"] and o["end_reason"] == "clear" and o["end"] and o["pid"] == new["pid"]
+           and o["host"] == new["host"]
+           and 0 <= (t - o["end"]).total_seconds() <= CLEAR_GAP_SECONDS]
+    if old:
+        o = max(old, key=lambda o: o["end"])
+        o["hidden"] = True
+        new["prev"] = o["prev"] + [o["id"]]
+        new["links"] = o["links"] + [(o["id"], t)]
+        new["cwd"] = new["cwd"] or o["cwd"]
+
+
+def resumed_after(o, linked):
+    """When an ID left with /clear at `linked` was resumed as a session of its own, or None."""
+    return min((t for t in o["starts"] if t > linked), default=None)
+
+
+def inherited_mark(s, r):
+    """The park mark a session continued after /clear takes over: the newest one of the IDs before it.
+    A done mark from before the /clear closed that work, not the work after it. Marks made after an
+    earlier ID was resumed belong to that ID alone."""
+    for sid, linked in reversed(r["links"]):
+        o = s.get(sid)
+        if not o:
+            continue
+        resumed = resumed_after(o, linked)
+        marks = [m for m in o["marks"] if resumed is None or m[0] < resumed]
+        if marks:
+            m = max(marks, key=lambda m: m[0])
+            return m if m[1] == "park" or m[0] >= linked else None
+    return None
+
+
+def state_of(r, alive, now):
+    open_start = r["start"] and (r["end"] is None or r["end"] < r["start"])
+    if open_start:
+        if r.get("host"):
+            live = False  # a WSL session is running only while its status file is live (merge_live)
+        else:
+            live = alive(r["pid"], r["start"]) if r["pid"] else None
+        if live is None:
+            live = (now - r["start"]).total_seconds() < NO_PID_RUNNING_HOURS * 3600
+        if live:
+            return "running"
+    if r["intent"] == "done":
+        return "done"
+    if r["intent"] == "park":
+        return "parked"
+    return "exited" if not open_start else "crashed"
+
+
+# ---------------------------------------------------------------- live status
+
+STATUSES = ("busy", "idle", "waiting")
+_last_good = {}  # status file -> last readable content, used for one unreadable read
+_alias = {}      # session ID in a status file -> ID of the row that shows it (after /clear)
+
+
+def from_ms(v):
+    try:
+        return dt.datetime.fromtimestamp(v / 1000, dt.timezone.utc).astimezone()
+    except (TypeError, ValueError, OverflowError, OSError):
+        return None
+
+
+def live_sessions(alive=claude_alive, wsl=None):
+    """Claude Code's status files of sessions whose process is running: {session id: entry}.
+    wsl: wsl_config(), to read that WSL user's status files too."""
+    global _last_good
+    out, good = {}, {}
+    ignore = ignore_patterns()
+    files = [(f, "") for f in glob.glob(os.path.join(glob.escape(path("sessions")), "*.json"))]
+    if wsl:
+        files += [(f, "wsl") for f in glob.glob(os.path.join(glob.escape(os.path.join(wsl["home"], "sessions")), "*.json"))]
+    for f, host in files:
+        try:
+            with open(f, encoding="utf-8") as fh:
+                d = good[f] = json.load(fh)
+        except (OSError, ValueError):
+            d = _last_good.get(f)  # half-written: last value for one read
+        if not isinstance(d, dict):
+            continue
+        sid, pid, started = d.get("sessionId"), d.get("pid"), from_ms(d.get("startedAt"))
+        if not isinstance(sid, str) or not sid or not isinstance(pid, int) or not started:
+            continue
+        if ignored(d.get("cwd"), ignore):
+            continue
+        if (wsl_alive(wsl, pid, d.get("procStart")) if host else alive(pid, started)) is not True:
+            continue
+        if sid in out and out[sid]["started"] >= started:
+            continue
+        kind = d.get("kind") or "interactive"
+        st = d.get("status") if d.get("status") in STATUSES else None
+        out[sid] = {"id": sid, "pid": pid, "started": started, "name": str(d.get("name") or ""),
+                    "cwd": str(d.get("cwd") or ""), "status": st,
+                    "derived": d.get("nameSource") == "derived",
+                    "entrypoint": str(d.get("entrypoint") or "cli") if kind == "interactive" else str(kind),
+                    "waiting_for": str(d.get("waitingFor") or "") if st == "waiting" else "",
+                    "since": from_ms(d.get("statusUpdatedAt")), "host": host}
+    _last_good = good
+    return out
+
+
+def merge_live(s, live):
+    """A session with a live status file is running, whatever the event lines say."""
+    global _alias
+    alias = {}
+    for sid, e in live.items():
+        r = s.get(sid)
+        if r and r["hidden"]:  # ended by /clear, the file may still hold the old ID
+            new = next((n for n in s.values() if sid in n["prev"] and n["pid"] == e["pid"]
+                        and n["host"] == e.get("host", "")), None)
+            if new:
+                alias[sid] = new["id"]
+                r = new
+            else:
+                r["hidden"] = False
+        if not r:
+            r = s[sid] = blank_rec(sid)
+            r.update(cwd=e["cwd"], name=e["name"] or os.path.basename(e["cwd"].rstrip("\\/")) or sid[:8],
+                     first=e["started"], host=e.get("host", ""))
+        r["cwd"] = r["cwd"] or e["cwd"]
+        if e["name"] and not e["derived"]:  # what the window's title bar shows now, /rename included
+            r["names"].append(r["name"])
+            r["name"] = e["name"]
+        r["entrypoint"] = r["entrypoint"] or e["entrypoint"]
+        if r.get("state") != "running":
+            if not r["start"] or (r["end"] and r["end"] >= r["start"]):
+                r["start"] = e["started"]
+            r["state"], r["pid"] = "running", e["pid"]
+    _alias = alias
+
+
+def live_status(alive=claude_alive, wsl=True):
+    """What the page polls every 2 s: no event files, no HANDOFF, no transcripts.
+    wsl=False: leave WSL alone (reading it starts WSL when it is stopped)."""
+    live = [e for e in live_sessions(alive, wsl_config() if wsl else None).values() if e["entrypoint"] == "cli"]
+    known = [e for e in live if e["status"]]
+    return {"available": bool(known) or not live, "unknown": len(live) - len(known),
+            "sessions": {_alias.get(e["id"], e["id"]): {"status": e["status"], "waitingFor": e["waiting_for"],
+                                                        "since": e["since"].isoformat() if e["since"] else None}
+                         for e in live}}
+
+
+# ---------------------------------------------------------------- artifact links
+
+_ARTIFACT_URL = re.compile(r"https://claude\.ai/(code/)?artifact/[A-Za-z0-9_-]+")
+_SID = re.compile(r"[0-9a-fA-F-]{36}")
+# transcript -> (size and time when read, bytes read, the last of those bytes, publishes);
+# transcripts are large, so only added bytes are read
+_artifacts = {}
+TAIL_BYTES = 1024
+_artifacts_lock = threading.Lock()
+
+
+_found = {}  # session ID -> (transcript or "", when searched); a search looks in every project folder
+_wsl_projects = []  # the WSL projects folder while WSL is read (set by collect)
+FIND_AGAIN_SECONDS = 300
+
+
+def transcript_of(sid, known):
+    """The transcript of a session: the path its start event gave, else found by ID."""
+    if known and os.path.isfile(known):
+        return known
+    if not isinstance(sid, str) or not _SID.fullmatch(sid):
+        return ""
+    f, when_found = _found.get(sid, ("", None))
+    if when_found is None or (f and not os.path.isfile(f)) or \
+            (not f and time.monotonic() - when_found > FIND_AGAIN_SECONDS):
+        hits = [h for p in [path("projects")] + _wsl_projects
+                for h in glob.glob(os.path.join(glob.escape(p), "*", sid + ".jsonl"))]
+        f = hits[0] if hits else ""
+        _found[sid] = (f, time.monotonic())
+    return f
+
+
+def _read_artifacts(file):
+    """Every artifact publish in a transcript, in order."""
+    st = os.stat(file)
+    stat = (st.st_size, st.st_mtime_ns)
+    seen = _artifacts.get(file)
+    if seen and seen[0] == stat:
+        return seen[3]
+    _, done, tail, found = seen or (None, 0, b"", [])
+    found = list(found)  # the remembered state changes only after a complete read
+    with open(file, "rb") as f:
+        f.seek(done - len(tail))
+        if st.st_size < done or f.read(len(tail)) != tail:  # not the file read before: start over
+            done, found = 0, []
+            f.seek(0)
+        for line in f:
+            if not line.endswith(b"\n"):
+                break  # still being written; read it next time
+            done += len(line)
+            if b'"toolUseResult"' not in line or b'"artifact_id"' not in line:
+                continue
+            try:
+                o = json.loads(line)
+            except ValueError:
+                continue
+            r = o.get("toolUseResult") if isinstance(o, dict) else None
+            url = r.get("url") if isinstance(r, dict) else None
+            if not isinstance(url, str) or not _ARTIFACT_URL.fullmatch(url) or not r.get("version"):
+                continue
+            found.append({"url": url, "title": str(r.get("title") or "(no title)"), "version": str(r["version"]),
+                          "at": str(o.get("timestamp") or "")})
+        n = min(done, TAIL_BYTES)
+        f.seek(done - n)
+        tail = f.read(n)
+    _artifacts[file] = (stat, done, tail, found)
+    return found
+
+
+def artifact_sources(s, r):
+    """(transcript, until) of a session and of the IDs it had before /clear. What an earlier ID published
+    after it was resumed belongs to that ID alone."""
+    out = [(transcript_of(r["id"], r["transcript"]), None)]
+    for sid, linked in r["links"]:
+        o = s.get(sid)
+        out.append((transcript_of(sid, o["transcript"] if o else ""), resumed_after(o, linked) if o else None))
+    return out
+
+
+def artifacts_of(sources):
+    """Artifacts published in these (transcript, until) sources, newest first, one per link."""
+    out = {}
+    with _artifacts_lock:
+        for f, until in sources:
+            if not f:
+                continue
+            try:
+                found = _read_artifacts(f)
+            except FileNotFoundError:
+                _artifacts.pop(f, None)
+                continue
+            except OSError:  # locked for a moment: show what was read before
+                found = _artifacts[f][3] if f in _artifacts else []
+            for a in found:
+                t = parse_time(a["at"]) if until else None
+                if t and t >= until:
+                    continue
+                if a["url"] not in out or a["at"] >= out[a["url"]]["at"]:
+                    out[a["url"]] = a
+    return sorted(out.values(), key=lambda a: a["at"], reverse=True)
+
+
+# ---------------------------------------------------------------- list
+
+def legacy_rows(strict=False):
+    """The old Notion rows. strict (before writing the file back): raise when it exists but cannot be
+    read, so a failed read is never saved as an empty list."""
+    try:
+        with open(path("tracker-legacy.json"), encoding="utf-8") as f:
+            rows = json.load(f)
+        if not isinstance(rows, list):
+            raise ValueError("not a list")
+        return rows
+    except FileNotFoundError:
+        return []
+    except (OSError, ValueError):
+        if strict:
+            raise
+        return []
+
+
+def legacy_id(l):
+    sid = l.get("session_id")
+    return sid if isinstance(sid, str) else ""
+
+
+def base_name(n):
+    """For matching only: lower case, without a leading "Done - "."""
+    return re.sub(r"^(done - )+", "", (n or "").lower())
+
+
+def norm(p):
+    return os.path.normcase(os.path.normpath(p or "")).rstrip("\\/")
+
+
+def collect(show_all=False, wsl=True):
+    global _wsl_projects
+    events, bad_e = read_jsonl(path("session-events.jsonl"))
+    intents, bad_i = read_jsonl(path("session-intent.jsonl"))
+    cfg = wsl_config() if wsl else None
+    if cfg:
+        w_events, b1 = read_jsonl(os.path.join(cfg["home"], "session-events.jsonl"))
+        w_intents, b2 = read_jsonl(os.path.join(cfg["home"], "session-intent.jsonl"))
+        for e in w_events:
+            e["host"] = "wsl"
+            if isinstance(e.get("transcript"), str):
+                e["transcript"] = wsl_path(cfg, e["transcript"])
+        events, intents, bad_e, bad_i = events + w_events, intents + w_intents, bad_e + b1, bad_i + b2
+    _wsl_projects = [os.path.join(cfg["home"], "projects")] if cfg else []
+    s = fold(events, intents)
+    merge_live(s, live_sessions(wsl=cfg))
+    old = legacy_rows()
+    for l in old:  # a legacy row for a known session only supplies a missing folder
+        r = s.get(legacy_id(l))
+        if r and not r["cwd"]:
+            r["cwd"] = l.get("cwd") or ""
+    rows = []
+    ignore = ignore_patterns()
+    for r in s.values():
+        if r["hidden"] and not show_all:
+            continue
+        if ignored(r["cwd"], ignore):
+            continue
+        headless = r["entrypoint"] not in ("", "cli")
+        if headless and not show_all:
+            continue
+        if r["host"] == "wsl":
+            r["wsl"] = {"distro": cfg["distro"], "user": cfg["user"]} if cfg else None
+        if r["state"] in ("parked", "exited", "crashed", "running"):
+            local = wsl_path(cfg, r["cwd"]) if r["host"] == "wsl" and cfg else r["cwd"]
+            r["handoff"] = handoff_for(local, [r["id"]] + r["prev"])
+        rows.append(r)
+    # an old Notion row is replaced as soon as the tracker has seen the same session (name + folder)
+    marked = {(norm(r["cwd"]), base_name(n)) for r in s.values() for n in r["names"] + [r["name"]]}
+    legacy = [l for l in old
+              if not l.get("dismissed") and legacy_id(l) not in s and not ignored(l.get("cwd"), ignore)
+              and (norm(l.get("cwd")), base_name(l.get("name"))) not in marked]
+    return rows, legacy, bad_e + bad_i
+
+
+_BATCH = re.compile(r"^v\d+\.\d+")
+
+
+def is_batch(l):
+    return bool(_BATCH.match(l.get("name") or ""))
+
+
+def legacy_resume(l):
+    target = l.get("session_id") or l.get("name")
+    return f'cd "{l.get("cwd")}"; claude --resume "{target}"' if l.get("cwd") else f'claude --resume "{target}"'
+
+
+def save_legacy(rows):
+    tmp = path("tracker-legacy.json.tmp")
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(rows, f, indent=1, ensure_ascii=False)
+    os.replace(tmp, path("tracker-legacy.json"))
+
+
+def resume_cmd(r):
+    w = r.get("wsl")
+    if r.get("host") == "wsl" and w:  # claude is on PATH only in a login shell there
+        cd = f' --cd "{r["cwd"]}"' if r["cwd"] else ""
+        return f'wsl -d {w["distro"]} -u {w["user"]}{cd} -- bash -lic "claude --resume {r["id"]}"'
+    if r["cwd"]:
+        return f'cd "{r["cwd"]}"; claude --resume "{r["id"]}"'
+    return f'claude --resume "{r["id"]}"'
+
+
+def when(t):
+    if not t:
+        return ""
+    t = t.astimezone()
+    return t.strftime("%H:%M") if t.date() == now_local().date() else t.strftime("%d %b %H:%M")
+
+
+def cmd_list(args):
+    show_all = "--all" in args or "all" in args
+    rows, legacy, bad = collect(show_all)
+    if "--json" in args:
+        out = [{k: (v.isoformat() if isinstance(v, dt.datetime) else v) for k, v in r.items()} for r in rows]
+        print(json.dumps({"sessions": out, "legacy": legacy}, indent=1, default=str))
+        return 0
+    groups = [("RUNNING", ["running"]), ("PARKED", ["parked"]),
+              ("NOT PARKED (ended without /park or /close)", ["exited", "crashed"])]
+    if show_all:
+        groups.append(("DONE", ["done"]))
+    key = lambda r: r["start"] or r["intent_at"] or r["end"] or dt.datetime.min.replace(tzinfo=dt.timezone.utc)
+    for title, states in groups:
+        g = sorted((r for r in rows if r["state"] in states), key=key, reverse=True)
+        print(f"{title} ({len(g)})")
+        for r in g:
+            if r["state"] == "running":
+                info = f"since {when(r['start'])}"
+            elif r["state"] == "parked":
+                info = f"parked {when(r['intent_at'])}"
+            elif r["state"] == "done":
+                info = f"done {when(r['intent_at'])}"
+            elif r["state"] == "exited":
+                info = f"exited {when(r['end'])}"
+            else:
+                info = f"no exit recorded (crash or reboot) since {when(r['start'])}"
+            h = r.get("handoff")
+            if h:
+                info += f", {h['pending']} pending"
+            print(f"  {r['name']}   {r['cwd'] or '(folder unknown)'}   {info}")
+            if h and h["next"] and r["state"] != "running":
+                print(f"      next:   {h['next'][:160]}")
+            if r["state"] != "running":
+                print(f"      resume: {resume_cmd(r)}")
+        print()
+    if legacy:
+        batch = [l for l in legacy if is_batch(l)]
+        rest = [l for l in legacy if not is_batch(l)]
+        print(f"OLD NOTION ROWS ({len(legacy)})  - resume and /park or /close them, or: tracker.py dismiss <name>")
+        for l in rest:
+            print(f"  {l.get('name')}   {l.get('cwd')}")
+            print(f"      resume: {legacy_resume(l)}")
+        if batch:
+            print(f"  + {len(batch)} skill batch sessions (v4.x ...), shown with --all; "
+                  f"tracker.py dismiss --batch hides them")
+            if show_all:
+                for l in batch:
+                    print(f"    {l.get('name')}   resume: {legacy_resume(l)}")
+        print()
+    done = sum(1 for r in rows if r["state"] == "done")
+    foot = [] if show_all else [f"{done} done hidden (--all shows them)"]
+    if bad:
+        foot.append(f"{bad} unreadable lines skipped")
+    err = last_error()
+    if err:
+        foot.append(f"last hook error: {err}")
+    if foot:
+        print("; ".join(foot))
+    return 0
+
+
+def last_error():
+    try:
+        with open(path("tracker.log"), encoding="utf-8", errors="replace") as f:
+            lines = [l for l in f.read().splitlines() if "hook error" in l]
+        return lines[-1] if lines else ""
+    except OSError:
+        return ""
+
+
+# ---------------------------------------------------------------- dismiss, lineage, selftest
+
+def cmd_dismiss(args):
+    if not args:
+        print("usage: tracker.py dismiss <name or session id prefix>")
+        return 2
+    rows, legacy, _ = collect(show_all=True)
+    if args == ["--batch"]:
+        names = {(l.get("name"), l.get("session_id")) for l in legacy if is_batch(l)}
+        try:
+            all_rows = legacy_rows(strict=True)
+        except (OSError, ValueError) as e:
+            print(f"Cannot read tracker-legacy.json ({e}). Nothing changed.")
+            return 1
+        for l in all_rows:
+            if (l.get("name"), l.get("session_id")) in names:
+                l["dismissed"] = stamp()
+        if names:
+            save_legacy(all_rows)
+        print(f"Dismissed {len(names)} skill batch rows.")
+        return 0
+    q = " ".join(args).strip().lower()
+    hits = [r for r in rows if r["state"] != "running" and r["intent"] != "done"
+            and (r["id"].lower().startswith(q) or (not r["hidden"] and r["name"].lower() == q))]
+    leg = [l for l in legacy if (l.get("name") or "").lower() == q]
+    if len(hits) + len(leg) != 1:
+        print(f"{len(hits) + len(leg)} matches for {q!r}; give the full name or a longer session id.")
+        for r in hits:
+            print(f"  {r['id']}  {r['name']}  {r['cwd']}")
+        for l in leg:
+            print(f"  (old Notion row)  {l.get('name')}  {l.get('cwd')}")
+        return 1
+    if hits:
+        r = hits[0]
+        append_json(path("session-intent.jsonl"), {"at": stamp(), "session_id": r["id"], "intent": "done",
+                                                   "name": r["name"], "cwd": r["cwd"], "by": "dismiss"})
+        print(f"Dismissed {r['name']} (marked done). Undo: resume it and /park.")
+    else:
+        try:
+            all_rows = legacy_rows(strict=True)
+        except (OSError, ValueError) as e:
+            print(f"Cannot read tracker-legacy.json ({e}). Nothing changed.")
+            return 1
+        for l in all_rows:
+            if (l.get("name") or "").lower() == q and not l.get("dismissed"):
+                l["dismissed"] = stamp()
+                break
+        save_legacy(all_rows)
+        print(f"Dismissed old Notion row {leg[0].get('name')}.")
+    return 0
+
+
+def cmd_lineage(args):
+    """Print the session IDs this session had before /clear, one per line (oldest first)."""
+    if not args:
+        return 2
+    events, _ = read_jsonl(path("session-events.jsonl"))
+    s = fold(events, [], alive=lambda p, t: None, titles=lambda f: "")
+    r = s.get(args[0])
+    for sid in (r["prev"] if r else []):
+        print(sid)
+    return 0
+
+
+def cmd_selftest():
+    ok = True
+
+    def check(cond, good, bad):
+        nonlocal ok
+        print(("OK    " if cond else "FAIL  ") + (good if cond else bad))
+        ok = ok and cond
+
+    check(sys.version_info >= (3, 8), f"python {sys.version.split()[0]}", "python 3.8 or newer needed")
+    check(os.path.isdir(home()), f"data folder {home()}", f"data folder missing: {home()}")
+    try:
+        probe = path(".tracker-write-test")
+        with open(probe, "w") as f:
+            f.write("x")
+        os.remove(probe)
+        check(True, "data folder writable", "")
+    except OSError as e:
+        check(False, "", f"data folder not writable: {e}")
+    try:
+        with open(os.path.join(claude_dir(), "settings.json"), encoding="utf-8-sig") as f:
+            hooks = json.load(f).get("hooks", {})
+    except (OSError, ValueError):
+        hooks = {}
+    mine = _repo().replace("\\", "/") + "/tracker.py"
+    for ev in ("SessionStart", "SessionEnd"):
+        cmds = [str(h.get("command", "")) for g in hooks.get(ev, []) if isinstance(g, dict)
+                for h in g.get("hooks") or [] if isinstance(h, dict)]
+        cmds = [c for c in cmds if os.path.normcase(c.rstrip()).endswith(os.path.normcase(mine + " hook"))]
+        exe = cmds[0].split('"')[1] if cmds and cmds[0].startswith('"') else (cmds[0].split()[0] if cmds else "")
+        has = bool(cmds) and os.path.isfile(exe)
+        check(has, f"{ev} hook installed for this clone",
+              f"{ev} hook missing, pointing elsewhere, or its python is gone: run python tracker.py install")
+    names = COMMANDS if os.name == "nt" else WSL_COMMANDS
+    stale = [n for n in names if os.path.normcase(mine)
+             not in os.path.normcase("\n".join(_read_lines(os.path.join(claude_dir(), "commands", n)) or []))]
+    check(not stale and os.path.isfile(os.path.join(claude_dir(), "tracker", "session-rules.md")),
+          "session commands installed for this clone",
+          f"session commands missing or pointing elsewhere ({', '.join(stale) or 'session-rules.md'}): "
+          "run python tracker.py install")
+    for v in ("CLAUDE_CODE_SESSION_ID", "CLAUDE_PID"):
+        if v in os.environ:
+            print(f"OK    {v} is set")
+        else:
+            print(f"INFO  {v} not set (normal outside a Claude Code shell)")
+    events, bad_e = read_jsonl(path("session-events.jsonl"))
+    intents, bad_i = read_jsonl(path("session-intent.jsonl"))
+    print(f"INFO  {len(events)} event lines, {len(intents)} intent lines, {bad_e + bad_i} unreadable")
+    cfile = path("tracker-config.json")
+    if os.path.exists(cfile):
+        try:
+            with open(cfile, encoding="utf-8-sig") as f:
+                c = json.load(f)
+            obj = isinstance(c, dict)
+            c = c if obj else {}
+            areas, ign = c.get("areas", []), c.get("ignore", [])
+            shapes = isinstance(areas, list) and isinstance(ign, list)
+            check(obj and shapes, f"settings: {len(areas) if shapes else 0} areas, "
+                  f"{len(ignore_patterns(c)) if shapes else 0} ignored folders",
+                  f"{cfile}: " + ("not a JSON object" if not obj else '"areas" and "ignore" must be lists'))
+        except (OSError, ValueError) as e:
+            check(False, "", f"{cfile} not readable, so no areas and nothing ignored: {e}")
+    else:
+        print("INFO  no tracker-config.json (no project areas; python tracker.py areas --suggest proposes some)")
+    err = last_error()
+    print(f"INFO  last hook error: {err}" if err else "OK    no hook errors logged")
+    return 0 if ok else 1
+
+
+# ---------------------------------------------------------------- backup (optional, README "Back up")
+
+BACKUP_FILES = ("session-events.jsonl", "session-intent.jsonl", "tracker-legacy.json")
+
+
+def backup_dir():
+    return os.environ.get("TRACKER_BACKUP") or path("tracker-backup")
+
+
+def cmd_backup():
+    ok, msg = run_backup()
+    print(msg)
+    return 0 if ok else 1
+
+
+def run_backup():
+    """Copy the data files into the backup clone, commit when they changed, and push (also an earlier
+    commit whose push failed). Returns (ok, message). Every result goes to tracker.log, since the scheduled
+    task has no window; last_backup() reads it back for the page."""
+    d = backup_dir()
+    if not os.path.isdir(os.path.join(d, ".git")):
+        msg = f"backup failed: no clone at {d}; set it up with: git clone <your private repo URL> \"{d}\" (README, Back up)"
+        log(msg)
+        return False, msg
+
+    def git(*a):
+        return subprocess.run(["git", "-C", d, *a], capture_output=True, text=True, timeout=120,
+                              creationflags=0x08000000 if os.name == "nt" else 0)  # CREATE_NO_WINDOW
+
+    try:
+        files = [f for f in BACKUP_FILES if os.path.isfile(path(f))]
+        for f in files:
+            shutil.copyfile(path(f), os.path.join(d, f))
+        note, cfg = "", wsl_config()
+        if cfg:  # skipped, not failed, when WSL cannot be reached
+            try:
+                for f in ("session-events.jsonl", "session-intent.jsonl"):
+                    src = os.path.join(cfg["home"], f)
+                    if os.path.isfile(src):
+                        os.makedirs(os.path.join(d, "wsl"), exist_ok=True)
+                        shutil.copyfile(src, os.path.join(d, "wsl", f))
+                        files.append("wsl/" + f)
+            except OSError as e:
+                note = f" (WSL files skipped: {e})"
+        if files:
+            git("add", "--", *files)
+        if git("diff", "--cached", "--quiet").returncode == 0:
+            done = "nothing changed"
+        else:
+            changed = ", ".join(git("diff", "--cached", "--name-only").stdout.split())
+            r = git("commit", "-q", "-m", "backup " + now_local().isoformat(timespec="seconds"))
+            if r.returncode:
+                raise RuntimeError("commit failed: " + (r.stderr or r.stdout).strip()[:300])
+            done = "committed " + changed
+        if git("rev-parse", "-q", "--verify", "HEAD").returncode == 0:
+            r = git("push", "-q", "origin", "HEAD")
+            if r.returncode:
+                raise RuntimeError(done + "; push failed: " + r.stderr.strip()[:300])
+            done += ", pushed"
+    except (OSError, RuntimeError, subprocess.SubprocessError) as e:
+        log(f"backup failed: {e}")
+        return False, f"backup failed: {e}"
+    log("backup: " + done + note)
+    return True, "backup: " + done + note
+
+
+def last_backup():
+    """From tracker.log: the time of the last good backup and the last attempt, for the page.
+    {"ok_at": iso or "", "last_at": iso or "", "last": message or ""}"""
+    out = {"ok_at": "", "last_at": "", "last": "", "set": os.path.isdir(os.path.join(backup_dir(), ".git"))}
+    try:
+        with open(path("tracker.log"), encoding="utf-8", errors="replace") as f:
+            lines = f.read().splitlines()
+    except OSError:
+        return out
+    for line in lines:
+        at, _, msg = line.partition(" ")
+        if not (msg.startswith("backup: ") or msg.startswith("backup failed: ")):
+            continue
+        out["last_at"], out["last"] = at, msg
+        if msg.startswith("backup: "):
+            out["ok_at"] = at
+    return out
+
+
+def main(argv):
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+    cmd, args = (argv[0], argv[1:]) if argv else ("list", [])
+    if cmd == "hook":
+        return cmd_hook()
+    if cmd in ("list", "--all", "--json"):
+        return cmd_list(args if cmd == "list" else argv)
+    if cmd == "dismiss":
+        return cmd_dismiss(args)
+    if cmd == "lineage":
+        return cmd_lineage(args)
+    if cmd == "selftest":
+        return cmd_selftest()
+    if cmd == "backup":
+        return cmd_backup()
+    if cmd == "wsl-setup":
+        return cmd_wsl_setup(args)
+    if cmd == "install":
+        return cmd_install(args)
+    if cmd == "areas":
+        return cmd_areas(args)
+    if cmd == "status":
+        return cmd_status()
+    if cmd == "mark":
+        return cmd_mark(args)
+    if cmd == "intents":
+        return cmd_intents()
+    if cmd == "exclude":
+        return cmd_exclude(args)
+    if cmd == "open":
+        sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+        import tracker_web
+        if tracker_web.already_running():
+            import webbrowser
+            webbrowser.open(f"http://127.0.0.1:{tracker_web.PORT}/")
+            print(f"Opened http://127.0.0.1:{tracker_web.PORT}/ in your browser.")
+            return 0
+        print("The sessions page is not running. Start it by double-clicking "
+              + os.path.join(os.path.dirname(os.path.abspath(__file__)), "sessions.cmd")
+              + " (or the claude-session-tracker shortcut in the Start menu).")
+        return 0
+    if cmd == "serve":
+        sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+        import tracker_web
+        return tracker_web.serve(args)
+    print(__doc__)
+    return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

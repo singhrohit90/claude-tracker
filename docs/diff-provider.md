@@ -1,0 +1,93 @@
+# Diff provider contract
+
+The page's **diff** button does not contain any diff code. It runs a separate program, the *diff provider*, and
+reads only what this page describes. Any program that meets this contract works; nothing else about it matters
+to the tracker. The default provider is [git-pushdiff](https://github.com/singhrohit90/git-pushdiff), which meets
+this contract as of its commit `bcd9eae`. The two are released separately: a change on either side that keeps
+this contract needs no change on the other.
+
+Contract version 1 (claude-tracker 1.0.0).
+
+## 1. Choosing the provider
+
+`tracker-config.json` (in `~/.claude`, or in `CLAUDE_CONFIG_DIR` when that is set):
+
+```json
+{ "diff": { "command": "git pushdiff" } }
+```
+
+- No `"diff"` key: `git pushdiff`.
+- `"command": ""`: the diff buttons are turned off.
+- The command may hold only letters, digits, spaces and `_ . : / -`. Anything else (a `;`, a quote, a `\`) is
+  refused and turns the buttons off, with one `web diff:` line in `tracker.log`; the reason is that the command
+  is passed unquoted to Windows Terminal and to `bash -lc`. Write a Windows path with `/` and no spaces
+  (`C:/tools/mydiff.exe`); such a path works for Windows rows only.
+- On Windows the command runs without a shell: `git <name>` as is, any other first word must be found on PATH
+  as an `.exe` or `.com` (a `.cmd`, `.bat` or `.ps1` cannot run, so it counts as not installed).
+- The same command is used for Windows rows and for WSL rows. For a WSL row it runs inside WSL as the user set
+  up with `tracker.py wsl-setup`, through a login shell (`bash -lc`), so it must be installed there too.
+
+## 2. When the button shows
+
+A row gets a diff button when both hold:
+
+1. The row's folder is a git repo, or holds git repos one level down (one button per child repo), or is inside
+   one. This is checked with the file system only (a `.git` folder or file).
+2. The command is installed for that row's side, checked at most every 5 minutes:
+   - `git <name>` (two words, first `git`): a git alias `<name>` in the global or system git config (the check
+     runs outside any repo, so an alias set only in a repo's config or an `includeIf` file is not seen) or a
+     program `git-<name>` on PATH;
+   - anything else: its first word is a program on PATH (`command -v` in WSL; on Windows an `.exe` or `.com`).
+
+If the check itself cannot run (WSL slow to start, git missing), the button stays and the check is tried again
+after a minute; a click then reports the real problem.
+
+## 3. What the tracker runs
+
+For a click on a row whose folder is `<repo>` (the session's folder, or the child repo picked):
+
+| Step | Windows row | WSL row |
+|---|---|---|
+| Plan | `<command> --plan`, working folder `<repo>`, no window, stdin empty, 30 s limit (the whole process tree is ended after it) | `wsl.exe -d <distro> -u <user> --cd <repo> -- bash -lc "<command> --plan"`, same limits |
+| Real run, only when the plan said "go" | `<command>` in `<repo>`, no window, not waited on, output discarded | a new Windows Terminal tab: `wsl.exe ... --cd <repo> -- bash -lc "<command>; exec bash"` |
+
+The tracker passes no other arguments and sets no environment variables. A WSL folder name holding `"`, a tab,
+CR, LF or NUL is refused before anything runs.
+
+## 4. What the plan run must print
+
+The tracker reads only lines that start with `pushdiff:` on stdout (a login shell's own output before them is
+ignored), the exit code, and stderr.
+
+| Exit | Output | The page shows |
+|---|---|---|
+| 0 | a stdout line `pushdiff: nothing to show` (checked first; it may follow the plan line) | "nothing to show: no unpushed commits"; nothing starts |
+| 0 | first `pushdiff:` stdout line, any text, for example `pushdiff: windows \| branch main \| origin/main...HEAD \| 2 file(s) \| viewer vscode` | "Opening diff: " and that line; the real run starts |
+| 0 | no `pushdiff:` line | "diff failed, see tracker.log" |
+| 1 | one or more stderr lines | the last non-empty stderr line |
+| 1 | stderr contains `is not a git command` (git's own message for a missing alias) | "`<command>` is not installed" |
+| 2 | indented stderr lines (starting with a space): hints | "nothing opened: no remote branch to compare with." and the hints joined with ` / ` |
+| 127 | anything (the shell could not find a program: the provider's script or one it calls) | "a program the diff needs was not found: " and the last stderr line |
+| none | the command could not be started (not found at click time) | "`<command>` is not installed" |
+| other | anything | "diff failed, see tracker.log"; the log has the exit code and last line |
+
+Other stdout or stderr lines (notes, warnings) are ignored. The plan run may fetch, but must finish within 30 s.
+
+## 5. The real run
+
+- Windows: the provider opens its own viewer and may block for as long as the viewer is open; the tracker does
+  not wait and discards its output and exit code. It needs no terminal.
+- WSL: it runs in an interactive Windows Terminal tab and may use a pager; the tab stays open afterwards
+  (`exit` closes it).
+- Not read yet: on Windows, git-pushdiff's real run can end with exit 3 and `pushdiff: WARNING:` lines when the
+  repo changed while the viewer was open. The tracker discards that output, so today the warning from a button
+  click is not shown anywhere; showing it is the claude-tracker issue "show pushdiff exit 3 and WARNING lines".
+  WSL runs never produce it (they only page a diff and cannot change the repo).
+
+## 6. Changing the contract
+
+- A provider change that keeps sections 2 to 5 needs nothing here.
+- A change to anything above (a new exit code the page should explain, a new install form, a new output line
+  the page should read) is agreed first: the provider's owner describes it, the tracker changes `tracker_web.py`
+  (`diff_command`, `_presence`, `_plan_says`, `show_diff`), its tests (`tests/test_web.py`, class `ShowDiff`) and
+  this page in one change, and this page's contract version goes up.
