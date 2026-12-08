@@ -895,23 +895,51 @@ _HEADING = re.compile(r"^(#+)\s")
 _ITEM = re.compile(r"^\s*([-*]|\d+\.)\s+")
 _TOP_ITEM = re.compile(r"^([-*]|\d+\.)\s+(.*)")
 _NONE = re.compile(r"(?i)^\s*([-*]|\d+\.)\s+(none|nothing|n/a)\b")
-# A finished item left in the list: "Done ...", "**Done** ...", "[x] ..." (task list), "~~...~~", "✅ ...".
-_DONE = re.compile(r"(?i)^\s*([-*]|\d+\.)\s+(\[x\]|~~|✅|\**\s*done\b)")
+# A finished item left in the list. At the start: "Done 2026-12-08: ...", "Done: ...", "**Done** ...", "[x] ...",
+# "✅"/"✔"/"☑"; the whole item struck out ("~~...~~"); or "(done)"/"✅"/"✔" at the end. "Done" must be a marker
+# (followed by ":", ".", "(", a digit, a dash and a space, or nothing), so "Done criteria for X" stays open.
+_DONE_HEAD = re.compile(r"(?i)^\s*([-*]|\d+\.)\s+(?:\*\*|__)?\s*"
+                        r"(\[x\]|✅|✔|☑|done\b(?=\s*(?:\*\*|__)?\s*(?:[:.(\d—–]|-\s|$)))")
+_DONE_STRUCK = re.compile(r"^\s*([-*]|\d+\.)\s+~~.*~~\s*$")
+_DONE_TAIL = re.compile(r"(?i)(\(done\)|✅|✔\ufe0f?)\s*$")
+_DONE_HEADING = re.compile(r"(?i)\b(done|completed|finished)\b")
+_OPEN_BOX = re.compile(r"^\[ \]\s*")
+
+
+def is_done(line):
+    return bool(_DONE_HEAD.match(line) or _DONE_STRUCK.match(line) or _DONE_TAIL.search(line))
 _OWNER = re.compile(r"^Owner: ([0-9a-fA-F-]{36}) \((.*)\)\s*$")
 
 
 def section_items(lines, pat):
     """Same rule as status: list items under the first heading containing pat, without finished ones (_DONE)."""
     pat, inside, found, level, items = pat.lower(), False, False, 0, []
+    skip_head = None  # level of a "### Done" subheading inside the section: its items are finished
+    done_indent = None  # indent of the last finished item: its deeper detail lines are finished too
     for line in lines:
         m = _HEADING.match(line)
         if m:
+            done_indent = None
             if inside and len(m.group(1)) <= level:
                 inside = False
             if not found and pat in line.lower():
-                inside, found, level = True, True, len(m.group(1))
+                inside, found, level, skip_head = True, True, len(m.group(1)), None
                 continue
-        if inside and _ITEM.match(line) and not _NONE.match(line) and not _DONE.match(line):
+            if inside:
+                if skip_head is not None and len(m.group(1)) <= skip_head:
+                    skip_head = None
+                if skip_head is None and _DONE_HEADING.search(line):
+                    skip_head = len(m.group(1))
+            continue
+        if not inside or skip_head is not None or not _ITEM.match(line):
+            continue
+        indent = len(line) - len(line.lstrip())
+        if done_indent is not None and indent > done_indent:
+            continue
+        done_indent = None
+        if is_done(line):
+            done_indent = indent
+        elif not _NONE.match(line):
             items.append(line)
     return items
 
@@ -938,7 +966,7 @@ def handoff_for(cwd, sids):
         for s in steps:
             t = _TOP_ITEM.match(s)
             if t:
-                first = t.group(2).strip()
+                first = _OPEN_BOX.sub("", t.group(2).strip())
                 break
         return {"file": f, "next": first, "pending": len(steps) + len(questions)}
     return None

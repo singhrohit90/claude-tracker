@@ -886,6 +886,22 @@ class Handoff(unittest.TestCase):
             h = tracker.handoff_for(d, ["0ae344dc-948c-4d83-b57e-e98ba41a88dd"])
             self.assertEqual((h["next"], h["pending"]), ("Real work", 4))  # Real work, open box, Donegal, Q1
 
+    def test_finished_markers_details_and_done_subheadings(self):
+        for line, done in (("- Done: z", True), ("- **[x]** b", True), ("- Ship (done)", True), ("- Ship ✅", True),
+                           ("- Done - shipped", True), ("2. ~~old plan~~ new plan: run it", False),
+                           ("- Done criteria for Y", False), ("- Done-ness check", False),
+                           ("- Done by Friday, or slip?", False)):
+            self.assertEqual(tracker.is_done(line), done, line)
+        lines = ["## Next steps", "1. Done 2026-12-07: shipped X", "   - verified by test_a", "   - PR #5 merged",
+                 "2. [ ] write tests", "   - detail of an open step", "### Done", "- finished thing",
+                 "## Open questions", "- Q"]
+        self.assertEqual(tracker.section_items(lines, "next step"), ["2. [ ] write tests", "   - detail of an open step"])
+        with tempfile.TemporaryDirectory() as d:
+            with open(os.path.join(d, "HANDOFF.md"), "w", encoding="utf-8") as f:
+                f.write("Owner: 0ae344dc-948c-4d83-b57e-e98ba41a88dd (x)\n" + "\n".join(lines) + "\n")
+            h = tracker.handoff_for(d, ["0ae344dc-948c-4d83-b57e-e98ba41a88dd"])
+            self.assertEqual((h["next"], h["pending"]), ("write tests", 3))  # the box is not shown
+
 
 class Live(unittest.TestCase):
     MS = int(T0.timestamp() * 1000)

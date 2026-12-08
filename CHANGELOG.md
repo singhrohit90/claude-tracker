@@ -1,9 +1,10 @@
 # Changelog
 
-## v1.4.1 (2026-12-08)
+## v1.4.1 (unreleased)
 
-- Page, `/can-close`, `/handoff`: a HANDOFF item marked finished (`Done ...`, `**Done**`, `[x]`, `~~...~~`, ✅)
-  no longer counts as pending or shows as the next step. A HANDOFF that kept 7 done steps showed "11 pending"
+- Page, `/can-close`, `/handoff`: a HANDOFF item marked finished (`Done 2026-..:`, `Done:`, `**Done**`, `[x]`,
+  ✅/✔, `(done)`, struck out whole), its detail lines and items under a `### Done` subheading no longer count
+  as pending or show as the next step; an open `[ ]` step shows without its box. A HANDOFF that kept 7 done steps showed "11 pending"
   for 4 open items.
 
 ## v1.4.0 (2026-12-08)
