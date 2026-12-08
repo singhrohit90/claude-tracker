@@ -1,5 +1,11 @@
 # Changelog
 
+## v1.2.1 (unreleased)
+
+- Page: while the list is held (pointer on a row, and the other holds of v1.1.1), each row's status text,
+  pending count and dot colour now update in place, so a session that exits or parks shows it at once; the row
+  moves to its new group when the hold ends. Tested on Windows 11 (Chrome).
+
 ## v1.2.0 (2026-12-08)
 
 - Page: a **■ stop** button next to an open Windows diff (and next to an open repo in a repo menu) ends the

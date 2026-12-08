@@ -183,6 +183,13 @@ async function stopDiff(i,repo){const k=key(i)+"|"+repo;if(stopping.has(k))retur
 function diffClick(i,repo){if(diffState(i,repo)!=="warn")return showDiff(i,repo);if(pending)show();
  const box=$("#diffwarn");box.scrollIntoView({behavior:"smooth",block:"start"});
  toast("This repo changed while its last diff was open: read the red box at the top, then Dismiss it to diff again")}
+// While the list is held, each shown row still takes its new status text, pending count and dot colour from the
+// held data (in place: no row moves); a row that changed group moves there when the hold ends.
+function takeStatus(d){const m=new Map(rowsOf(d).map(i=>[key(i),i]));
+ document.querySelectorAll("#main .row[data-k]").forEach(r=>{const n=m.get(r.dataset.k);if(!n)return;
+  const st=n.state||"legacy",w=r.querySelector(".line .when"),p=r.querySelector(".line .pend"),t=status(n),pt=n.pending!=null?n.pending+" pending":"";
+  if(w&&w.textContent!==t)w.textContent=t;if(p&&p.textContent!==pt)p.textContent=pt;
+  if(r.dataset.state!==st){r.classList.remove(r.dataset.state);r.classList.add(st);r.dataset.state=st}})}
 // Diff buttons change in place (no rebuild, so no row moves under the pointer).
 function updDiff(){document.querySelectorAll("#main button[data-diff],.repomenu button[data-diff]").forEach(b=>b.upd&&b.upd())}
 // Diff state from held data goes onto the shown rows at once (buttons only; the red box waits with the list).
@@ -301,7 +308,7 @@ let waitDue=false;   // "Waiting for me" is ticked and the waiting set changed: 
 setInterval(()=>{if(!data)return;if(onlyWaiting&&waitDue&&!pressing()&&!selecting()&&!document.querySelector(".repomenu")){waitDue=false;show();return}
  if((pending||stale)&&(!holding()||overdue()))show()},1000);
 function rebuild(){if(data&&holding())later();else show()}   // every automatic rebuild goes through here
-function row(i){const r=el("div","row "+(i.state||"legacy")+(open.has(key(i))?" open":""));
+function row(i){const r=el("div","row "+(i.state||"legacy")+(open.has(key(i))?" open":""));r.dataset.k=key(i);r.dataset.state=i.state||"legacy";
  const l=el("div","line");l.title="Click to expand, drag to select text";
  l.append(el("span","caret","▶"));l.append(el("span","dot"));l.append(el("span","name",i.name||"(no name)"));const ev=el("span","env "+env(i));{const g=el("span","logo");g.innerHTML=env(i)==="wsl"?UBUNTU:WINLOGO;ev.append(g)}ev.append(env(i)==="wsl"?"WSL":"Windows");l.append(ev);l.append(el("span","sig"));
  const d=el("span","dir");if(i.cwd)d.append(folderIcon(i));d.append(i.cwd||"(folder unknown)");
@@ -397,7 +404,7 @@ let loadSeq=0,newestSeq=0;   // replies can overlap: an older one never replaces
 async function load(auto){if(stopped)return;const my=++loadSeq;try{const r=await fetch("/api/sessions"+q(),{cache:"no-store"});
  if(!r.ok)throw new Error(r.status);const d=await r.json();
  if(my<newestSeq){if(!auto&&pending)show();return}newestSeq=my;$("#banner").classList.remove("show");   // an older reply never replaces a newer one
- if(auto&&data&&holding()){pending=d;later();for(const id in leaving)fresh.add(id);data.backup=d.backup;showBackup();takeDiff(d);patch();return}
+ if(auto&&data&&holding()){pending=d;later();for(const id in leaving)fresh.add(id);data.backup=d.backup;showBackup();takeDiff(d);takeStatus(d);patch();return}
  pending=null;apply(d);render()}
  catch(e){if(my<newestSeq)return;const b=$("#banner");b.textContent="Page server not reachable - showing the last list. Start it with the claude-session-tracker shortcut (Start menu); this page reconnects by itself.";
   b.classList.add("show");clearTimeout(retry);retry=setTimeout(()=>load(true),5000)}}

@@ -194,7 +194,8 @@ python tracker.py open                 # open the page if the server runs
   So that a click never lands on a row that just moved, the rows stay put while the pointer is over a row,
   a heading, the header or the red warnings box, a button is pressed, text is selected, a repo menu is open or a control
   in the list has keyboard focus; the new list shows within a second after that. A resting pointer or keyboard
-  focus holds it for at most 2 minutes. Status labels and diff buttons keep updating in place meanwhile. With **Waiting for me** ticked, the
+  focus holds it for at most 2 minutes. Status labels, each row's status text ("running, 5 min ago", "exited just now"), pending count and dot
+  colour, and the diff buttons keep updating in place meanwhile; a row that changed group moves when the hold ends. With **Waiting for me** ticked, the
   list updates as soon as a session starts or stops waiting (unless a button is pressed, text is selected or a repo menu is open).
 - **Folder (📂).** Click a row's folder path to open it in File Explorer (brought to the front). WSL folders
   open through `\\wsl.localhost\<distro>`.
