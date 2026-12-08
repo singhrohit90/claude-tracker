@@ -77,13 +77,18 @@ Purpose: the user's journal of issues met and lessons learned, to grow as a deve
 6. Durable repo rules (build commands, conventions) go into the project CLAUDE.md, as a short
    rule under a fitting heading; show the diff and write it only with a yes. Learnings for all projects are
    proposed for the user's global rules: the line, the file it goes into (full path) and the diff, written
-   only with a yes. To pick the file, read `~/.claude/CLAUDE.md` (`$CLAUDE_CONFIG_DIR/CLAUDE.md` when that is
-   set). If every non-empty line in it is an `@<path>` import, it is a stub that a sync tool writes: never
-   edit it. Propose the line for one of the files it imports instead: the one for all platforms, unless the
-   rule holds on one platform only (then the file named for it, such as `CLAUDE.windows.md` or
-   `CLAUDE.wsl.md`). If it is not a stub, propose the line for that file itself. After a global file was
-   written, offer `/config-sync` when `~/.claude/commands/config-sync.md` exists (it commits the change and
-   brings it to the user's other machines).
+   only with a yes. Pick the file from the user memory Claude Code loaded at session start
+   (`~/.claude/CLAUDE.md`, or `$CLAUDE_CONFIG_DIR/CLAUDE.md`); it is already in context, so do not read it again:
+   - If it imports (`@<path>`) a file named `CLAUDE.md` from another folder, that folder holds the global
+     rules and the user memory file is a stub a sync tool writes. Never propose editing the stub, even when it
+     holds other lines (those are drift for the sync tool to clear). Propose the line for `<folder>/CLAUDE.md`
+     when it holds on every platform, else for `<folder>/CLAUDE.<platform>.md` (such as `CLAUDE.windows.md` or
+     `CLAUDE.wsl.md`), also when this machine does not import that file. Resolve a relative or `~` import
+     against the folder of the user memory file. If the target file does not exist, say so; do not create it.
+   - Otherwise (no such import), propose the line for the user memory file itself.
+   After a global file is written, offer `/config-sync` if it is one of the user's commands (it commits the
+   change and brings it to the user's other machines). A proposal still waiting for a yes is named on the
+   card (`/park`, `/close`), and the card then does not say "Safe to /exit".
 
 ## C. Where session state lives
 

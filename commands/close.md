@@ -29,5 +29,8 @@ CLOSED  Done - <session name>
 - Outstanding at close: none | <n> items (closed anyway)
 - Learn: LEARN.md +<n> entries | nothing new
 - HANDOFF: kept (<n> pending) | delete? (answer yes to delete)
+- Global rule: proposed for <full path>, answer yes to write it | written to <full path> (offer /config-sync) | none
 Closed. Safe to /exit.
 ```
+When a global rule is still waiting for a yes, end the card with "Closed. Answer the global rule proposal
+before /exit, or it is not written." instead of the last line.

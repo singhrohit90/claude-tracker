@@ -3,9 +3,11 @@
 ## v1.4.2 (unreleased)
 
 - `/park` and `/close` (session rules B6): a learning for all projects is proposed for the right global rules
-  file. When `~/.claude/CLAUDE.md` holds only `@` imports (a stub a sync tool writes), it is never edited: the
-  line goes to the imported file for all platforms, or the one named for a single platform, and `/config-sync`
-  is offered afterwards where that command exists. Otherwise `~/.claude/CLAUDE.md` itself, as before. Issue #7.
+  file. When `~/.claude/CLAUDE.md` imports a `CLAUDE.md` from another folder (a stub a sync tool writes, such as
+  claude-config's), the stub is never edited, also when it has drifted: the line goes to `<folder>/CLAUDE.md`, or
+  `<folder>/CLAUDE.<platform>.md` for a one-platform rule, and `/config-sync` is offered afterwards where the
+  user has it. Without such an import, `~/.claude/CLAUDE.md` itself, as before. A proposal still waiting for a
+  yes shows on the `/park` and `/close` card, which then does not say "Safe to /exit". Issue #7.
 
 ## v1.4.1 (2026-12-08)
 

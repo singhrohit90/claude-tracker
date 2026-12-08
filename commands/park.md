@@ -24,9 +24,12 @@ PARKED  <session name>
 - Hands off: <file> updated <date time> (was <old date>; <n> carried, <n> completed) | created | taken over from <owner>
 - Other handoffs: <file (date, branch, owner + last mark, n pending, STALE)> - to continue it here: /park <file> | none
 - Learn: LEARN.md +<n> entries | nothing new; CLAUDE.md +<n> lines | unchanged
+- Global rule: proposed for <full path>, answer yes to write it | written to <full path> (offer /config-sync) | none
 - Pending: <n> next steps, <n> open questions
 - Next step: <step 1>
 - Git: <branch>, <n> uncommitted, <n> unpushed | not a git repo
 - Resume: {{RESUME}}
 Park complete. Safe to /exit.
 ```
+When a global rule is still waiting for a yes, end the card with "Park complete. Answer the global rule
+proposal before /exit, or it is not written." instead of the last line.
