@@ -1,6 +1,6 @@
 # Changelog
 
-## v1.4.1 (unreleased)
+## v1.4.1 (2026-12-08)
 
 - Page, `/can-close`, `/handoff`: a HANDOFF item marked finished (`Done 2026-..:`, `Done:`, `**Done**`, `[x]`,
   ✅/✔, `(done)`, struck out whole), its detail lines and items under a `### Done` subheading no longer count
