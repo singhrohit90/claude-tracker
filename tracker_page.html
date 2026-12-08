@@ -18,7 +18,7 @@ color:var(--ink);font:inherit}.chip b{display:inline-block;min-width:3ch;margin-
 .tools{flex:none;margin-left:auto;display:flex;flex-direction:column;gap:6px;align-items:flex-end}
 .tools div{display:flex;gap:12px;align-items:center}.chip.room{visibility:hidden}input[type=search]{border:1px solid var(--line);background:var(--card);color:var(--ink);
 border-radius:8px;padding:6px 10px;width:180px;font:inherit}label.small{color:var(--muted);font-size:12px}
-button.btn{border:1px solid var(--line);background:var(--card);color:var(--ink);border-radius:7px;
+button.btn[hidden]{display:none!important}button.btn{border:1px solid var(--line);background:var(--card);color:var(--ink);border-radius:7px;
 padding:4px 10px;cursor:pointer;font:inherit;font-size:12px}button.btn:hover{border-color:var(--accent)}
 button.primary{background:var(--accent);border-color:var(--accent);color:#fff}
 #bkinfo{font-size:12px;font-weight:600}#bkinfo.fresh{color:var(--run)}#bkinfo.aging{color:var(--park)}
@@ -51,11 +51,11 @@ gap:10px;align-items:center;padding:8px 12px;cursor:pointer}.line .name,.line .d
 .name{font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .dir{font-family:var(--mono);font-size:12px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .dirc{display:flex;align-items:center;gap:6px;min-width:0}.dirc .dir{flex:1;min-width:0}
-button.diff{padding:1px 7px;font-size:11px;flex:none}button.diff.warn{border-color:var(--warn);color:var(--warn);font-weight:600}
+button.diff,button.stopdiff{padding:1px 7px;font-size:11px;flex:none}button.diff.warn{border-color:var(--warn);color:var(--warn);font-weight:600}
 #diffwarn{margin:0 24px}.dw{border:2px solid var(--warn);border-radius:8px;padding:8px 12px;margin-top:10px}
 .dw h3{margin:0 0 4px;font-size:14px;color:var(--warn)}.dw pre{margin:4px 0;white-space:pre-wrap;font-family:var(--mono);font-size:12px}
 .repomenu{position:fixed;z-index:50;background:var(--card,#1c2128);border:1px solid var(--line,#444);border-radius:8px;padding:4px;box-shadow:0 6px 24px #0008;display:flex;flex-direction:column;min-width:160px}
-.repomenu .hd{font-size:11px;opacity:.7;padding:4px 8px}.repomenu button{text-align:left;margin:1px 0}.line .dir.link{cursor:pointer}.dir.link:hover{color:var(--accent);text-decoration:underline}
+.repomenu .mline{display:flex;gap:4px}.repomenu .mline button:first-child{flex:1}button.btn.stopdiff{color:var(--warn)}button.btn.stopdiff.hint{color:var(--muted,#8b949e);border-style:dashed}.repomenu .hd{font-size:11px;opacity:.7;padding:4px 8px}.repomenu button{text-align:left;margin:1px 0}.line .dir.link{cursor:pointer}.dir.link:hover{color:var(--accent);text-decoration:underline}
 .fold{margin-right:6px;cursor:pointer;user-select:none;text-decoration:none;display:inline-block}.v .fold:hover{transform:scale(1.2)}
 .art{font-size:12px;color:var(--accent);text-align:right;white-space:nowrap}
 .links{display:flex;flex-direction:column;gap:2px}.links a{color:var(--accent)}.links span{color:var(--muted);font-size:12px}
@@ -138,7 +138,7 @@ function folderIcon(i,own){const f=el("span","fold","\u{1F4C2}");f.title="Open i
 const diffing=new Set();  // rows whose diff is being worked out; their buttons stay disabled across re-renders
 // One diff button per repo the server found for the row: "" = the folder itself, else a child repo's name.
 // Row button: one repo = "diff"; several = "diff ▾ n", which opens a small menu of the repos (keeps the folder visible).
-function rowDiff(i){const rs=i.repos||[];if(rs.length<2)return rs.map(r=>diffBtn(i,r));
+function rowDiff(i){const rs=i.repos||[];if(rs.length<2)return rs.flatMap(r=>[diffBtn(i,r),stopBtn(i,r)]);
  const b=el("button","btn diff");b.dataset.diff="";b.upd=()=>{const busy=rs.some(r=>diffing.has(key(i)+"|"+r)),warn=rs.some(r=>diffState(i,r)==="warn");
   b.classList.toggle("warn",warn);b.textContent=(warn?"⚠ ":"")+"diff ▾ "+rs.length+(busy?"…":"")};b.upd();
  b.title="Show diff: "+rs.length+" repos in this folder ("+rs.join(", ")+")";b.onclick=e=>{e.stopPropagation();repoMenu(i,b)};return [b]}
@@ -148,7 +148,7 @@ function repoMenu(i,b){const open=document.querySelector(".repomenu");closeMenu(
  for(const repo of i.repos){const x=diffBtn(i,repo,"");
   const base=x.upd;x.upd=()=>{base();const st=diffState(i,repo),busy=diffing.has(key(i)+"|"+repo);
    x.textContent=(st==="warn"?"⚠ ":"")+repo+(busy?"…":st==="open"?" (open)":"")};x.upd();x.classList.remove("diff");
-  x.onclick=e=>{e.stopPropagation();closeMenu();diffClick(i,repo)};m.append(x)}
+  x.onclick=e=>{e.stopPropagation();closeMenu();diffClick(i,repo)};const line=el("div","mline");line.append(x,stopBtn(i,repo));m.append(line)}
  m.onclick=e=>e.stopPropagation();document.body.append(m);const r=b.getBoundingClientRect();
  m.style.top=Math.min(r.bottom+4,innerHeight-m.offsetHeight-8)+"px";m.style.left=Math.max(8,Math.min(r.left,innerWidth-m.offsetWidth-8))+"px"}
 document.addEventListener("click",closeMenu);document.addEventListener("keydown",e=>{if(e.key==="Escape")closeMenu()});
@@ -158,9 +158,27 @@ function diffBtn(i,repo,label){const k=key(i)+"|"+repo,b=el("button","btn diff")
  b.upd=()=>{const busy=diffing.has(k),st=diffState(i,repo);b.classList.toggle("warn",st==="warn");
  b.textContent=(st==="warn"?"⚠ ":"")+(label||"diff")+(repo?" "+repo:"")+(busy?"…":st==="open"?" (open)":"");
  b.disabled=busy;b.title=st==="warn"?"The repo changed while its diff was open: click to see the red box at the top; Dismiss it to diff again":
-  st==="open"?"Its diff viewer is still open; close it there":
+  st==="open"?"Its diff viewer is still open: close it there, or click ■ stop to open no more files":
   "Show diff: what "+(repo||"this repo")+" has committed and not pushed"+(env(i)==="wsl"?", in a Windows Terminal tab":"")};b.upd();
  b.onclick=e=>{e.stopPropagation();diffClick(i,repo)};return b}
+// Stop: shown only while a Windows diff is open; ends git-pushdiff (the file already in the viewer stays open).
+// WSL: the server does not watch a WSL diff (it runs in a Windows Terminal tab), so after one is started here the
+// same spot shows how to end it there, until clicked ("got it") or the page is reloaded.
+const stopping=new Set(),wslRuns=new Set();
+function stopBtn(i,repo){const k=key(i)+"|"+repo,b=el("button","btn stopdiff","■ stop");b.dataset.diff="";
+ b.upd=()=>{if(env(i)==="wsl"){b.hidden=!wslRuns.has(k);b.disabled=false;b.classList.add("hint");b.textContent="⌨ q / Ctrl+C in terminal";
+   b.title="This diff runs in the Windows Terminal tab \"diff "+(repo||(i.cwd||"").replace(/[\/]+$/,"").split(/[\/]/).pop())+"\": press q (or Ctrl+C) there to end it, then type exit to close the tab. Click to hide this note";return}
+  b.hidden=diffState(i,repo)!=="open";b.disabled=stopping.has(k);b.textContent=stopping.has(k)?"■ stopping…":"■ stop";
+  b.title="Stop this diff: no more files open; the file already open stays open in the viewer"};b.upd();
+ b.onclick=e=>{e.stopPropagation();if(env(i)==="wsl"){wslRuns.delete(k);updDiff();return}stopDiff(i,repo)};return b}
+async function stopDiff(i,repo){const k=key(i)+"|"+repo;if(stopping.has(k))return;stopping.add(k);updDiff();
+ try{const r=await fetch("/api/diff-stop",{method:"POST",headers:{"Content-Type":"application/json","X-Tracker-Token":TOKEN},
+ body:JSON.stringify(Object.assign(rowBody(i),{repo}))});
+ if(r.status===403)return toast("Server was restarted: reload this page first");const j=await r.json();toast(j.message||"failed");
+ if(j.ok||/already ended|no diff of this repo is open|could not be ended/.test(j.message||"")){delete started[diffKey(i)+"|"+repo];
+  for(const src of[data,pending])if(src)for(const x of rowsOf(src))if(diffKey(x)===diffKey(i)&&x.diff){const v=x.diff.running;if(v&&v.includes(repo))v.splice(v.indexOf(repo),1)}
+  setTimeout(()=>load(true),1500)}}
+ catch(e){toast("Page server not reachable")}finally{stopping.delete(k);updDiff()}}
 // A red (warned) button shows its warning instead of starting another diff: Dismiss first, then diff again.
 function diffClick(i,repo){if(diffState(i,repo)!=="warn")return showDiff(i,repo);if(pending)show();
  const box=$("#diffwarn");box.scrollIntoView({behavior:"smooth",block:"start"});
@@ -180,7 +198,7 @@ async function showDiff(i,repo){const k=key(i)+"|"+repo;if(diffing.has(k))return
  try{const r=await fetch("/api/diff",{method:"POST",headers:{"Content-Type":"application/json","X-Tracker-Token":TOKEN},
  body:JSON.stringify(Object.assign(rowBody(i),{repo}))});
  if(r.status===403)return toast("Server was restarted: reload this page first");const j=await r.json();toast(j.ok?"Opening diff: "+j.message:j.message||"failed");
- if(j.ok){if(env(i)!=="wsl"){started[diffKey(i)+"|"+repo]=Date.now();for(const src of[data,pending])if(src)keepStarted(src)}updDiff();
+ if(j.ok){if(env(i)!=="wsl"){started[diffKey(i)+"|"+repo]=Date.now();for(const src of[data,pending])if(src)keepStarted(src)}else wslRuns.add(k);updDiff();
   setTimeout(()=>load(true),1500)}}
  catch(e){toast("Page server not reachable")}finally{diffing.delete(k);updDiff()}}
 // Warnings from a diff run (the repo changed while its viewer was open): shown at the top whatever the filters,

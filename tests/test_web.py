@@ -796,12 +796,230 @@ class ShowDiff(OpenFolder):
         self.assertEqual(self.popen.call_args.kwargs["stderr"], self.w.subprocess.DEVNULL)
         self.assertEqual(self.w._runs, {})
 
+    # Stop button: ends the open Windows run's process tree (sparing the viewer), then the row shows it closed
+    def started_run(self, code=1, err=""):
+        self.plan(0, out=self.PLAN)
+        self.fake_run(code, err)
+        self.assertTrue(self.diff()[0])
+        proc = self.w._runs[self.w.folder_key(self.proj)]
+        proc.poll.return_value = None
+        proc.pid = 4242
+        return proc
+
+    def stop(self, sid="cccc3333", repo=""):
+        return self.w.stop_diff({"kind": "session", "id": sid, "repo": repo})
+
+    def test_stop_ends_the_run_and_keeps_no_warning(self):
+        import unittest.mock
+        self.started_run(self.w.STOP_EXIT, self.WARN_ERR)   # a stopped run's warning lines are not kept
+        with unittest.mock.patch.object(self.w, "stop_tree", side_effect=lambda pid: (self.done.set(), ([pid], []))[1]) as st:
+            ok, msg = self.stop()
+        self.assertTrue(ok, msg)
+        st.assert_called_once_with(4242)
+        self.finish()
+        self.assertEqual(self.rows()["cccc3333"]["diff"], {"running": [], "warnings": []})
+        self.assertEqual(self.w.snapshot()["diff_warnings"], [])
+        with open(os.path.join(self.home, "tracker.log"), encoding="utf-8") as f:
+            self.assertIn("stopped from the page", f.read())
+
+    def test_stop_refuses_when_nothing_can_be_stopped(self):
+        import unittest.mock
+        self.addCleanup(self.w._runs.clear)
+        with unittest.mock.patch.object(self.w, "stop_tree") as st:
+            self.assertEqual(self.stop(), (False, "no diff of this repo is open"))
+            self.assertEqual(self.stop(repo="other"), (False, "not a repo here: other"))
+            self.assertEqual(self.stop(sid="nope"), (False, "folder unknown"))
+            with self.w._runs_lock:
+                self.w._runs[self.w.folder_key(self.proj)] = None       # its plan still runs
+            self.assertEqual(self.stop(), (False, "the diff is still starting: try again in a moment"))
+            proc = unittest.mock.Mock()
+            proc.poll.return_value = 0
+            with self.w._runs_lock:
+                self.w._runs[self.w.folder_key(self.proj)] = proc        # ended, watcher not done yet
+            self.assertEqual(self.stop(), (False, "the diff has already ended"))
+            st.assert_not_called()
+        self.w._runs.clear()
+
+    def test_stop_that_ends_nothing_says_so(self):
+        import unittest.mock
+        self.started_run()
+        for ended in ([], [77]):                  # nothing ended, or only a child and not the provider
+            with unittest.mock.patch.object(self.w, "stop_tree", return_value=(ended, [4242])):
+                self.assertEqual(self.stop(), (False, "could not stop the diff, see tracker.log"))
+        self.finish()
+
+    def test_a_run_that_ends_by_itself_during_the_stop_keeps_its_warning(self):
+        import unittest.mock
+        proc = self.started_run(3, self.WARN_ERR)
+
+        def gone(pid):                            # it exited 3 just before the stop looked
+            proc.poll.return_value = 3
+            self.done.set()
+            return [], []
+        with unittest.mock.patch.object(self.w, "stop_tree", side_effect=gone):
+            self.assertEqual(self.stop(), (False, "the diff has already ended"))
+        self.finish()
+        self.assertEqual(len(self.w.snapshot()["diff_warnings"]), 1)
+
+    def test_a_part_that_could_not_be_ended_is_reported(self):
+        import unittest.mock
+        self.started_run()
+        with unittest.mock.patch.object(self.w, "stop_tree", side_effect=lambda pid: (self.done.set(), ([pid], [99]))[1]):
+            ok, msg = self.stop()
+        self.assertFalse(ok)
+        self.assertIn("1 of its process(es) could not be ended", msg)
+        self.finish()
+
+    def test_lock_files_left_by_the_stop_are_named(self):
+        import unittest.mock
+        os.makedirs(os.path.join(self.proj, ".git", "refs", "remotes"), exist_ok=True)
+        old = os.path.join(self.proj, ".git", "old.lock")
+        open(old, "w").close()
+        os.utime(old, (1, 1))                     # from before the run: not the stop's
+        self.started_run()
+
+        def stop(pid):
+            for f in ("index.lock", os.path.join("refs", "remotes", "x.lock")):
+                open(os.path.join(self.proj, ".git", f), "w").close()
+            self.done.set()
+            return [pid], []
+        with unittest.mock.patch.object(self.w, "stop_tree", side_effect=stop):
+            ok, msg = self.stop()
+        self.assertTrue(ok)
+        self.assertIn("git was interrupted and left index.lock, refs/remotes/x.lock in .git", msg)
+        self.assertNotIn("old.lock", msg)
+        self.finish()
+
+    def test_stop_of_a_wsl_row_is_refused(self):
+        import unittest.mock
+        self.wsl_rows()
+        with unittest.mock.patch.object(self.w, "stop_tree") as st:
+            ok, msg = self.stop("w1")
+        self.assertFalse(ok)
+        self.assertIn("Windows Terminal tab", msg)
+        st.assert_not_called()
+
+    def test_stop_route_is_registered(self):
+        self.assertIn('"/api/diff-stop": stop_diff', open(self.w.__file__, encoding="utf-8").read())
+
+
     def test_unticked_wsl_box_does_not_read_wsl(self):
         import tracker as t
         import unittest.mock
         with unittest.mock.patch.object(t, "collect", return_value=([], [], 0)) as c:
             self.w.row_of({"kind": "session", "id": "x", "wsl": False})
         self.assertEqual(c.call_args.kwargs["wsl"], False)
+
+
+
+class StopTree(unittest.TestCase):
+    """stop_tree on a made-up process table: {pid: (parent, created)}."""
+
+    @classmethod
+    def setUpClass(cls):
+        import tracker_web
+        cls.w = tracker_web
+
+    def run_tree(self, tables, gui=(), fails=()):
+        """tables: one {pid: (parent, start time)} per look (the last repeats). Returns (ended, killed); the
+        pids reported as not ended go to self.failed."""
+        import unittest.mock
+        killed, gone, it = [], set(), iter(tables)
+        last = [None]
+
+        def table():
+            return {p: v for p, v in last[0].items() if (p, v[1]) not in gone}   # a reused pid is a new process
+
+        def procs():
+            last[0] = next(it, last[0])
+            return {p: v[0] for p, v in table().items()}
+
+        def created(pid):
+            return table().get(pid, (0, 0))[1]
+
+        def kill(pid, made):
+            if pid in fails or created(pid) != made:
+                return False
+            killed.append(pid)
+            gone.add((pid, made))
+            return True
+        with unittest.mock.patch.object(self.w.t, "log") as log:   # never the real tracker.log
+            ended, self.failed = self.w.stop_tree(1, procs=procs, created=created,
+                                                  spare=lambda pids: set(gui) & set(pids), kill=kill)
+        self.logged = [c.args[0] for c in log.call_args_list]
+        return ended, killed
+
+    def test_ends_parents_first_and_spares_the_viewer_and_its_children(self):
+        table = {1: (0, 10), 2: (1, 11), 3: (2, 12), 4: (2, 13), 5: (4, 14), 9: (7, 5)}
+        ended, killed = self.run_tree([table], gui={4})
+        self.assertEqual(killed, [1, 2, 3])          # 4 is a GUI program: it and its child 5 stay; 9 is unrelated
+        self.assertEqual(self.logged, ["web diff: stop left 1 GUI process(es) running (the viewer)"])
+
+    def test_a_viewer_found_on_a_later_look_is_spared_too(self):
+        first = {1: (0, 10), 2: (1, 11)}
+        later = {1: (0, 10), 2: (1, 11), 6: (2, 20)}  # 6 (say a starting Code.exe) appears during the stop
+        self.assertEqual(self.run_tree([first, later], gui={6})[1], [1, 2])
+
+    def test_a_reused_pid_is_not_taken_for_a_child(self):
+        table = {1: (0, 10), 2: (1, 11), 8: (2, 3)}   # 8 names 2 as parent but is older than 2
+        self.assertEqual(self.run_tree([table])[1], [1, 2])
+
+    def test_children_of_a_newer_process_on_an_ended_pid_are_left_alone(self):
+        first = {1: (0, 10), 2: (1, 11)}
+        later = {1: (0, 10), 2: (5, 30), 7: (2, 31)}  # 2 was ended; pid 2 now belongs to a newer process (made 30)
+        self.assertEqual(self.run_tree([first, later])[1], [1, 2])
+
+    def test_children_started_during_the_stop_are_ended_too(self):
+        first = {1: (0, 10), 2: (1, 11)}
+        later = {1: (0, 10), 2: (1, 11), 6: (2, 20)}   # 2 started 6 before it was ended
+        self.assertEqual(self.run_tree([first, later])[1], [1, 2, 6])
+
+    def test_a_provider_that_cannot_be_ended_ends_nothing_else(self):
+        table = {1: (0, 10), 2: (1, 11)}
+        self.assertEqual(self.run_tree([table], fails={1}), ([], []))
+        self.assertEqual(self.failed, [1])
+
+    def test_a_child_that_cannot_be_ended_is_reported(self):
+        table = {1: (0, 10), 2: (1, 11), 3: (2, 12)}
+        self.assertEqual(self.run_tree([table], fails={2}), ([1, 3], [1, 3]))
+        self.assertEqual(self.failed, [2])
+
+    def test_a_child_without_a_start_time_is_reported_and_not_followed(self):
+        table = {1: (0, 10), 2: (1, 0), 3: (2, 12)}   # 2's start time cannot be read
+        self.assertEqual(self.run_tree([table]), ([1], [1]))
+        self.assertEqual(self.failed, [2])
+
+    def test_a_gui_provider_is_still_ended(self):
+        table = {1: (0, 10), 2: (1, 11)}
+        self.assertEqual(self.run_tree([table], gui={1})[1], [1, 2])
+
+    def test_a_child_on_a_pid_first_seen_as_someone_else_is_ended(self):
+        first = {1: (0, 10), 2: (1, 11), 5: (7, 3)}    # 5: an unrelated process
+        later = {1: (0, 10), 2: (1, 11), 5: (2, 20)}   # 5 exited; 2 started a child that got pid 5
+        self.assertEqual(self.run_tree([first, later])[1], [1, 2, 5])
+
+    def test_a_provider_already_gone_ends_nothing(self):
+        table = {2: (1, 11), 3: (2, 12)}              # 1 exited; its pid may be any parent id now
+        self.assertEqual(self.run_tree([table]), ([], []))
+        self.assertEqual(self.failed, [])
+
+    @unittest.skipUnless(os.name == "nt", "Windows only")
+    def test_gui_exe_reads_the_pe_subsystem(self):
+        import subprocess
+        import time
+        here = os.path.dirname(sys.executable)
+        for exe, gui in (("python.exe", False), ("pythonw.exe", True)):
+            path = os.path.join(here, exe)
+            if not os.path.exists(path):
+                continue
+            with self.subTest(exe=exe):
+                p = subprocess.Popen([path, "-c", "import time; time.sleep(5)"])
+                try:
+                    time.sleep(0.3)
+                    self.assertEqual(self.w._gui_exe(p.pid), gui)
+                finally:
+                    p.kill()
+                    p.wait()
 
 
 class Areas(unittest.TestCase):

@@ -12,7 +12,9 @@ session's own folder, or in a child repo of it that the server itself found: for
 unpushed changes in VS Code or IntelliJ; for a WSL session it opens a Windows Terminal tab (wt.exe, then wsl.exe)
 running it there. For both the page sends only the row (and a repo name the server checks against its
 own list), never a path. The diff buttons appear only where that command is installed (checked every 5 minutes, in WSL through
-wsl.exe) and not turned off in tracker-config.json. Nothing else calls out or starts a child process. Runs until log-off or the page's Stop server button (POST /api/stop).
+wsl.exe) and not turned off in tracker-config.json. Stop diff (POST /api/diff-stop) ends an open Windows
+diff run of that row's repo: the process tree this server started for it, sparing every Windows GUI program
+(the viewer). Nothing else calls out, starts or ends a process. Runs until log-off or the page's Stop server button (POST /api/stop).
 If a tracker page is already running on the port, it just opens the browser and exits.
 """
 import datetime as dt
@@ -379,8 +381,10 @@ def wt_escape(s):
     return s.replace(";", "\\;")
 
 
-_runs = {}               # repo folder (folder_key) -> start time of a Windows diff run still open, or None while
+_runs = {}               # repo folder (folder_key) -> the process of a Windows diff run still open, or None while
 _runs_lock = threading.Lock()   # its plan runs (reserved); this server only
+_started = {}            # folder key -> time its Windows real run started (for git_locks); under _runs_lock
+STOP_EXIT = 0x5354      # exit code the stop gives the processes it ends: _watch reads it as "stopped from the page"
 _warn_lock = threading.Lock()   # every read and write of WARN_FILE (Windows cannot replace a file being read)
 WARN_FILE = "diff-warnings.json"   # warnings kept across server restarts until dismissed
 TEMP_PREFIX = "tracker-diff-"
@@ -456,7 +460,9 @@ def _watch(proc, errfile, fkey, name, where):
         except OSError:
             err = ""
         lines = warning_lines(err)
-        if code == 3 and lines:
+        if code == STOP_EXIT:
+            t.log(f"web diff: run in {where} stopped from the page (exit {code})")
+        elif code == 3 and lines:
             t.log(f"web diff: WARNING from {where}: " + " | ".join(lines))
             _change_warnings(lambda w: w.append({"id": secrets.token_hex(6), "key": fkey, "name": name,
                                                  "folder": where, "at": t.stamp(), "lines": lines}))
@@ -471,6 +477,271 @@ def _watch(proc, errfile, fkey, name, where):
             pass   # a viewer that inherited the handle still holds it; sweep_temp removes it later
         with _runs_lock:
             _runs.pop(fkey, None)
+            _started.pop(fkey, None)
+
+
+def stop_diff(body):
+    """POST /api/diff-stop {kind, id/name, repo}: end the open Windows diff run of that row's repo (the provider's
+    process tree, sparing the viewer window: stop_tree). The file already in the viewer stays open there."""
+    cwd, host = row_of(body)
+    if host == "wsl":
+        return False, "a WSL diff runs in its Windows Terminal tab: stop it there (Ctrl+C)"
+    local, why = _checked(local_dir(cwd, host))
+    if not local:
+        return False, why
+    repo = body.get("repo") or ""
+    if repo not in repos_of(local):
+        return False, f"not a repo here: {repo}"
+    fkey = folder_key(os.path.join(local, repo) if repo else local)
+    with _runs_lock:
+        proc = _runs.get(fkey)
+        if fkey not in _runs:
+            return False, "no diff of this repo is open"
+        if proc is None:
+            return False, "the diff is still starting: try again in a moment"
+        if proc.poll() is not None:
+            return False, "the diff has already ended"
+        since = _started.get(fkey, 0)
+    try:
+        ended, failed = stop_tree(proc.pid)
+    except OSError as e:
+        ended, failed = [], [proc.pid]
+        t.log(f"web diff: stop failed in {fkey}: {e!r}")
+    if not ended or ended[0] != proc.pid:   # the provider itself must be ended, or the run goes on
+        if proc.poll() is not None:
+            return False, "the diff has already ended"
+        t.log(f"web diff: could not stop the run in {fkey} ({len(ended)} process(es) ended)")
+        return False, "could not stop the diff, see tracker.log"
+    for _ in range(30):   # let _watch see the end, so the next list no longer shows it open
+        with _runs_lock:
+            if fkey not in _runs:
+                break
+        time.sleep(0.1)
+    locks = git_locks(fkey, since)
+    t.log(f"web diff: stopped from the page in {fkey} ({len(ended)} process(es) ended"
+          + (f", {len(failed)} could not be: {failed}" if failed else "")
+          + (f"; lock files left: {locks}" if locks else "") + ")")
+    msg = "diff stopped; the file already open in the viewer stays open"
+    if failed:
+        msg = f"diff stopped, but {len(failed)} of its process(es) could not be ended: more files may open"
+    if locks:
+        msg += (f". git was interrupted and left {', '.join(locks)} in .git: once no git command is running in"
+                " that repo, delete it (git refuses to run while it is there)")
+    return not failed, msg
+
+
+def git_locks(folder, since):
+    """Lock files (*.lock) in the repo's git folder written since the run started: left by a git process the stop
+    ended mid-write. Relative to the git folder; [] when there is none or it cannot be read."""
+    gd = os.path.join(folder, ".git")
+    try:
+        if os.path.isfile(gd):   # a worktree or submodule: ".git" names the real folder
+            with open(gd, encoding="utf-8") as f:
+                line = f.read().strip()
+            if not line.startswith("gitdir:"):
+                return []
+            gd = os.path.normpath(os.path.join(folder, line[7:].strip()))
+        out = []
+        for d, dirs, files in os.walk(gd):
+            dirs[:] = [x for x in dirs if x not in ("objects", "lfs", "modules", "worktrees")]
+            for name in files:
+                f = os.path.join(d, name)
+                if name.endswith(".lock") and os.path.getmtime(f) >= since - 2:
+                    out.append(os.path.relpath(f, gd).replace("\\", "/"))
+        return sorted(out)
+    except OSError:
+        return []
+
+
+def _procs():
+    """{pid: parent pid} of every process (Toolhelp snapshot; opens no process)."""
+    import ctypes
+    from ctypes import wintypes
+
+    class PE(ctypes.Structure):
+        _fields_ = [("dwSize", wintypes.DWORD), ("cntUsage", wintypes.DWORD), ("th32ProcessID", wintypes.DWORD),
+                    ("th32DefaultHeapID", ctypes.c_size_t), ("th32ModuleID", wintypes.DWORD),
+                    ("cntThreads", wintypes.DWORD), ("th32ParentProcessID", wintypes.DWORD),
+                    ("pcPriClassBase", ctypes.c_long), ("dwFlags", wintypes.DWORD),
+                    ("szExeFile", ctypes.c_wchar * 260)]
+    k = ctypes.windll.kernel32
+    k.CreateToolhelp32Snapshot.restype = wintypes.HANDLE
+    snap = k.CreateToolhelp32Snapshot(2, 0)  # TH32CS_SNAPPROCESS
+    if not snap or snap == wintypes.HANDLE(-1).value:
+        return {}
+    out, e = {}, PE()
+    e.dwSize = ctypes.sizeof(PE)
+    try:
+        ok = k.Process32FirstW(snap, ctypes.byref(e))
+        while ok:
+            out[e.th32ProcessID] = e.th32ParentProcessID
+            ok = k.Process32NextW(snap, ctypes.byref(e))
+    finally:
+        k.CloseHandle(snap)
+    return out
+
+
+def _created(pid):
+    import ctypes
+    from ctypes import wintypes
+    k = ctypes.windll.kernel32
+    k.OpenProcess.restype = wintypes.HANDLE
+    h = k.OpenProcess(0x1000, False, pid)  # PROCESS_QUERY_LIMITED_INFORMATION
+    if not h:
+        return 0
+    try:
+        c, x, kt, ut = (wintypes.FILETIME() for _ in range(4))
+        if not k.GetProcessTimes(h, ctypes.byref(c), ctypes.byref(x), ctypes.byref(kt), ctypes.byref(ut)):
+            return 0
+        return (c.dwHighDateTime << 32) | c.dwLowDateTime
+    finally:
+        k.CloseHandle(h)
+
+
+def _windowed():
+    """Pids that own a visible top-level window."""
+    import ctypes
+    from ctypes import wintypes
+    u = ctypes.windll.user32
+    found = set()
+
+    @ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+    def each(h, _):
+        if u.IsWindowVisible(h):
+            pid = wintypes.DWORD()
+            u.GetWindowThreadProcessId(h, ctypes.byref(pid))
+            found.add(pid.value)
+        return True
+    u.EnumWindows(each, 0)
+    return found
+
+
+def stop_tree(root, procs=None, created=None, spare=None, kill=None):
+    """End the diff provider's process tree from pid root, parents first. Returns (ended, failed): the pids ended
+    and those that should have been but could not be. ([], []) when root was not running at the first look.
+
+    - Spared, with all their children: every Windows GUI program other than root (one that shows a window, or
+      whose .exe is built as a GUI app, as VS Code and IntelliJ are, even before their window shows). The
+      provider may have started the user's editor, which must survive.
+    - A process is known by its pid and start time, because pids are reused: a child counts only if it started
+      after its parent, and before any newer process that took the parent's pid. A process whose start time
+      cannot be read is not ended (failed), and nothing below it is followed.
+    - Looks again up to 3 times for children started meanwhile; ended processes keep linking their children.
+    - Start times and the GUI check are read only for processes of this tree, not for every process."""
+    procs_of = procs or _procs
+    created = created or _created
+    spare = spare or _spared
+    kill = kill or _kill
+    ended, failed, nodes, spared = [], [], [], set()
+    for n in range(3):
+        ps, made = procs_of(), {}
+
+        def now(pid):                       # start time of whoever holds pid in this look; None when gone
+            if pid not in ps:
+                return None
+            if pid not in made:
+                made[pid] = created(pid)
+            return made[pid]
+        if n == 0:
+            if root not in ps:
+                return [], []
+            if not now(root):
+                return [], [root]
+            nodes.append((root, made[root]))
+        found, todo, seen = [], list(nodes), set(nodes)
+        while todo:
+            pid, start = todo.pop(0)
+            cur = now(pid)
+            if cur == start and (pid, start) not in spared and pid not in ended and pid not in failed:
+                if pid != root and pid in spare({pid}):
+                    spared.add((pid, start))
+                    continue
+                found.append((pid, start))
+            elif (pid, start) in spared:
+                continue
+            newer = cur if cur not in (None, start) else None   # pid now held by a newer process
+            for c, ppid in ps.items():
+                if ppid != pid or c == pid:
+                    continue
+                cs = now(c)
+                if not cs:
+                    if c not in failed:
+                        failed.append(c)   # cannot tell whose child it is, or end it safely
+                    continue
+                if cs < start or (newer is not None and cs >= newer) or (c, cs) in seen:
+                    continue
+                seen.add((c, cs))
+                nodes.append((c, cs))
+                todo.append((c, cs))
+        if not found:
+            break
+        for pid, start in found:
+            if kill(pid, start):
+                ended.append(pid)
+            elif pid == root:
+                return ended, [root]   # the provider was not ended: stop_diff reports a failure
+            else:
+                failed.append(pid)
+    if spared:
+        t.log(f"web diff: stop left {len(spared)} GUI process(es) running (the viewer)")
+    return ended, failed
+
+
+def _spared(pids):
+    """The pids in pids that are Windows GUI programs: they own a visible window, or their .exe is a GUI app."""
+    gui = {pid for pid in pids if _gui_exe(pid)}
+    rest = set(pids) - gui
+    return gui | (rest & _windowed()) if rest else gui
+
+
+def _gui_exe(pid):
+    """True when the process's .exe is built for the Windows GUI subsystem (PE header Subsystem 2); False for
+    console programs (git, sh, bash) and when it cannot be read."""
+    import ctypes
+    from ctypes import wintypes
+    k = ctypes.windll.kernel32
+    k.OpenProcess.restype = wintypes.HANDLE
+    h = k.OpenProcess(0x1000, False, pid)  # PROCESS_QUERY_LIMITED_INFORMATION
+    if not h:
+        return False
+    try:
+        buf, size = ctypes.create_unicode_buffer(1024), wintypes.DWORD(1024)
+        if not k.QueryFullProcessImageNameW(h, 0, buf, ctypes.byref(size)):
+            return False
+        path = buf.value
+    finally:
+        k.CloseHandle(h)
+    if os.path.basename(path).lower() == "conhost.exe":
+        return False   # the console host of a console program: a GUI .exe, but part of the provider's run
+    try:
+        with open(path, "rb") as f:
+            head = f.read(4096)
+        pe = int.from_bytes(head[0x3C:0x40], "little")
+        if head[:2] != b"MZ" or head[pe:pe + 4] != b"PE\0\0":
+            return False
+        return int.from_bytes(head[pe + 24 + 68:pe + 24 + 70], "little") == 2   # IMAGE_SUBSYSTEM_WINDOWS_GUI
+    except (OSError, ValueError):
+        return False
+
+
+def _kill(pid, made):
+    """End pid with STOP_EXIT if it is still the process created at made; True when it was ended."""
+    import ctypes
+    from ctypes import wintypes
+    k = ctypes.windll.kernel32
+    k.OpenProcess.restype = wintypes.HANDLE
+    h = k.OpenProcess(0x1001, False, pid)  # PROCESS_TERMINATE | PROCESS_QUERY_LIMITED_INFORMATION
+    if not h:
+        return False
+    try:
+        c, x, kt, ut = (wintypes.FILETIME() for _ in range(4))
+        if not k.GetProcessTimes(h, ctypes.byref(c), ctypes.byref(x), ctypes.byref(kt), ctypes.byref(ut)):
+            return False
+        if not made or ((c.dwHighDateTime << 32) | c.dwLowDateTime) != made:
+            return False   # the pid now belongs to another process
+        return bool(k.TerminateProcess(h, STOP_EXIT))
+    finally:
+        k.CloseHandle(h)
 
 
 def sweep_temp(max_age=86400):
@@ -612,7 +883,8 @@ def _diff_run(host, cfg, cmd, argv, run_cwd, where, base, linux, cwd, repo, fkey
                                         stderr=ef, creationflags=NO_WINDOW)
             name = repo or os.path.basename(run_cwd.rstrip("\\/")) or run_cwd
             with _runs_lock:
-                _runs[fkey] = time.time()
+                _runs[fkey] = proc
+                _started[fkey] = time.time()
             try:
                 threading.Thread(target=_watch, args=(proc, errfile, fkey, name, where), daemon=True).start()
             except RuntimeError as e:   # no thread: the run goes on unwatched, the folder is freed
@@ -791,7 +1063,7 @@ class Handler(BaseHTTPRequestHandler):
                 ok, msg = False, "error, see tracker.log"
             return self._send(200 if ok else 400, json.dumps({"ok": ok, "message": msg}))
         actions = {"/api/dismiss": dismiss, "/api/open": open_folder, "/api/diff": show_diff,
-                   "/api/diff-dismiss": dismiss_warning}
+                   "/api/diff-dismiss": dismiss_warning, "/api/diff-stop": stop_diff}
         if self.path not in actions:
             return self._send(404, '{"error":"not found"}')
         action = actions[self.path]
