@@ -1,5 +1,14 @@
 # Changelog
 
+## v1.4.2 (unreleased)
+
+- `/park` and `/close` (session rules B6): a learning for all projects is proposed for the right global rules
+  file. When `~/.claude/CLAUDE.md` imports a `CLAUDE.md` from another folder (a stub a sync tool writes, such as
+  claude-config's), the stub is never edited, also when it has drifted: the line goes to `<folder>/CLAUDE.md`, or
+  `<folder>/CLAUDE.<platform>.md` for a one-platform rule, and `/config-sync` is offered afterwards where the
+  user has it. Without such an import, `~/.claude/CLAUDE.md` itself, as before. A proposal still waiting for a
+  yes shows on the `/park` and `/close` card, which then does not say "Safe to /exit". Issue #7.
+
 ## v1.4.1 (2026-12-08)
 
 - Page, `/can-close`, `/handoff`: a HANDOFF item marked finished (`Done 2026-..:`, `Done:`, `**Done**`, `[x]`,
