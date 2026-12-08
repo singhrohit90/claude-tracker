@@ -35,6 +35,7 @@ your own private backup repo; its clone is ~/.claude/tracker-backup (env TRACKER
 import datetime as dt
 import glob
 import json
+import math
 import os
 import re
 import shutil
@@ -481,7 +482,6 @@ def cmd_wsl_setup(args):
     run = f"/usr/bin/python3 -I -S /home/{user}/.claude/tracker/tracker.py"
     try:  # copy first, so the hook never points at a file that is not there
         os.makedirs(os.path.join(home_w, "tracker"), exist_ok=True)
-        os.makedirs(os.path.join(home_w, COST_DIR), exist_ok=True)
         shutil.copyfile(os.path.abspath(__file__), os.path.join(home_w, "tracker", "tracker.py"))
     except OSError as e:
         print(f"Cannot copy tracker.py to {home_w}\\tracker: {e}. Nothing else changed.")
@@ -492,6 +492,7 @@ def cmd_wsl_setup(args):
         return 1
     with open(path("tracker-wsl.json"), "w", encoding="utf-8") as f:
         json.dump(cfg, f)
+    cost_note = wsl_cost_dir(distro, user, home_w)
     resume = f'wsl -d {distro} -u {user} --cd "<folder>" -- bash -lic "claude --resume <session id>"   (PowerShell)'
     commands = install_commands(home_w, run, f"/home/{user}/.claude/tracker/session-rules.md", resume, WSL_COMMANDS)
     print(f"Copied tracker.py to {home_w}\\tracker\\. "
@@ -499,8 +500,24 @@ def cmd_wsl_setup(args):
              else "WSL session commands already up to date. ")
           + (f"Set the hook for {', '.join(added)} in {settings} (backup next to it). " if added
              else "The hook was already there. ")
+          + cost_note
           + "Sessions started in WSL from now on show on the page; restart open WSL sessions to include them.")
     return 0
+
+
+def wsl_cost_dir(distro, user, home_w):
+    """Create ~/.claude/session-cost in WSL as <user> (a folder made through \wsl.localhost belongs to the
+    distro's default user, and the status line running as <user> could not write to it). Returns a note."""
+    folder = os.path.join(home_w, COST_DIR)
+    try:
+        if os.environ.get("TRACKER_WSL_ROOT"):  # tests: a plain folder stands in for the distro
+            os.makedirs(folder, exist_ok=True)
+        else:
+            subprocess.run(["wsl", "-d", distro, "-u", user, "--", "mkdir", "-p", f"/home/{user}/.claude/{COST_DIR}"],
+                           capture_output=True, timeout=120)
+    except (OSError, subprocess.SubprocessError):
+        pass
+    return "" if os.path.isdir(folder) else         f"Could not create {folder} (session costs in WSL will not show; create it as {user} with mkdir -p). "
 
 
 # ---------------------------------------------------------------- areas --suggest
@@ -1307,27 +1324,26 @@ def norm(p):
 COST_DIR = "session-cost"
 
 
-def session_costs(folder):
-    """{session id: USD} from <claude dir>/session-cost/<id>.json, which the status line writes (status-line
-    repo, saveCost) when that folder exists. Claude Code's own estimate at list price, as the status line shows
-    it; it keeps adding up across --resume and starts again at 0 with /clear (a new session id)."""
+def session_costs(folder, ids):
+    """{session id: USD} for the given ids, from <claude dir>/session-cost/<id>.json, which the status line writes
+    (status-line repo, saveCost) when that folder exists: Claude Code's own estimate at list price, as the status
+    line shows it. Claude Code starts it again at 0 with /clear, which also starts a new session id. Only the
+    files of the given ids are opened, so old files cost nothing."""
     out = {}
-    try:
-        names = os.listdir(folder)
-    except OSError:
-        return out
-    for n in names:
-        if not n.endswith(".json"):
+    for sid in ids:
+        if not isinstance(sid, str) or not _SID.match(sid):
             continue
         try:
-            with open(os.path.join(folder, n), encoding="utf-8") as f:
-                o = json.load(f)
-            v = o.get("cost_usd")
-            if isinstance(v, (int, float)) and not isinstance(v, bool) and v >= 0:
-                out[n[:-5]] = float(v)
+            with open(os.path.join(folder, sid + ".json"), encoding="utf-8") as f:
+                v = json.load(f).get("cost_usd")
+            if isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v) and v >= 0:
+                out[sid] = float(v)
         except (OSError, ValueError, AttributeError):
             pass
     return out
+
+
+_SID = re.compile(r"^[A-Za-z0-9-]{1,100}$")
 
 
 def collect(show_all=False, wsl=True):
@@ -1351,7 +1367,11 @@ def collect(show_all=False, wsl=True):
         r = s.get(legacy_id(l))
         if r and not r["cwd"]:
             r["cwd"] = l.get("cwd") or ""
-    costs = {"": session_costs(path(COST_DIR)), "wsl": session_costs(os.path.join(cfg["home"], COST_DIR)) if cfg else {}}
+    want = {"": set(), "wsl": set()}
+    for r in s.values():
+        want["wsl" if r["host"] == "wsl" else ""].update([r["id"]] + r["prev"])
+    costs = {"": session_costs(path(COST_DIR), want[""]),
+             "wsl": session_costs(os.path.join(cfg["home"], COST_DIR), want["wsl"]) if cfg else {}}
     rows = []
     ignore = ignore_patterns()
     for r in s.values():
@@ -1362,8 +1382,11 @@ def collect(show_all=False, wsl=True):
         headless = r["entrypoint"] not in ("", "cli")
         if headless and not show_all:
             continue
-        own = costs.get(r["host"]) or {}  # the session and the ones it continued after /clear
-        parts = [own[i] for i in [r["id"]] + r["prev"] if i in own]
+        # The session plus the ids it continued after /clear, each counted on one row only: an id left by /clear
+        # (hidden) is added here and gets no cost of its own; one resumed later has its own row and is not added.
+        own = costs["wsl" if r["host"] == "wsl" else ""]
+        ids = [] if r["hidden"] else [r["id"]] + [i for i in r["prev"] if i not in s or s[i]["hidden"]]
+        parts = [own[i] for i in ids if i in own]
         r["cost"] = round(sum(parts), 4) if parts else None
         if r["host"] == "wsl":
             r["wsl"] = {"distro": cfg["distro"], "user": cfg["user"]} if cfg else None

@@ -458,10 +458,27 @@ class Cost(unittest.TestCase):
                     json.dump(body, f)
             with open(os.path.join(folder, "d.json"), "w") as f:
                 f.write("{broken")
-            self.assertEqual(tracker.session_costs(folder), {"a": 1.25, "b": 0.5})
+            with open(os.path.join(folder, "e.json"), "w") as f:
+                f.write('{"cost_usd": Infinity}')  # Python reads it; the page's JSON could not carry it
+            self.assertEqual(tracker.session_costs(folder, ["a", "b", "c", "d", "e", "x", "../a", "none"]),
+                             {"a": 1.25, "b": 0.5})
             rows = {r["id"]: r for r in tracker.collect(show_all=True, wsl=False)[0]}
             self.assertEqual(rows["b"]["cost"], 1.75)  # a + b: the same window before and after /clear
+            self.assertIsNone(rows["a"]["cost"])  # the hidden id left by /clear: counted on b only
             self.assertIsNone(rows["c"]["cost"])
+
+    def test_an_id_resumed_after_clear_is_counted_on_its_own_row_only(self):
+        ev = [start("a", 0), end("a", 5, reason="clear"), start("b", 5, source="clear"), end("b", 9),
+              start("a", 20, pid=7, source="resume"), end("a", 30, pid=7)]
+        with tempfile.TemporaryDirectory() as d, unittest.mock.patch.dict(os.environ, {"TRACKER_HOME": d}):
+            with open(os.path.join(d, "session-events.jsonl"), "w") as f:
+                f.write("".join(json.dumps(e) + "\n" for e in ev))
+            os.makedirs(os.path.join(d, "session-cost"))
+            for sid, v in (("a", 4.0), ("b", 0.5)):
+                with open(os.path.join(d, "session-cost", sid + ".json"), "w") as f:
+                    json.dump({"cost_usd": v}, f)
+            rows = {r["id"]: r for r in tracker.collect(show_all=True, wsl=False)[0]}
+            self.assertEqual((rows["a"]["cost"], rows["b"]["cost"]), (4.0, 0.5))
 
 
 class Wsl(unittest.TestCase):

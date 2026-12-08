@@ -400,8 +400,9 @@ To use another port than 47321, set it for your user:
    `{"hooks": [{"type": "command", "command": "<python.exe> -I -S <clone>/tracker.py hook", "timeout": 10}]}`.
    Check the file is still valid: `Get-Content $env:USERPROFILE\.claude\settings.json | ConvertFrom-Json`.
 3. Delete `park.md`, `close.md`, `done.md`, `can-close.md`, `handoff.md` and `sessions.md` from
-   `$env:USERPROFILE\.claude\commands\` (rename back any `<name>.bak-<time>` of yours), and the folder
-   `$env:USERPROFILE\.claude\tracker\`.
+   `$env:USERPROFILE\.claude\commands\` (rename back any `<name>.bak-<time>` of yours), and the folders
+   `$env:USERPROFILE\.claude\tracker\` and `$env:USERPROFILE\.claude\session-cost\` (the status line stops
+   saving costs once that folder is gone).
 4. If you use them, remove the shortcuts and the backup task:
    ```powershell
    Remove-Item "$env:APPDATA\Microsoft\Windows\Start Menu\Programs\claude-session-tracker.lnk", "$env:APPDATA\Microsoft\Windows\Start Menu\Programs\Startup\claude-session-tracker.lnk"
@@ -410,7 +411,7 @@ To use another port than 47321, set it for your user:
 5. WSL, if set up: run `python tracker.py wsl-setup off`. Inside WSL, delete the `tracker.py hook` entries from
    `~/.claude/settings.json` as in step 2, then (bash):
    ```bash
-   rm ~/.claude/commands/{park,close,done,can-close,handoff}.md; rm -r ~/.claude/tracker
+   rm ~/.claude/commands/{park,close,done,can-close,handoff}.md; rm -r ~/.claude/tracker ~/.claude/session-cost
    ```
 6. Delete the clone. If you want no trace, also delete these from `$env:USERPROFILE\.claude`:
    `session-events.jsonl`, `session-intent.jsonl`, `tracker-legacy.json`, `tracker.log`, `tracker-config.json`,

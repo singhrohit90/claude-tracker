@@ -196,8 +196,12 @@ function takeStatus(d){const m=new Map(rowsOf(d).map(i=>[key(i),i]));
  document.querySelectorAll("#main .row[data-k]").forEach(r=>{const n=m.get(r.dataset.k);if(!n)return;
   const st=n.state||"legacy",w=r.querySelector(".line .when"),p=r.querySelector(".line .pend"),t=status(n),pt=n.pending!=null?n.pending+" pending":"";
   if(w&&w.textContent!==t)w.textContent=t;if(p&&p.textContent!==pt)p.textContent=pt;
-         const c=r.querySelector(".line .cost"),ct=usd(n.cost);if(c&&c.textContent!==ct)c.textContent=ct;
-  if(r.dataset.state!==st){r.classList.remove(r.dataset.state);r.classList.add(st);r.dataset.state=st}})}
+  const c=r.querySelector(".line .cost"),ct=usd(n.cost);if(c&&c.textContent!==ct)c.textContent=ct;
+  if(r.dataset.state!==st){r.classList.remove(r.dataset.state);r.classList.add(st);r.dataset.state=st}});totals()}
+// Each group heading's cost: the sum of the costs its shown rows display, so it always matches them.
+function totals(){document.querySelectorAll("#main section").forEach(sec=>{const hb=sec.querySelector("h2 button");if(!hb)return;
+ let n=0;sec.querySelectorAll(".row .line .cost").forEach(c=>{const v=parseFloat(c.textContent.slice(1));if(v>0)n+=v});
+ let t=hb.querySelector(".total");if(n>0){if(!t){t=el("span","total");hb.append(t)}t.textContent=" · "+usd(n)}else if(t)t.remove()})}
 // Diff buttons change in place (no rebuild, so no row moves under the pointer).
 function updDiff(){document.querySelectorAll("#main button[data-diff],.repomenu button[data-diff]").forEach(b=>b.upd&&b.upd())}
 // Diff state from held data goes onto the shown rows at once (buttons only; the red box waits with the list).
@@ -408,7 +412,6 @@ function render(){if(!data)return;stale=false;const fa=document.activeElement,fr
  for(const[g,items]of sets()){if(!inGroup(g[0]))continue;
   const s=el("section"),list=items.filter(match);
   const h=el("h2"),hb=el("button");hb.append(el("span","caret","▶"),g[1]+" ("+(list.length<items.length?list.length+" of ":"")+items.length+")");
-  {const sum=list.reduce((a,i)=>a+(typeof i.cost==="number"?i.cost:0),0);if(sum>0)hb.append(el("span","total"," · "+usd(sum)))}
   const fold=()=>{s.classList.toggle("shut",shut.has(g[0]));hb.setAttribute("aria-expanded",!shut.has(g[0]))};
   hb.onclick=()=>{shut.has(g[0])?shut.delete(g[0]):shut.add(g[0]);saveShut();fold()};fold();h.append(hb);s.append(h);
   const box=el("div","list");if(!list.length)box.append(el("div","empty",items.length?"No match for the filter.":"None."));
@@ -418,7 +421,7 @@ function render(){if(!data)return;stale=false;const fa=document.activeElement,fr
   m.append(s)}
  m.append(el("div","foot","Updated "+new Date(data.generated).toLocaleTimeString()+" · refreshes every 30 s"+
   (data.bad_lines?" · "+data.bad_lines+" unreadable lines skipped":"")+(data.last_error?" · last hook error: "+data.last_error:"")));
- const n=el("span",null,liveNote);n.id="livenote";m.lastChild.append(n);showBackup();patch()}
+ const n=el("span",null,liveNote);n.id="livenote";m.lastChild.append(n);showBackup();patch();totals()}
 // Age of the last good backup: up to 12 h green, 12-24 h amber, 24-48 h red, over 48 h (or none) blinking red.
 function showBackup(){const b=data&&data.backup||{},s=$("#bkinfo");$("#backup").hidden=s.hidden=!b.set;if(!b.set)return;
  const bad=b.last&&b.last.startsWith("backup failed"),h=b.ok_at?(Date.now()-new Date(b.ok_at))/3600000:Infinity;
