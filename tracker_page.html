@@ -187,6 +187,11 @@ function diffClick(i,repo){if(diffState(i,repo)!=="warn")return showDiff(i,repo)
 // While the list is held, each shown row still takes its new status text, pending count and dot colour from the
 // held data (in place: no row moves); a row that changed group moves there when the hold ends.
 function takeStatus(d){const m=new Map(rowsOf(d).map(i=>[key(i),i]));
+ // A rename (/rename, or the name /park or /close gives) shows in place: the shown item takes the new name too,
+ // so search and the row's buttons use it. Legacy rows are keyed by name and are left to the next rebuild.
+ if(data&&d!==data)for(const o of rowsOf(data)){const n=o.id&&m.get(key(o));if(n&&n.name!==o.name)o.name=n.name}
+ document.querySelectorAll("#main .row[data-k]").forEach(r=>{const n=m.get(r.dataset.k),e=r.querySelector(".line .name");
+  if(n&&n.id&&e&&e.textContent!==(n.name||"(no name)"))e.textContent=n.name||"(no name)"});
  document.querySelectorAll("#main .row[data-k]").forEach(r=>{const n=m.get(r.dataset.k);if(!n)return;
   const st=n.state||"legacy",w=r.querySelector(".line .when"),p=r.querySelector(".line .pend"),t=status(n),pt=n.pending!=null?n.pending+" pending":"";
   if(w&&w.textContent!==t)w.textContent=t;if(p&&p.textContent!==pt)p.textContent=pt;
