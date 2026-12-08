@@ -171,7 +171,7 @@ async function stopDiff(i,repo){const k=key(i)+"|"+repo;if(stopping.has(k))retur
  try{const r=await fetch("/api/diff-stop",{method:"POST",headers:{"Content-Type":"application/json","X-Tracker-Token":TOKEN},
  body:JSON.stringify(Object.assign(rowBody(i),{repo}))});
  if(r.status===403)return toast("Server was restarted: reload this page first");const j=await r.json();toast(j.message||"failed");
- if(j.ok||/already ended|no diff of this repo is open/.test(j.message||"")){delete started[diffKey(i)+"|"+repo];
+ if(j.ok||/already ended|no diff of this repo is open|could not be ended/.test(j.message||"")){delete started[diffKey(i)+"|"+repo];
   for(const src of[data,pending])if(src)for(const x of rowsOf(src))if(diffKey(x)===diffKey(i)&&x.diff){const v=x.diff.running;if(v&&v.includes(repo))v.splice(v.indexOf(repo),1)}
   setTimeout(()=>load(true),1500)}}
  catch(e){toast("Page server not reachable")}finally{stopping.delete(k);updDiff()}}
