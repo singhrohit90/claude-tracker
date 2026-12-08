@@ -75,8 +75,15 @@ Purpose: the user's journal of issues met and lessons learned, to grow as a deve
 5. When LEARN.md passes 300 lines, suggest moving the oldest entries to `LEARN-<year>.md` (not
    imported). Never move or delete without a yes.
 6. Durable repo rules (build commands, conventions) go into the project CLAUDE.md, as a short
-   rule under a fitting heading; show the diff and write it only with a yes. Learnings for all projects are listed
-   as proposals for `~/.claude/CLAUDE.md`, never written without a yes.
+   rule under a fitting heading; show the diff and write it only with a yes. Learnings for all projects are
+   proposed for the user's global rules: the line, the file it goes into (full path) and the diff, written
+   only with a yes. To pick the file, read `~/.claude/CLAUDE.md` (`$CLAUDE_CONFIG_DIR/CLAUDE.md` when that is
+   set). If every non-empty line in it is an `@<path>` import, it is a stub that a sync tool writes: never
+   edit it. Propose the line for one of the files it imports instead: the one for all platforms, unless the
+   rule holds on one platform only (then the file named for it, such as `CLAUDE.windows.md` or
+   `CLAUDE.wsl.md`). If it is not a stub, propose the line for that file itself. After a global file was
+   written, offer `/config-sync` when `~/.claude/commands/config-sync.md` exists (it commits the change and
+   brings it to the user's other machines).
 
 ## C. Where session state lives
 

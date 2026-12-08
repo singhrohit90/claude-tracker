@@ -1,5 +1,12 @@
 # Changelog
 
+## v1.4.2 (unreleased)
+
+- `/park` and `/close` (session rules B6): a learning for all projects is proposed for the right global rules
+  file. When `~/.claude/CLAUDE.md` holds only `@` imports (a stub a sync tool writes), it is never edited: the
+  line goes to the imported file for all platforms, or the one named for a single platform, and `/config-sync`
+  is offered afterwards where that command exists. Otherwise `~/.claude/CLAUDE.md` itself, as before. Issue #7.
+
 ## v1.4.1 (2026-12-08)
 
 - Page, `/can-close`, `/handoff`: a HANDOFF item marked finished (`Done 2026-..:`, `Done:`, `**Done**`, `[x]`,
