@@ -95,7 +95,12 @@ Count an item for each of:
    with owner `none` that this conversation updated or completed items in. A file this
    conversation only read does not count. Read the file itself, not only the counts. Quote each
    item short. Saved: written in the file. Unsaved: work, decisions or findings from this
-   conversation that the file does not yet hold (judge from the conversation).
+   conversation that the file does not yet hold (judge from the conversation). An item marked
+   finished in the file is not outstanding: `Done 2026-..:`, `Done:`, `**Done**`, `[x]`, a check
+   mark (✅ ✔ ✓ ☑) at the start or end, `(done)` at the end, the whole item struck out (`~~...~~`),
+   its indented detail lines, and items under a subheading that is just `Done`, `Completed` or
+   `Finished` (the same rule as `status` counts and the tracker page). "Done 2 of 5" is progress,
+   not finished.
 2. Uncommitted files (`git.uncommitted` > 0): name them (`git status --short`). Saved if the
    HANDOFF's Current state names them; else unsaved.
 3. Unpushed commits (`git.unpushed` > 0), or a branch with no upstream that has commits not on

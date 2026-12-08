@@ -1,5 +1,12 @@
 # Changelog
 
+## v1.4.1 (2026-12-08)
+
+- Page, `/can-close`, `/handoff`: a HANDOFF item marked finished (`Done 2026-..:`, `Done:`, `**Done**`, `[x]`,
+  ✅/✔, `(done)`, struck out whole), its detail lines and items under a `### Done` subheading no longer count
+  as pending or show as the next step; an open `[ ]` step shows without its box. A HANDOFF that kept 7 done steps showed "11 pending"
+  for 4 open items.
+
 ## v1.4.0 (2026-12-08)
 
 - Page: each row shows the session's cost and each group heading the total of its shown rows: the cost your
