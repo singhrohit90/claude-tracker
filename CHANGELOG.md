@@ -1,10 +1,15 @@
 # Changelog
 
-## v1.2.1 (unreleased)
+## v1.3.0 (unreleased)
 
-- Page: while the list is held (pointer on a row, and the other holds of v1.1.1), each row's status text,
-  pending count and dot colour now update in place, so a session that exits or parks shows it at once; the row
-  moves to its new group when the hold ends. Tested on Windows 11 (Chrome).
+- Page: what a row says (status text, dot colour, pending count, live label, diff buttons) updates in place at
+  once, also while you are using the list; a session that exits or parks shows it straight away.
+- Page: only changes that move rows wait, and for less: while a button is pressed, text is selected, a repo menu
+  is open, or the pointer is over the list and moved, scrolled or typed in the last 10 s. They show at once when
+  the window is not in front, when the pointer leaves the list, after 10 s of a still pointer, or from the new
+  **N changes waiting: show** button. Replaces v1.1.1's 2-minute cap and the header and keyboard-focus holds.
+- Page: a click on the list within half a second of rows moving under it is dropped, with a note to click again.
+- Tested on Windows 11 (Chrome).
 
 ## v1.2.0 (2026-12-08)
 

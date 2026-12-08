@@ -66,6 +66,7 @@ button.diff,button.stopdiff{padding:1px 7px;font-size:11px;flex:none}button.diff
 .actions{display:flex;gap:8px;flex-wrap:wrap;margin-top:4px}
 .empty{color:var(--muted);font-size:13px;padding:8px 12px}
 .foot{color:var(--muted);font-size:12px;margin-top:24px}
+#pill{position:fixed;bottom:58px;left:50%;transform:translateX(-50%);z-index:60;background:var(--accent);color:#fff;border-color:var(--accent);box-shadow:0 4px 14px #0005}#pill[hidden]{display:none}
 #toast{position:fixed;bottom:18px;left:50%;transform:translateX(-50%);background:var(--ink);color:var(--bg);
 padding:8px 14px;border-radius:8px;opacity:0;transition:opacity .2s;pointer-events:none}#toast.show{opacity:1}
 @media (max-width:1020px){.line{grid-template-columns:16px 14px minmax(140px,1fr) 104px 120px 150px 75px 75px}.dirc{display:none}}
@@ -90,7 +91,7 @@ padding:8px 14px;border-radius:8px;opacity:0;transition:opacity .2s;pointer-even
 <div id="banner"></div>
 <div id="diffwarn"></div>
 <main id="main"></main>
-<div id="toast"></div>
+<div id="toast"></div><button id="pill" class="btn" hidden title="Rows are kept in place while you point at the list; click to show the newer list now"></button>
 <script>
 const TOKEN="__TOKEN__";
 const GROUPS=[["running","Running"],["parked","Parked"],["notparked","Ended without /park or /close"],["done","Done"],
@@ -282,31 +283,42 @@ async function poll(){clearTimeout(pollTimer);if(stopped||polling)return;polling
  polling=false;clearTimeout(pollTimer);if(!stopped)pollTimer=setTimeout(poll,2000)}
 window.addEventListener("storage",e=>{if(e.key==="seen"){try{seen=JSON.parse(e.newValue||"{}")||{}}catch(x){}patch()}});
 function selecting(){const x=getSelection();return!x.isCollapsed&&($("#main").contains(x.anchorNode)||$("#diffwarn").contains(x.anchorNode))}
-// New data re-sorts the rows, so a click landing during a rebuild can hit another row (issue #3). Timed
-// rebuilds wait while holding(): a button is pressed, text is selected, a repo menu is open, a row control has
-// keyboard focus, or the pointer is over a row, heading or button, the header or the warnings. Newer data waits in `pending`
-// (renders meanwhile use the shown data, so rows stay put); it is shown within a second of the hold ending, or
-// after MAXHOLD of holding, but never mid-press.
-const MAXHOLD=120000;let pressAt=0,pending=null,heldSince=0,lastMove=0;
+// New data re-sorts the rows, so a click landing during a rebuild can hit another row (issue #3). What a row says
+// (status text, dot, pending count, live label, diff buttons) always updates in place (takeStatus, takeDiff, patch);
+// only a rebuild, which moves rows, waits while holding(). It waits always while a button is pressed, text is
+// selected or a repo menu is open, and while the pointer is over the list (a row, heading or button, or the
+// warnings box) and has moved, scrolled or typed in the last STILL ms. It never waits while the window is not in
+// front or the tab is hidden. Newer data waits in `pending`; the pill shows how many rows would move and shows them
+// on a click. A click on the list within GUARD ms of rows moving under it is dropped (clickGuard).
+const STILL=10000,GUARD=500;let pressAt=0,pending=null,lastMove=0,movedAt=0;
 const press=v=>()=>{pressAt=v?Date.now():0};
 addEventListener("pointerdown",press(true),true);
 for(const ev of["pointerup","pointercancel","lostpointercapture","dragend"])addEventListener(ev,press(false),true);
-addEventListener("pointermove",()=>{lastMove=Date.now()},{capture:true,passive:true});
+for(const ev of["pointermove","wheel","keydown"])addEventListener(ev,()=>{lastMove=Date.now()},{capture:true,passive:true});
+addEventListener("scroll",()=>{lastMove=Date.now()},{capture:true,passive:true});
 addEventListener("blur",()=>{pressAt=0;closeMenu()});
 function pressing(){return pressAt&&Date.now()-pressAt<10000}   // a press with no release (scrollbar) ends after 10 s
-function over(){return!!document.querySelector("#main :is(.row,h2,button):hover,header:hover,#diffwarn:hover")}   // stale :hover is bounded by overdue()
-function focused(){const a=document.activeElement;return document.hasFocus()&&!!(a&&a!==document.body&&$("#main").contains(a)&&a.matches(":focus-visible"))}
-function holding(){return pressing()||selecting()||over()||!!document.querySelector(".repomenu")||focused()}
-// A pointer resting on the list stops holding after MAXHOLD, once it has been still for 3 s (resting, not aiming):
-// a keyboard-focused control stops holding then too; never mid-press, with text selected or a menu open.
-function overdue(){return heldSince&&Date.now()-heldSince>MAXHOLD&&(!over()||Date.now()-lastMove>3000)&&!pressing()&&!selecting()&&
- !document.querySelector(".repomenu")}
-function later(){if(!heldSince)heldSince=Date.now();stale=true}
+function over(){return!!document.querySelector("#main :is(.row,h2,button):hover,#diffwarn:hover")}
+function away(){return document.hidden||!document.hasFocus()}
+function holding(){return pressing()||selecting()||!!document.querySelector(".repomenu")||
+ (!away()&&over()&&Date.now()-lastMove<STILL)}
+function later(){stale=true}
 function apply(d){keepStarted(d);data=d;setAreas(d.areas);$("#wslbox").hidden=!d.wsl;for(const id in leaving)fresh.add(id)}
-function show(){if(pending){apply(pending);pending=null}render()}
+// Rows on screen, as [key, top] pairs: compared before and after a rebuild to see whether anything moved.
+function onScreen(){const out=[];for(const r of document.querySelectorAll("#main .row[data-k]")){const t=r.getBoundingClientRect().top;
+ if(t>-40&&t<innerHeight)out.push(r.dataset.k+"@"+Math.round(t))}return out.join("|")}
+function show(){const before=onScreen();if(pending){apply(pending);pending=null}render();if(onScreen()!==before)movedAt=Date.now();pill()}
+// Clicks on the list in the GUARD ms after rows moved under the pointer may have been aimed at another row.
+document.addEventListener("click",e=>{if(Date.now()-movedAt<GUARD&&$("#main").contains(e.target)){e.preventDefault();e.stopPropagation();
+ toast("The list just changed under the pointer: nothing was clicked. Click again")}},true);
+// The pill: how many shown rows would move (to another group, in or out of the list) if the held data showed now.
+function moves(){if(!pending||!data)return 0;const g=d=>{const m=new Map();for(const[n,items]of Object.entries(d.groups))for(const i of items)m.set(key(i),n);return m};
+ const a=g(data),b=g(pending);let n=0;for(const[k,v]of b)if(a.get(k)!==v)n++;for(const k of a.keys())if(!b.has(k))n++;return n}
+function pill(){const p=$("#pill"),n=moves();p.hidden=!n;if(n)p.textContent=n+(n>1?" changes":" change")+" waiting: show"}
+$("#pill").onclick=()=>show();
 let waitDue=false;   // "Waiting for me" is ticked and the waiting set changed: show unless pressing, selecting or a menu is open
 setInterval(()=>{if(!data)return;if(onlyWaiting&&waitDue&&!pressing()&&!selecting()&&!document.querySelector(".repomenu")){waitDue=false;show();return}
- if((pending||stale)&&(!holding()||overdue()))show()},1000);
+ if((pending||stale)&&!holding())show();else pill()},1000);
 function rebuild(){if(data&&holding())later();else show()}   // every automatic rebuild goes through here
 function row(i){const r=el("div","row "+(i.state||"legacy")+(open.has(key(i))?" open":""));r.dataset.k=key(i);r.dataset.state=i.state||"legacy";
  const l=el("div","line");l.title="Click to expand, drag to select text";
@@ -356,7 +368,7 @@ function sets(){const showDone=$("#done").checked;return GROUPS.filter(g=>g[0]!=
   [...data.groups.running,...Object.values(data.groups).flat().filter(held).map(i=>({...i,state:"running"}))];
  return[g,g[0]==="running"?[...items].sort((a,b)=>isWaiting(b)-isWaiting(a)):items]})
  .filter(([g,items])=>(g[0]!=="batch"&&g[0]!=="legacy")||items.length)}
-function render(){if(!data)return;stale=false;if(!pending)heldSince=0;
+function render(){if(!data)return;stale=false;
  shownRunning=new Set([...data.groups.running,...Object.values(data.groups).flat().filter(held)].map(i=>i.id));const m=$("#main");m.replaceChildren();diffWarnings();
  const shown=sets();for(const k of[...only])if(!shown.some(([g])=>g[0]===k))only.delete(k);
  // Done is the last chip; while it is off an invisible one keeps its place, so nothing moves when it is ticked.
@@ -404,8 +416,8 @@ let loadSeq=0,newestSeq=0;   // replies can overlap: an older one never replaces
 async function load(auto){if(stopped)return;const my=++loadSeq;try{const r=await fetch("/api/sessions"+q(),{cache:"no-store"});
  if(!r.ok)throw new Error(r.status);const d=await r.json();
  if(my<newestSeq){if(!auto&&pending)show();return}newestSeq=my;$("#banner").classList.remove("show");   // an older reply never replaces a newer one
- if(auto&&data&&holding()){pending=d;later();for(const id in leaving)fresh.add(id);data.backup=d.backup;showBackup();takeDiff(d);takeStatus(d);patch();return}
- pending=null;apply(d);render()}
+ if(auto&&data&&holding()){pending=d;later();for(const id in leaving)fresh.add(id);data.backup=d.backup;showBackup();takeDiff(d);takeStatus(d);patch();pill();return}
+ pending=null;apply(d);render();pill()}
  catch(e){if(my<newestSeq)return;const b=$("#banner");b.textContent="Page server not reachable - showing the last list. Start it with the claude-session-tracker shortcut (Start menu); this page reconnects by itself.";
   b.classList.add("show");clearTimeout(retry);retry=setTimeout(()=>load(true),5000)}}
 $("#stop").onclick=async()=>{if(!confirm("Stop the sessions page server?\nStart it again with the claude-session-tracker shortcut (Start menu)."))return;
