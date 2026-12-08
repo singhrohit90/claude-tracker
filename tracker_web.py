@@ -12,7 +12,9 @@ session's own folder, or in a child repo of it that the server itself found: for
 unpushed changes in VS Code or IntelliJ; for a WSL session it opens a Windows Terminal tab (wt.exe, then wsl.exe)
 running it there. For both the page sends only the row (and a repo name the server checks against its
 own list), never a path. The diff buttons appear only where that command is installed (checked every 5 minutes, in WSL through
-wsl.exe) and not turned off in tracker-config.json. Nothing else calls out or starts a child process. Runs until log-off or the page's Stop server button (POST /api/stop).
+wsl.exe) and not turned off in tracker-config.json. Stop diff (POST /api/diff-stop) ends an open Windows
+diff run of that row's repo: the process tree this server started for it, sparing every Windows GUI program
+(the viewer). Nothing else calls out, starts or ends a process. Runs until log-off or the page's Stop server button (POST /api/stop).
 If a tracker page is already running on the port, it just opens the browser and exits.
 """
 import datetime as dt
@@ -381,6 +383,7 @@ def wt_escape(s):
 
 _runs = {}               # repo folder (folder_key) -> the process of a Windows diff run still open, or None while
 _runs_lock = threading.Lock()   # its plan runs (reserved); this server only
+_started = {}            # folder key -> time its Windows real run started (for git_locks); under _runs_lock
 STOP_EXIT = 0x5354      # exit code the stop gives the processes it ends: _watch reads it as "stopped from the page"
 _warn_lock = threading.Lock()   # every read and write of WARN_FILE (Windows cannot replace a file being read)
 WARN_FILE = "diff-warnings.json"   # warnings kept across server restarts until dismissed
@@ -474,6 +477,7 @@ def _watch(proc, errfile, fkey, name, where):
             pass   # a viewer that inherited the handle still holds it; sweep_temp removes it later
         with _runs_lock:
             _runs.pop(fkey, None)
+            _started.pop(fkey, None)
 
 
 def stop_diff(body):
@@ -497,10 +501,11 @@ def stop_diff(body):
             return False, "the diff is still starting: try again in a moment"
         if proc.poll() is not None:
             return False, "the diff has already ended"
+        since = _started.get(fkey, 0)
     try:
-        ended = stop_tree(proc.pid)
+        ended, failed = stop_tree(proc.pid)
     except OSError as e:
-        ended = []
+        ended, failed = [], [proc.pid]
         t.log(f"web diff: stop failed in {fkey}: {e!r}")
     if not ended or ended[0] != proc.pid:   # the provider itself must be ended, or the run goes on
         if proc.poll() is not None:
@@ -512,13 +517,44 @@ def stop_diff(body):
             if fkey not in _runs:
                 break
         time.sleep(0.1)
-    t.log(f"web diff: stopped from the page in {fkey} ({len(ended)} process(es) ended)")
-    return True, "diff stopped; the file already open in the viewer stays open"
+    locks = git_locks(fkey, since)
+    t.log(f"web diff: stopped from the page in {fkey} ({len(ended)} process(es) ended"
+          + (f", {len(failed)} could not be: {failed}" if failed else "")
+          + (f"; lock files left: {locks}" if locks else "") + ")")
+    msg = "diff stopped; the file already open in the viewer stays open"
+    if failed:
+        msg = f"diff stopped, but {len(failed)} of its process(es) could not be ended: more files may open"
+    if locks:
+        msg += (f". git was interrupted and left {', '.join(locks)} in .git: once no git command is running in"
+                " that repo, delete it (git refuses to run while it is there)")
+    return not failed, msg
+
+
+def git_locks(folder, since):
+    """Lock files (*.lock) in the repo's git folder written since the run started: left by a git process the stop
+    ended mid-write. Relative to the git folder; [] when there is none or it cannot be read."""
+    gd = os.path.join(folder, ".git")
+    try:
+        if os.path.isfile(gd):   # a worktree or submodule: ".git" names the real folder
+            with open(gd, encoding="utf-8") as f:
+                line = f.read().strip()
+            if not line.startswith("gitdir:"):
+                return []
+            gd = os.path.normpath(os.path.join(folder, line[7:].strip()))
+        out = []
+        for d, dirs, files in os.walk(gd):
+            dirs[:] = [x for x in dirs if x not in ("objects", "lfs", "modules", "worktrees")]
+            for name in files:
+                f = os.path.join(d, name)
+                if name.endswith(".lock") and os.path.getmtime(f) >= since - 2:
+                    out.append(os.path.relpath(f, gd).replace("\\", "/"))
+        return sorted(out)
+    except OSError:
+        return []
 
 
 def _procs():
-    """{pid: (parent pid, creation time)} of every process (Toolhelp snapshot; times as FILETIME integers, 0 when
-    unreadable)."""
+    """{pid: parent pid} of every process (Toolhelp snapshot; opens no process)."""
     import ctypes
     from ctypes import wintypes
 
@@ -538,7 +574,7 @@ def _procs():
     try:
         ok = k.Process32FirstW(snap, ctypes.byref(e))
         while ok:
-            out[e.th32ProcessID] = (e.th32ParentProcessID, _created(e.th32ProcessID))
+            out[e.th32ProcessID] = e.th32ParentProcessID
             ok = k.Process32NextW(snap, ctypes.byref(e))
     finally:
         k.CloseHandle(snap)
@@ -580,60 +616,82 @@ def _windowed():
     return found
 
 
-def stop_tree(root, procs=None, spare=None, kill=None):
-    """End the diff provider's process tree from pid root, parents first, sparing every Windows GUI program (one that
-    shows a window, or whose .exe is built as a GUI app, as VS Code and IntelliJ are, even before their window shows)
-    and all its children: the provider may have started the user's editor, which must survive. A child counts only
-    if it started after its parent and, when the parent's pid now belongs to a newer process, before that one
-    (pids are reused). Looks again up to 3 times for children started meanwhile. kill(pid, created) ends a process
-    only if it is still the one seen (same creation time) and says whether it did. Returns the pids ended; [] when
-    root was not running at the first look."""
+def stop_tree(root, procs=None, created=None, spare=None, kill=None):
+    """End the diff provider's process tree from pid root, parents first. Returns (ended, failed): the pids ended
+    and those that should have been but could not be. ([], []) when root was not running at the first look.
+
+    - Spared, with all their children: every Windows GUI program other than root (one that shows a window, or
+      whose .exe is built as a GUI app, as VS Code and IntelliJ are, even before their window shows). The
+      provider may have started the user's editor, which must survive.
+    - A process is known by its pid and start time, because pids are reused: a child counts only if it started
+      after its parent, and before any newer process that took the parent's pid. A process whose start time
+      cannot be read is not ended (failed), and nothing below it is followed.
+    - Looks again up to 3 times for children started meanwhile; ended processes keep linking their children.
+    - Start times and the GUI check are read only for processes of this tree, not for every process."""
     procs_of = procs or _procs
+    created = created or _created
     spare = spare or _spared
     kill = kill or _kill
-    ended, spared, seen = [], set(), {}
+    ended, failed, nodes, spared = [], [], [], set()
     for n in range(3):
-        ps = procs_of()
-        if n == 0 and root not in ps:
-            return []
-        for pid, v in ps.items():
-            seen.setdefault(pid, v)   # first sight wins: an ended process still links its late children
-        live = {pid for pid, v in ps.items() if seen[pid][1] == v[1]}   # a reused pid is someone else
-        keep = spare(live)
-        kids = {}
-        for pid, (ppid, _) in seen.items():
-            kids.setdefault(ppid, []).append(pid)
-        todo, found, visited = [root], [], set()
+        ps, made = procs_of(), {}
+
+        def now(pid):                       # start time of whoever holds pid in this look; None when gone
+            if pid not in ps:
+                return None
+            if pid not in made:
+                made[pid] = created(pid)
+            return made[pid]
+        if n == 0:
+            if root not in ps:
+                return [], []
+            if not now(root):
+                return [], [root]
+            nodes.append((root, made[root]))
+        found, todo, seen = [], list(nodes), set(nodes)
         while todo:
-            pid = todo.pop(0)
-            if pid in visited:
+            pid, start = todo.pop(0)
+            cur = now(pid)
+            if cur == start and (pid, start) not in spared and pid not in ended and pid not in failed:
+                if pid != root and pid in spare({pid}):
+                    spared.add((pid, start))
+                    continue
+                found.append((pid, start))
+            elif (pid, start) in spared:
                 continue
-            visited.add(pid)
-            if pid in keep:
-                spared.add(pid)
-                continue
-            if pid not in ended and pid in live:
-                found.append(pid)
-            made = seen.get(pid, (0, 0))[1]
-            newer = ps[pid][1] if pid in ps and pid not in live else None   # pid reused by a newer process
-            todo += [c for c in kids.get(pid, ()) if c not in visited and seen[c][1] >= made
-                     and (newer is None or seen[c][1] < newer)]
+            newer = cur if cur not in (None, start) else None   # pid now held by a newer process
+            for c, ppid in ps.items():
+                if ppid != pid or c == pid:
+                    continue
+                cs = now(c)
+                if not cs:
+                    if c not in failed:
+                        failed.append(c)   # cannot tell whose child it is, or end it safely
+                    continue
+                if cs < start or (newer is not None and cs >= newer) or (c, cs) in seen:
+                    continue
+                seen.add((c, cs))
+                nodes.append((c, cs))
+                todo.append((c, cs))
         if not found:
             break
-        for pid in found:
-            if kill(pid, seen[pid][1]):
+        for pid, start in found:
+            if kill(pid, start):
                 ended.append(pid)
             elif pid == root:
-                return ended   # the provider was not ended: stop_diff reports a failure
+                return ended, [root]   # the provider was not ended: stop_diff reports a failure
+            else:
+                failed.append(pid)
     if spared:
         t.log(f"web diff: stop left {len(spared)} GUI process(es) running (the viewer)")
-    return ended
+    return ended, failed
 
 
 def _spared(pids):
     """The pids in pids that are Windows GUI programs: they own a visible window, or their .exe is a GUI app."""
-    shown = _windowed()
-    return {pid for pid in pids if pid in shown or _gui_exe(pid)}
+    gui = {pid for pid in pids if _gui_exe(pid)}
+    rest = set(pids) - gui
+    return gui | (rest & _windowed()) if rest else gui
 
 
 def _gui_exe(pid):
@@ -679,7 +737,7 @@ def _kill(pid, made):
         c, x, kt, ut = (wintypes.FILETIME() for _ in range(4))
         if not k.GetProcessTimes(h, ctypes.byref(c), ctypes.byref(x), ctypes.byref(kt), ctypes.byref(ut)):
             return False
-        if made and ((c.dwHighDateTime << 32) | c.dwLowDateTime) != made:
+        if not made or ((c.dwHighDateTime << 32) | c.dwLowDateTime) != made:
             return False   # the pid now belongs to another process
         return bool(k.TerminateProcess(h, STOP_EXIT))
     finally:
@@ -826,6 +884,7 @@ def _diff_run(host, cfg, cmd, argv, run_cwd, where, base, linux, cwd, repo, fkey
             name = repo or os.path.basename(run_cwd.rstrip("\\/")) or run_cwd
             with _runs_lock:
                 _runs[fkey] = proc
+                _started[fkey] = time.time()
             try:
                 threading.Thread(target=_watch, args=(proc, errfile, fkey, name, where), daemon=True).start()
             except RuntimeError as e:   # no thread: the run goes on unwatched, the folder is freed

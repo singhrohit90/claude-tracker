@@ -7,7 +7,8 @@ this contract as of its commit `bcd9eae`. The two are released separately: a cha
 this contract needs no change on the other.
 
 Contract version 1 (claude-tracker 1.0.0). Addition in claude-tracker 1.1.0, nothing for providers to change:
-the tracker reads the Windows real run's exit 3 (section 5).
+the tracker reads the Windows real run's exit 3 (section 5). Addition in claude-tracker 1.2.0, nothing for
+providers to change: the page's **■ stop** may end a Windows real run's process tree (section 5).
 
 ## 1. Choosing the provider
 
@@ -97,7 +98,13 @@ Other stdout or stderr lines (notes, warnings) are ignored. The plan run may fet
   its children (the viewer). Each process is ended with exit code 0x5354 only if it is still the one first seen
   (same start time).
   The provider gets no signal, so no cleanup or exit-3 check runs; an exit of 0x5354 is logged as stopped and
-  no warning is kept (a run that exits on its own just before keeps its result). A provider that later offers its own clean stop (for git-pushdiff, a planned
+  no warning is kept (a run that exits on its own just before keeps its result). A process whose start time
+  cannot be read, or that cannot be ended, is reported on the page and in `tracker.log`. A git command ended
+  mid-write can leave a `*.lock` file in the repo's git folder: the page names any written since the run
+  started, for the user to delete once no git command runs there. The tree is followed by parent process id,
+  so a process whose parent has already exited (common with Git Bash's `sh`) is not reached; a provider whose
+  per-file loop runs in such a process would keep going. A planned improvement is to start the run in a
+  Windows job object, which holds every process it starts. A provider that later offers its own clean stop (for git-pushdiff, a planned
   `git pushdiff --stop`) can replace this as a contract change (section 6).
 - WSL: it runs in an interactive Windows Terminal tab and may use a pager; the tab stays open afterwards
   (`exit` closes it). The tracker does not watch it (git-pushdiff's WSL runs only page a diff and cannot change

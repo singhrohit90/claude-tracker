@@ -208,7 +208,11 @@ python tracker.py open                 # open the page if the server runs
   (in a repo menu, next to that repo). **■ stop** ends the diff program, so no more files open; the file already
   in the viewer stays open, and the viewer itself (VS Code, IntelliJ) is never closed: the stop spares every Windows GUI program. A stopped diff does not
   check whether the repo changed while it was open (no red box), and may leave the diff tool's temp copies of
-  the files behind. A WSL diff has no stop button: press `q` or Ctrl+C in its terminal tab.
+  the files behind. Pressed in the first seconds, while git still fetches, it can leave a `.lock` file in the
+  repo's `.git` folder; the page then names it, and git refuses to run there until you delete it (do that once
+  no git command is running in that repo). A Git Bash shell whose parent has already exited cannot be traced
+  from the diff, so it is not ended: for git-pushdiff that is only the shell waiting on the open file, which
+  exits when you close that tab. A WSL diff has no stop button: press `q` or Ctrl+C in its terminal tab.
   The diff itself comes from a separate program, by default
   [git-pushdiff](https://github.com/singhrohit90/git-pushdiff). Install it in Git Bash (Windows rows), and again
   in WSL for WSL rows:
