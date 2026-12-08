@@ -1,5 +1,12 @@
 # Changelog
 
+## v1.4.0 (unreleased)
+
+- Page: each row shows the session's cost and each group heading the total of its shown rows: the cost your
+  Claude Code status line shows, saved by the [status-line](https://github.com/singhrohit90/status-line) script
+  v1.1.0+ to `~/.claude/session-cost/` (which `install` and `wsl-setup` now create). A session split by `/clear`
+  shows the sum of its parts. Tested on Windows 11 (Chrome).
+
 ## v1.3.1 (2026-12-08)
 
 - Page: a session's new name (`/rename`, or the name `/park` or `/close` gives) shows in place at the next

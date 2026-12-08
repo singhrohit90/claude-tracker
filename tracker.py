@@ -444,6 +444,7 @@ def cmd_install(args):
     if err:
         print(err)
         return 1
+    os.makedirs(os.path.join(cd, COST_DIR), exist_ok=True)  # the status line saves session costs here if it exists
     rules = os.path.join(cd, "tracker", "session-rules.md").replace("\\", "/")
     written = install_commands(cd, f"python {repo}/tracker.py", rules, RESUME_WIN, COMMANDS)
     print((f"Wrote {', '.join(written)} to {os.path.join(cd, 'commands')} and {os.path.join(cd, 'tracker')}. "
@@ -480,6 +481,7 @@ def cmd_wsl_setup(args):
     run = f"/usr/bin/python3 -I -S /home/{user}/.claude/tracker/tracker.py"
     try:  # copy first, so the hook never points at a file that is not there
         os.makedirs(os.path.join(home_w, "tracker"), exist_ok=True)
+        os.makedirs(os.path.join(home_w, COST_DIR), exist_ok=True)
         shutil.copyfile(os.path.abspath(__file__), os.path.join(home_w, "tracker", "tracker.py"))
     except OSError as e:
         print(f"Cannot copy tracker.py to {home_w}\\tracker: {e}. Nothing else changed.")
@@ -1302,6 +1304,32 @@ def norm(p):
     return os.path.normcase(os.path.normpath(p or "")).rstrip("\\/")
 
 
+COST_DIR = "session-cost"
+
+
+def session_costs(folder):
+    """{session id: USD} from <claude dir>/session-cost/<id>.json, which the status line writes (status-line
+    repo, saveCost) when that folder exists. Claude Code's own estimate at list price, as the status line shows
+    it; it keeps adding up across --resume and starts again at 0 with /clear (a new session id)."""
+    out = {}
+    try:
+        names = os.listdir(folder)
+    except OSError:
+        return out
+    for n in names:
+        if not n.endswith(".json"):
+            continue
+        try:
+            with open(os.path.join(folder, n), encoding="utf-8") as f:
+                o = json.load(f)
+            v = o.get("cost_usd")
+            if isinstance(v, (int, float)) and not isinstance(v, bool) and v >= 0:
+                out[n[:-5]] = float(v)
+        except (OSError, ValueError, AttributeError):
+            pass
+    return out
+
+
 def collect(show_all=False, wsl=True):
     global _wsl_projects
     events, bad_e = read_jsonl(path("session-events.jsonl"))
@@ -1323,6 +1351,7 @@ def collect(show_all=False, wsl=True):
         r = s.get(legacy_id(l))
         if r and not r["cwd"]:
             r["cwd"] = l.get("cwd") or ""
+    costs = {"": session_costs(path(COST_DIR)), "wsl": session_costs(os.path.join(cfg["home"], COST_DIR)) if cfg else {}}
     rows = []
     ignore = ignore_patterns()
     for r in s.values():
@@ -1333,6 +1362,9 @@ def collect(show_all=False, wsl=True):
         headless = r["entrypoint"] not in ("", "cli")
         if headless and not show_all:
             continue
+        own = costs.get(r["host"]) or {}  # the session and the ones it continued after /clear
+        parts = [own[i] for i in [r["id"]] + r["prev"] if i in own]
+        r["cost"] = round(sum(parts), 4) if parts else None
         if r["host"] == "wsl":
             r["wsl"] = {"distro": cfg["distro"], "user": cfg["user"]} if cfg else None
         if r["state"] in ("parked", "exited", "crashed", "running"):

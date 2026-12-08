@@ -187,6 +187,12 @@ python tracker.py open                 # open the page if the server runs
 | Ended without /park or /close | The window was closed without either (`python tracker.py` calls it NOT PARKED) |
 | Done | `/close` or `/done` was typed, or the row was dismissed. Hidden until the **done** checkbox is ticked |
 
+- **Cost** (optional). Each row shows the session's cost and each group heading the total of its shown rows,
+  the same figure as the cost in your Claude Code status line: Claude Code's own estimate at list price (on a
+  Pro or Max subscription it is not your bill). It adds up across `--resume`, and a session split by `/clear`
+  shows the sum of its parts. It needs the [status-line](https://github.com/singhrohit90/status-line) script
+  (v1.1.0 or newer) as your status line: it saves the cost to `~/.claude/session-cost/`, which `install` and
+  `wsl-setup` create. Sessions with no status line (headless runs, sessions before this was set up) show none.
 - **Filters** at the top: by group, by Windows / WSL, by project area (see below), and "Waiting for me".
   Ticking the **headless** checkbox also shows `claude -p` runs (Claude Code run by scripts, with no window) and the session IDs a
   session leaves behind when you type `/clear`. Click a group heading to collapse it. A session that just
@@ -425,6 +431,7 @@ Check: `tracker.py hook` no longer appears in `settings.json`, and a new session
 | `~/.claude/tracker-legacy.json` | Old rows with no session ID (from an earlier version; most installs have none) |
 | `~/.claude/tracker.log` | Hook errors, backup results, page actions (`web diff:`, `web dismiss:` ...), config problems |
 | `~/.claude/diff-warnings.json` | Windows only: warnings from diff runs (the repo changed while the viewer was open), until dismissed on the page |
+| `~/.claude/session-cost/<id>.json` | Each session's cost, saved by the status-line script (created empty by `install` / `wsl-setup`) |
 | `~/.claude/tracker-config.json` | Your settings: project areas and ignored folders (optional) |
 | `~/.claude/tracker-wsl.json` | Windows only: which WSL distro and user to read (written by `wsl-setup`) |
 | `~/.claude/tracker/session-rules.md` | The rules the session commands follow (written by `install` / `wsl-setup`) |

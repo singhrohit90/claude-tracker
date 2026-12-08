@@ -443,6 +443,27 @@ class Backup(unittest.TestCase):
                 self.assertEqual(tracker.last_backup(), {"ok_at": "", "last_at": "", "last": "", "set": False})
 
 
+class Cost(unittest.TestCase):
+    def test_a_session_split_by_clear_adds_its_parts_and_bad_files_are_skipped(self):
+        with tempfile.TemporaryDirectory() as d, unittest.mock.patch.dict(os.environ, {"TRACKER_HOME": d}):
+            with open(os.path.join(d, "session-events.jsonl"), "w") as f:
+                for e in (start("a", 0), end("a", 5, reason="clear"), start("b", 5, source="clear"), end("b", 9),
+                          start("c", 20, pid=5), end("c", 30, pid=5)):
+                    f.write(json.dumps(e) + "\n")
+            folder = os.path.join(d, "session-cost")
+            os.makedirs(folder)
+            for name, body in (("a.json", {"cost_usd": 1.25}), ("b.json", {"cost_usd": 0.5}),
+                               ("c.json", {"cost_usd": "lots"}), ("x.json", [1])):
+                with open(os.path.join(folder, name), "w") as f:
+                    json.dump(body, f)
+            with open(os.path.join(folder, "d.json"), "w") as f:
+                f.write("{broken")
+            self.assertEqual(tracker.session_costs(folder), {"a": 1.25, "b": 0.5})
+            rows = {r["id"]: r for r in tracker.collect(show_all=True, wsl=False)[0]}
+            self.assertEqual(rows["b"]["cost"], 1.75)  # a + b: the same window before and after /clear
+            self.assertIsNone(rows["c"]["cost"])
+
+
 class Wsl(unittest.TestCase):
     """A fake distro root in a temp folder stands in for \\\\wsl.localhost\\<distro>."""
     SID = "33333333-3333-3333-3333-333333333333"
@@ -511,6 +532,18 @@ class Wsl(unittest.TestCase):
         self.assertEqual(tracker.live_status(wsl=False)["sessions"], {})
         os.remove(os.path.join(self.win, "tracker-wsl.json"))
         self.assertIsNone(self.row())
+
+    def test_cost_comes_from_the_hosts_own_cost_folder(self):
+        def save(folder, sid, v):
+            os.makedirs(folder, exist_ok=True)
+            with open(os.path.join(folder, sid + ".json"), "w") as f:
+                json.dump({"session_id": sid, "cost_usd": v, "at": "x"}, f)
+        self.assertIsNone(self.row()["cost"])
+        save(os.path.join(self.win, "session-cost"), self.SID, 9.0)  # same id on Windows: not this row's
+        self.assertIsNone(self.row()["cost"])
+        save(os.path.join(self.wh, "session-cost"), self.SID, 2.5)
+        self.assertEqual(self.row()["cost"], 2.5)
+        self.assertIsNone(self.row(wsl=False))
 
     def test_same_pid_on_windows_and_wsl_is_not_a_clear(self):
         s = fold([start("a", 0, pid=77), end("a", 5, reason="clear", pid=77),

@@ -65,7 +65,7 @@ def snapshot(show_all=False, wsl=True):
                 "end_reason": r["end_reason"], "mark": r["intent"], "next": h.get("next", ""), "pending": h.get("pending"),
                 "handoff": h.get("file", ""), "resume": t.resume_cmd(r),
                 "artifacts": t.artifacts_of(t.artifact_sources(by_id, r)),
-                "headless": r["entrypoint"] not in ("", "cli"), "host": r["host"],
+                "headless": r["entrypoint"] not in ("", "cli"), "host": r["host"], "cost": r.get("cost"),
                 "repos": repos(r["cwd"], r["host"]),
                 "diff": runs_of(r["cwd"] if r["host"] != "wsl" else None, repos(r["cwd"], r["host"]), warns)}
         key = {"running": "running", "parked": "parked", "done": "done"}.get(r["state"], "notparked")

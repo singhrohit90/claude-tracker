@@ -33,7 +33,7 @@ section h2 button:hover{color:var(--ink)}section h2 button:focus-visible{outline
 section h2 .caret{transform:rotate(90deg)}section.shut h2 .caret{transform:none}section.shut>:not(h2){display:none}
 .list{background:var(--card);border:1px solid var(--line);border-radius:10px;overflow:hidden}
 .row{border-top:1px solid var(--line)}.row:first-child{border-top:0}
-.line{display:grid;grid-template-columns:16px 14px minmax(160px,1.2fr) 112px 130px minmax(160px,2fr) 170px 80px 80px;
+.line{display:grid;grid-template-columns:16px 14px minmax(160px,1.2fr) 112px 130px minmax(160px,2fr) 170px 80px 64px 80px;
 gap:10px;align-items:center;padding:8px 12px;cursor:pointer}.line .name,.line .dir{cursor:text}.caret,.dot{user-select:none}
 .sig{font-size:12px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .sig.waiting{color:var(--park);font-weight:600}.sig.fresh{color:var(--accent);font-weight:600}
@@ -60,6 +60,7 @@ button.diff,button.stopdiff{padding:1px 7px;font-size:11px;flex:none}button.diff
 .art{font-size:12px;color:var(--accent);text-align:right;white-space:nowrap}
 .links{display:flex;flex-direction:column;gap:2px}.links a{color:var(--accent)}.links span{color:var(--muted);font-size:12px}
 .when{font-size:12px;color:var(--muted);white-space:nowrap}.pend{font-size:12px;color:var(--muted);text-align:right}
+.cost{font-size:12px;color:var(--muted);text-align:right;font-variant-numeric:tabular-nums}h2 .total{color:var(--muted);font-weight:400}
 .detail{display:none;padding:4px 16px 14px 52px;gap:8px;flex-direction:column}.row.open .detail{display:flex}
 .kv{display:grid;grid-template-columns:110px 1fr;gap:4px 12px;font-size:13px}
 .kv .k{color:var(--muted)}.kv .v{overflow-wrap:anywhere}.mono{font-family:var(--mono);font-size:12px}
@@ -69,8 +70,8 @@ button.diff,button.stopdiff{padding:1px 7px;font-size:11px;flex:none}button.diff
 #pill{position:fixed;bottom:58px;left:50%;transform:translateX(-50%);z-index:60;background:var(--accent);color:#fff;border-color:var(--accent);box-shadow:0 4px 14px #0005}#pill[hidden]{display:none}
 #toast{position:fixed;bottom:18px;left:50%;transform:translateX(-50%);background:var(--ink);color:var(--bg);
 padding:8px 14px;border-radius:8px;opacity:0;transition:opacity .2s;pointer-events:none}#toast.show{opacity:1}
-@media (max-width:1020px){.line{grid-template-columns:16px 14px minmax(140px,1fr) 104px 120px 150px 75px 75px}.dirc{display:none}}
-@media (max-width:800px){.line{grid-template-columns:16px 14px 1fr 110px 110px}.dirc,.pend,.art,.env{display:none}}
+@media (max-width:1020px){.line{grid-template-columns:16px 14px minmax(140px,1fr) 104px 120px 150px 75px 60px 75px}.dirc{display:none}}
+@media (max-width:800px){.line{grid-template-columns:16px 14px 1fr 110px 110px}.dirc,.pend,.cost,.art,.env{display:none}}
 </style></head><body>
 <header>
   <h1>Claude sessions</h1>
@@ -195,11 +196,13 @@ function takeStatus(d){const m=new Map(rowsOf(d).map(i=>[key(i),i]));
  document.querySelectorAll("#main .row[data-k]").forEach(r=>{const n=m.get(r.dataset.k);if(!n)return;
   const st=n.state||"legacy",w=r.querySelector(".line .when"),p=r.querySelector(".line .pend"),t=status(n),pt=n.pending!=null?n.pending+" pending":"";
   if(w&&w.textContent!==t)w.textContent=t;if(p&&p.textContent!==pt)p.textContent=pt;
+         const c=r.querySelector(".line .cost"),ct=usd(n.cost);if(c&&c.textContent!==ct)c.textContent=ct;
   if(r.dataset.state!==st){r.classList.remove(r.dataset.state);r.classList.add(st);r.dataset.state=st}})}
 // Diff buttons change in place (no rebuild, so no row moves under the pointer).
 function updDiff(){document.querySelectorAll("#main button[data-diff],.repomenu button[data-diff]").forEach(b=>b.upd&&b.upd())}
 // Diff state from held data goes onto the shown rows at once (buttons only; the red box waits with the list).
 function diffKey(i){return key(i)+"|"+(i.cwd||"")}
+function usd(v){return typeof v==="number"&&isFinite(v)?"$"+v.toFixed(2):""}
 function rowsOf(d){return[...Object.values(d.groups).flat(),...(d.legacy||[]),...(d.batch||[])]}
 const started={};   // diffKey|repo -> when a diff started here; a reply requested before that cannot clear it
 function keepStarted(d){for(const k in started){if(Date.now()-started[k]>10000){delete started[k];continue}
@@ -345,6 +348,7 @@ function row(i){const r=el("div","row "+(i.state||"legacy")+(open.has(key(i))?" 
  const dc=el("span","dirc");dc.append(d);
  dc.append(...rowDiff(i));l.append(dc);
  l.append(el("span","when",status(i)));l.append(el("span","pend",i.pending!=null?i.pending+" pending":""));
+ {const c=el("span","cost",usd(i.cost));c.title="Claude Code's cost estimate for this session at list price, as the status line shows it (saved by the status line; blank where it never ran)";l.append(c)}
  const arts=(i.artifacts||[]).filter(a=>a.url.startsWith("https://claude.ai/"));
  l.append(el("span","art",arts.length?arts.length+(arts.length>1?" artifacts":" artifact"):""));
  const flip=()=>{const k=key(i);open.has(k)?open.delete(k):open.add(k);r.classList.toggle("open",open.has(k))};
@@ -404,6 +408,7 @@ function render(){if(!data)return;stale=false;const fa=document.activeElement,fr
  for(const[g,items]of sets()){if(!inGroup(g[0]))continue;
   const s=el("section"),list=items.filter(match);
   const h=el("h2"),hb=el("button");hb.append(el("span","caret","▶"),g[1]+" ("+(list.length<items.length?list.length+" of ":"")+items.length+")");
+  {const sum=list.reduce((a,i)=>a+(typeof i.cost==="number"?i.cost:0),0);if(sum>0)hb.append(el("span","total"," · "+usd(sum)))}
   const fold=()=>{s.classList.toggle("shut",shut.has(g[0]));hb.setAttribute("aria-expanded",!shut.has(g[0]))};
   hb.onclick=()=>{shut.has(g[0])?shut.delete(g[0]):shut.add(g[0]);saveShut();fold()};fold();h.append(hb);s.append(h);
   const box=el("div","list");if(!list.length)box.append(el("div","empty",items.length?"No match for the filter.":"None."));
