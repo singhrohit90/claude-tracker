@@ -194,11 +194,14 @@ python tracker.py open                 # open the page if the server runs
   What a row says updates in place at once: its status text ("running, 5 min ago", "exited just now"), dot
   colour, pending count, live label and diff buttons. Only changes that move rows (a session changing group,
   a new or removed row) wait while you are using the list, so a click never lands on a row that just moved:
-  while a button is pressed, text is selected or a repo menu is open, and while the pointer is over the list
-  (a row, a heading or the red warnings box) and you moved it, scrolled or typed in the last 10 s. They show at
-  once when the browser window is not in front or the tab is hidden, within a second of the pointer leaving the
-  list, after 10 s of a still pointer, or when you click the **N changes waiting: show** button at the bottom.
-  A click on the list within half a second of rows moving under it is dropped, with a note to click again.
+  while a button is pressed, text is selected or a repo menu is open, while the pointer rests on the
+  **N changes waiting: show** button at the bottom, and while the pointer is over the list or the header (a row,
+  a heading, the red warnings box, a filter) and you moved it, scrolled or typed in the last 10 s. They show at
+  once when the tab is hidden, within a second of the pointer leaving the list and header, after 10 s of a still
+  pointer, or when you click that button (it reads "list updated: show" when only the order changed). Searching,
+  a filter or Expand/Collapse all also shows them. A click on the list, header or warnings within half a second
+  of them moving is dropped with a note to click again, and so is the first click after rows moved under a
+  pointer that has not moved since.
   With **Waiting for me** ticked, the list updates as soon as a session starts or stops waiting (unless a button
   is pressed, text is selected or a repo menu is open).
 - **Folder (📂).** Click a row's folder path to open it in File Explorer (brought to the front). WSL folders
