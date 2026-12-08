@@ -1,6 +1,6 @@
 # Changelog
 
-## v1.2.0 (unreleased)
+## v1.2.0 (2026-12-08)
 
 - Page: a **■ stop** button next to an open Windows diff (and next to an open repo in a repo menu) ends the
   diff program, so a diff of many files stops opening one tab after another. The file already in the viewer
