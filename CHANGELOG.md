@@ -7,7 +7,8 @@
   stays open and the viewer itself is never closed (Windows GUI programs are spared). A stopped diff
   does not check whether the repo changed while it was open and may leave the diff tool's temp copies behind;
   a git lock file it leaves (stop pressed while git still fetches) is named on the page.
-  WSL diffs have no stop button (they run in a terminal tab). Tested on Windows 11 (Chrome, VS Code).
+  WSL diffs have no stop button (they run in a terminal tab): after one is started, the same spot shows
+  "⌨ q / Ctrl+C in terminal" as a reminder until clicked or the page is reloaded. Tested on Windows 11 (Chrome, VS Code).
 
 ## v1.1.1 (2026-12-08)
 

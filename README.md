@@ -212,7 +212,10 @@ python tracker.py open                 # open the page if the server runs
   repo's `.git` folder; the page then names it, and git refuses to run there until you delete it (do that once
   no git command is running in that repo). A Git Bash shell whose parent has already exited cannot be traced
   from the diff, so it is not ended: for git-pushdiff that is only the shell waiting on the open file, which
-  exits when you close that tab. A WSL diff has no stop button: press `q` or Ctrl+C in its terminal tab.
+  exits when you close that tab. A WSL diff has no stop button: it runs in its own Windows Terminal tab (named
+  "diff <repo>"), so after you start one, the same spot shows **⌨ q / Ctrl+C in terminal** as a reminder: press
+  `q` (or Ctrl+C) in that tab to end the diff, then `exit` to close it. Click the note to hide it; a page reload
+  also clears it.
   The diff itself comes from a separate program, by default
   [git-pushdiff](https://github.com/singhrohit90/git-pushdiff). Install it in Git Bash (Windows rows), and again
   in WSL for WSL rows:
