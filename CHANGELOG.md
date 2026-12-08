@@ -1,6 +1,6 @@
 # Changelog
 
-## v1.4.0 (unreleased)
+## v1.4.0 (2026-12-08)
 
 - Page: each row shows the session's cost and each group heading the total of its shown rows: the cost your
   Claude Code status line shows, saved by the [status-line](https://github.com/singhrohit90/status-line) script
