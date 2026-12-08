@@ -381,7 +381,7 @@ def wt_escape(s):
 
 _runs = {}               # repo folder (folder_key) -> the process of a Windows diff run still open, or None while
 _runs_lock = threading.Lock()   # its plan runs (reserved); this server only
-_stopped = set()         # folder keys whose run was ended from the page (read by _watch, under _runs_lock)
+STOP_EXIT = 0x5354      # exit code the stop gives the processes it ends: _watch reads it as "stopped from the page"
 _warn_lock = threading.Lock()   # every read and write of WARN_FILE (Windows cannot replace a file being read)
 WARN_FILE = "diff-warnings.json"   # warnings kept across server restarts until dismissed
 TEMP_PREFIX = "tracker-diff-"
@@ -457,9 +457,7 @@ def _watch(proc, errfile, fkey, name, where):
         except OSError:
             err = ""
         lines = warning_lines(err)
-        with _runs_lock:
-            stopped = fkey in _stopped
-        if stopped:
+        if code == STOP_EXIT:
             t.log(f"web diff: run in {where} stopped from the page (exit {code})")
         elif code == 3 and lines:
             t.log(f"web diff: WARNING from {where}: " + " | ".join(lines))
@@ -476,7 +474,6 @@ def _watch(proc, errfile, fkey, name, where):
             pass   # a viewer that inherited the handle still holds it; sweep_temp removes it later
         with _runs_lock:
             _runs.pop(fkey, None)
-            _stopped.discard(fkey)
 
 
 def stop_diff(body):
@@ -500,15 +497,15 @@ def stop_diff(body):
             return False, "the diff is still starting: try again in a moment"
         if proc.poll() is not None:
             return False, "the diff has already ended"
-        _stopped.add(fkey)
     try:
         ended = stop_tree(proc.pid)
     except OSError as e:
         ended = []
         t.log(f"web diff: stop failed in {fkey}: {e!r}")
-    if not ended:
-        with _runs_lock:
-            _stopped.discard(fkey)
+    if not ended or ended[0] != proc.pid:   # the provider itself must be ended, or the run goes on
+        if proc.poll() is not None:
+            return False, "the diff has already ended"
+        t.log(f"web diff: could not stop the run in {fkey} ({len(ended)} process(es) ended)")
         return False, "could not stop the diff, see tracker.log"
     for _ in range(30):   # let _watch see the end, so the next list no longer shows it open
         with _runs_lock:
@@ -583,20 +580,26 @@ def _windowed():
     return found
 
 
-def stop_tree(root, procs=None, windowed=None, kill=None):
-    """End the diff provider's process tree from pid root, sparing every process that shows a window and all its
-    children: the provider may have started the user's editor (VS Code, IntelliJ), which must survive. A child
-    counts only if it started after its parent (pids are reused). Ends parents before children, then looks again,
-    up to 3 times, for children started meanwhile. Returns the pids ended."""
+def stop_tree(root, procs=None, spare=None, kill=None):
+    """End the diff provider's process tree from pid root, parents first, sparing every Windows GUI program (one that
+    shows a window, or whose .exe is built as a GUI app, as VS Code and IntelliJ are, even before their window shows)
+    and all its children: the provider may have started the user's editor, which must survive. A child counts only
+    if it started after its parent and, when the parent's pid now belongs to a newer process, before that one
+    (pids are reused). Looks again up to 3 times for children started meanwhile. kill(pid, created) ends a process
+    only if it is still the one seen (same creation time) and says whether it did. Returns the pids ended; [] when
+    root was not running at the first look."""
     procs_of = procs or _procs
-    shown = (windowed or _windowed)()
+    spare = spare or _spared
     kill = kill or _kill
     ended, spared, seen = [], set(), {}
-    for _ in range(3):
+    for n in range(3):
         ps = procs_of()
+        if n == 0 and root not in ps:
+            return []
         for pid, v in ps.items():
             seen.setdefault(pid, v)   # first sight wins: an ended process still links its late children
         live = {pid for pid, v in ps.items() if seen[pid][1] == v[1]}   # a reused pid is someone else
+        keep = spare(live)
         kids = {}
         for pid, (ppid, _) in seen.items():
             kids.setdefault(ppid, []).append(pid)
@@ -606,34 +609,81 @@ def stop_tree(root, procs=None, windowed=None, kill=None):
             if pid in visited:
                 continue
             visited.add(pid)
-            if pid in shown and pid in live:
+            if pid in keep:
                 spared.add(pid)
                 continue
             if pid not in ended and pid in live:
                 found.append(pid)
             made = seen.get(pid, (0, 0))[1]
-            todo += [c for c in kids.get(pid, ()) if c not in visited and (not made or seen[c][1] >= made)]
+            newer = ps[pid][1] if pid in ps and pid not in live else None   # pid reused by a newer process
+            todo += [c for c in kids.get(pid, ()) if c not in visited and seen[c][1] >= made
+                     and (newer is None or seen[c][1] < newer)]
         if not found:
             break
         for pid in found:
-            kill(pid)
-            ended.append(pid)
+            if kill(pid, seen[pid][1]):
+                ended.append(pid)
+            elif pid == root:
+                return ended   # the provider was not ended: stop_diff reports a failure
     if spared:
-        t.log(f"web diff: stop left {len(spared)} windowed process(es) running (the viewer)")
+        t.log(f"web diff: stop left {len(spared)} GUI process(es) running (the viewer)")
     return ended
 
 
-def _kill(pid):
+def _spared(pids):
+    """The pids in pids that are Windows GUI programs: they own a visible window, or their .exe is a GUI app."""
+    shown = _windowed()
+    return {pid for pid in pids if pid in shown or _gui_exe(pid)}
+
+
+def _gui_exe(pid):
+    """True when the process's .exe is built for the Windows GUI subsystem (PE header Subsystem 2); False for
+    console programs (git, sh, bash) and when it cannot be read."""
     import ctypes
     from ctypes import wintypes
     k = ctypes.windll.kernel32
     k.OpenProcess.restype = wintypes.HANDLE
-    h = k.OpenProcess(0x0001, False, pid)  # PROCESS_TERMINATE
-    if h:
-        try:
-            k.TerminateProcess(h, 1)
-        finally:
-            k.CloseHandle(h)
+    h = k.OpenProcess(0x1000, False, pid)  # PROCESS_QUERY_LIMITED_INFORMATION
+    if not h:
+        return False
+    try:
+        buf, size = ctypes.create_unicode_buffer(1024), wintypes.DWORD(1024)
+        if not k.QueryFullProcessImageNameW(h, 0, buf, ctypes.byref(size)):
+            return False
+        path = buf.value
+    finally:
+        k.CloseHandle(h)
+    if os.path.basename(path).lower() == "conhost.exe":
+        return False   # the console host of a console program: a GUI .exe, but part of the provider's run
+    try:
+        with open(path, "rb") as f:
+            head = f.read(4096)
+        pe = int.from_bytes(head[0x3C:0x40], "little")
+        if head[:2] != b"MZ" or head[pe:pe + 4] != b"PE\0\0":
+            return False
+        return int.from_bytes(head[pe + 24 + 68:pe + 24 + 70], "little") == 2   # IMAGE_SUBSYSTEM_WINDOWS_GUI
+    except (OSError, ValueError):
+        return False
+
+
+def _kill(pid, made):
+    """End pid with STOP_EXIT if it is still the process created at made; True when it was ended."""
+    import ctypes
+    from ctypes import wintypes
+    k = ctypes.windll.kernel32
+    k.OpenProcess.restype = wintypes.HANDLE
+    h = k.OpenProcess(0x1001, False, pid)  # PROCESS_TERMINATE | PROCESS_QUERY_LIMITED_INFORMATION
+    if not h:
+        return False
+    try:
+        c, x, kt, ut = (wintypes.FILETIME() for _ in range(4))
+        if not k.GetProcessTimes(h, ctypes.byref(c), ctypes.byref(x), ctypes.byref(kt), ctypes.byref(ut)):
+            return False
+        if made and ((c.dwHighDateTime << 32) | c.dwLowDateTime) != made:
+            return False   # the pid now belongs to another process
+        return bool(k.TerminateProcess(h, STOP_EXIT))
+    finally:
+        k.CloseHandle(h)
 
 
 def sweep_temp(max_age=86400):

@@ -206,7 +206,7 @@ python tracker.py open                 # open the page if the server runs
   page says why nothing opened. The viewer appears after about 10 s, because both runs fetch first.
   While a Windows diff is open its button reads **diff (open)** and a red **■ stop** button appears next to it
   (in a repo menu, next to that repo). **■ stop** ends the diff program, so no more files open; the file already
-  in the viewer stays open, and the viewer itself (VS Code, IntelliJ) is never closed. A stopped diff does not
+  in the viewer stays open, and the viewer itself (VS Code, IntelliJ) is never closed: the stop spares every Windows GUI program. A stopped diff does not
   check whether the repo changed while it was open (no red box), and may leave the diff tool's temp copies of
   the files behind. A WSL diff has no stop button: press `q` or Ctrl+C in its terminal tab.
   The diff itself comes from a separate program, by default
