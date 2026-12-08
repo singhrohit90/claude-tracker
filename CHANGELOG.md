@@ -1,6 +1,6 @@
 # Changelog
 
-## v1.3.0 (unreleased)
+## v1.3.0 (2026-12-08)
 
 - Page: what a row says (status text, dot colour, pending count, live label, diff buttons) updates in place at
   once, also while you are using the list; a session that exits or parks shows it straight away.
