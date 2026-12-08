@@ -890,7 +890,11 @@ class Handoff(unittest.TestCase):
         for line, done in (("- Done: z", True), ("- **[x]** b", True), ("- Ship (done)", True), ("- Ship ✅", True),
                            ("- Done - shipped", True), ("2. ~~old plan~~ new plan: run it", False),
                            ("- Done criteria for Y", False), ("- Done-ness check", False),
-                           ("- Done by Friday, or slip?", False)):
+                           ("- Done by Friday, or slip?", False), ("- **Done** shipped X", True),
+                           ("- __Done__ shipped", True), ("- *Done*: x", True), ("- Ship ✅️", True),
+                           ("- Ship it ✓", True), ("- Ship it ☑", True), ("- Done (2026-12-08) x", True),
+                           ("- Done 2 of 5, finish rest", False), ("- Done 3/7 migrations", False),
+                           ("- Done (partly): x", False), ("- **Donegal** trip", False)):
             self.assertEqual(tracker.is_done(line), done, line)
         lines = ["## Next steps", "1. Done 2026-12-07: shipped X", "   - verified by test_a", "   - PR #5 merged",
                  "2. [ ] write tests", "   - detail of an open step", "### Done", "- finished thing",
@@ -901,6 +905,9 @@ class Handoff(unittest.TestCase):
                 f.write("Owner: 0ae344dc-948c-4d83-b57e-e98ba41a88dd (x)\n" + "\n".join(lines) + "\n")
             h = tracker.handoff_for(d, ["0ae344dc-948c-4d83-b57e-e98ba41a88dd"])
             self.assertEqual((h["next"], h["pending"]), ("write tests", 3))  # the box is not shown
+        odd = ["## Next steps", "### Not done yet", "1. Real work", "### Done", "- old",
+               "### Phase 2 (after X is done)", "- later", "  - Done: a", "\t- detail", "- [ ]", "- b"]
+        self.assertEqual(tracker.section_items(odd, "next step"), ["1. Real work", "- later", "- b"])
 
 
 class Live(unittest.TestCase):

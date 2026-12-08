@@ -189,9 +189,10 @@ python tracker.py open                 # open the page if the server runs
 
 - **N pending** on a row: the open items in that session's HANDOFF file, under "Next steps" and "Open questions".
   Items marked finished are not counted and never shown as the next step: `Done 2026-..:`, `Done:` or
-  `**Done**` at the start (not "Done criteria ..."), `[x]`, a ✅ or ✔ at the start or end, `(done)` at the end,
-  an item struck out whole (`~~...~~`), the indented lines under such an item, and items under a `### Done`,
-  `Completed` or `Finished` subheading; "None" is not counted either. `/can-close` and `/handoff` use the same rule.
+  `**Done**` at the start (not "Done criteria ..." or "Done 2 of 5"), `[x]`, a check mark (✅ ✔ ✓ ☑) at the
+  start or end, `(done)` at the end, an item struck out whole (`~~...~~`), the indented lines under such an
+  item, and items under a subheading that is just `Done`, `Completed` or `Finished`; "None" and an empty `[ ]`
+  are not counted either. `/can-close` and `/handoff` use the same rule.
 - **Cost** (optional). Each row shows the session's cost and each group heading the total of its shown rows,
   the same figure as the cost in your Claude Code status line: Claude Code's own estimate at list price (on a
   Pro or Max subscription it is not your bill). It adds up across `--resume`, and a session split by `/clear`

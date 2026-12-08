@@ -895,14 +895,18 @@ _HEADING = re.compile(r"^(#+)\s")
 _ITEM = re.compile(r"^\s*([-*]|\d+\.)\s+")
 _TOP_ITEM = re.compile(r"^([-*]|\d+\.)\s+(.*)")
 _NONE = re.compile(r"(?i)^\s*([-*]|\d+\.)\s+(none|nothing|n/a)\b")
-# A finished item left in the list. At the start: "Done 2026-12-08: ...", "Done: ...", "**Done** ...", "[x] ...",
-# "✅"/"✔"/"☑"; the whole item struck out ("~~...~~"); or "(done)"/"✅"/"✔" at the end. "Done" must be a marker
-# (followed by ":", ".", "(", a digit, a dash and a space, or nothing), so "Done criteria for X" stays open.
-_DONE_HEAD = re.compile(r"(?i)^\s*([-*]|\d+\.)\s+(?:\*\*|__)?\s*"
-                        r"(\[x\]|✅|✔|☑|done\b(?=\s*(?:\*\*|__)?\s*(?:[:.(\d—–]|-\s|$)))")
+# A finished item left in the list. At the start: "Done 2026-12-08: ...", "Done: ...", "Done.", "Done - ...",
+# "**Done** ..." (bold or italic, any text after), "[x] ...", or a check mark; the whole item struck out
+# ("~~...~~"); or "(done)" or a check mark at the end. A plain "Done" must be a marker (followed by ":", ".", a date,
+# "- " or nothing), so "Done criteria for X" and "Done 2 of 5" stay open.
+_CHECK = "✅✔✓☑"
+_DONE_HEAD = re.compile(r"(?i)^\s*([-*]|\d+\.)\s+(?:\*{1,2}|_{1,2})?\s*(?:\[x\]|[" + _CHECK + r"]"
+                        r"|(?P<em>\*{1,2}|_{1,2})done(?P=em)"
+                        r"|done\b(?=\s*(?:\*{1,2}|_{1,2})?\s*(?:[:.—–]|\(?\d{4}-\d{2}|-\s|$)))")
 _DONE_STRUCK = re.compile(r"^\s*([-*]|\d+\.)\s+~~.*~~\s*$")
-_DONE_TAIL = re.compile(r"(?i)(\(done\)|✅|✔\ufe0f?)\s*$")
-_DONE_HEADING = re.compile(r"(?i)\b(done|completed|finished)\b")
+_DONE_TAIL = re.compile(r"(?i)(\(done\)|[" + _CHECK + r"]\ufe0f?)\s*$")
+_DONE_HEADING = re.compile(r"(?i)^#+\s*(done|completed|finished)(\s+(items|steps|work|tasks))?\s*:?\s*$")
+_EMPTY_BOX = re.compile(r"^\s*([-*]|\d+\.)\s+\[ \]\s*$")
 _OPEN_BOX = re.compile(r"^\[ \]\s*")
 
 
@@ -933,13 +937,13 @@ def section_items(lines, pat):
             continue
         if not inside or skip_head is not None or not _ITEM.match(line):
             continue
-        indent = len(line) - len(line.lstrip())
+        indent = len(line.expandtabs(4)) - len(line.expandtabs(4).lstrip())
         if done_indent is not None and indent > done_indent:
             continue
         done_indent = None
         if is_done(line):
             done_indent = indent
-        elif not _NONE.match(line):
+        elif not _NONE.match(line) and not _EMPTY_BOX.match(line):
             items.append(line)
     return items
 
