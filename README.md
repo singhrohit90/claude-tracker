@@ -187,6 +187,12 @@ python tracker.py open                 # open the page if the server runs
 | Ended without /park or /close | The window was closed without either (`python tracker.py` calls it NOT PARKED) |
 | Done | `/close` or `/done` was typed, or the row was dismissed. Hidden until the **done** checkbox is ticked |
 
+- **Cost** (optional). Each row shows the session's cost and each group heading the total of its shown rows,
+  the same figure as the cost in your Claude Code status line: Claude Code's own estimate at list price (on a
+  Pro or Max subscription it is not your bill). It adds up across `--resume`, and a session split by `/clear`
+  shows the sum of its parts. It needs the [status-line](https://github.com/singhrohit90/status-line) script
+  (v1.1.0 or newer) as your status line: it saves the cost to `~/.claude/session-cost/`, which `install` and
+  `wsl-setup` create. Sessions with no status line (headless runs, sessions before this was set up) show none.
 - **Filters** at the top: by group, by Windows / WSL, by project area (see below), and "Waiting for me".
   Ticking the **headless** checkbox also shows `claude -p` runs (Claude Code run by scripts, with no window) and the session IDs a
   session leaves behind when you type `/clear`. Click a group heading to collapse it. A session that just
@@ -394,8 +400,9 @@ To use another port than 47321, set it for your user:
    `{"hooks": [{"type": "command", "command": "<python.exe> -I -S <clone>/tracker.py hook", "timeout": 10}]}`.
    Check the file is still valid: `Get-Content $env:USERPROFILE\.claude\settings.json | ConvertFrom-Json`.
 3. Delete `park.md`, `close.md`, `done.md`, `can-close.md`, `handoff.md` and `sessions.md` from
-   `$env:USERPROFILE\.claude\commands\` (rename back any `<name>.bak-<time>` of yours), and the folder
-   `$env:USERPROFILE\.claude\tracker\`.
+   `$env:USERPROFILE\.claude\commands\` (rename back any `<name>.bak-<time>` of yours), and the folders
+   `$env:USERPROFILE\.claude\tracker\` and `$env:USERPROFILE\.claude\session-cost\` (the status line stops
+   saving costs once that folder is gone).
 4. If you use them, remove the shortcuts and the backup task:
    ```powershell
    Remove-Item "$env:APPDATA\Microsoft\Windows\Start Menu\Programs\claude-session-tracker.lnk", "$env:APPDATA\Microsoft\Windows\Start Menu\Programs\Startup\claude-session-tracker.lnk"
@@ -404,7 +411,7 @@ To use another port than 47321, set it for your user:
 5. WSL, if set up: run `python tracker.py wsl-setup off`. Inside WSL, delete the `tracker.py hook` entries from
    `~/.claude/settings.json` as in step 2, then (bash):
    ```bash
-   rm ~/.claude/commands/{park,close,done,can-close,handoff}.md; rm -r ~/.claude/tracker
+   rm ~/.claude/commands/{park,close,done,can-close,handoff}.md; rm -r ~/.claude/tracker ~/.claude/session-cost
    ```
 6. Delete the clone. If you want no trace, also delete these from `$env:USERPROFILE\.claude`:
    `session-events.jsonl`, `session-intent.jsonl`, `tracker-legacy.json`, `tracker.log`, `tracker-config.json`,
@@ -425,6 +432,7 @@ Check: `tracker.py hook` no longer appears in `settings.json`, and a new session
 | `~/.claude/tracker-legacy.json` | Old rows with no session ID (from an earlier version; most installs have none) |
 | `~/.claude/tracker.log` | Hook errors, backup results, page actions (`web diff:`, `web dismiss:` ...), config problems |
 | `~/.claude/diff-warnings.json` | Windows only: warnings from diff runs (the repo changed while the viewer was open), until dismissed on the page |
+| `~/.claude/session-cost/<id>.json` | Each session's cost, saved by the status-line script (created empty by `install` / `wsl-setup`) |
 | `~/.claude/tracker-config.json` | Your settings: project areas and ignored folders (optional) |
 | `~/.claude/tracker-wsl.json` | Windows only: which WSL distro and user to read (written by `wsl-setup`) |
 | `~/.claude/tracker/session-rules.md` | The rules the session commands follow (written by `install` / `wsl-setup`) |
