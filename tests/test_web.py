@@ -796,6 +796,107 @@ class ShowDiff(OpenFolder):
         self.assertEqual(self.popen.call_args.kwargs["stderr"], self.w.subprocess.DEVNULL)
         self.assertEqual(self.w._runs, {})
 
+    # Stop button: ends the open Windows run's process tree (sparing the viewer), then the row shows it closed
+    def started_run(self, code=1, err=""):
+        self.plan(0, out=self.PLAN)
+        self.fake_run(code, err)
+        self.assertTrue(self.diff()[0])
+        proc = self.w._runs[self.w.folder_key(self.proj)]
+        proc.poll.return_value = None
+        proc.pid = 4242
+        return proc
+
+    def stop(self, sid="cccc3333", repo=""):
+        return self.w.stop_diff({"kind": "session", "id": sid, "repo": repo})
+
+    def test_stop_ends_the_run_and_keeps_no_warning(self):
+        import unittest.mock
+        self.started_run(3, self.WARN_ERR)      # even a warning exit of a stopped run is not kept
+        with unittest.mock.patch.object(self.w, "stop_tree", side_effect=lambda pid: (self.done.set(), [pid])[1]) as st:
+            ok, msg = self.stop()
+        self.assertTrue(ok, msg)
+        st.assert_called_once_with(4242)
+        self.finish()
+        self.assertEqual(self.rows()["cccc3333"]["diff"], {"running": [], "warnings": []})
+        self.assertEqual(self.w.snapshot()["diff_warnings"], [])
+        self.assertEqual(self.w._stopped, set())
+        with open(os.path.join(self.home, "tracker.log"), encoding="utf-8") as f:
+            self.assertIn("stopped from the page", f.read())
+
+    def test_stop_refuses_when_nothing_can_be_stopped(self):
+        import unittest.mock
+        with unittest.mock.patch.object(self.w, "stop_tree") as st:
+            self.assertEqual(self.stop(), (False, "no diff of this repo is open"))
+            self.assertEqual(self.stop(repo="other"), (False, "not a repo here: other"))
+            self.assertEqual(self.stop(sid="nope"), (False, "folder unknown"))
+            with self.w._runs_lock:
+                self.w._runs[self.w.folder_key(self.proj)] = None       # its plan still runs
+            self.assertEqual(self.stop(), (False, "the diff is still starting: try again in a moment"))
+            proc = unittest.mock.Mock()
+            proc.poll.return_value = 0
+            with self.w._runs_lock:
+                self.w._runs[self.w.folder_key(self.proj)] = proc        # ended, watcher not done yet
+            self.assertEqual(self.stop(), (False, "the diff has already ended"))
+            st.assert_not_called()
+        self.w._runs.clear()
+
+    def test_stop_that_ends_nothing_says_so(self):
+        import unittest.mock
+        self.started_run()
+        with unittest.mock.patch.object(self.w, "stop_tree", return_value=[]):
+            self.assertEqual(self.stop(), (False, "could not stop the diff, see tracker.log"))
+        self.assertEqual(self.w._stopped, set())
+        self.finish()
+
+    def test_stop_of_a_wsl_row_is_refused(self):
+        import unittest.mock
+        self.wsl_rows()
+        with unittest.mock.patch.object(self.w, "stop_tree") as st:
+            ok, msg = self.stop("w1")
+        self.assertFalse(ok)
+        self.assertIn("Windows Terminal tab", msg)
+        st.assert_not_called()
+
+    def test_stop_route_is_registered(self):
+        self.assertIn('"/api/diff-stop": stop_diff', open(self.w.__file__, encoding="utf-8").read())
+
+
+class StopTree(unittest.TestCase):
+    """stop_tree on a made-up process table: {pid: (parent, created)}."""
+
+    @classmethod
+    def setUpClass(cls):
+        import tracker_web
+        cls.w = tracker_web
+
+    def run_tree(self, tables, windowed=()):
+        killed, it = [], iter(tables)
+        last = [None]
+
+        def procs():
+            last[0] = next(it, last[0])
+            return {p: v for p, v in last[0].items() if p not in killed}
+        import unittest.mock
+        with unittest.mock.patch.object(self.w.t, "log") as log:   # never the real tracker.log
+            ended = self.w.stop_tree(1, procs=procs, windowed=lambda: set(windowed), kill=killed.append)
+        self.logged = [c.args[0] for c in log.call_args_list]
+        return ended, killed
+
+    def test_ends_parents_first_and_spares_the_viewer_and_its_children(self):
+        table = {1: (0, 10), 2: (1, 11), 3: (2, 12), 4: (2, 13), 5: (4, 14), 9: (7, 5)}
+        ended, killed = self.run_tree([table], windowed={4})
+        self.assertEqual(killed, [1, 2, 3])          # 4 shows a window: it and its child 5 stay; 9 is unrelated
+        self.assertEqual(self.logged, ["web diff: stop left 1 windowed process(es) running (the viewer)"])
+
+    def test_a_reused_pid_is_not_taken_for_a_child(self):
+        table = {1: (0, 10), 2: (1, 11), 8: (2, 3)}   # 8 names 2 as parent but is older than 2
+        self.assertEqual(self.run_tree([table])[1], [1, 2])
+
+    def test_children_started_during_the_stop_are_ended_too(self):
+        first = {1: (0, 10), 2: (1, 11)}
+        later = {1: (0, 10), 2: (1, 11), 6: (2, 20)}   # 2 started 6 before it was ended
+        self.assertEqual(self.run_tree([first, later])[1], [1, 2, 6])
+
     def test_unticked_wsl_box_does_not_read_wsl(self):
         import tracker as t
         import unittest.mock

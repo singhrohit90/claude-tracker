@@ -1,5 +1,13 @@
 # Changelog
 
+## v1.2.0 (unreleased)
+
+- Page: a **■ stop** button next to an open Windows diff (and next to an open repo in a repo menu) ends the
+  diff program, so a diff of many files stops opening one tab after another. The file already in the viewer
+  stays open and the viewer itself is never closed (processes that show a window are spared). A stopped diff
+  does not check whether the repo changed while it was open and may leave the diff tool's temp copies behind.
+  WSL diffs have no stop button (they run in a terminal tab). Tested on Windows 11 (Chrome, VS Code).
+
 ## v1.1.1 (2026-12-08)
 
 - Page: a click no longer lands on a row that just moved (issue #3). The 30 s refresh waits while the pointer is

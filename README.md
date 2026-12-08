@@ -204,6 +204,11 @@ python tracker.py open                 # open the page if the server runs
   open a new Windows Terminal tab (`q` quits the diff, `exit` closes the tab). The server first runs
   the diff command with `--plan` (30 s limit) and starts the diff only when something is ahead; otherwise the
   page says why nothing opened. The viewer appears after about 10 s, because both runs fetch first.
+  While a Windows diff is open its button reads **diff (open)** and a red **■ stop** button appears next to it
+  (in a repo menu, next to that repo). **■ stop** ends the diff program, so no more files open; the file already
+  in the viewer stays open, and the viewer itself (VS Code, IntelliJ) is never closed. A stopped diff does not
+  check whether the repo changed while it was open (no red box), and may leave the diff tool's temp copies of
+  the files behind. A WSL diff has no stop button: press `q` or Ctrl+C in its terminal tab.
   The diff itself comes from a separate program, by default
   [git-pushdiff](https://github.com/singhrohit90/git-pushdiff). Install it in Git Bash (Windows rows), and again
   in WSL for WSL rows:
@@ -453,7 +458,7 @@ opening a browser.
   deleted files, new files) while the diff viewer was open. Read its lines (they may name a restore command),
   check `git status` in that repo, then press **Dismiss**.
 - **diff (open) and a second click is refused:** that repo's diff viewer is still open; close its windows or
-  tabs in VS Code or IntelliJ.
+  tabs in VS Code or IntelliJ, or press **■ stop** next to it (Windows) to open no more files.
 - **diff says "nothing opened" or "diff failed":** read the message; details are in `tracker.log` (`web diff:`
   lines). Check `git pushdiff --plan` works in that folder.
 

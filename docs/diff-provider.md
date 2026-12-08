@@ -92,6 +92,11 @@ Other stdout or stderr lines (notes, warnings) are ignored. The plan run may fet
     code): one `web diff:` line in `tracker.log`, nothing on the page;
   - exit 0: nothing.
   - If the page server stops while a viewer is open, that run's result is not seen.
+- Windows, stopped from the page (**■ stop**): the tracker ends the provider's process tree from the process it
+  started, parents first, sparing every process that shows a window and that process's children (the viewer).
+  The provider gets no signal, so no cleanup or exit-3 check runs; its exit is logged as stopped and no
+  warning is kept. A provider that later offers its own clean stop (for git-pushdiff, a planned
+  `git pushdiff --stop`) can replace this as a contract change (section 6).
 - WSL: it runs in an interactive Windows Terminal tab and may use a pager; the tab stays open afterwards
   (`exit` closes it). The tracker does not watch it (git-pushdiff's WSL runs only page a diff and cannot change
   the repo, so they never exit 3).
