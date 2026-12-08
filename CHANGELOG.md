@@ -1,6 +1,6 @@
 # Changelog
 
-## v1.4.2 (unreleased)
+## v1.4.2 (2026-12-09)
 
 - `/park` and `/close` (session rules B6): a learning for all projects is proposed for the right global rules
   file. When `~/.claude/CLAUDE.md` imports a `CLAUDE.md` from another folder (a stub a sync tool writes, such as
