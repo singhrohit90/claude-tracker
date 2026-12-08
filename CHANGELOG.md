@@ -1,5 +1,11 @@
 # Changelog
 
+## v1.4.1 (2026-12-08)
+
+- Page, `/can-close`, `/handoff`: a HANDOFF item marked finished (`Done ...`, `**Done**`, `[x]`, `~~...~~`, ✅)
+  no longer counts as pending or shows as the next step. A HANDOFF that kept 7 done steps showed "11 pending"
+  for 4 open items.
+
 ## v1.4.0 (2026-12-08)
 
 - Page: each row shows the session's cost and each group heading the total of its shown rows: the cost your

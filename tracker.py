@@ -895,11 +895,13 @@ _HEADING = re.compile(r"^(#+)\s")
 _ITEM = re.compile(r"^\s*([-*]|\d+\.)\s+")
 _TOP_ITEM = re.compile(r"^([-*]|\d+\.)\s+(.*)")
 _NONE = re.compile(r"(?i)^\s*([-*]|\d+\.)\s+(none|nothing|n/a)\b")
+# A finished item left in the list: "Done ...", "**Done** ...", "[x] ..." (task list), "~~...~~", "✅ ...".
+_DONE = re.compile(r"(?i)^\s*([-*]|\d+\.)\s+(\[x\]|~~|✅|\**\s*done\b)")
 _OWNER = re.compile(r"^Owner: ([0-9a-fA-F-]{36}) \((.*)\)\s*$")
 
 
 def section_items(lines, pat):
-    """Same rule as status: list items under the first heading containing pat."""
+    """Same rule as status: list items under the first heading containing pat, without finished ones (_DONE)."""
     pat, inside, found, level, items = pat.lower(), False, False, 0, []
     for line in lines:
         m = _HEADING.match(line)
@@ -909,7 +911,7 @@ def section_items(lines, pat):
             if not found and pat in line.lower():
                 inside, found, level = True, True, len(m.group(1))
                 continue
-        if inside and _ITEM.match(line) and not _NONE.match(line):
+        if inside and _ITEM.match(line) and not _NONE.match(line) and not _DONE.match(line):
             items.append(line)
     return items
 

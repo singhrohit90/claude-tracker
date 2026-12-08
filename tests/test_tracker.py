@@ -877,6 +877,15 @@ class Handoff(unittest.TestCase):
             self.assertEqual((h["next"], h["pending"]), ("Do the first thing", 3))
             self.assertIsNone(tracker.handoff_for(d, ["22222222-2222-2222-2222-222222222222"]))
 
+    def test_finished_items_are_not_pending_or_the_next_step(self):
+        with tempfile.TemporaryDirectory() as d:
+            with open(os.path.join(d, "HANDOFF.md"), "w", encoding="utf-8") as f:
+                f.write("Owner: 0ae344dc-948c-4d83-b57e-e98ba41a88dd (x)\n## Next steps\n"
+                        "1. Done 2026-12-08: shipped\n2. **Done**: also\n3. Real work\n- [x] ticked\n- [ ] open box\n"
+                        "- ~~dropped~~\n- ✅ checked\n- Donegal trip\n## Open questions\n- done: answered\n- Q1\n")
+            h = tracker.handoff_for(d, ["0ae344dc-948c-4d83-b57e-e98ba41a88dd"])
+            self.assertEqual((h["next"], h["pending"]), ("Real work", 4))  # Real work, open box, Donegal, Q1
+
 
 class Live(unittest.TestCase):
     MS = int(T0.timestamp() * 1000)

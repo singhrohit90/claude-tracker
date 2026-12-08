@@ -187,6 +187,9 @@ python tracker.py open                 # open the page if the server runs
 | Ended without /park or /close | The window was closed without either (`python tracker.py` calls it NOT PARKED) |
 | Done | `/close` or `/done` was typed, or the row was dismissed. Hidden until the **done** checkbox is ticked |
 
+- **N pending** on a row: the open items in that session's HANDOFF file, under "Next steps" and "Open questions".
+  Items marked finished are not counted and never shown as the next step: `Done ...` (also bold), `[x]`,
+  `~~struck~~` or a ✅ at the start; neither is "None". `/can-close` and `/handoff` count the same way.
 - **Cost** (optional). Each row shows the session's cost and each group heading the total of its shown rows,
   the same figure as the cost in your Claude Code status line: Claude Code's own estimate at list price (on a
   Pro or Max subscription it is not your bill). It adds up across `--resume`, and a session split by `/clear`
