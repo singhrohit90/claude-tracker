@@ -191,11 +191,19 @@ python tracker.py open                 # open the page if the server runs
   Ticking the **headless** checkbox also shows `claude -p` runs (Claude Code run by scripts, with no window) and the session IDs a
   session leaves behind when you type `/clear`. Click a group heading to collapse it. A session that just
   ended stays in Running for 4 s with "exiting…", "parking…" or "closing…". The page refreshes every 30 s.
-  So that a click never lands on a row that just moved, the rows stay put while the pointer is over a row,
-  a heading, the header or the red warnings box, a button is pressed, text is selected, a repo menu is open or a control
-  in the list has keyboard focus; the new list shows within a second after that. A resting pointer or keyboard
-  focus holds it for at most 2 minutes. Status labels and diff buttons keep updating in place meanwhile. With **Waiting for me** ticked, the
-  list updates as soon as a session starts or stops waiting (unless a button is pressed, text is selected or a repo menu is open).
+  What a row says updates in place at once: its status text ("running, 5 min ago", "exited just now"), dot
+  colour, pending count, live label and diff buttons. Only changes that move rows (a session changing group,
+  a new or removed row) wait while you are using the list, so a click never lands on a row that just moved:
+  while a button is pressed, text is selected or a repo menu is open, while the pointer rests on the
+  **N changes waiting: show** button at the bottom, and while the pointer is over the list or the header (a row,
+  a heading, the red warnings box, a filter) and you moved it, scrolled or typed in the last 10 s. They show at
+  once when the tab is hidden, within a second of the pointer leaving the list and header, after 10 s of a still
+  pointer, or when you click that button (it reads "list updated: show" when only the order changed). Searching,
+  a filter or Expand/Collapse all also shows them. A click on the list, header or warnings within half a second
+  of them moving is dropped with a note to click again, and so is the first click after rows moved under a
+  pointer that has not moved since.
+  With **Waiting for me** ticked, the list updates as soon as a session starts or stops waiting (unless a button
+  is pressed, text is selected or a repo menu is open).
 - **Folder (📂).** Click a row's folder path to open it in File Explorer (brought to the front). WSL folders
   open through `\\wsl.localhost\<distro>`.
 - **diff.** Shows what a repo has committed and not pushed. A row gets a **diff** button when its folder is a
