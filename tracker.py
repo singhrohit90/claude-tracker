@@ -506,15 +506,19 @@ def cmd_wsl_setup(args):
 
 
 def wsl_cost_dir(distro, user, home_w):
-    """Create ~/.claude/session-cost in WSL as <user> (a folder made through \wsl.localhost belongs to the
+    r"""Create ~/.claude/session-cost in WSL as <user> (a folder made through \wsl.localhost belongs to the
     distro's default user, and the status line running as <user> could not write to it). Returns a note."""
     folder = os.path.join(home_w, COST_DIR)
     try:
         if os.environ.get("TRACKER_WSL_ROOT"):  # tests: a plain folder stands in for the distro
             os.makedirs(folder, exist_ok=True)
         else:
-            subprocess.run(["wsl", "-d", distro, "-u", user, "--", "mkdir", "-p", f"/home/{user}/.claude/{COST_DIR}"],
-                           capture_output=True, timeout=120)
+            d = f"/home/{user}/.claude/{COST_DIR}"
+            p = subprocess.run(["wsl", "-d", distro, "-u", user, "--", "sh", "-c", f'mkdir -p "{d}" && test -w "{d}"'],
+                               capture_output=True, timeout=120)
+            if p.returncode:
+                return (f"{d} in WSL is not writable by {user} (session costs in WSL will not show; "
+                        f"fix with: sudo chown {user} {d}). ")
     except (OSError, subprocess.SubprocessError):
         pass
     return "" if os.path.isdir(folder) else         f"Could not create {folder} (session costs in WSL will not show; create it as {user} with mkdir -p). "
@@ -1327,11 +1331,15 @@ COST_DIR = "session-cost"
 def session_costs(folder, ids):
     """{session id: USD} for the given ids, from <claude dir>/session-cost/<id>.json, which the status line writes
     (status-line repo, saveCost) when that folder exists: Claude Code's own estimate at list price, as the status
-    line shows it. Claude Code starts it again at 0 with /clear, which also starts a new session id. Only the
-    files of the given ids are opened, so old files cost nothing."""
+    line shows it. Claude Code starts it again at 0 with /clear, which also starts a new session id. The folder is
+    listed once and only files of the given ids are opened."""
     out = {}
-    for sid in ids:
-        if not isinstance(sid, str) or not _SID.match(sid):
+    try:
+        there = {n[:-5] for n in os.listdir(folder) if n.endswith(".json")}  # one listing, no failed opens
+    except OSError:
+        return out
+    for sid in there.intersection(ids):
+        if not _SID.match(sid):
             continue
         try:
             with open(os.path.join(folder, sid + ".json"), encoding="utf-8") as f:
@@ -1367,6 +1375,14 @@ def collect(show_all=False, wsl=True):
         r = s.get(legacy_id(l))
         if r and not r["cwd"]:
             r["cwd"] = l.get("cwd") or ""
+    # Each id left by /clear is counted on one row: the newest session that continued it (a hidden id can sit in
+    # several rows' prev when it was resumed and cleared again); an id with a row of its own counts there.
+    owner = {}
+    for r in sorted(s.values(), key=lambda r: r["start"].timestamp() if r["start"] else 0):
+        if not r["hidden"]:
+            for i in r["prev"]:
+                if i in s and s[i]["hidden"]:
+                    owner[i] = r["id"]
     want = {"": set(), "wsl": set()}
     for r in s.values():
         want["wsl" if r["host"] == "wsl" else ""].update([r["id"]] + r["prev"])
@@ -1385,7 +1401,7 @@ def collect(show_all=False, wsl=True):
         # The session plus the ids it continued after /clear, each counted on one row only: an id left by /clear
         # (hidden) is added here and gets no cost of its own; one resumed later has its own row and is not added.
         own = costs["wsl" if r["host"] == "wsl" else ""]
-        ids = [] if r["hidden"] else [r["id"]] + [i for i in r["prev"] if i not in s or s[i]["hidden"]]
+        ids = [] if r["hidden"] else [r["id"]] + [i for i in r["prev"] if i not in s or owner.get(i) == r["id"]]
         parts = [own[i] for i in ids if i in own]
         r["cost"] = round(sum(parts), 4) if parts else None
         if r["host"] == "wsl":

@@ -480,6 +480,20 @@ class Cost(unittest.TestCase):
             rows = {r["id"]: r for r in tracker.collect(show_all=True, wsl=False)[0]}
             self.assertEqual((rows["a"]["cost"], rows["b"]["cost"]), (4.0, 0.5))
 
+    def test_an_id_cleared_twice_is_counted_once_on_the_newest_row(self):
+        ev = [start("a", 0), end("a", 5, reason="clear"), start("b", 5, source="clear"), end("b", 9),
+              start("a", 20, pid=7, source="resume"), end("a", 30, reason="clear", pid=7),
+              start("c", 30, pid=7, source="clear")]
+        with tempfile.TemporaryDirectory() as d, unittest.mock.patch.dict(os.environ, {"TRACKER_HOME": d}):
+            with open(os.path.join(d, "session-events.jsonl"), "w") as f:
+                f.write("".join(json.dumps(e) + "\n" for e in ev))
+            os.makedirs(os.path.join(d, "session-cost"))
+            for sid, v in (("a", 4.0), ("b", 0.5), ("c", 1.0)):
+                with open(os.path.join(d, "session-cost", sid + ".json"), "w") as f:
+                    json.dump({"cost_usd": v}, f)
+            rows = {r["id"]: r for r in tracker.collect(show_all=True, wsl=False)[0]}
+            self.assertEqual((rows["b"]["cost"], rows["c"]["cost"]), (0.5, 5.0))  # 5.5 in all, as spent
+
 
 class Wsl(unittest.TestCase):
     """A fake distro root in a temp folder stands in for \\\\wsl.localhost\\<distro>."""
