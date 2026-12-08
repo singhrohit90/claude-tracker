@@ -191,7 +191,7 @@ python tracker.py open                 # open the page if the server runs
   Ticking the **headless** checkbox also shows `claude -p` runs (Claude Code run by scripts, with no window) and the session IDs a
   session leaves behind when you type `/clear`. Click a group heading to collapse it. A session that just
   ended stays in Running for 4 s with "exiting…", "parking…" or "closing…". The page refreshes every 30 s.
-  What a row says updates in place at once: its status text ("running, 5 min ago", "exited just now"), dot
+  What a row says updates in place at once (at the next 30 s refresh): its name (after `/rename`), status text ("running, 5 min ago", "exited just now"), dot
   colour, pending count, live label and diff buttons. Only changes that move rows (a session changing group,
   a new or removed row) wait while you are using the list, so a click never lands on a row that just moved:
   while a button is pressed, text is selected or a repo menu is open, while the pointer rests on the

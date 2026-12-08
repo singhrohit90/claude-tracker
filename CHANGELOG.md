@@ -1,5 +1,10 @@
 # Changelog
 
+## v1.3.1 (2026-12-08)
+
+- Page: a session's new name (`/rename`, or the name `/park` or `/close` gives) shows in place at the next
+  refresh, also while you are using the list; search and the row's buttons use it. Tested on Windows 11 (Chrome).
+
 ## v1.3.0 (2026-12-08)
 
 - Page: what a row says (status text, dot colour, pending count, live label, diff buttons) updates in place at
