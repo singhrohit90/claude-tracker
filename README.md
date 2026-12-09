@@ -175,6 +175,7 @@ python tracker.py list --all           # also done ones and headless runs (--jso
 python tracker.py dismiss <name or id> # hide a session from the lists (it moves to Done)
 python tracker.py lineage <id>         # earlier IDs of a session that used /clear
 python tracker.py areas --suggest      # propose project areas for the page (Project areas)
+python tracker.py asks                 # sessions whose last reply asks you something (--test "<text>" to try a pattern)
 python tracker.py open                 # open the page if the server runs
 ```
 
@@ -182,11 +183,15 @@ python tracker.py open                 # open the page if the server runs
 
 | Group | Means |
 |---|---|
-| Running | Claude Code is open for that session. Status: working, waiting for you (hand), new reply, idle |
+| Running | Claude Code is open for that session. Status: working, waiting for you (hand), asks you (❓, see below), new reply, idle |
 | Parked | `/park` was typed, then the window was closed. Shows the next step and a resume command |
 | Ended without /park or /close | The window was closed without either (`python tracker.py` calls it NOT PARKED) |
 | Done | `/close` or `/done` was typed, or the row was dismissed. Hidden until the **done** checkbox is ticked |
 
+- **❓ asks you**: the session is idle and its last reply ends with a question ("Shall I push?"), so it waits for
+  your answer as much as a permission prompt does. It is highlighted and counted like the hand, until you click
+  the row; then it shows **❓ asked** and is no longer counted, so a question you chose to skip does not stay in
+  the count. Hover over it to read the question. What counts as a question: see **ask_patterns** under Project areas.
 - **N pending** on a row: the open items in that session's HANDOFF file, under "Next steps" and "Open questions".
   Items marked finished are not counted and never shown as the next step: `Done 2026-..:`, `Done:` or
   `**Done**` at the start (not "Done criteria ..." or "Done 2 of 5"), `[x]`, a check mark (✅ ✔ ✓ ☑) at the
@@ -253,6 +258,35 @@ python tracker.py open                 # open the page if the server runs
 - The page is served to `127.0.0.1` only. Its buttons send a token that changes each time the server starts,
   so after a server restart reload the page.
 
+## Notifications and the taskbar app (Windows)
+
+You do not need to keep the page open to see that a session needs you.
+
+- **Notifications.** When a session has been stuck on a permission prompt (the hand) for 15 seconds, or has
+  been idle for 15 seconds after a reply that asks you something (❓), the page server shows a Windows
+  notification: the session's name, what it waits for (or the question), and its folder. Click it (or
+  **Open tracker**) to open the page. One notification each time a session gets stuck; a prompt you answer within 15 seconds
+  gives none. Sessions already waiting on a prompt when the server starts get one too; a question asked before
+  it started (overnight, before sign-in) gets none, but still shows ❓ on the page. It works with no browser open, because the
+  server runs in the background from sign-in (`install-shortcuts.ps1`). WSL sessions are included only while the
+  page is open with its **WSL** box ticked.
+- **Taskbar app.** In Chrome or Edge, open the page and choose **Install** (the icon at the right of the address
+  bar, or the menu: Cast, save and share > Install page as app). Pin it to the taskbar. While its window is
+  open, also minimised, the taskbar icon shows how many sessions wait, the same number as the page title's
+  `(n)`. With the window closed there is no number, but the notifications still come.
+
+One-time Windows setup:
+1. The first notification registers the name **claude-session-tracker** for your user (registry key
+   `HKCU\Software\Classes\AppUserModelId\ClaudeTracker.Sessions`). Windows then asks once whether to
+   **allow important notifications** from claude-session-tracker: choose **Allow**.
+2. **Do not disturb should not hide these.** It is meant to stop people interrupting you, not to hide a session
+   that cannot go on without you. Settings > System > Notifications > **Set priority notifications** > **Add
+   apps** > claude-session-tracker. The notifications are sent as important ones, which then come through.
+3. Settings > System > Notifications must be on, with claude-session-tracker allowed.
+
+To turn notifications off, put `"notify": false` in `tracker-config.json` (see Project areas); the page server picks it up
+within a few seconds.
+
 ## Add WSL (optional)
 
 Track the Claude Code sessions of one Linux user in a WSL 2 distro on the same page, tagged **WSL**. Windows
@@ -300,6 +334,19 @@ Your own settings go in one file, `$env:USERPROFILE\.claude\tracker-config.json`
 - **ignore**: folders whose sessions are never tracked, for example throwaway test folders.
 - **diff**: which program the **diff** button runs (default `git pushdiff`; `""` turns the button off), see
   [docs/diff-provider.md](docs/diff-provider.md).
+- **notify**: `false` turns the Windows notifications off (see Notifications and the taskbar app).
+- **ask_patterns**: when a reply counts as asking you (❓ on the page, and a notification). A list of regular
+  expressions, tried on the last paragraph of the session's last reply only (a `?` in earlier text or in code
+  above it does not count), case-insensitive, with `^` and `$` at the start and end of each line. Without
+  this setting: the last paragraph ends with `?` (bold or code marks after it allowed). Setting it replaces
+  that default, so keep `"default"` in your list if you still want it; `[]` turns asking off. Example:
+  ```json
+  "ask_patterns": ["default", "^\\**Question:", "^Shall I\\b", "^Should I\\b"]
+  ```
+  In JSON each backslash is written twice. A change counts at the page's next refresh (2 seconds), with no
+  restart. A pattern that is not a valid regular expression is skipped, named once in `tracker.log` and
+  by `selftest`. Try one before saving it: `python tracker.py asks --test "Question: which site first"`
+  prints the pattern that matches, or `no match`; `python tracker.py asks` lists the sessions asking now.
 
 **Let the tracker propose the areas.** It looks at the folders your past sessions ran in and proposes one area
 per folder used two or more times:
@@ -414,6 +461,11 @@ To use another port than 47321, set it for your user:
    Remove-Item "$env:APPDATA\Microsoft\Windows\Start Menu\Programs\claude-session-tracker.lnk", "$env:APPDATA\Microsoft\Windows\Start Menu\Programs\Startup\claude-session-tracker.lnk"
    Unregister-ScheduledTask -TaskName claude-tracker-backup
    ```
+   Remove the notifications' app name, and uninstall the taskbar app if you installed it (in its window: the
+   menu > Uninstall):
+   ```powershell
+   Remove-Item -Recurse "HKCU:\Software\Classes\AppUserModelId\ClaudeTracker.Sessions" -ErrorAction SilentlyContinue
+   ```
 5. WSL, if set up: run `python tracker.py wsl-setup off`. Inside WSL, delete the `tracker.py hook` entries from
    `~/.claude/settings.json` as in step 2, then (bash):
    ```bash
@@ -439,7 +491,7 @@ Check: `tracker.py hook` no longer appears in `settings.json`, and a new session
 | `~/.claude/tracker.log` | Hook errors, backup results, page actions (`web diff:`, `web dismiss:` ...), config problems |
 | `~/.claude/diff-warnings.json` | Windows only: warnings from diff runs (the repo changed while the viewer was open), until dismissed on the page |
 | `~/.claude/session-cost/<id>.json` | Each session's cost, saved by the status-line script (created empty by `install` / `wsl-setup`) |
-| `~/.claude/tracker-config.json` | Your settings: project areas and ignored folders (optional) |
+| `~/.claude/tracker-config.json` | Your settings: project areas, ignored folders, `"notify": false`, `ask_patterns` (optional) |
 | `~/.claude/tracker-wsl.json` | Windows only: which WSL distro and user to read (written by `wsl-setup`) |
 | `~/.claude/tracker/session-rules.md` | The rules the session commands follow (written by `install` / `wsl-setup`) |
 | `~/.claude/tracker-backup/` | Windows only: clone of your private backup repo (optional) |
@@ -451,6 +503,8 @@ Check: `tracker.py hook` no longer appears in `settings.json`, and a new session
 | `docs/diff-provider.md` | What the **diff** button runs and reads: the contract any diff program must meet |
 | `sessions.cmd`, `install-shortcuts.ps1` | Start the server; create the sign-in and Start-menu shortcuts |
 | `install-backup-task.ps1` | Create the daily backup task |
+| `notify.ps1` | Shows one Windows notification for the page server (Windows PowerShell 5.1) |
+| `HKCU\Software\Classes\AppUserModelId\ClaudeTracker.Sessions` | Windows registry: the notifications' app name, written by the page server on its first notification |
 
 Environment variables: `TRACKER_PORT` the page's port. The tracker reads Claude Code's folder from
 `CLAUDE_CONFIG_DIR` like Claude Code does. (`TRACKER_HOME` and `TRACKER_BACKUP` exist for the tests.) `python tracker.py serve --no-browser` starts the server without
@@ -461,6 +515,13 @@ opening a browser.
 - **"running scripts is disabled on this system":** run the `.ps1` file as shown, with
   `powershell -NoProfile -ExecutionPolicy Bypass -File .\<script>.ps1`.
 - **`python` opens the Microsoft Store, or `pythonw` is under `WindowsApps`:** see install step 1.
+- **No notification:** look for `notifications:` lines in `tracker.log` (a company policy may block PowerShell
+  scripts or notifications), check Settings > System > Notifications (on, claude-session-tracker allowed, Do
+  not disturb as above), and that the page server was restarted after the update. A prompt answered within 15
+  seconds gives none by design.
+- **A question is not shown as ❓ (or a plain reply is):** run `python tracker.py asks --test "<the last
+  paragraph>"` to see which pattern matches, and adjust `ask_patterns` (Project areas). Only the last
+  paragraph of the last reply counts.
 - **A session open in a window is not under Running:** check its status file exists in
   `$env:USERPROFILE\.claude\sessions\`. A session started before `install` shows but its end is not recorded;
   restart it.
@@ -504,7 +565,9 @@ opening a browser.
   - the page server binds `127.0.0.1`, checks the Host header and a per-run token on every POST, and takes only
     a row's ID from the page (the server looks up the folder itself; for diff also a repo name, checked
     against the repos it finds in that folder);
-  - child processes start with `CREATE_NO_WINDOW`, never detached;
+  - child processes start with `CREATE_NO_WINDOW`, never detached; a notification starts one Windows
+    PowerShell (`notify.ps1`, text in environment variables only), and only when a session is blocked;
+  - the service worker caches nothing (the page holds a per-run token);
   - the diff button knows only [docs/diff-provider.md](docs/diff-provider.md); a change to what it runs or reads
     changes that page, `tracker_web.py` and the `ShowDiff` tests together;
   - the session commands pre-approve only `tracker.py status`, `mark`, `intents`, `exclude` (`list`, `open`

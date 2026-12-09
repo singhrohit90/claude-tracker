@@ -20,11 +20,14 @@ Data (all in ~/.claude, override the folder with env TRACKER_HOME):
   session-intent.jsonl   park/done lines, written by `mark` (/park, /close) and dismiss
   tracker-legacy.json    old Notion rows with no session ID, shown until parked or dismissed
   tracker.log            hook errors
-  tracker-config.json    your settings (optional): "areas" (page filters) and "ignore" (folders never tracked)
+  tracker-config.json    your settings (optional): "areas" (page filters), "ignore" (folders never tracked),
+                         "diff" (the diff button's command), "notify" (false: no Windows notifications) and
+                         "ask_patterns" (when a reply counts as asking you)
   tracker-wsl.json       {"distro": ..., "user": ...}, written by wsl-setup: also read that WSL user's ~/.claude
                          through \\wsl.localhost (event, intent and status files, /proc/<pid>/stat for liveness)
   sessions/<pid>.json    Claude Code's own live status per open session (read only; the .key files are never opened)
-  projects/*/<id>.jsonl  Claude Code's transcripts (read only): session titles, and links of published artifacts
+  projects/*/<id>.jsonl  Claude Code's transcripts (read only): session titles, links of published artifacts, and
+                         the end of an idle session's last reply (does it ask you something?)
 Each session's next step and pending count are read from the HANDOFF*.md in its folder whose
 first line is "Owner: <session id> (...)".
 
@@ -1214,14 +1217,221 @@ def merge_live(s, live):
 
 
 def live_status(alive=claude_alive, wsl=True):
-    """What the page polls every 2 s: no event files, no HANDOFF, no transcripts.
-    wsl=False: leave WSL alone (reading it starts WSL when it is stopped)."""
-    live = [e for e in live_sessions(alive, wsl_config() if wsl else None).values() if e["entrypoint"] == "cli"]
+    """What the page polls every 2 s: no event files, no HANDOFF; of transcripts only the end of an idle session's,
+    and only when it changed (mark_asks). wsl=False: leave WSL alone (reading it starts WSL when it is stopped)."""
+    cfg = wsl_config() if wsl else None
+    live = [e for e in live_sessions(alive, cfg).values() if e["entrypoint"] == "cli"]
+    mark_asks(live, cfg)
     known = [e for e in live if e["status"]]
     return {"available": bool(known) or not live, "unknown": len(live) - len(known),
             "sessions": {_alias.get(e["id"], e["id"]): {"status": e["status"], "waitingFor": e["waiting_for"],
+                                                        "asks": e["asks"],
                                                         "since": e["since"].isoformat() if e["since"] else None}
                          for e in live}}
+
+
+def needs_you(alive=claude_alive, wsl=None):
+    """Interactive sessions that need the user now, for the page server's notifications:
+    {session id: {"pid", "name", "cwd", "host", "why", "since", "episode"}}: blocked on a permission prompt (status
+    "waiting"), or idle after a reply that asks something (mark_asks). This is the one place that decides it.
+    "episode" tells two questions of one session apart: the question itself, as the status file can be rewritten
+    while idle (a /rename); a permission prompt has none, for the same reason. wsl: wsl_config() to include that WSL user, else None."""
+    out = {}
+    live = [e for e in live_sessions(alive, wsl).values() if e["entrypoint"] == "cli"]
+    mark_asks(live, wsl)
+    for e in live:
+        if e["status"] == "waiting":
+            why, episode = e["waiting_for"] or "waiting for you", None
+        elif e["asks"]:
+            why, episode = "asks: " + one_line(e["asks"], 120), "asks: " + e["asks"]
+        else:
+            continue
+        out[e["id"]] = {"pid": e["pid"], "host": e["host"], "cwd": e["cwd"], "since": e["since"],
+                        "name": e["name"] or os.path.basename(e["cwd"].rstrip("\\/")) or e["id"][:8],
+                        "why": why, "episode": episode}
+    return out
+
+
+# ---------------------------------------------------------------- asks you (issue #14)
+
+# A reply asks something when its last paragraph matches one of "ask_patterns" in tracker-config.json (regular
+# expressions, case-insensitive, ^ and $ at each line). Without that key: the last paragraph ends with "?"
+# (markdown such as **...?** or `...?` allowed after it); "default" in the list stands for that rule.
+DEFAULT_ASK = r"\?[\s*_`)\]]*\Z"
+ASK_CHUNK = 65536             # the transcript is read backwards in pieces of this size,
+ASK_MAX = 4 * 1024 * 1024     # never more than this from its end (one line can be 300 KB)
+ASK_FIND_AGAIN = 30           # seconds before looking again for a transcript that was not there
+_ask_re = {}                  # pattern -> (compiled or None, error)
+_ask_logged = set()           # bad patterns already named in tracker.log
+_ask_text = {}                # transcript -> ((size, mtime), last paragraph of the last reply, or "")
+_ask_files = {}               # (host, session ID) -> (transcript or "", when searched)
+_TURN_LINE = re.compile(rb'"type"\s*:\s*"(?:assistant|user)"')   # cheap test before parsing a line
+_LOCAL_CMD = ("<command-name>", "<command-message>", "<command-args>", "<local-command-")
+
+
+def ask_patterns(cfg=None):
+    """([(pattern, compiled)], [(pattern, why it is skipped)]) from "ask_patterns"; the default when it is
+    missing or not a list (then also named as skipped)."""
+    raw = (read_config() if cfg is None else cfg).get("ask_patterns", [DEFAULT_ASK])
+    good, bad = [], []
+    if not isinstance(raw, list):
+        bad.append(("ask_patterns", "must be a list of texts; the default is used"))
+        raw = [DEFAULT_ASK]
+    for p in raw:
+        if not isinstance(p, str) or not p:
+            bad.append((repr(p), "not a text"))
+            continue
+        p = DEFAULT_ASK if p == "default" else p
+        if p not in _ask_re:
+            try:
+                _ask_re[p] = (re.compile(p, re.I | re.M), "")
+            except re.error as e:
+                _ask_re[p] = (None, str(e))
+        rx, err = _ask_re[p]
+        if rx:
+            good.append((p, rx))
+        else:
+            bad.append((p, err))
+    return good, bad
+
+
+def last_paragraph(text):
+    parts = [x.strip() for x in re.split(r"\n\s*\n", str(text or "").strip()) if x.strip()]
+    return parts[-1] if parts else ""
+
+
+def one_line(text, n):
+    s = " ".join(str(text).split())
+    return s if len(s) <= n else s[:n - 1] + "\u2026"
+
+
+def asks_match(text, pats):
+    """The first pattern that matches the last paragraph of text, or None."""
+    para = last_paragraph(text)
+    return next((p for p, rx in pats if rx.search(para)), None) if para else None
+
+
+def _turn_end(line):
+    """What one transcript line says about how the last turn ended, read from the end backwards: the reply's
+    text, "" (the turn did not end on a reply: a tool call, an interruption, the user typed), or None (says
+    nothing: metadata, thinking, a local command such as /rename, a line still being written)."""
+    if not _TURN_LINE.search(line):
+        return None
+    try:
+        o = json.loads(line)
+    except ValueError:
+        return None
+    if not isinstance(o, dict) or o.get("isSidechain") or o.get("isMeta"):
+        return None
+    m = o.get("message")
+    c = m.get("content") if isinstance(m, dict) else None
+    if o.get("type") == "assistant":
+        blocks = [b for b in c if isinstance(b, dict)] if isinstance(c, list) else []
+        if any(b.get("type") in ("tool_use", "server_tool_use") for b in blocks):
+            return ""
+        texts = [b.get("text") for b in blocks if b.get("type") == "text" and isinstance(b.get("text"), str)]
+        return texts[-1] if texts else (c if isinstance(c, str) else None)
+    if o.get("type") == "user":
+        if isinstance(c, str) and c.lstrip().startswith(_LOCAL_CMD):
+            return None
+        return ""
+    return None
+
+
+def last_reply(file):
+    """The text of the reply that ended the last turn, or "": reads the transcript backwards from its end, at
+    most ASK_MAX bytes."""
+    with open(file, "rb") as f:
+        pos = f.seek(0, 2)
+        stop, tail = max(0, pos - ASK_MAX), b""
+        while pos > stop:
+            n = min(ASK_CHUNK, pos - stop)
+            pos -= n
+            f.seek(pos)
+            lines = (f.read(n) + tail).split(b"\n")
+            tail = lines.pop(0) if pos > 0 else b""   # may be the end of a longer line: wait for its start
+            for line in reversed(lines):
+                v = _turn_end(line)
+                if v is not None:
+                    return v
+    return ""
+
+
+def _ask_transcript(sid, host, wsl):
+    base = os.path.join(wsl["home"], "projects") if host else path("projects")
+    f, when = _ask_files.get((host, sid), ("", None))
+    if when is None or (f and not os.path.isfile(f)) or (not f and time.monotonic() - when > ASK_FIND_AGAIN):
+        hits = glob.glob(os.path.join(glob.escape(base), "*", glob.escape(sid) + ".jsonl")) \
+            if re.fullmatch(r"[A-Za-z0-9-]{1,100}", sid) else []
+        f = hits[0] if hits else ""
+        _ask_files[(host, sid)] = (f, time.monotonic())
+    return f
+
+
+def reply_end(file):
+    """The last paragraph of the last reply in a transcript, read again only when the file changed."""
+    st = os.stat(file)
+    stat = (st.st_size, st.st_mtime_ns)
+    seen = _ask_text.get(file)
+    if seen and seen[0] == stat:
+        return seen[1]
+    text = last_paragraph(last_reply(file))
+    _ask_text[file] = (stat, text)
+    return text
+
+
+def mark_asks(entries, wsl=None, cfg=None):
+    """Sets e["asks"] on live_sessions() entries: the last paragraph of the reply when the session is idle and
+    that paragraph matches "ask_patterns", else "". Bad patterns are skipped and named once in tracker.log."""
+    pats, bad = ask_patterns(cfg)
+    for p, why in bad:
+        if p not in _ask_logged:
+            _ask_logged.add(p)
+            log(f"ask_patterns: skipped {p}: {why}")
+    keep = set()
+    for e in entries:
+        e["asks"] = ""
+        if e.get("status") != "idle" or not pats or (e.get("host") and not wsl):
+            continue
+        # after /clear the status file may still hold the old ID: read the transcript of the row that shows it
+        sid = _alias.get(e["id"], e["id"])
+        keep.add((e.get("host") or "", sid))
+        try:
+            f = _ask_transcript(sid, e.get("host") or "", wsl)
+            para = reply_end(f) if f else ""
+        except OSError:
+            continue   # locked or gone for a moment: not asking this time
+        if para and asks_match(para, pats):
+            e["asks"] = para
+    for k in set(_ask_files) - keep:   # ended sessions: forget them (the server runs for weeks)
+        _ask_text.pop(_ask_files.pop(k)[0], None)
+
+
+def cmd_asks(args):
+    """asks: the patterns in use and the sessions that ask now. asks --test "<text>": which pattern matches."""
+    pats, bad = ask_patterns()
+    for p, why in bad:
+        print(f"SKIPPED  {p}: {why}")
+    if args[:1] == ["--test"]:
+        if len(args) != 2:
+            print('usage: tracker.py asks --test "<text>"')
+            return 2
+        hit = asks_match(args[1], pats)
+        print(f"match: {hit}" if hit else f"no match (last paragraph: {one_line(last_paragraph(args[1]), 80)!r})")
+        return 0 if hit else 1
+    if args:
+        print('usage: tracker.py asks [--test "<text>"]')
+        return 2
+    print("patterns: " + (", ".join(p for p, _ in pats) or "none (asks is off)"))
+    wsl = wsl_config()
+    live = [e for e in live_sessions(wsl=wsl).values() if e["entrypoint"] == "cli"]
+    mark_asks(live, wsl)
+    asking = [e for e in live if e["asks"]]
+    for e in asking:
+        print(f"asks  {e['name'] or os.path.basename(e['cwd'].rstrip(chr(92) + '/'))}: {one_line(e['asks'], 100)}")
+    if not asking:
+        print("no session asks you now")
+    return 0
 
 
 # ---------------------------------------------------------------- artifact links
@@ -1681,6 +1891,10 @@ def cmd_selftest():
             check(obj and shapes, f"settings: {len(areas) if shapes else 0} areas, "
                   f"{len(ignore_patterns(c)) if shapes else 0} ignored folders",
                   f"{cfile}: " + ("not a JSON object" if not obj else '"areas" and "ignore" must be lists'))
+            if obj and "ask_patterns" in c:
+                pats, bad = ask_patterns(c)
+                check(not bad, f"ask_patterns: {len(pats)} patterns",
+                      "ask_patterns: skipped " + "; ".join(f"{p}: {why}" for p, why in bad))
         except (OSError, ValueError) as e:
             check(False, "", f"{cfile} not readable, so no areas and nothing ignored: {e}")
     else:
@@ -1805,6 +2019,8 @@ def main(argv):
         return cmd_intents()
     if cmd == "exclude":
         return cmd_exclude(args)
+    if cmd == "asks":
+        return cmd_asks(args)
     if cmd == "open":
         sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
         import tracker_web
