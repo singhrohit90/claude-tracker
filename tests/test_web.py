@@ -1416,8 +1416,24 @@ class Notify(unittest.TestCase):
                          ("\u2753 n", "Question: who enables notify for the team? really 2*3*4", "C:/p"))
         e = self.entry(host="wsl", cwd="/home/u/p", episode="# Shall I push?")   # no "asks: " prefix
         self.assertEqual(self.w.toast_text(e), ("\u2753 n", "Shall I push?", "WSL /home/u/p"))
-        e = self.entry(why="asks: **", episode="asks: **")                        # nothing left: the reason
-        self.assertEqual(self.w.toast_text(e)[1], "asks: **")
+        e = self.entry(why="asks: ", episode="asks: \n\n")                        # nothing left
+        self.assertEqual(self.w.toast_text(e)[1], "asks you something")
+        for raw, want in (("Delete `*.log`,`*.tmp`?", "Delete *.log,*.tmp?"),     # code is kept as written
+                          ("Edit `__main__` and __init__.py?", "Edit __main__ and __init__.py?"),
+                          ("Use **kwargs here, 2**3?", "Use **kwargs here, 2**3?"),   # not pairs
+                          ("A ***big*** ~~old~~ one?", "A big old one?"),
+                          ("See [Foo](https://e.org/wiki/Foo_(bar))?", "See Foo?"),
+                          ("> quoted\n## head?", "quoted head?")):
+            self.assertEqual(self.w.toast_text(self.entry(episode="asks: " + raw))[1], want, raw)
+
+    def test_toast_text_keeps_the_end_of_a_long_folder(self):
+        cwd = "C:\\" + "\\".join(["folder%02d" % i for i in range(20)]) + "\\my-project"
+        where = self.w.toast_text(self.entry(cwd=cwd))[2]
+        self.assertEqual(len(where), 120)
+        self.assertTrue(where.startswith("\u2026") and where.endswith("\\my-project"), where)
+        where = self.w.toast_text(self.entry(cwd="/" + cwd, host="wsl"))[2]
+        self.assertEqual(len(where), 120)
+        self.assertTrue(where.startswith("WSL \u2026") and where.endswith("\\my-project"), where)
 
     def test_toast_text_cuts_a_long_question_at_a_word(self):
         words = " ".join(["word%02d" % i for i in range(40)]) + "?"
@@ -1448,10 +1464,21 @@ class Notify(unittest.TestCase):
         self.w.toast("t", "b", "a", "s1", run=run)
         with open(png, "rb") as f:
             self.assertEqual(f.read(), self.w.icon_png(64))
+        self.addCleanup(self.w._icon_failed.__setitem__, 0, False)
         with self.mock.patch("builtins.open", side_effect=PermissionError("denied")), \
                 self.mock.patch.object(self.w.t, "log") as log:
             self.assertIsNone(self.w.toast_icon())
+            self.assertIsNone(self.w.toast_icon())
         self.assertIn("without the icon", log.call_args.args[0])
+        self.assertEqual(log.call_count, 1)                       # logged once per server run
+        real = open
+
+        def unreadable(f, mode="r", *a, **kw):                    # a read error alone: written again, icon kept
+            if mode == "rb":
+                raise PermissionError("denied")
+            return real(f, mode, *a, **kw)
+        with self.mock.patch("builtins.open", unreadable):
+            self.assertEqual(self.w.toast_icon(), pathlib.Path(png).as_uri())
         with self.mock.patch.object(self.w, "toast_icon", return_value=None), \
                 self.mock.patch.dict(os.environ, {"CT_ICON": "file:///inherited.png"}):
             self.w.toast("t", "b", "a", "s1", run=run)

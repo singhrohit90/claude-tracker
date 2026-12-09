@@ -1264,10 +1264,25 @@ def _plain(s, n):
     return s if len(s) <= n else s[:n - 1] + "\u2026"
 
 
-_MD = [(re.compile(r"\[([^\]\n]+)\]\([^)\s]+\)"), r"\1"),          # [text](link) -> text
-       (re.compile(r"^\s{0,3}(?:#{1,6}\s+|>\s?)", re.M), ""),       # heading and quote marks
-       (re.compile(r"`+|\*\*|__|~~"), ""),                          # code, bold, strike-through
-       (re.compile(r"(?<![\w*])\*(?=\S)([^*\n]+?)(?<=\S)\*(?![\w*])"), r"\1")]   # *italic*, not 2*3*4
+_MD_CODE = re.compile(r"(`+)(.+?)\1", re.S)                                  # `code`: kept as written
+_MD_LINK = re.compile(r"\[([^\]\n]+)\]\((?:[^()\s]|\([^()\s]*\))+\)")           # [text](link), also link_(x)
+_MD_LINE = re.compile(r"^\s{0,3}(?:#{1,6}\s+|>\s?)", re.M)                       # heading and quote marks
+_MD_PAIR = re.compile(r"(?<![\w*~])(\*\*|\*|~~)(?=\S)(.+?)(?<=\S)\1(?![\w*~])")   # **bold**, *it*, ~~x~~ only
+# as pairs: 2*3*4, 2**3 and **kwargs stay; underscores are never marks here (__init__.py, snake_case)
+
+
+def _no_markdown(s):
+    """s without markdown marks: the text of code spans and links, no bold, italic, strike, heading or quote marks."""
+    spans = []
+
+    def keep(m):
+        spans.append(m.group(2).strip())
+        return f"\ue000{len(spans) - 1}\ue001"
+    s = _MD_CODE.sub(keep, s)      # out of the way first: the other rules never touch code (`*.log`)
+    s = _MD_LINE.sub("", _MD_LINK.sub(r"\1", s))
+    for _ in range(2):             # ***both*** is two pairs
+        s = _MD_PAIR.sub(r"\2", s)
+    return re.sub("\ue000(\\d+)\ue001", lambda m: spans[int(m.group(1))], s)
 
 
 def _cut_word(s, n):
@@ -1285,35 +1300,41 @@ def toast_text(entry):
     """(title, line 2, attribution) of the notification for one tracker.needs_you() entry (#18):
     a prompt   "✋ <name>" / its reason / "<folder>";
     a question "❓ <name>" / the full question without markdown marks, cut at a word near 120 characters / "<folder>".
-    A WSL folder starts with "WSL "."""
-    where = ("WSL " if entry.get("host") else "") + str(entry.get("cwd") or "")
+    A WSL folder starts with "WSL "; a folder longer than 120 characters keeps its end (the project's name)."""
+    pre, cwd = "WSL " if entry.get("host") else "", str(entry.get("cwd") or "")
+    n = 120 - len(pre)
+    where = pre + (cwd if len(cwd) <= n else "\u2026" + cwd[-(n - 1):])
     ep = entry.get("episode")
     if ep:
         q = ep[len("asks: "):] if ep.startswith("asks: ") else ep
-        for rx, to in _MD:
-            q = rx.sub(to, q)
-        q = " ".join(q.split()) or entry.get("why") or "asks you something"
+        q = " ".join(_no_markdown(q).split()) or "asks you something"
         return f"❓ {entry['name']}", _cut_word(q, 120), where
     return f"✋ {entry['name']}", entry.get("why") or "waiting for you", where
 
 
+_icon_failed = [False]      # toast_icon() already logged a failure in this server run
+
+
 def toast_icon():
     """file:/// URI of the app icon for a notification, written to the data folder when missing or different;
-    None when it cannot be written (the notification then shows without it)."""
+    None when it cannot be written (the notification then shows without it; logged once per server run)."""
     p, data = t.path("toast-icon.png"), icon_png(64)
     try:
-        try:
-            with open(p, "rb") as f:
-                same = f.read() == data
-        except FileNotFoundError:
-            same = False
+        with open(p, "rb") as f:
+            same = f.read() == data
+    except OSError:            # missing or unreadable: write it
+        same = False
+    try:
         if not same:
             with open(p, "wb") as f:
                 f.write(data)
-        return pathlib.Path(os.path.abspath(p)).as_uri()
     except OSError as e:
-        t.log(f"notifications: cannot write {p}: {e!r}; shown without the icon")
+        if not _icon_failed[0]:
+            t.log(f"notifications: cannot write {p}: {e!r}; shown without the icon")
+        _icon_failed[0] = True
         return None
+    _icon_failed[0] = False
+    return pathlib.Path(os.path.abspath(p)).as_uri()
 
 
 def toast(title, line2, attribution, tag, run=subprocess.run):

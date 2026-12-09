@@ -511,7 +511,7 @@ To use another port than 47321, set it for your user:
    ```
 6. Delete the clone. If you want no trace, also delete these from `$env:USERPROFILE\.claude`:
    `session-events.jsonl`, `session-intent.jsonl`, `tracker-legacy.json`, `tracker.log`, `tracker-config.json`,
-   `tracker-wsl.json`, `diff-warnings.json`, `tracker-backup\` and `settings.json.bak-*`. Do **not** delete `sessions\` or `projects\`:
+   `tracker-wsl.json`, `diff-warnings.json`, `toast-icon.png`, `tracker-backup\` and `settings.json.bak-*`. Do **not** delete `sessions\` or `projects\`:
    they are Claude Code's own (your session history).
 
 Check: `tracker.py hook` no longer appears in `settings.json`, and a new session says `/park` is unknown.
@@ -528,6 +528,7 @@ Check: `tracker.py hook` no longer appears in `settings.json`, and a new session
 | `~/.claude/tracker-legacy.json` | Old rows with no session ID (from an earlier version; most installs have none) |
 | `~/.claude/tracker.log` | Hook errors, backup results, page actions (`web diff:`, `web dismiss:` ...), config problems |
 | `~/.claude/diff-warnings.json` | Windows only: warnings from diff runs (the repo changed while the viewer was open), until dismissed on the page |
+| `~/.claude/toast-icon.png` | Windows only: the notifications' icon, written by the page server |
 | `~/.claude/session-cost/<id>.json` | Each session's cost, saved by the status-line script (created empty by `install` / `wsl-setup`) |
 | `~/.claude/tracker-config.json` | Your settings: project areas, ignored folders, `"notify": false`, `notify_after`, `ask_patterns` (optional) |
 | `~/.claude/tracker-wsl.json` | Windows only: which WSL distro and user to read (written by `wsl-setup`) |
