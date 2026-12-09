@@ -268,7 +268,17 @@ You do not need to keep the page open to see that a session needs you.
 
 - **Notifications.** When a session has been stuck on a permission prompt (✋) for 5 seconds, or has
   been idle for 5 seconds after a reply that asks you something (❓), the page server shows a Windows
-  notification: the session's name, what it waits for (or the question), and its folder. Click it (or
+  notification with the app icon: the session's name after ✋ (a prompt) or ❓ (a question), what it waits for
+  or the question, and its folder in small text (`WSL ` before a WSL folder). A question is shown in full up to
+  about 120 characters, cut at a word, without markdown marks such as `**` or `` ` ``:
+
+  ```
+  ✋ my-project-261208                    ❓ my-project-261208
+  approve Bash                           Question: who enables notifications for the team?
+  C:\work\my-project                     WSL /home/me/my-project
+  ```
+
+  The icon is written to `toast-icon.png` in the data folder; if that fails, the notification comes without it. Click it (or
   **Open tracker**): with the taskbar app installed (below), that opens its window or brings it to the front;
   without it, the page opens in your default browser. (The click runs `tracker.py open-app` through the URL scheme
   `claude-tracker:`, which the server registers for your user when it shows a notification.) One notification each time a session gets stuck; a prompt you answer within 5 seconds

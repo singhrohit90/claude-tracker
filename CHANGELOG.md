@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Notifications show the app icon and tell a prompt from a question: title `✋ <session>` or `❓ <session>`,
+  then the reason or the full question (markdown marks removed, cut at a word near 120 characters, no longer
+  cut short before), and the folder on its own small line. The icon is written to `toast-icon.png` in the data
+  folder. Issue #18.
 - A notification click opens the installed taskbar app "Claude sessions" (its window, not a browser tab); without
   the app it opens the page in the browser as before. The server registers a per-user URL scheme
   `claude-tracker:` (`HKCU\Software\Classes\claude-tracker`) that runs the new `python tracker.py open-app`,

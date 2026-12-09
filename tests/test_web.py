@@ -1288,7 +1288,7 @@ class Notify(unittest.TestCase):
         with self.mock.patch.object(self.w.t, "needs_you", return_value=b) as nyou, \
                 self.mock.patch.object(self.w, "register_app", return_value=False) as reg:
             self.assertEqual(self.w._notify_once({}, lambda *a: sent.append(a)), 1)
-        self.assertEqual(sent, [("n needs you", "approve Bash \u00b7 WSL /home/u/p", "s1")])
+        self.assertEqual(sent, [("\u270b n", "approve Bash", "WSL /home/u/p", "s1")])
         self.assertEqual(nyou.call_args.kwargs, {"wsl": None})   # the page's WSL box was not ticked lately
         reg.assert_called_once()
 
@@ -1313,7 +1313,7 @@ class Notify(unittest.TestCase):
         sent, after = [], self.w.NOTIFY_RETRY      # a retry waits NOTIFY_RETRY, however short notify_after is
         b = {"s1": self.entry(self.at(0), name="a"), "s2": self.entry(self.at(0), name="b", pid=2)}
 
-        def send(title, body, tag):
+        def send(title, line2, attribution, tag):
             if tag == "s1":
                 raise OSError("notify.ps1 timed out")
             sent.append(tag)
@@ -1383,7 +1383,7 @@ class Notify(unittest.TestCase):
         def run(argv, **kw):
             calls.append((argv, kw))
             return subprocess.CompletedProcess(argv, 0, "shown", "")
-        self.w.toast("a\nb\x07" + "x" * 300, "body; $(evil)", "s1", run=run)
+        self.w.toast("a\nb\x07" + "x" * 300, "body; $(evil)", "C:\\p\n" + "y" * 300, "s1", run=run)
         argv, kw = calls[0]
         self.assertTrue(argv[0].lower().endswith(os.path.join("windowspowershell", "v1.0", "powershell.exe")))
         self.assertEqual(argv[-2], "-EncodedCommand")                     # not -File: no execution policy
@@ -1394,23 +1394,78 @@ class Notify(unittest.TestCase):
         self.assertNotIn("evil", " ".join(argv))
         env = kw["env"]
         self.assertEqual(env["CT_BODY"], "body; $(evil)")
+        self.assertTrue(env["CT_ATTR"].startswith("C:\\p y") and len(env["CT_ATTR"]) == 120)
         self.assertTrue(env["CT_TITLE"].startswith("a b x") and len(env["CT_TITLE"]) == 120)
         self.assertEqual((env["CT_APP"], env["CT_TAG"]), (self.w.APP_ID, "s1"))
         self.assertEqual(kw["creationflags"], self.w.NO_WINDOW)
         self.assertEqual(env["CT_URL"], f"http://127.0.0.1:{self.w.PORT}/")   # scheme not registered
         self.w._scheme_ok[0] = True
-        self.w.toast("t", "b", "s1", run=run)
+        self.w.toast("t", "b", "a", "s1", run=run)
         self.assertEqual(calls[1][1]["env"]["CT_URL"], "claude-tracker:open")   # registered: no browser tab
+
+    def test_toast_text_prompt(self):
+        self.assertEqual(self.w.toast_text(self.entry(episode=None)), ("\u270b n", "approve Bash", "C:/p"))
+        self.assertEqual(self.w.toast_text(self.entry(host="wsl", cwd="/home/u/p")),
+                         ("\u270b n", "approve Bash", "WSL /home/u/p"))
+        self.assertEqual(self.w.toast_text(self.entry(why="")), ("\u270b n", "waiting for you", "C:/p"))
+
+    def test_toast_text_question_uses_the_full_question_without_markdown(self):
+        full = "**Question:** who enables `notify`\n\nfor [the team](https://x.y/z)? *really* 2*3*4"
+        e = self.entry(why="asks: **Question:** who enables `no\u2026", episode="asks: " + full)
+        self.assertEqual(self.w.toast_text(e),
+                         ("\u2753 n", "Question: who enables notify for the team? really 2*3*4", "C:/p"))
+        e = self.entry(host="wsl", cwd="/home/u/p", episode="# Shall I push?")   # no "asks: " prefix
+        self.assertEqual(self.w.toast_text(e), ("\u2753 n", "Shall I push?", "WSL /home/u/p"))
+        e = self.entry(why="asks: **", episode="asks: **")                        # nothing left: the reason
+        self.assertEqual(self.w.toast_text(e)[1], "asks: **")
+
+    def test_toast_text_cuts_a_long_question_at_a_word(self):
+        words = " ".join(["word%02d" % i for i in range(40)]) + "?"
+        line2 = self.w.toast_text(self.entry(why="asks: x", episode="asks: " + words))[1]
+        self.assertLessEqual(len(line2), 120)
+        self.assertTrue(line2.endswith("\u2026"))
+        self.assertTrue(words.startswith(line2[:-1] + " "), line2)               # ends at a whole word
+        long = "x" * 300                                                          # one word: cut inside it
+        self.assertEqual(self.w.toast_text(self.entry(episode="asks: " + long))[1], "x" * 119 + "\u2026")
+        short = "Ship it?"
+        self.assertEqual(self.w.toast_text(self.entry(episode="asks: " + short))[1], short)
+
+    def test_toast_passes_the_icon_as_a_file_uri(self):
+        calls = []
+
+        def run(argv, **kw):
+            calls.append(kw["env"])
+            return subprocess.CompletedProcess(argv, 0, "shown", "")
+        with self.mock.patch.dict(os.environ, {"CT_ICON": "file:///inherited.png"}):
+            self.w.toast("t", "b", "a", "s1", run=run)
+        png = os.path.join(self.home, "toast-icon.png")
+        with open(png, "rb") as f:
+            self.assertEqual(f.read(), self.w.icon_png(64))
+        import pathlib
+        self.assertEqual(calls[0]["CT_ICON"], pathlib.Path(png).as_uri())
+        with open(png, "wb") as f:                     # a changed file is written again
+            f.write(b"old")
+        self.w.toast("t", "b", "a", "s1", run=run)
+        with open(png, "rb") as f:
+            self.assertEqual(f.read(), self.w.icon_png(64))
+        with self.mock.patch("builtins.open", side_effect=PermissionError("denied")), \
+                self.mock.patch.object(self.w.t, "log") as log:
+            self.assertIsNone(self.w.toast_icon())
+        self.assertIn("without the icon", log.call_args.args[0])
+        with self.mock.patch.object(self.w, "toast_icon", return_value=None), \
+                self.mock.patch.dict(os.environ, {"CT_ICON": "file:///inherited.png"}):
+            self.w.toast("t", "b", "a", "s1", run=run)
+        self.assertNotIn("CT_ICON", calls[-1])          # not written: no icon, nothing inherited
 
     def test_toast_failure_raises(self):
         fail = lambda argv, **kw: subprocess.CompletedProcess(argv, 1, "error: blocked", "")   # noqa: E731
         with self.assertRaisesRegex(OSError, "blocked"):
-            self.w.toast("t", "b", "s", run=fail)
+            self.w.toast("t", "b", "a", "s", run=fail)
 
         def slow(argv, **kw):
             raise subprocess.TimeoutExpired(argv, 30)
         with self.assertRaisesRegex(OSError, "timed out"):
-            self.w.toast("t", "b", "s", run=slow)
+            self.w.toast("t", "b", "a", "s", run=slow)
 
     def test_notifier_logs_a_repeated_error_once_and_keeps_going(self):
         import threading

@@ -29,6 +29,7 @@ import base64
 import datetime as dt
 import json
 import os
+import pathlib
 import posixpath
 import re
 import secrets
@@ -1263,17 +1264,74 @@ def _plain(s, n):
     return s if len(s) <= n else s[:n - 1] + "\u2026"
 
 
-def toast(title, body, tag, run=subprocess.run):
+_MD = [(re.compile(r"\[([^\]\n]+)\]\([^)\s]+\)"), r"\1"),          # [text](link) -> text
+       (re.compile(r"^\s{0,3}(?:#{1,6}\s+|>\s?)", re.M), ""),       # heading and quote marks
+       (re.compile(r"`+|\*\*|__|~~"), ""),                          # code, bold, strike-through
+       (re.compile(r"(?<![\w*])\*(?=\S)([^*\n]+?)(?<=\S)\*(?![\w*])"), r"\1")]   # *italic*, not 2*3*4
+
+
+def _cut_word(s, n):
+    """s cut to at most n characters at a word boundary, with … when cut."""
+    if len(s) <= n:
+        return s
+    cut = s[:n - 1]
+    space = cut.rfind(" ")
+    if space >= n // 2:    # a single very long word is cut inside it
+        cut = cut[:space]
+    return cut.rstrip(" ,;:-") + "…"
+
+
+def toast_text(entry):
+    """(title, line 2, attribution) of the notification for one tracker.needs_you() entry (#18):
+    a prompt   "✋ <name>" / its reason / "<folder>";
+    a question "❓ <name>" / the full question without markdown marks, cut at a word near 120 characters / "<folder>".
+    A WSL folder starts with "WSL "."""
+    where = ("WSL " if entry.get("host") else "") + str(entry.get("cwd") or "")
+    ep = entry.get("episode")
+    if ep:
+        q = ep[len("asks: "):] if ep.startswith("asks: ") else ep
+        for rx, to in _MD:
+            q = rx.sub(to, q)
+        q = " ".join(q.split()) or entry.get("why") or "asks you something"
+        return f"❓ {entry['name']}", _cut_word(q, 120), where
+    return f"✋ {entry['name']}", entry.get("why") or "waiting for you", where
+
+
+def toast_icon():
+    """file:/// URI of the app icon for a notification, written to the data folder when missing or different;
+    None when it cannot be written (the notification then shows without it)."""
+    p, data = t.path("toast-icon.png"), icon_png(64)
+    try:
+        try:
+            with open(p, "rb") as f:
+                same = f.read() == data
+        except FileNotFoundError:
+            same = False
+        if not same:
+            with open(p, "wb") as f:
+                f.write(data)
+        return pathlib.Path(os.path.abspath(p)).as_uri()
+    except OSError as e:
+        t.log(f"notifications: cannot write {p}: {e!r}; shown without the icon")
+        return None
+
+
+def toast(title, line2, attribution, tag, run=subprocess.run):
     """Show one Windows notification through notify.ps1 (Windows PowerShell 5.1, text in environment variables,
-    never on the command line). Raises OSError when it fails."""
+    never on the command line), with the app icon when it can be written. Raises OSError when it fails."""
     ps = os.path.join(os.environ.get("SystemRoot") or "C:\\Windows", "System32", "WindowsPowerShell", "v1.0",
                       "powershell.exe")
     # sent as -EncodedCommand, not -File: a machine's execution policy (Group Policy) or a downloaded file's
     # mark would block a script file, not a command
     with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "notify.ps1"), encoding="utf-8-sig") as f:
         script = base64.b64encode(f.read().encode("utf-16-le")).decode("ascii")
-    env = dict(os.environ, CT_APP=APP_ID, CT_TITLE=_plain(title, 120), CT_BODY=_plain(body, 240),
-               CT_TAG=_plain(tag, 64), CT_URL=SCHEME + ":open" if _scheme_ok[0] else f"http://127.0.0.1:{PORT}/")
+    env = dict(os.environ, CT_APP=APP_ID, CT_TITLE=_plain(title, 120), CT_BODY=_plain(line2, 240),
+               CT_ATTR=_plain(attribution, 120), CT_TAG=_plain(tag, 64),
+               CT_URL=SCHEME + ":open" if _scheme_ok[0] else f"http://127.0.0.1:{PORT}/")
+    env.pop("CT_ICON", None)   # never one inherited from the server's own environment
+    icon = toast_icon()
+    if icon:
+        env["CT_ICON"] = icon
     try:
         r = run([ps, "-NoProfile", "-NonInteractive", "-EncodedCommand", script], env=env,
                 stdin=subprocess.DEVNULL, capture_output=True, text=True, errors="replace", creationflags=NO_WINDOW,
@@ -1357,9 +1415,8 @@ def _notify_once(state, send=toast, now=None):
                             # failure last time); a failure is logged and the http URL is used
     shown = 0
     for key, e in due:
-        where = ("WSL " if e["host"] else "") + e["cwd"]
         try:
-            send(f"{e['name']} needs you", f"{e['why']} \u00b7 {where}", key[0])
+            send(*toast_text(e), key[0])
             shown += 1
         except Exception as x:
             n = state["fails"][key] = state["fails"].get(key, 0) + 1
