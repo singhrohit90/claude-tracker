@@ -1011,11 +1011,17 @@ def _safe_front(before, cwd):
 
 def asks_test(text):
     """The page's ❓ patterns panel (issue #19): the ask_patterns in use, the skipped ones with the reason, and
-    which one matches the last paragraph of text; the same answer as `tracker.py asks --test`. Settings are read
-    now, so a change to tracker-config.json shows at the next test."""
-    pats, bad = t.ask_patterns()
-    return {"patterns": [p for p, _ in pats], "skipped": [[p, why] for p, why in bad],
-            "match": t.asks_match(text, pats), "paragraph": t.last_paragraph(text)}
+    which one matches among the last "ask_paragraphs" paragraphs of text (#26); the same answer as `tracker.py asks
+    --test`. "match" is the pattern or None, "paragraph" the matching paragraph (else the last one), "tested" the
+    paragraphs tested, newest first. Settings are read now, so a change to tracker-config.json shows at the next
+    test."""
+    cfg = t.read_config()   # once: both settings from the same version of the file
+    pats, bad = t.ask_patterns(cfg)
+    n = t.ask_paragraphs(cfg)
+    hit = t.asks_match(text, pats, n)
+    return {"patterns": [p for p, _ in pats], "skipped": [[p, why] for p, why in bad], "paragraphs": n,
+            "match": hit[0] if hit else None, "paragraph": hit[1] if hit else t.last_paragraph(text),
+            "tested": t.last_paragraphs(text, n)}
 
 
 BACKUP_LOCK = threading.Lock()

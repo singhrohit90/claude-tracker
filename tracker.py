@@ -1270,15 +1270,18 @@ def needs_you(alive=claude_alive, wsl=None):
 # ---------------------------------------------------------------- asks you (issue #14)
 
 # A reply asks something when its last paragraph matches one of "ask_patterns" in tracker-config.json (regular
-# expressions, case-insensitive, ^ and $ at each line). Without that key: the last paragraph ends with "?"
+# expressions, case-insensitive, ^ and $ at each line). Without that key: the paragraph ends with "?"
 # (markdown such as **...?** or `...?` allowed after it); "default" in the list stands for that rule.
+# "ask_paragraphs": N (1 to 5, default 1; issue #26) tests each of the last N paragraphs on its own, newest first,
+# so a question followed by a short list ("Files changed: ...") still counts.
 DEFAULT_ASK = r"\?[ \t*_`)\]]*\Z"   # on the same line: a "?" before a closing ``` fence does not count
 ASK_CHUNK = 65536             # the transcript is read backwards in pieces of this size,
 ASK_MAX = 4 * 1024 * 1024     # never more than this from its end (one line can be 300 KB)
 ASK_FIND_AGAIN = 30           # seconds before looking again for a transcript that was not there
 _ask_re = {}                  # pattern -> (compiled or None, error)
 _ask_logged = set()           # bad patterns already named in tracker.log
-_ask_text = {}                # transcript -> ((size, mtime), last paragraph of the last reply, or "")
+ASK_PARAGRAPHS_MAX = 5        # "ask_paragraphs" upper bound; reply_end keeps this many paragraphs
+_ask_text = {}                # transcript -> ((size, mtime), last ASK_PARAGRAPHS_MAX paragraphs of the last reply, or "")
 _ask_files = {}               # (host, session ID) -> (transcript or "", when searched)
 _TURN_LINE = re.compile(rb'"type"\s*:\s*"(?:assistant|user)"')   # cheap test before parsing a line
 _ask_lock = threading.RLock()   # mark_asks runs in the notifier and in the page's request threads
@@ -1311,9 +1314,35 @@ def ask_patterns(cfg=None):
     return good, bad
 
 
+def ask_paragraphs_ok(v):
+    return isinstance(v, int) and not isinstance(v, bool) and 1 <= v <= ASK_PARAGRAPHS_MAX
+
+
+def ask_paragraphs(cfg=None):
+    """How many of the last paragraphs are tested ("ask_paragraphs"): 1 when missing or not a whole number from 1
+    to ASK_PARAGRAPHS_MAX (selftest names a bad value)."""
+    v = (read_config() if cfg is None else cfg).get("ask_paragraphs", 1)
+    return v if ask_paragraphs_ok(v) else 1
+
+
+_FENCE = re.compile(r"^[ \t]*(```|~~~)", re.M)
+
+
+def last_paragraphs(text, n):
+    """The last n paragraphs (text between blank lines) of text, newest first. A fenced code block with blank lines
+    inside stays one paragraph, so a "?" in its code never looks like a question on its own (#26 review)."""
+    parts = []
+    for x in re.split(r"\n\s*\n", str(text or "").strip()):
+        if parts and len(_FENCE.findall(parts[-1])) % 2:   # inside an open fence: still the same block
+            parts[-1] += "\n\n" + x
+        elif x.strip():
+            parts.append(x)
+    parts = [x.strip() for x in parts if x.strip()]
+    return parts[::-1][:max(n, 0)]
+
+
 def last_paragraph(text):
-    parts = [x.strip() for x in re.split(r"\n\s*\n", str(text or "").strip()) if x.strip()]
-    return parts[-1] if parts else ""
+    return next(iter(last_paragraphs(text, 1)), "")
 
 
 def one_line(text, n):
@@ -1321,10 +1350,14 @@ def one_line(text, n):
     return s if len(s) <= n else s[:n - 1] + "\u2026"
 
 
-def asks_match(text, pats):
-    """The first pattern that matches the last paragraph of text, or None."""
-    para = last_paragraph(text)
-    return next((p for p, rx in pats if rx.search(para)), None) if para else None
+def asks_match(text, pats, n=1):
+    """(pattern, paragraph) for the first match among the last n paragraphs of text, newest paragraph first, or
+    None."""
+    for para in last_paragraphs(text, n):
+        for p, rx in pats:
+            if rx.search(para):
+                return p, para
+    return None
 
 
 def _turn_end(line):
@@ -1385,26 +1418,31 @@ def _ask_transcript(sid, host, wsl):
 
 
 def reply_end(file):
-    """The last paragraph of the last reply in a transcript, read again only when the file changed."""
+    """The last ASK_PARAGRAPHS_MAX paragraphs of the last reply in a transcript, oldest first, joined by a blank line
+    (so asks_match splits them again; a change of "ask_paragraphs" needs no new read). Read again only when the
+    file changed."""
     st = os.stat(file)
     stat = (st.st_size, st.st_mtime_ns)
     seen = _ask_text.get(file)
     if seen and seen[0] == stat:
         return seen[1]
-    text = last_paragraph(last_reply(file))
+    text = "\n\n".join(reversed(last_paragraphs(last_reply(file), ASK_PARAGRAPHS_MAX)))
     _ask_text[file] = (stat, text)
     return text
 
 
 def mark_asks(entries, wsl=None, cfg=None):
-    """Sets e["asks"] on live_sessions() entries: the last paragraph of the reply when the session is idle and
-    that paragraph matches "ask_patterns", else "". Bad patterns are skipped and named once in tracker.log."""
+    """Sets e["asks"] on live_sessions() entries: the paragraph of the reply that matches "ask_patterns" (among the
+    last "ask_paragraphs") when the session is idle, else "". Bad patterns are skipped and named once in
+    tracker.log."""
     with _ask_lock:
         _mark_asks(entries, wsl, cfg)
 
 
 def _mark_asks(entries, wsl, cfg):
+    cfg = read_config() if cfg is None else cfg   # once: both settings from the same version of the file
     pats, bad = ask_patterns(cfg)
+    n = ask_paragraphs(cfg)
     for p, why in bad:
         if p not in _ask_logged:
             _ask_logged.add(p)
@@ -1422,28 +1460,39 @@ def _mark_asks(entries, wsl, cfg):
             para = reply_end(f) if f else ""
         except OSError:
             continue   # locked or gone for a moment: not asking this time
-        if para and asks_match(para, pats):
-            e["asks"] = para
+        hit = asks_match(para, pats, n) if para else None
+        if hit:
+            e["asks"] = hit[1]
     for k in set(_ask_files) - keep:   # ended sessions: forget them (the server runs for weeks)
         _ask_text.pop(_ask_files.pop(k, ("",))[0], None)
 
 
 def cmd_asks(args):
     """asks: the patterns in use and the sessions that ask now. asks --test "<text>": which pattern matches."""
-    pats, bad = ask_patterns()
+    cfg = read_config()
+    pats, bad = ask_patterns(cfg)
+    n = ask_paragraphs(cfg)
     for p, why in bad:
         print(f"SKIPPED  {p}: {why}")
     if args[:1] == ["--test"]:
         if len(args) != 2:
             print('usage: tracker.py asks --test "<text>"')
             return 2
-        hit = asks_match(args[1], pats)
-        print(f"match: {hit}" if hit else f"no match (last paragraph: {one_line(last_paragraph(args[1]), 80)!r})")
+        hit = asks_match(args[1], pats, n)
+        tested = last_paragraphs(args[1], n)
+        if hit:
+            print(f"match: {hit[0]}" + (f" (paragraph: {one_line(hit[1], 80)!r})" if n > 1 else ""))
+        elif len(tested) > 1:
+            print(f"no match (last {len(tested)} paragraphs: " + " | ".join(repr(one_line(x, 80)) for x in tested) + ")")
+        else:
+            print(f"no match (last paragraph: {one_line(last_paragraph(args[1]), 80)!r})")
         return 0 if hit else 1
     if args:
         print('usage: tracker.py asks [--test "<text>"]')
         return 2
     print("patterns: " + (", ".join(p for p, _ in pats) or "none (asks is off)"))
+    if n > 1:
+        print(f"tested: the last {n} paragraphs of each reply (ask_paragraphs)")
     wsl = wsl_config()
     collect(wsl=bool(wsl))   # sets the /clear aliases, so a cleared session's new transcript is read
     live = [e for e in live_sessions(wsl=wsl).values() if e["entrypoint"] == "cli"]
@@ -1917,6 +1966,10 @@ def cmd_selftest():
                 v = c["notify_after"]
                 check(notify_after_ok(v), f"notify_after: {v} seconds",
                       f"notify_after must be a number from 0 to {NOTIFY_AFTER_MAX}, not {v!r}; {NOTIFY_AFTER} is used")
+            if obj and "ask_paragraphs" in c:
+                v = c["ask_paragraphs"]
+                check(ask_paragraphs_ok(v), f"ask_paragraphs: {v}",
+                      f"ask_paragraphs must be a whole number from 1 to {ASK_PARAGRAPHS_MAX}, not {v!r}; 1 is used")
             if obj and "ask_patterns" in c:
                 pats, bad = ask_patterns(c)
                 check(not bad, f"ask_patterns: {len(pats)} patterns",

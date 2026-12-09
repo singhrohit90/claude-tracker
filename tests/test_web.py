@@ -142,7 +142,25 @@ class Web(unittest.TestCase):
         st, j = self.asks({"text": "Done.\n\nShall I push?"})
         self.assertEqual(st, 200)
         self.assertEqual(j, {"patterns": [tracker.DEFAULT_ASK], "skipped": [], "match": tracker.DEFAULT_ASK,
-                             "paragraph": "Shall I push?"})
+                             "paragraph": "Shall I push?", "paragraphs": 1, "tested": ["Shall I push?"]})
+
+    def test_asks_test_with_ask_paragraphs_agrees_with_the_command_line(self):
+        """#26: with "ask_paragraphs": 3 a question above a trailing list matches, on the panel and in the CLI."""
+        import tracker
+        p = os.path.join(self.dir.name, "tracker-config.json")
+        with open(p, "w", encoding="utf-8") as f:
+            json.dump({"ask_paragraphs": 3}, f)
+        self.addCleanup(self.unset_config, p)
+        text = "The PR will say Refs #14 rather than closing it.\n\nMay I push the branch and open the PR?\n\nFiles changed:\n- commands/shared/create-issue-temp.md (new)\n\nNot done yet:\n- Push and PR: waiting for your yes."
+        st, j = self.asks({"text": text})
+        self.assertEqual((st, j["match"], j["paragraph"], j["paragraphs"]),
+                         (200, tracker.DEFAULT_ASK, "May I push the branch and open the PR?", 3))
+        self.assertEqual(len(j["tested"]), 3)
+        cli = subprocess.run([sys.executable, os.path.join(ROOT, "tracker.py"), "asks", "--test", text],
+                             env=dict(os.environ, TRACKER_HOME=self.dir.name), capture_output=True, text=True,
+                             encoding="utf-8", timeout=30)
+        self.assertEqual(cli.returncode, 0, cli.stdout)
+        self.assertIn("match: " + tracker.DEFAULT_ASK, cli.stdout)
 
     def test_asks_test_no_match_shows_the_paragraph(self):
         st, j = self.asks({"text": "Question: which site first?\n\nDone, pushed."})
@@ -187,8 +205,8 @@ class Web(unittest.TestCase):
             self.assertEqual((st, j), (400, {"error": "bad body"}), raw)
 
     def test_asks_test_a_long_reply_trimmed_like_the_page_still_matches(self):
-        """The page keeps the UTF-8 body at 9,000 bytes or less (askBody): first the last paragraph only, then,
-        if that alone is too long, text dropped from its front."""
+        """The page keeps the UTF-8 body at 9,000 bytes or less (askBody): first the tested paragraphs only (the
+        last one here: no "ask_paragraphs" set), then, if that is still too long, text dropped from its front."""
         def page_body(text):
             size = lambda s: len(json.dumps({"text": s}, ensure_ascii=False).encode())   # noqa: E731
             if size(text) <= 9000:

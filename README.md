@@ -365,7 +365,7 @@ Your own settings go in one file, `$env:USERPROFILE\.claude\tracker-config.json`
   any other value uses 5 and `selftest` says FAIL).
 - **ask_patterns**: when a reply counts as asking you (❓ on the page, and a notification). A list of regular
   expressions, tried on the last paragraph (the text after the last blank line) of the session's last reply only (a `?` in earlier text or in code
-  above it does not count), case-insensitive, with `^` and `$` at the start and end of each line. Without
+  above it does not count; see **ask_paragraphs** below to test more), case-insensitive, with `^` and `$` at the start and end of each line. Without
   this setting: the last paragraph ends with `?` (bold or code marks after it allowed). Setting it replaces
   that default, so keep `"default"` in your list if you still want it; `[]` turns asking off. Example:
   ```json
@@ -379,12 +379,20 @@ Your own settings go in one file, `$env:USERPROFILE\.claude\tracker-config.json`
   python tracker.py asks --test "Question: which site first"
   ```
   It prints `match: <pattern>` (exit code 0; `default` shows as its regular expression) or
-  `no match (last paragraph: '...')` (exit code 1), after a `SKIPPED` line for each bad pattern.
+  `no match (last paragraph: '...')` (exit code 1), after a `SKIPPED` line for each bad pattern. With
+  `ask_paragraphs` above 1 it prints `match: <pattern> (paragraph: '...')` or
+  `no match (last 3 paragraphs: '...' | '...' | '...')`, newest first.
   `python tracker.py asks` prints the patterns in use and the sessions asking now (also ones you clicked on the
   page; with WSL set up it reads WSL too, which starts the distro if it is stopped).
   On the page, the **❓ patterns** chip (next to "✋ Waiting for me") opens a panel with the same information:
   the patterns in use, the skipped ones with the reason, and a box to paste a reply and test it, with the same
   result as `asks --test`. The panel only reads; change the patterns in `tracker-config.json`.
+- **ask_paragraphs**: how many of the last paragraphs of a reply are tested, each on its own, newest first: a
+  whole number from 1 to 5, default 1. Claude often asks and then adds a short list ("Files changed: ...",
+  "Not done yet: ..."); each such block is a paragraph of its own, so `"ask_paragraphs": 3` still finds a question
+  two blocks up. The matching paragraph is what the row and the notification show. The cost: a reply that quotes
+  a question and then answers it can be marked ❓ too. Another value is ignored (1 is used) and named by
+  `selftest`.
 
 **Let the tracker propose the areas.** It looks at the folders your past sessions ran in and proposes one area
 per folder used two or more times:
@@ -573,7 +581,8 @@ opening a browser.
   seconds gives none by design.
 - **A question is not shown as ❓ (or a plain reply is):** run `python tracker.py asks --test "<the last
   paragraph>"` to see which pattern matches, and adjust `ask_patterns` (Project areas). Only the last
-  paragraph of the last reply counts.
+  paragraph of the last reply counts, or the last N with `ask_paragraphs`; a question above a list needs
+  `ask_paragraphs` (Project areas).
 - **A session open in a window is not under Running:** check its status file exists in
   `$env:USERPROFILE\.claude\sessions\`. A session started before `install` shows but its end is not recorded;
   restart it.
