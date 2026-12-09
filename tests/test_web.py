@@ -1688,6 +1688,76 @@ class OpenApp(unittest.TestCase):
         self.assertEqual(opened, [f"http://127.0.0.1:{self.w.PORT}/"])
         self.assertIn("open-app: cannot start", self.log())
 
+    # ---- serve shows the app, not a tab (#24)
+
+    def test_show_page_starts_the_app_and_never_asks_the_server(self):
+        started = []
+        with self.mock.patch.object(self.w, "already_running", side_effect=AssertionError("asked")):
+            self.assertEqual(self.w.show_page("http://x/", find=lambda: self.chrome, start=started.append,
+                                              browse=self.fail, port=self.w.DEFAULT_PORT), "app")
+        self.assertEqual(started, [self.chrome])
+
+    def test_show_page_on_another_port_opens_the_browser(self):
+        """The app always loads the default port it was installed from."""
+        opened = []
+        self.assertEqual(self.w.show_page("http://x/", find=self.fail, start=self.fail, browse=opened.append,
+                                          port=48000), "browser")
+        self.assertEqual(opened, ["http://x/"])
+
+    def test_show_page_never_raises(self):
+        def boom(*a):
+            raise RuntimeError("boom")
+        self.assertEqual(self.w.show_page("http://x/", find=boom, start=self.fail, browse=boom,
+                                          port=self.w.DEFAULT_PORT), "browser")
+        self.assertIn("serve: cannot look for the app", self.log())
+        self.assertIn("serve: cannot open the browser", self.log())
+
+    def test_show_page_without_the_app_opens_the_browser(self):
+        opened = []
+        self.w.show_page("http://x/", find=lambda: None, start=self.fail, browse=opened.append,
+                         port=self.w.DEFAULT_PORT)
+        self.assertEqual(opened, ["http://x/"])
+
+    def test_show_page_with_a_broken_shortcut_opens_the_browser_and_logs(self):
+        def broken(p):
+            raise FileNotFoundError(2, "chrome_proxy.exe missing")
+        opened = []
+        self.w.show_page("http://x/", find=lambda: self.chrome, start=broken, browse=opened.append,
+                         port=self.w.DEFAULT_PORT)
+        self.assertEqual(opened, ["http://x/"])
+        self.assertIn("serve: cannot start", self.log())
+
+    def test_serve_already_running_shows_the_page_unless_no_browser(self):
+        shown = []
+        with self.mock.patch.object(self.w, "already_running", return_value=True), \
+                self.mock.patch.object(self.w, "show_page", side_effect=shown.append), \
+                self.mock.patch.object(self.w.webbrowser, "open", side_effect=AssertionError("tab")):
+            self.assertEqual(self.w._serve(["--no-browser"]), 0)
+            self.assertEqual(shown, [])
+            self.assertEqual(self.w._serve([]), 0)
+        self.assertEqual(shown, [f"http://127.0.0.1:{self.w.PORT}/"])
+
+    def test_serve_starting_shows_the_page_unless_no_browser(self):
+        class Stub:
+            def __init__(self, *a):
+                pass
+
+            def serve_forever(self):
+                pass
+
+            def server_close(self):
+                pass
+        for args, want in ((["--no-browser"], 0), ([], 1)):
+            shown = []
+            with self.mock.patch.object(self.w, "already_running", return_value=False), \
+                    self.mock.patch.object(self.w, "Server", Stub), \
+                    self.mock.patch.object(self.w, "notifier"), \
+                    self.mock.patch.object(self.w, "sweep_temp"), \
+                    self.mock.patch.object(self.w, "show_page", side_effect=shown.append), \
+                    self.mock.patch.object(self.w.webbrowser, "open", side_effect=AssertionError("tab")):
+                self.assertEqual(self.w._serve(args), 0)
+            self.assertEqual(len(shown), want, args)
+
     def test_open_app_command_with_no_app_and_no_server_exits_1(self):
         import tracker
         with self.mock.patch.object(self.w, "open_app", return_value=None), \

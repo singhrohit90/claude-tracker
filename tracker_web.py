@@ -21,9 +21,10 @@ HKCU\\Software\\Classes\\AppUserModelId\\ClaudeTracker.Sessions, and each due on
 HKCU\\Software\\Classes\\claude-tracker (rewritten when missing or different), whose command `tracker.py open-app`
 (open_app, a separate process) starts the installed app's Start-menu shortcut. "notify": false in tracker-config.json turns this off.
 It reads WSL only while the page's WSL box is ticked. The page is also an installable app (manifest, icons and a
-service worker that caches nothing), whose taskbar icon shows how many sessions wait.
-Nothing else calls out, starts or ends a process. Runs until log-off or the page's Stop server button (POST /api/stop).
-If a tracker page is already running on the port, it just opens the browser and exits.
+service worker that caches nothing), whose taskbar icon shows how many sessions wait. Showing the page at start
+(serve without --no-browser) starts that app's Start-menu shortcut when it is installed, else opens the browser
+(show_page). Nothing else calls out, starts or ends a process. Runs until log-off or the page's Stop server button
+(POST /api/stop). If a tracker page is already running on the port, it just shows the page and exits.
 """
 import base64
 import datetime as dt
@@ -45,7 +46,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import tracker as t
 
-PORT = int(os.environ.get("TRACKER_PORT") or 47321)
+DEFAULT_PORT = 47321
+PORT = int(os.environ.get("TRACKER_PORT") or DEFAULT_PORT)
 TOKEN = secrets.token_urlsafe(16)
 RUN = secrets.token_hex(8)   # names this server run (not a secret): a page from an earlier run reloads itself
 
@@ -1279,6 +1281,30 @@ def open_app(start=None, find=find_app, running=None, browse=webbrowser.open):
     return None
 
 
+def show_page(url, find=find_app, start=None, browse=webbrowser.open, port=None):
+    """serve without --no-browser (the Start-menu shortcut, sessions.cmd; issue #24): start the installed app's
+    shortcut when there is one, else open url in the browser; returns "app" or "browser". Unlike open_app it never
+    asks already_running(): while this server is starting, the port is bound but not answering yet. The app always
+    loads the default port it was installed from, so on another TRACKER_PORT the browser opens url instead. Never
+    raises: a failed open must not stop the server. Whether the app window comes to the front is checked on screen
+    (issue #24 step 4), not here."""
+    try:
+        lnk = find() if (PORT if port is None else port) == DEFAULT_PORT else None
+        if lnk:
+            try:
+                (start or os.startfile)(lnk)
+                return "app"
+            except (OSError, AttributeError) as e:   # a shortcut left behind by an uninstalled browser; no startfile
+                t.log(f"serve: cannot start {lnk}: {e!r}")
+    except Exception as e:
+        t.log(f"serve: cannot look for the app: {e!r}")
+    try:
+        browse(url)
+    except Exception as e:
+        t.log(f"serve: cannot open the browser: {e!r}")
+    return "browser"
+
+
 def _plain(s, n):
     """One line of at most n characters, without control characters."""
     s = re.sub(r"[\x00-\x1f\x7f]+", " ", str(s or "")).strip()
@@ -1557,8 +1583,9 @@ def _serve(args):
     for attempt in range(5):
         if already_running():
             if "--no-browser" not in args:
-                webbrowser.open(url)
-            say(f"Already running: {url}")
+                say(f"Already running: {url} (opened in the {show_page(url)})")
+            else:
+                say(f"Already running: {url}")
             return 0
         try:
             server = Server(("127.0.0.1", PORT), Handler)
@@ -1570,7 +1597,7 @@ def _serve(args):
     sweep_temp()
     say(f"Claude sessions page: {url}  (runs until log-off, the Stop server button, or Ctrl+C)")
     if "--no-browser" not in args:
-        webbrowser.open(url)
+        say(f"Opened in the {show_page(url)}.")
     stop = threading.Event()
     if os.name == "nt":
         threading.Thread(target=notifier, args=(stop,), daemon=True).start()

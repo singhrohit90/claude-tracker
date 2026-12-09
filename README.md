@@ -103,7 +103,8 @@ About 10 minutes.
    vanish instead of moving on. `/exit` each one and resume it with `claude --resume <id>`.
 
 5. **Open the page.** Double-click `sessions.cmd` in the clone. It starts the page server (no window stays
-   open) and opens `http://127.0.0.1:47321/` in your browser. The server listens on `127.0.0.1` only, uses about
+   open) and opens `http://127.0.0.1:47321/` in your browser, or the taskbar app once it is installed
+   ([below](#notifications-and-the-taskbar-app-windows)). The server listens on `127.0.0.1` only, uses about
    25 MB, and runs until you sign out or press **Stop server** on the page. If no page opens, see
    [Troubleshooting](#troubleshooting). In Claude Code, `/sessions` opens the page
    while the server runs.
@@ -291,7 +292,10 @@ You do not need to keep the page open to see that a session needs you.
 - **Taskbar app.** In Chrome or Edge, open the page and choose **Install** (the icon at the right of the address
   bar, or the menu: Chrome: Cast, save and share > Install page as app; Edge: Apps > Install this site as an app). Pin it to the taskbar. While its window is
   open, also minimised, the taskbar icon shows how many sessions wait, the same number as the page title's
-  `(n)`. With the window closed there is no number, but the notifications still come.
+  `(n)`. With the window closed there is no number, but the notifications still come. Once the app is installed,
+  `sessions.cmd` and the Start-menu shortcut `claude-session-tracker` open the app window (or bring it to the
+  front) instead of a browser tab (on the default port only: the app always loads port 47321, so with another
+  `TRACKER_PORT` the browser opens); `python tracker.py open` still opens the browser.
 
 One-time Windows setup (Windows 11 names; on Windows 10 these are Focus assist and its Priority list, not tested):
 1. The first notification registers the name **claude-session-tracker** for your user (registry key
