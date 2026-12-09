@@ -259,7 +259,7 @@ python tracker.py open-app             # open the taskbar app's window (Notifica
   then exits 3), a red box at the top of the page shows its warning until you dismiss it.
 - **Back up now** and the last backup time appear once a backup is set up (below).
 - The page is served to `127.0.0.1` only. Its buttons send a token that changes each time the server starts,
-  so a page left open reloads itself once it sees the restarted server (within 30 s, or 3 s after **Stop
+  so a page left open reloads itself once it sees the restarted server (within 30 s, or 1 s after **Stop
   server**; at once when you switch back to it).
 
 ## Notifications and the taskbar app (Windows)

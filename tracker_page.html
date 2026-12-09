@@ -494,7 +494,7 @@ $("#stop").onclick=async()=>{if(!confirm("Stop the sessions page server?\nStart 
  catch(e){return toast("Page server not reachable")}stopped=true;live={};patch();
  const b=$("#banner");b.textContent="Server stopped. Start it again with the claude-session-tracker shortcut (Start menu); this page reloads by itself when it is back.";b.classList.add("show");
  const back=setInterval(async()=>{try{const r=await fetch("/ping",{cache:"no-store"});const run=r.ok&&(await r.json()).run;
-  if(run&&run!==RUN){clearInterval(back);stopped=false;load()}}catch(e){}},3000)};   // load() reloads the page
+  if(run&&run!==RUN){clearInterval(back);stopped=false;load()}}catch(e){}},1000)};   // load() reloads the page
 $("#q").oninput=redraw;$("#done").onchange=redraw;$("#headless").onchange=()=>load();
 try{$("#wsl").checked=localStorage.getItem("wsl")!=="0"}catch(e){$("#wsl").checked=true}
 $("#wsl").onchange=()=>{try{localStorage.setItem("wsl",$("#wsl").checked?"1":"0")}catch(e){}load();poll()};restoreState();load();poll();setInterval(()=>load(true),30000);
