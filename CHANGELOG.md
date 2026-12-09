@@ -8,7 +8,7 @@
   into a Windows line and a WSL line, so same-named folders are told apart; chips with a count of 0, and the areas
   of an environment not chosen, are dimmed; a row's single diff button no longer shows a long repo name;
   the tools on the right are three rows (expand, collapse and search; done, headless and WSL; backup and Server).
-- With the taskbar app installed, `sessions.cmd` and the Start-menu shortcut open the app window (or bring it to
+- With the taskbar app installed, `sessions.cmd` and the `claude-session-tracker` Start-menu shortcut open the app window (or bring it to
   the front) instead of a browser tab; without the app they open the browser as before. Issue #24.
 - Page: the **Stop server** button is now a **Server ▾** menu with **Restart server** (new POST `/api/restart`):
   the server starts a new copy of itself from the clone's current code once it has closed its port, and the open

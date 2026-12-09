@@ -37,8 +37,9 @@ private Git repo of yours; the **diff** button and `git pushdiff` fetch from you
   (`claude`) installed and run at least once.
 - Python 3.8 or newer on the PATH as `python` and `pythonw` (standard library only, nothing to `pip install`).
   The python.org installer with "Add python.exe to PATH" ticked is enough. The Microsoft Store shortcut is not.
-- Git for Windows. The optional backup also needs `git config --global user.name` / `user.email` set.
-- Optional: WSL 2 (to track sessions you run in a Linux distro), Windows Terminal (for diffs of WSL repos),
+- [Git for Windows](https://git-scm.com/download/win). The optional backup also needs `git config --global user.name` / `user.email` set.
+- Optional: Chrome or Edge (for the taskbar app), WSL 2 (to track sessions you run in a Linux distro;
+  `wsl --install` in an admin PowerShell, then restart), Windows Terminal (for diffs of WSL repos),
   [git-pushdiff](https://github.com/singhrohit90/git-pushdiff) with VS Code or IntelliJ (for the **diff** button),
   the GitHub CLI `gh`.
 
@@ -209,7 +210,8 @@ python tracker.py open-app             # open the taskbar app's window (Notifica
   shows the sum of its parts. It needs the [status-line](https://github.com/singhrohit90/status-line) script
   (v1.1.0 or newer) as your status line: it saves the cost to `~/.claude/session-cost/`, which `install` and
   `wsl-setup` create. Sessions with no status line (headless runs, sessions before this was set up) show none.
-- **Filters** at the top: by group, by Windows / WSL, by project area (see below), and "Waiting for me".
+- **Filters** at the top: by group, by Windows / WSL, by project area (see below; one line for Windows areas and
+  one for WSL, and chips with no sessions are dimmed), "✋ Waiting for me" and the **❓ patterns** panel.
   Ticking the **headless** checkbox also shows `claude -p` runs (Claude Code run by scripts, with no window) and the session IDs a
   session leaves behind when you type `/clear`. Click a group heading to collapse it. A session that just
   ended stays in Running for 4 s with "exiting…", "parking…" or "closing…". The live status (working, ✋, ❓,
@@ -276,22 +278,24 @@ You do not need to keep the page open to see that a session needs you.
 
   ```
   ✋ my-project-261208                    ❓ my-project-261208
-  approve Bash                           Question: who enables notifications for the team?
+  approve Bash                           Shall I push the branch now?
   C:\work\my-project                     WSL /home/me/my-project
   ```
 
-  The icon is written to `toast-icon.png` in the data folder; if that fails, the notification comes without it. Click it (or
+  The icon is written to `toast-icon.png` in `~/.claude` (see Files); if that fails, the notification comes without it. Click it (or
   **Open tracker**): with the taskbar app installed (below), that opens its window or brings it to the front;
   without it, the page opens in your default browser. (The click runs `tracker.py open-app` through the URL scheme
   `claude-tracker:`, which the server registers for your user when it shows a notification.) One notification each time a session gets stuck; a prompt you answer within 5 seconds
   gives none (the delay is the `notify_after` setting). Sessions already waiting on a prompt when the server starts get one too; a question asked before
   it started (overnight, before sign-in) gets none, but still shows ❓ on the page. It works with no browser open, as long
   as the page server runs: install the Startup shortcut (Install step 5), or double-click `sessions.cmd` after each
-  sign-in. WSL sessions are included only while the page is open with its **WSL** box ticked (and for a minute
-  after). A notification that fails to show is tried again after 15 s, up to 3 times (`notifications:` lines in
-  `tracker.log`).
+  sign-in. WSL sessions are included only while the page is open with its **WSL** box ticked (and for 3 minutes
+  after). A notification that fails to show is tried again after 15 s (or `notify_after`, if longer), at most 3
+  attempts in all (`notifications:` lines in `tracker.log`).
 - **Taskbar app.** In Chrome or Edge, open the page and choose **Install** (the icon at the right of the address
-  bar, or the menu: Chrome: Cast, save and share > Install page as app; Edge: Apps > Install this site as an app). Pin it to the taskbar. While its window is
+  bar, or the menu: Chrome: Cast, save and share > Install page as app; Edge: Apps > Install this site as an app).
+  Keep the proposed name **Claude sessions**: the tracker finds the app by that name, and if it is renamed,
+  notification clicks and the shortcut open the browser instead. Pin it to the taskbar. While its window is
   open, also minimised, the taskbar icon shows how many sessions wait, the same number as the page title's
   `(n)`. With the window closed there is no number, but the notifications still come. Once the app is installed,
   `sessions.cmd` and the Start-menu shortcut `claude-session-tracker` open the app window (or bring it to the
@@ -353,7 +357,8 @@ Notes:
 
 ## Project areas (optional)
 
-The filters at the top of the page are the same for everyone: group, Windows / WSL and "Waiting for me".
+The filters at the top of the page are the same for everyone: group, Windows / WSL, "✋ Waiting for me" and
+**❓ patterns**.
 Your own settings go in one file, `$env:USERPROFILE\.claude\tracker-config.json`, which is not in the repo:
 
 - **areas**: extra filter buttons by where a session's folder is, for example "work" and "personal";
@@ -391,8 +396,9 @@ Your own settings go in one file, `$env:USERPROFILE\.claude\tracker-config.json`
   whole number from 1 to 5, default 1. Claude often asks and then adds a short list ("Files changed: ...",
   "Not done yet: ..."); each such block is a paragraph of its own, so `"ask_paragraphs": 3` still finds a question
   two blocks up. The matching paragraph is what the row and the notification show. The cost: a reply that quotes
-  a question and then answers it can be marked ❓ too. Another value is ignored (1 is used) and named by
-  `selftest`.
+  a question and then answers it can be marked ❓ too. Another value uses 1 and `selftest` says FAIL.
+  To try several paragraphs, paste the reply into the **❓ patterns** panel on the page, or in PowerShell write a
+  blank line as `` `n`n ``: `python tracker.py asks --test "Shall I push?`n`nFiles changed: a.py"`.
 
 **Let the tracker propose the areas.** It looks at the folders your past sessions ran in and proposes one area
 per folder used two or more times:
@@ -415,7 +421,8 @@ with you.
   "ignore": ["node_modules", "~/scratch", "C:/temp/eval-*"],
   "notify": true,
   "notify_after": 5,
-  "ask_patterns": ["default"]
+  "ask_patterns": ["default"],
+  "ask_paragraphs": 1
 }
 ```
 Every setting is optional; leave out the ones you do not need. If the file does not exist, create it with
@@ -515,8 +522,8 @@ To use another port than 47321, set it for your user:
    Remove-Item "$env:APPDATA\Microsoft\Windows\Start Menu\Programs\claude-session-tracker.lnk", "$env:APPDATA\Microsoft\Windows\Start Menu\Programs\Startup\claude-session-tracker.lnk"
    Unregister-ScheduledTask -TaskName claude-tracker-backup
    ```
-   Remove the notifications' app name and URL scheme, uninstall the taskbar app if you installed it (in its window: the
-   menu > Uninstall), and remove claude-session-tracker from Settings > System > Notifications > Set priority
+   Remove the notifications' app name and URL scheme, uninstall the taskbar app **Claude sessions** if you installed it (in its
+   window: the menu > Uninstall), and remove claude-session-tracker from Settings > System > Notifications > Set priority
    notifications if you added it:
    ```powershell
    Remove-Item -Recurse "HKCU:\Software\Classes\AppUserModelId\ClaudeTracker.Sessions" -ErrorAction SilentlyContinue
@@ -548,9 +555,9 @@ Check: `tracker.py hook` no longer appears in `settings.json`, and a new session
 | `~/.claude/diff-warnings.json` | Windows only: warnings from diff runs (the repo changed while the viewer was open), until dismissed on the page |
 | `~/.claude/toast-icon.png` | Windows only: the notifications' icon, written by the page server |
 | `~/.claude/restart.log` | Errors of the server that **Restart server** started (empty when it started fine) |
-| `~/.claude/notify-sent.json` | Notifications already shown, handed to the next run during a restart, then removed |
+| `~/.claude/notify-sent.json` | The notifications' state (what was shown, what is waiting), handed to the next run during a restart, then removed |
 | `~/.claude/session-cost/<id>.json` | Each session's cost, saved by the status-line script (created empty by `install` / `wsl-setup`) |
-| `~/.claude/tracker-config.json` | Your settings: project areas, ignored folders, `"notify": false`, `notify_after`, `ask_patterns` (optional) |
+| `~/.claude/tracker-config.json` | Your settings: `areas`, `ignore`, `diff`, `notify`, `notify_after`, `ask_patterns`, `ask_paragraphs` (all optional) |
 | `~/.claude/tracker-wsl.json` | Windows only: which WSL distro and user to read (written by `wsl-setup`) |
 | `~/.claude/tracker/session-rules.md` | The rules the session commands follow (written by `install` / `wsl-setup`) |
 | `~/.claude/tracker-backup/` | Windows only: clone of your private backup repo (optional) |
@@ -579,6 +586,9 @@ opening a browser.
   scripts or notifications), check Settings > System > Notifications (on, claude-session-tracker allowed, Do
   not disturb as above), and that the page server is running (started, or restarted after an update). A prompt answered within `notify_after` (5)
   seconds gives none by design.
+- **After Restart server the page stays unreachable:** read `~/.claude/restart.log` (the new server's errors,
+  for example after a `git pull` that needs `python tracker.py install`), fix the cause, then double-click
+  `sessions.cmd`.
 - **A question is not shown as ❓ (or a plain reply is):** run `python tracker.py asks --test "<the last
   paragraph>"` to see which pattern matches, and adjust `ask_patterns` (Project areas). Only the last
   paragraph of the last reply counts, or the last N with `ask_paragraphs`; a question above a list needs
@@ -615,9 +625,10 @@ opening a browser.
 
 ## Develop
 
-- Tests: `python -m unittest discover -s tests` (Windows, and `python3` in WSL; some tests start a local
-  server). The result starts with `OK`; one page test is skipped without Node.js, and the `Install` tests are
-  skipped off Windows.
+- Tests: from the clone, `python -m unittest discover -s tests` on Windows; in WSL, from a clone there,
+  `python3 -m unittest discover -s tests`. Some tests start a local server on a free port. The result starts with
+  `OK`, usually `OK (skipped=N)`: a page test needs Node.js, and some tests run only on Windows or only on Linux.
+- Describe each user-visible change in CHANGELOG.md under `## Unreleased`.
 - The page (`tracker_page.html`) is read on every request; changes to the Python files need a server restart.
 - After changing `commands/*.md` or `docs/session-rules.md`, run `python tracker.py install` (and `wsl-setup`)
   to install them.
@@ -648,15 +659,16 @@ Versions follow semantic versioning, `vMAJOR.MINOR.PATCH`:
 
 The version lives in the git tag and in [CHANGELOG.md](CHANGELOG.md) only (no version file). To release
 (needs push rights and the GitHub CLI `gh`, logged in):
-1. Add a `## vX.Y.Z (YYYY-MM-DD)` section at the top of CHANGELOG.md, commit it on `main`, push `main`.
+1. In CHANGELOG.md rename `## Unreleased` to `## vX.Y.Z (YYYY-MM-DD)`, commit it on `main`, push `main`.
 2. Tag and push only that tag (PowerShell):
    ```powershell
    git tag -a vX.Y.Z -m "vX.Y.Z"
    git push origin vX.Y.Z
    ```
-3. Publish the notes from that CHANGELOG section:
+3. Save that section's text (without its heading) to a file outside the repo, then publish it from the file
+   (passing it inline with `--notes "..."` breaks in PowerShell, where `` ` `` is the escape character):
    ```powershell
-   gh release create vX.Y.Z --title "vX.Y.Z" --notes "<the section's text>"
+   gh release create vX.Y.Z --title "vX.Y.Z" --notes-file <file>
    ```
 
 ## License
