@@ -292,6 +292,12 @@ class SelftestSettings(unittest.TestCase):
             self.assertEqual(code, 1)
 
 
+    def test_ask_paragraphs_is_checked(self):
+        self.assertIn("OK    ask_paragraphs: 3", self.run_selftest('{"ask_paragraphs": 3}')[1])
+        for bad in ("0", "9", '"x"', "true", "3.0"):
+            self.assertIn("FAIL  ask_paragraphs must be a whole number from 1 to 5",
+                          self.run_selftest('{"ask_paragraphs": %s}' % bad)[1], bad)
+
     def test_notify_after_is_checked(self):
         self.assertIn("OK    notify_after: 0 seconds", self.run_selftest('{"notify_after": 0}')[1])
         self.assertIn("FAIL  notify_after must be a number", self.run_selftest('{"notify_after": "5"}')[1])
@@ -1023,6 +1029,56 @@ class Live(unittest.TestCase):
         self.assertEqual(ny["s1"]["why"], "asks: Shall I fast-forward local main and start /release-ready?")
         self.assertEqual(ny["s1"]["episode"], "asks: Shall I fast-forward local main and start /release-ready?")
         self.assertIsNone(ny["s5"]["episode"])               # a permission prompt has none
+
+    EXAMPLE = "The PR will say Refs #14 rather than closing it.\n\nMay I push the branch and open the PR?\n\nFiles changed:\n- commands/shared/create-issue-temp.md (new)\n\nNot done yet:\n- Push and PR: waiting for your yes."   # issue #26: the question is the 3rd paragraph from the end
+
+    def test_ask_paragraphs_finds_a_question_above_a_trailing_list(self):
+        pats = tracker.ask_patterns({})[0]
+        for n in (1, 2):
+            self.assertIsNone(tracker.asks_match(self.EXAMPLE, pats, n), n)
+        self.assertEqual(tracker.asks_match(self.EXAMPLE, pats, 3),
+                         (tracker.DEFAULT_ASK, "May I push the branch and open the PR?"))
+        self.assertEqual(tracker.asks_match("Old?\n\nNew?\n\nlist", pats, 3)[1], "New?")   # newest wins
+        self.assertEqual(tracker.last_paragraphs("a\n\nb\n\nc", 5), ["c", "b", "a"])
+        # a fenced block with a blank line inside stays one paragraph: its "?" is code, not a question
+        code = "Here is the query I ran:\n\n```sql\nSELECT * FROM t WHERE id = ?\n\nORDER BY id\n```"
+        self.assertIsNone(tracker.asks_match(code, pats, 3))
+        self.assertEqual(len(tracker.last_paragraphs(code, 5)), 2)
+        # with n = 1 the split is the old one; ```inline``` at a line start is no fence
+        odd = "```npm test``` first.\n\nShall I go?\n\nDone."
+        self.assertEqual(tracker.last_paragraph(odd), "Done.")
+        self.assertEqual(tracker.last_paragraphs(odd, 3), ["Done.", "Shall I go?", "```npm test``` first."])
+        self.assertEqual(tracker.last_paragraph(code), "ORDER BY id\n```")
+
+    def test_ask_paragraphs_setting_falls_back_to_1(self):
+        for v in (0, 9, "x", True, 3.0, None):
+            self.assertEqual(tracker.ask_paragraphs({"ask_paragraphs": v}), 1, v)
+        self.assertEqual(tracker.ask_paragraphs({}), 1)
+        self.assertEqual(tracker.ask_paragraphs({"ask_paragraphs": 3}), 3)
+
+    def test_ask_paragraphs_change_needs_no_new_transcript_read(self):
+        self.setup_asks()
+        self.put(1, status="idle")
+        self.reply("s1", self.said(self.EXAMPLE))
+        self.assertEqual(self.status()["sessions"]["s1"]["asks"], "")
+        with unittest.mock.patch.object(tracker, "last_reply", side_effect=AssertionError("read again")):
+            self.config(ask_paragraphs=3)
+            self.assertEqual(self.status()["sessions"]["s1"]["asks"], "May I push the branch and open the PR?")
+            ny = tracker.needs_you(lambda p, t: True)
+            self.assertEqual(ny["s1"]["episode"], "asks: May I push the branch and open the PR?")
+
+    def test_asks_command_with_ask_paragraphs(self):
+        self.setup_asks()
+        self.config(ask_paragraphs=3)
+        out = io.StringIO()
+        with unittest.mock.patch("sys.stdout", out):
+            self.assertEqual(tracker.main(["asks", "--test", self.EXAMPLE]), 0)
+            self.assertEqual(tracker.main(["asks", "--test", "One.\n\nTwo.\n\nThree."]), 1)
+            self.assertEqual(tracker.main(["asks", "--test", "Done, pushed."]), 1)
+        self.assertIn("match: " + tracker.DEFAULT_ASK + " (paragraph: 'May I push the branch and open the PR?')",
+                      out.getvalue())
+        self.assertIn("no match (last 3 paragraphs: 'Three.' | 'Two.' | 'One.')", out.getvalue())
+        self.assertIn("no match (last paragraph: 'Done, pushed.')", out.getvalue())
 
     def test_question_inside_a_closing_code_fence_does_not_count(self):
         pats = tracker.ask_patterns({})[0]

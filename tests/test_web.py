@@ -2,12 +2,14 @@
 import json
 import os
 import re
+import shutil
 import socket
 import subprocess
 import sys
 import tempfile
 import time
 import unittest
+import unittest.mock
 import urllib.error
 import urllib.request
 
@@ -140,7 +142,25 @@ class Web(unittest.TestCase):
         st, j = self.asks({"text": "Done.\n\nShall I push?"})
         self.assertEqual(st, 200)
         self.assertEqual(j, {"patterns": [tracker.DEFAULT_ASK], "skipped": [], "match": tracker.DEFAULT_ASK,
-                             "paragraph": "Shall I push?"})
+                             "paragraph": "Shall I push?", "paragraphs": 1, "tested": ["Shall I push?"]})
+
+    def test_asks_test_with_ask_paragraphs_agrees_with_the_command_line(self):
+        """#26: with "ask_paragraphs": 3 a question above a trailing list matches, on the panel and in the CLI."""
+        import tracker
+        p = os.path.join(self.dir.name, "tracker-config.json")
+        with open(p, "w", encoding="utf-8") as f:
+            json.dump({"ask_paragraphs": 3}, f)
+        self.addCleanup(self.unset_config, p)
+        text = "The PR will say Refs #14 rather than closing it.\n\nMay I push the branch and open the PR?\n\nFiles changed:\n- commands/shared/create-issue-temp.md (new)\n\nNot done yet:\n- Push and PR: waiting for your yes."
+        st, j = self.asks({"text": text})
+        self.assertEqual((st, j["match"], j["paragraph"], j["paragraphs"]),
+                         (200, tracker.DEFAULT_ASK, "May I push the branch and open the PR?", 3))
+        self.assertEqual(len(j["tested"]), 3)
+        cli = subprocess.run([sys.executable, os.path.join(ROOT, "tracker.py"), "asks", "--test", text],
+                             env=dict(os.environ, TRACKER_HOME=self.dir.name), capture_output=True, text=True,
+                             encoding="utf-8", timeout=30)
+        self.assertEqual(cli.returncode, 0, cli.stdout)
+        self.assertIn("match: " + tracker.DEFAULT_ASK, cli.stdout)
 
     def test_asks_test_no_match_shows_the_paragraph(self):
         st, j = self.asks({"text": "Question: which site first?\n\nDone, pushed."})
@@ -185,8 +205,8 @@ class Web(unittest.TestCase):
             self.assertEqual((st, j), (400, {"error": "bad body"}), raw)
 
     def test_asks_test_a_long_reply_trimmed_like_the_page_still_matches(self):
-        """The page keeps the UTF-8 body at 9,000 bytes or less (askBody): first the last paragraph only, then,
-        if that alone is too long, text dropped from its front."""
+        """The page keeps the UTF-8 body at 9,000 bytes or less (askBody): first the tested paragraphs only (the
+        last one here: no "ask_paragraphs" set), then, if that is still too long, text dropped from its front."""
         def page_body(text):
             size = lambda s: len(json.dumps({"text": s}, ensure_ascii=False).encode())   # noqa: E731
             if size(text) <= 9000:
@@ -1261,6 +1281,135 @@ class Stop(unittest.TestCase):
                     proc.wait(5)
 
 
+class Restart(unittest.TestCase):
+    """Restart server (#25): a real server restarts itself as a new process on the same port and data folder."""
+
+    def post(self, base, path, token):
+        req = urllib.request.Request(base + path, data=b"", method="POST", headers={"X-Tracker-Token": token})
+        try:
+            with urllib.request.urlopen(req, timeout=5) as r:
+                return r.status
+        except urllib.error.HTTPError as e:
+            with e:
+                return e.code
+
+    @staticmethod
+    def ping(base):
+        try:
+            with urllib.request.urlopen(base + "/ping", timeout=1) as r:
+                return json.loads(r.read())["run"]
+        except (OSError, ValueError):
+            return None
+
+    def test_restart_needs_token_then_a_new_run_answers(self):
+        d = tempfile.mkdtemp()
+        port = free_port()
+        base = f"http://127.0.0.1:{port}"
+        env = dict(os.environ, TRACKER_HOME=d, TRACKER_PORT=str(port))
+        proc = subprocess.Popen([sys.executable, os.path.join(ROOT, "tracker.py"), "serve", "--no-browser"],
+                                env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        tok = None
+        try:
+            for _ in range(50):
+                if self.ping(base):
+                    break
+                time.sleep(0.1)
+            run = self.ping(base)
+            tok = re.search(r'const TOKEN="([^"]+)"', urllib.request.urlopen(base + "/", timeout=5)
+                            .read().decode()).group(1)
+            page = urllib.request.urlopen(base + "/", timeout=5).read().decode()
+            self.assertIn("/api/restart", page)
+            self.assertIn("Restart server", page)
+            self.assertEqual(self.post(base, "/api/restart", "wrong"), 403)
+            self.assertIsNone(proc.poll())
+            self.assertEqual(self.ping(base), run)
+            self.assertEqual(self.post(base, "/api/restart", tok), 200)
+            self.assertEqual(proc.wait(10), 0)
+            new = None
+            for _ in range(150):
+                new = self.ping(base)
+                if new and new != run:
+                    break
+                time.sleep(0.1)
+            self.assertTrue(new and new != run, "no new run within 15 s")
+            tok = re.search(r'const TOKEN="([^"]+)"', urllib.request.urlopen(base + "/", timeout=5)
+                            .read().decode()).group(1)
+            self.assertEqual(self.post(base, "/api/backup", tok), 400)   # the new token works (no backup clone: 400)
+            with open(os.path.join(d, "tracker.log"), encoding="utf-8") as f:
+                self.assertIn("page server restarting from the page", f.read())
+        finally:
+            if proc.poll() is None:
+                proc.kill()
+                proc.wait(5)
+            if self.ping(base):   # the new server's PID is unknown: stop it through the page, with its own token
+                try:
+                    tok = re.search(r'const TOKEN="([^"]+)"', urllib.request.urlopen(base + "/", timeout=5)
+                                    .read().decode()).group(1)
+                except (OSError, AttributeError):
+                    pass
+                if tok:
+                    self.post(base, "/api/stop", tok)
+            for _ in range(100):
+                if not self.ping(base):
+                    break
+                time.sleep(0.1)
+            time.sleep(1)
+            shutil.rmtree(d, ignore_errors=True)
+
+    def test_restart_self_uses_no_window_and_never_raises(self):
+        import tracker_web
+        calls = []
+        with tempfile.TemporaryDirectory() as d, unittest.mock.patch.dict(os.environ, {"TRACKER_HOME": d}):
+            self.assertTrue(tracker_web.restart_self(popen=lambda cmd, **kw: calls.append((cmd, kw))))
+            self.assertTrue(os.path.isfile(os.path.join(d, tracker_web.RESTART_LOG)))   # the child's stderr
+        cmd, kw = calls[0]
+        self.assertEqual(cmd[-2:], ["serve", "--no-browser"])
+        self.assertNotIn("env", kw)
+        self.assertNotIn("start_new_session", kw)
+        if os.name == "nt":
+            self.assertEqual(kw["creationflags"], tracker_web.NO_WINDOW)
+        with tempfile.TemporaryDirectory() as d, unittest.mock.patch.dict(os.environ, {"TRACKER_HOME": d}):
+            def boom(*a, **kw):
+                raise OSError("no python")
+            self.assertFalse(tracker_web.restart_self(popen=boom))
+            with open(os.path.join(d, "tracker.log"), encoding="utf-8") as f:
+                self.assertIn("page server restart failed", f.read())
+
+
+class RestartNotifications(unittest.TestCase):
+    """A restart hands the notifications already shown to the next run, so none is shown twice (#25)."""
+
+    def setUp(self):
+        import tracker_web
+        self.w = tracker_web
+        self.d = tempfile.mkdtemp()
+        p = unittest.mock.patch.dict(os.environ, {"TRACKER_HOME": self.d})
+        p.start()
+        self.addCleanup(p.stop)
+        self.addCleanup(shutil.rmtree, self.d, True)
+
+    def test_sent_keys_survive_a_restart_once(self):
+        keys = {("s1", 12), ("s2", 34, "asks: Shall I push?")}
+        self.w.save_sent({"sent": keys})
+        self.assertEqual(self.w.load_sent(), {"sent": keys})
+        self.assertEqual(self.w.load_sent(), {})   # read once: the file is gone
+
+    def test_an_old_hand_over_file_is_ignored(self):
+        self.w.save_sent({"sent": {("s1", 12)}})
+        f = os.path.join(self.d, self.w.NOTIFY_SENT_FILE)
+        old = time.time() - self.w.NOTIFY_SENT_FRESH - 5
+        os.utime(f, (old, old))
+        self.assertEqual(self.w.load_sent(), {})
+        self.assertFalse(os.path.exists(f))
+
+    def test_a_seeded_key_is_not_notified_again(self):
+        import datetime as dt
+        state = {"sent": {("s1", 12)}}
+        since = dt.datetime.now(dt.timezone.utc) - dt.timedelta(seconds=60)
+        blocked = {"s1": {"pid": 12, "since": since, "why": "approve Bash"}}
+        self.assertEqual(self.w.notify_due(blocked, time.time(), state, 0), [])
+
+
 class Notify(unittest.TestCase):
     """Windows notifications for blocked sessions (#15); nothing here shows a real notification."""
 
@@ -1687,6 +1836,76 @@ class OpenApp(unittest.TestCase):
                                                 browse=opened.append))
         self.assertEqual(opened, [f"http://127.0.0.1:{self.w.PORT}/"])
         self.assertIn("open-app: cannot start", self.log())
+
+    # ---- serve shows the app, not a tab (#24)
+
+    def test_show_page_starts_the_app_and_never_asks_the_server(self):
+        started = []
+        with self.mock.patch.object(self.w, "already_running", side_effect=AssertionError("asked")):
+            self.assertEqual(self.w.show_page("http://x/", find=lambda: self.chrome, start=started.append,
+                                              browse=self.fail, port=self.w.DEFAULT_PORT), "app")
+        self.assertEqual(started, [self.chrome])
+
+    def test_show_page_on_another_port_opens_the_browser(self):
+        """The app always loads the default port it was installed from."""
+        opened = []
+        self.assertEqual(self.w.show_page("http://x/", find=self.fail, start=self.fail, browse=opened.append,
+                                          port=48000), "browser")
+        self.assertEqual(opened, ["http://x/"])
+
+    def test_show_page_never_raises(self):
+        def boom(*a):
+            raise RuntimeError("boom")
+        self.assertEqual(self.w.show_page("http://x/", find=boom, start=self.fail, browse=boom,
+                                          port=self.w.DEFAULT_PORT), "browser")
+        self.assertIn("serve: cannot look for the app", self.log())
+        self.assertIn("serve: cannot open the browser", self.log())
+
+    def test_show_page_without_the_app_opens_the_browser(self):
+        opened = []
+        self.w.show_page("http://x/", find=lambda: None, start=self.fail, browse=opened.append,
+                         port=self.w.DEFAULT_PORT)
+        self.assertEqual(opened, ["http://x/"])
+
+    def test_show_page_with_a_broken_shortcut_opens_the_browser_and_logs(self):
+        def broken(p):
+            raise FileNotFoundError(2, "chrome_proxy.exe missing")
+        opened = []
+        self.w.show_page("http://x/", find=lambda: self.chrome, start=broken, browse=opened.append,
+                         port=self.w.DEFAULT_PORT)
+        self.assertEqual(opened, ["http://x/"])
+        self.assertIn("serve: cannot start", self.log())
+
+    def test_serve_already_running_shows_the_page_unless_no_browser(self):
+        shown = []
+        with self.mock.patch.object(self.w, "already_running", return_value=True), \
+                self.mock.patch.object(self.w, "show_page", side_effect=shown.append), \
+                self.mock.patch.object(self.w.webbrowser, "open", side_effect=AssertionError("tab")):
+            self.assertEqual(self.w._serve(["--no-browser"]), 0)
+            self.assertEqual(shown, [])
+            self.assertEqual(self.w._serve([]), 0)
+        self.assertEqual(shown, [f"http://127.0.0.1:{self.w.PORT}/"])
+
+    def test_serve_starting_shows_the_page_unless_no_browser(self):
+        class Stub:
+            def __init__(self, *a):
+                pass
+
+            def serve_forever(self):
+                pass
+
+            def server_close(self):
+                pass
+        for args, want in ((["--no-browser"], 0), ([], 1)):
+            shown = []
+            with self.mock.patch.object(self.w, "already_running", return_value=False), \
+                    self.mock.patch.object(self.w, "Server", Stub), \
+                    self.mock.patch.object(self.w, "notifier"), \
+                    self.mock.patch.object(self.w, "sweep_temp"), \
+                    self.mock.patch.object(self.w, "show_page", side_effect=shown.append), \
+                    self.mock.patch.object(self.w.webbrowser, "open", side_effect=AssertionError("tab")):
+                self.assertEqual(self.w._serve(args), 0)
+            self.assertEqual(len(shown), want, args)
 
     def test_open_app_command_with_no_app_and_no_server_exits_1(self):
         import tracker

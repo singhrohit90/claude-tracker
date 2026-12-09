@@ -103,8 +103,10 @@ About 10 minutes.
    vanish instead of moving on. `/exit` each one and resume it with `claude --resume <id>`.
 
 5. **Open the page.** Double-click `sessions.cmd` in the clone. It starts the page server (no window stays
-   open) and opens `http://127.0.0.1:47321/` in your browser. The server listens on `127.0.0.1` only, uses about
-   25 MB, and runs until you sign out or press **Stop server** on the page. If no page opens, see
+   open) and opens `http://127.0.0.1:47321/` in your browser, or the taskbar app once it is installed
+   ([below](#notifications-and-the-taskbar-app-windows)). The server listens on `127.0.0.1` only, uses about
+   25 MB, and runs until you sign out or choose **Server ▾ > Stop server** on the page (**Restart server** there
+   starts it again with the clone's current code). If no page opens, see
    [Troubleshooting](#troubleshooting). In Claude Code, `/sessions` opens the page
    while the server runs.
 
@@ -291,7 +293,10 @@ You do not need to keep the page open to see that a session needs you.
 - **Taskbar app.** In Chrome or Edge, open the page and choose **Install** (the icon at the right of the address
   bar, or the menu: Chrome: Cast, save and share > Install page as app; Edge: Apps > Install this site as an app). Pin it to the taskbar. While its window is
   open, also minimised, the taskbar icon shows how many sessions wait, the same number as the page title's
-  `(n)`. With the window closed there is no number, but the notifications still come.
+  `(n)`. With the window closed there is no number, but the notifications still come. Once the app is installed,
+  `sessions.cmd` and the Start-menu shortcut `claude-session-tracker` open the app window (or bring it to the
+  front) instead of a browser tab (on the default port only: the app always loads port 47321, so with another
+  `TRACKER_PORT` the browser opens); `python tracker.py open` still opens the browser.
 
 One-time Windows setup (Windows 11 names; on Windows 10 these are Focus assist and its Priority list, not tested):
 1. The first notification registers the name **claude-session-tracker** for your user (registry key
@@ -360,7 +365,7 @@ Your own settings go in one file, `$env:USERPROFILE\.claude\tracker-config.json`
   any other value uses 5 and `selftest` says FAIL).
 - **ask_patterns**: when a reply counts as asking you (❓ on the page, and a notification). A list of regular
   expressions, tried on the last paragraph (the text after the last blank line) of the session's last reply only (a `?` in earlier text or in code
-  above it does not count), case-insensitive, with `^` and `$` at the start and end of each line. Without
+  above it does not count; see **ask_paragraphs** below to test more), case-insensitive, with `^` and `$` at the start and end of each line. Without
   this setting: the last paragraph ends with `?` (bold or code marks after it allowed). Setting it replaces
   that default, so keep `"default"` in your list if you still want it; `[]` turns asking off. Example:
   ```json
@@ -374,12 +379,20 @@ Your own settings go in one file, `$env:USERPROFILE\.claude\tracker-config.json`
   python tracker.py asks --test "Question: which site first"
   ```
   It prints `match: <pattern>` (exit code 0; `default` shows as its regular expression) or
-  `no match (last paragraph: '...')` (exit code 1), after a `SKIPPED` line for each bad pattern.
+  `no match (last paragraph: '...')` (exit code 1), after a `SKIPPED` line for each bad pattern. With
+  `ask_paragraphs` above 1 it prints `match: <pattern> (paragraph: '...')` or
+  `no match (last 3 paragraphs: '...' | '...' | '...')`, newest first.
   `python tracker.py asks` prints the patterns in use and the sessions asking now (also ones you clicked on the
   page; with WSL set up it reads WSL too, which starts the distro if it is stopped).
   On the page, the **❓ patterns** chip (next to "✋ Waiting for me") opens a panel with the same information:
   the patterns in use, the skipped ones with the reason, and a box to paste a reply and test it, with the same
   result as `asks --test`. The panel only reads; change the patterns in `tracker-config.json`.
+- **ask_paragraphs**: how many of the last paragraphs of a reply are tested, each on its own, newest first: a
+  whole number from 1 to 5, default 1. Claude often asks and then adds a short list ("Files changed: ...",
+  "Not done yet: ..."); each such block is a paragraph of its own, so `"ask_paragraphs": 3` still finds a question
+  two blocks up. The matching paragraph is what the row and the notification show. The cost: a reply that quotes
+  a question and then answers it can be marked ❓ too. Another value is ignored (1 is used) and named by
+  `selftest`.
 
 **Let the tracker propose the areas.** It looks at the folders your past sessions ran in and proposes one area
 per folder used two or more times:
@@ -470,8 +483,10 @@ python tracker.py install       # refreshes the commands and the hook
 python tracker.py wsl-setup <distro> <linux-user>   # only if you use WSL
 python tracker.py selftest
 ```
-Then restart the page server: press **Stop server** on the page and double-click `sessions.cmd` (or use the
-Start-menu shortcut). Open Claude Code sessions keep the old command text until restarted.
+Then restart the page server: choose **Server ▾ > Restart server** on the page; the page reloads by itself when
+the new server answers. When updating from a version without that menu, press **Stop server** once and
+double-click `sessions.cmd` (or use the Start-menu shortcut). Open Claude Code sessions keep the old command text
+until restarted.
 
 **After moving the clone or upgrading Python,** run the same steps from the new place, and run
 `install-shortcuts.ps1` and `install-backup-task.ps1` again if you use them: they also store both paths.
@@ -486,7 +501,7 @@ To use another port than 47321, set it for your user:
 
 ## Uninstall
 
-1. Press **Stop server** on the page.
+1. Choose **Server ▾ > Stop server** on the page.
 2. In `$env:USERPROFILE\.claude\settings.json`, under `"hooks"`, in `SessionStart` and `SessionEnd`, delete
    each entry whose `command` ends with `tracker.py hook`, for example
    `{"hooks": [{"type": "command", "command": "<python.exe> -I -S <clone>/tracker.py hook", "timeout": 10}]}`.
@@ -514,7 +529,7 @@ To use another port than 47321, set it for your user:
    ```
 6. Delete the clone. If you want no trace, also delete these from `$env:USERPROFILE\.claude`:
    `session-events.jsonl`, `session-intent.jsonl`, `tracker-legacy.json`, `tracker.log`, `tracker-config.json`,
-   `tracker-wsl.json`, `diff-warnings.json`, `toast-icon.png`, `tracker-backup\` and `settings.json.bak-*`. Do **not** delete `sessions\` or `projects\`:
+   `tracker-wsl.json`, `diff-warnings.json`, `toast-icon.png`, `restart.log`, `notify-sent.json`, `tracker-backup\` and `settings.json.bak-*`. Do **not** delete `sessions\` or `projects\`:
    they are Claude Code's own (your session history).
 
 Check: `tracker.py hook` no longer appears in `settings.json`, and a new session says `/park` is unknown.
@@ -532,6 +547,8 @@ Check: `tracker.py hook` no longer appears in `settings.json`, and a new session
 | `~/.claude/tracker.log` | Hook errors, backup results, page actions (`web diff:`, `web dismiss:` ...), config problems |
 | `~/.claude/diff-warnings.json` | Windows only: warnings from diff runs (the repo changed while the viewer was open), until dismissed on the page |
 | `~/.claude/toast-icon.png` | Windows only: the notifications' icon, written by the page server |
+| `~/.claude/restart.log` | Errors of the server that **Restart server** started (empty when it started fine) |
+| `~/.claude/notify-sent.json` | Notifications already shown, handed to the next run during a restart, then removed |
 | `~/.claude/session-cost/<id>.json` | Each session's cost, saved by the status-line script (created empty by `install` / `wsl-setup`) |
 | `~/.claude/tracker-config.json` | Your settings: project areas, ignored folders, `"notify": false`, `notify_after`, `ask_patterns` (optional) |
 | `~/.claude/tracker-wsl.json` | Windows only: which WSL distro and user to read (written by `wsl-setup`) |
@@ -564,7 +581,8 @@ opening a browser.
   seconds gives none by design.
 - **A question is not shown as ❓ (or a plain reply is):** run `python tracker.py asks --test "<the last
   paragraph>"` to see which pattern matches, and adjust `ask_patterns` (Project areas). Only the last
-  paragraph of the last reply counts.
+  paragraph of the last reply counts, or the last N with `ask_paragraphs`; a question above a list needs
+  `ask_paragraphs` (Project areas).
 - **A session open in a window is not under Running:** check its status file exists in
   `$env:USERPROFILE\.claude\sessions\`. A session started before `install` shows but its end is not recorded;
   restart it.
@@ -581,7 +599,7 @@ opening a browser.
   without asking. Fix it and press **Back up now**.
 - **Page not reachable, or `sessions.cmd` opens nothing:** run `python tracker.py serve` in PowerShell to see
   the error (or look for `serve failed` in `tracker.log`). If port 47321 is in use, set `TRACKER_PORT`
-  ([Update](#update)). **Stop server** keeps it stopped until you start it again (or the next sign-in, with the
+  ([Update](#update)). **Server ▾ > Stop server** keeps it stopped until you start it again (or the next sign-in, with the
   Startup shortcut).
 - **Page buttons say "Server was restarted":** reload the page (it normally reloads itself within 30 s).
 - **No diff button:** the diff program is not installed for that row's side (Windows or WSL), it is turned off
@@ -610,6 +628,7 @@ opening a browser.
     against the repos it finds in that folder);
   - child processes start with `CREATE_NO_WINDOW`, never detached; a notification starts one Windows
     PowerShell (`notify.ps1`, run as `-EncodedCommand`, text in environment variables only), and only when a session is blocked;
+    **Restart server** starts one `tracker.py serve --no-browser` the same way, after the old server has closed its port;
   - the service worker caches nothing (the page holds a per-run token);
   - the diff button knows only [docs/diff-provider.md](docs/diff-provider.md); a change to what it runs or reads
     changes that page, `tracker_web.py` and the `ShowDiff` tests together;

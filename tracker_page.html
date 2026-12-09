@@ -93,10 +93,10 @@ padding:8px 14px;border-radius:8px;opacity:0;transition:opacity .2s;pointer-even
   <label class="small" id="wslbox" hidden title="Show Claude sessions running in WSL. Reading them starts WSL if it has stopped, and keeps it running while this page is open."><input type="checkbox" id="wsl"> WSL</label>
   <span class="small" id="bkinfo"></span>
   <button class="btn" id="backup" title="Copy the session files to your private backup repo now (README, Back up). The scheduled task does this every day at 13:00." hidden>Back up now</button>
-  <button class="btn" id="stop" title="Stop the local page server. Start it again with the claude-session-tracker shortcut.">Stop server</button>
+  <button class="btn" id="stop" title="Restart the local page server (loads new code after git pull or a checkout), or stop it">Server ▾</button>
   </div></div>
 </header>
-<div id="askpanel" hidden><div class="hd">A reply counts as ❓ asks you when its last paragraph (the text after the last blank line) matches one of these <code>ask_patterns</code> from tracker-config.json (README, "Project areas"). Read-only: change them in that file; each test reads the file as it is now.</div>
+<div id="askpanel" hidden><div class="hd">A reply counts as ❓ asks you when its last paragraph (the text after the last blank line; with <code>ask_paragraphs</code> set, any of the last N paragraphs) matches one of these <code>ask_patterns</code> from tracker-config.json (README, "Project areas"). Read-only: change them in that file; each test reads the file as it is now.</div>
 <div id="askpats"></div>
 <textarea id="asktext" rows="4" placeholder="Paste a reply to test (Ctrl+Enter)"></textarea>
 <button class="btn" id="asktest">Test</button>
@@ -500,25 +500,47 @@ async function load(auto){if(stopped)return;const my=++loadSeq;try{const r=await
   const b=$("#banner");b.title=String(e&&e.message||e);
   b.textContent="Page server not reachable ("+(e instanceof TypeError?"no connection":"error "+(e&&e.message||e))+") - showing the last list. Start it with the claude-session-tracker shortcut (Start menu); this page reconnects by itself.";
   b.classList.add("show");clearTimeout(retry);retry=setTimeout(()=>load(true),5000)}}
-$("#stop").onclick=async()=>{if(!confirm("Stop the sessions page server?\nStart it again with the claude-session-tracker shortcut (Start menu)."))return;
- try{const r=await fetch("/api/stop",{method:"POST",headers:{"X-Tracker-Token":TOKEN}});
-  if(!r.ok)return toast(r.status===403?"Not stopped. Server was restarted: reload this page first":"Not stopped: error "+r.status)}
- catch(e){return toast("Page server not reachable")}stopped=true;live={};patch();
- const b=$("#banner");b.textContent="Server stopped. Start it again with the claude-session-tracker shortcut (Start menu); this page reloads by itself when it is back.";b.classList.add("show");
- const back=setInterval(async()=>{try{const r=await fetch("/ping",{cache:"no-store"});const run=r.ok&&(await r.json()).run;
-  if(run&&run!==RUN){clearInterval(back);stopped=false;load()}}catch(e){}},1000)};   // load() reloads the page
+// Server ▾ (issue #25): Restart server, or Stop server. Built like repoMenu: a click elsewhere, scroll or blur closes it.
+const STOPPED="Server stopped. Start it again with the claude-session-tracker shortcut (Start menu); this page reloads by itself when it is back.";
+// After a stop or a restart: halt load()/poll(), show the banner, and ask /ping every second until another run
+// answers; load() then reloads the page. A restart that is not back within 20 s shows the stopped text.
+function waitForNewRun(text,giveUpMs){stopped=true;live={};patch();const b=$("#banner");b.textContent=text;b.classList.add("show");
+ const t0=Date.now();const back=setInterval(async()=>{if(giveUpMs&&Date.now()-t0>giveUpMs){b.textContent=STOPPED;giveUpMs=0}
+  try{const r=await fetch("/ping",{cache:"no-store"});const run=r.ok&&(await r.json()).run;
+  if(run&&run!==RUN){clearInterval(back);stopped=false;load()}}catch(e){}},1000)}   // load() reloads the page
+async function serverPost(path,verb){try{const r=await fetch(path,{method:"POST",headers:{"X-Tracker-Token":TOKEN}});
+  if(r.ok)return true;toast(r.status===403?"Not "+verb+". Server was restarted: reload this page first":
+   path==="/api/restart"?"Not restarted: error "+r.status+". Use Stop server, then the Start-menu shortcut.":"Not "+verb+": error "+r.status)}
+ catch(e){toast("Page server not reachable")}return false}
+async function stopServer(){if(!confirm("Stop the sessions page server?\nStart it again with the claude-session-tracker shortcut (Start menu)."))return;
+ if(await serverPost("/api/stop","stopped"))waitForNewRun(STOPPED,0)}
+async function restartServer(){if(await serverPost("/api/restart","restarted"))waitForNewRun("Restarting the server… this page reloads when it is back.",20000)}
+$("#stop").onclick=e=>{e.stopPropagation();const open=document.querySelector(".repomenu");closeMenu();if(open&&open.dataset.k==="server")return;
+ const m=el("div","repomenu"),b=$("#stop");m.dataset.k="server";
+ for(const[label,fn,tip]of[["Restart server",restartServer,"Stop the server and start it again from this clone's current code; this page reloads"],
+   ["Stop server",stopServer,"Stop the server. Start it again with the claude-session-tracker shortcut (Start menu)"]]){
+  const x=el("button","btn",label);x.title=tip;x.onclick=ev=>{ev.stopPropagation();closeMenu();fn()};m.append(x)}
+ m.onclick=ev=>ev.stopPropagation();document.body.append(m);const r=b.getBoundingClientRect();
+ m.style.top=Math.min(r.bottom+4,innerHeight-m.offsetHeight-8)+"px";m.style.left=Math.max(8,Math.min(r.right-m.offsetWidth,innerWidth-m.offsetWidth-8))+"px"};
 // ❓ patterns panel (issue #19): the ask_patterns in use, the skipped ones, and a box to test a reply. It only
 // reads: nothing here writes settings. Opening it posts an empty text, which returns the lists without a result.
 function askChip(){const b=el("button","chip","❓ patterns");b.id="askchip";
  b.title="Which replies count as ❓ asks you: the ask_patterns in use, and a box to test a reply";
  b.classList.toggle("on",!$("#askpanel").hidden);b.onclick=()=>{const p=$("#askpanel");p.hidden=!p.hidden;b.classList.toggle("on",!p.hidden);if(!p.hidden){$("#askres").textContent="";askTest(false)}};return b}
-// The server reads at most 10,000 bytes of a body: keep it at 9,000 or less. A long reply is cut to its last
-// paragraph first (the only part tested; same split as last_paragraph in tracker.py); if that alone is too long,
-// text is dropped from its front and cut says how many characters (a "^..." pattern may then miss). One UTF-16
-// unit costs 1 to 6 bytes in JSON, so a pass never drops much too much. Returns [body, cut].
+// The server reads at most 10,000 bytes of a body: keep it at 9,000 or less. A long reply is cut to the paragraphs
+// that are tested (askParas, "ask_paragraphs" from the last answer; the panel's first request, an empty text,
+// fetches it); if they are still too long, text is dropped from their front and cut says how many characters (a
+// "^..." pattern may then miss). One UTF-16 unit costs 1 to 6 bytes in JSON, so a pass never drops much too much.
+// Returns [body, cut].
+let askParas=1;
+// The same split as last_paragraphs in tracker.py: blank lines, but with more than one paragraph tested a fenced
+// code block stays one paragraph.
+function askParts(text){const parts=[],fence=/^[ \t]*(```|~~~)(?!.*\1)/gm;
+ for(const x of text.trim().split(/\n\s*\n/)){if(askParas>1&&parts.length&&((parts[parts.length-1].match(fence)||[]).length%2))parts[parts.length-1]+="\n\n"+x;
+  else if(x.trim())parts.push(x)}return parts.map(x=>x.trim()).filter(x=>x)}
 function askBody(text){const enc=new TextEncoder(),size=t=>enc.encode(JSON.stringify({text:t})).length;
  if(size(text)<=9000)return[JSON.stringify({text}),0];
- const parts=text.trim().split(/\n\s*\n/);text=parts[parts.length-1].trim();const n=text.length;
+ text=askParts(text).slice(-askParas).join("\n\n");const n=text.length;
  if(text.length>9000)text=text.slice(-9000);let over;
  while((over=size(text)-9000)>0)text=text.slice(Math.ceil(over/6));return[JSON.stringify({text}),n-text.length]}
 let askSeq=0;
@@ -527,14 +549,17 @@ async function askTest(test){const my=++askSeq,res=$("#askres");if(test)res.text
  try{const r=await fetch("/api/asks-test",{method:"POST",headers:{"Content-Type":"application/json","X-Tracker-Token":TOKEN},body});
   const j=await r.json().catch(()=>({}));if(my!==askSeq)return;
   if(!r.ok){res.textContent=(j.error||"request failed")+(r.status===403?" (the server was restarted: reload this page)":"");return}
-  const box=$("#askpats");box.textContent="";
+  askParas=j.paragraphs||1;const box=$("#askpats");box.textContent="";
   const use=el("div",null,"In use: ");if(j.patterns.length)j.patterns.forEach((p,i)=>{if(i)use.append(" ");use.append(el("code",null,p))});
   else use.append("none (asks is off)");box.append(use);
+  if(j.paragraphs>1)box.append(el("div",null,"Tested: each of the last "+j.paragraphs+" paragraphs (ask_paragraphs), newest first"));
   for(const[p,why]of j.skipped){const d=el("div","skip","Skipped: ");d.append(el("code",null,p)," "+why);box.append(d)}
   if(!test)return;res.textContent="";const m=el("b",null,j.match?"match: ":"no match");if(j.match)m.append(el("code",null,j.match));
-  res.append(m);if(cut)res.append(el("div","skip","The last paragraph is too long for one test: its first "+cut+
+  res.append(m);if(cut)res.append(el("div","skip","The last paragraphs are too long for one test: their first "+cut+
    " characters were not sent, so a pattern that needs its start (such as ^Question:) may miss here but match in a session."));
-  res.append(el("div","hd","Tested paragraph:"),el("pre",null,j.paragraph||"(empty)"))}
+  const shown=j.match?[j.paragraph]:(j.tested&&j.tested.length?j.tested:[j.paragraph]);
+  res.append(el("div","hd",j.match?"Matched paragraph:":shown.length>1?"Tested paragraphs (newest first):":"Tested paragraph:"));
+  for(const p of shown)res.append(el("pre",null,p||"(empty)"))}
  catch(e){if(my===askSeq)res.textContent="request failed"}}
 $("#asktest").onclick=()=>askTest(true);
 $("#asktext").onkeydown=e=>{if(e.key==="Enter"&&(e.ctrlKey||e.metaKey)){e.preventDefault();askTest(true)}};

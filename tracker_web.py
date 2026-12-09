@@ -21,9 +21,12 @@ HKCU\\Software\\Classes\\AppUserModelId\\ClaudeTracker.Sessions, and each due on
 HKCU\\Software\\Classes\\claude-tracker (rewritten when missing or different), whose command `tracker.py open-app`
 (open_app, a separate process) starts the installed app's Start-menu shortcut. "notify": false in tracker-config.json turns this off.
 It reads WSL only while the page's WSL box is ticked. The page is also an installable app (manifest, icons and a
-service worker that caches nothing), whose taskbar icon shows how many sessions wait.
-Nothing else calls out, starts or ends a process. Runs until log-off or the page's Stop server button (POST /api/stop).
-If a tracker page is already running on the port, it just opens the browser and exits.
+service worker that caches nothing), whose taskbar icon shows how many sessions wait. Showing the page at start
+(serve without --no-browser) starts that app's Start-menu shortcut when it is installed, else opens the browser
+(show_page). Restart server on the page (POST /api/restart) starts one new `tracker.py serve --no-browser` after
+this server has closed its port (restart_self, CREATE_NO_WINDOW, never detached). Nothing else calls out, starts or
+ends a process. Runs until log-off or the page's Stop server button (POST /api/stop). If a tracker page is already
+running on the port, it just shows the page and exits.
 """
 import base64
 import datetime as dt
@@ -45,7 +48,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import tracker as t
 
-PORT = int(os.environ.get("TRACKER_PORT") or 47321)
+DEFAULT_PORT = 47321
+PORT = int(os.environ.get("TRACKER_PORT") or DEFAULT_PORT)
 TOKEN = secrets.token_urlsafe(16)
 RUN = secrets.token_hex(8)   # names this server run (not a secret): a page from an earlier run reloads itself
 
@@ -1007,11 +1011,17 @@ def _safe_front(before, cwd):
 
 def asks_test(text):
     """The page's ❓ patterns panel (issue #19): the ask_patterns in use, the skipped ones with the reason, and
-    which one matches the last paragraph of text; the same answer as `tracker.py asks --test`. Settings are read
-    now, so a change to tracker-config.json shows at the next test."""
-    pats, bad = t.ask_patterns()
-    return {"patterns": [p for p, _ in pats], "skipped": [[p, why] for p, why in bad],
-            "match": t.asks_match(text, pats), "paragraph": t.last_paragraph(text)}
+    which one matches among the last "ask_paragraphs" paragraphs of text (#26); the same answer as `tracker.py asks
+    --test`. "match" is the pattern or None, "paragraph" the matching paragraph (else the last one), "tested" the
+    paragraphs tested, newest first. Settings are read now, so a change to tracker-config.json shows at the next
+    test."""
+    cfg = t.read_config()   # once: both settings from the same version of the file
+    pats, bad = t.ask_patterns(cfg)
+    n = t.ask_paragraphs(cfg)
+    hit = t.asks_match(text, pats, n)
+    return {"patterns": [p for p, _ in pats], "skipped": [[p, why] for p, why in bad], "paragraphs": n,
+            "match": hit[0] if hit else None, "paragraph": hit[1] if hit else t.last_paragraph(text),
+            "tested": t.last_paragraphs(text, n)}
 
 
 BACKUP_LOCK = threading.Lock()
@@ -1078,8 +1088,14 @@ class Handler(BaseHTTPRequestHandler):
         raw = self.rfile.read(n) if n else b""
         if not self._host_ok() or self.headers.get("X-Tracker-Token") != TOKEN:
             return self._send(403, '{"error":"forbidden"}')
+        if self.path == "/api/restart":   # issue #25: _serve starts the new server once this one has closed its port
+            t.log("page server restarting from the page")
+            self.server.restart = True   # set and shut down first: a reply that fails to send must not leave the
+            threading.Thread(target=self.server.shutdown, daemon=True).start()   # flag for a later Stop
+            return self._send(200, '{"ok":true,"message":"Restarting"}')
         if self.path == "/api/stop":
             t.log("page server stopped from the page")
+            self.server.restart = False
             self._send(200, '{"ok":true,"message":"Server stopped"}')
             threading.Thread(target=self.server.shutdown, daemon=True).start()
             return
@@ -1168,12 +1184,18 @@ SCHEME = "claude-tracker"   # per-user URL scheme a notification click launches 
 _scheme_ok = [False]        # register_scheme() succeeded in this server run: toast() then uses the scheme
 
 
+def pythonw(executable=None):
+    """pythonw.exe next to the running Python, or None when there is none."""
+    pyw = os.path.join(os.path.dirname(executable or sys.executable), "pythonw.exe")
+    return pyw if os.path.isfile(pyw) else None
+
+
 def scheme_command(executable=None):
     """The command the scheme runs: "<pythonw.exe>" "<clone>\\tracker.py" open-app, or None when there is no
     pythonw.exe next to the running Python. No %1: any web page can launch a claude-tracker: link, so the
     command takes no input from it."""
-    pyw = os.path.join(os.path.dirname(executable or sys.executable), "pythonw.exe")
-    if not os.path.isfile(pyw):
+    pyw = pythonw(executable)
+    if not pyw:
         return None
     script = os.path.join(os.path.dirname(os.path.abspath(__file__)), "tracker.py")
     return f'"{pyw}" "{script}" open-app'
@@ -1277,6 +1299,30 @@ def open_app(start=None, find=find_app, running=None, browse=webbrowser.open):
         return f"Opened {url} in your browser."
     t.log("notifications: open-app: server not running")
     return None
+
+
+def show_page(url, find=find_app, start=None, browse=webbrowser.open, port=None):
+    """serve without --no-browser (the Start-menu shortcut, sessions.cmd; issue #24): start the installed app's
+    shortcut when there is one, else open url in the browser; returns "app" or "browser". Unlike open_app it never
+    asks already_running(): while this server is starting, the port is bound but not answering yet. The app always
+    loads the default port it was installed from, so on another TRACKER_PORT the browser opens url instead. Never
+    raises: a failed open must not stop the server. Whether the app window comes to the front is checked on screen
+    (issue #24 step 4), not here."""
+    try:
+        lnk = find() if (PORT if port is None else port) == DEFAULT_PORT else None
+        if lnk:
+            try:
+                (start or os.startfile)(lnk)
+                return "app"
+            except (OSError, AttributeError) as e:   # a shortcut left behind by an uninstalled browser; no startfile
+                t.log(f"serve: cannot start {lnk}: {e!r}")
+    except Exception as e:
+        t.log(f"serve: cannot look for the app: {e!r}")
+    try:
+        browse(url)
+    except Exception as e:
+        t.log(f"serve: cannot open the browser: {e!r}")
+    return "browser"
 
 
 def _plain(s, n):
@@ -1469,10 +1515,11 @@ def _notify_once(state, send=toast, now=None):
     return shown
 
 
-def notifier(stop, look=NOTIFY_LOOK):
+def notifier(stop, look=NOTIFY_LOOK, state=None):
     """The page server's notification thread: looks every NOTIFY_LOOK seconds until stop is set. An error is logged once
     (until a different one comes), never ends the thread."""
-    state, last, aliased = {}, None, 0.0
+    state = {} if state is None else state   # _serve's dict: seeded after a restart, saved before one
+    last, aliased = None, 0.0
     while not stop.wait(look):
         try:
             if time.time() - aliased >= ALIAS_EVERY:   # with the page closed nobody else refreshes them
@@ -1543,6 +1590,57 @@ def say(msg):
             pass
 
 
+NOTIFY_SENT_FILE = "notify-sent.json"   # shown notifications, handed from a restarting server to the next run
+RESTART_LOG = "restart.log"             # stderr of the server a restart started (an import error after git pull)
+NOTIFY_SENT_FRESH = 60                  # seconds: an older hand-over file (a crash between the two) is ignored
+
+
+def save_sent(state):
+    """Before a restart: the notifications already shown, so the new run does not show them again."""
+    try:
+        with open(t.path(NOTIFY_SENT_FILE), "w", encoding="utf-8") as f:
+            json.dump([list(k) for k in state.get("sent", ())], f)
+    except (OSError, TypeError, ValueError) as e:
+        t.log(f"page server restart: cannot keep the shown notifications: {e!r}")
+
+
+def load_sent():
+    """At start: the notifier's state seeded with what the previous run showed, if it restarted within
+    NOTIFY_SENT_FRESH seconds; the file is removed either way."""
+    p = t.path(NOTIFY_SENT_FILE)
+    try:
+        fresh = time.time() - os.path.getmtime(p) < NOTIFY_SENT_FRESH
+        with open(p, encoding="utf-8") as f:
+            keys = json.load(f)
+        os.remove(p)
+        if fresh and isinstance(keys, list):
+            return {"sent": {tuple(k) for k in keys if isinstance(k, list)}}
+    except FileNotFoundError:
+        pass
+    except (OSError, ValueError) as e:
+        t.log(f"page server: cannot read {NOTIFY_SENT_FILE}: {e!r}")
+    return {}
+
+
+def restart_self(popen=None):
+    """Restart server (issue #25): start `tracker.py serve --no-browser` from this clone, after this server has
+    closed its port (a new serve exits at once while the old one still answers /ping). Design rule: child processes
+    start with CREATE_NO_WINDOW, never detached; a Windows child keeps running after its parent exits. No env=: the
+    child inherits TRACKER_HOME and TRACKER_PORT. Its stderr goes to RESTART_LOG in the data folder, so an error in
+    pulled code that stops it before it can log is still written down. Never raises."""
+    script = os.path.join(os.path.dirname(os.path.abspath(__file__)), "tracker.py")
+    py = (pythonw() if os.name == "nt" else None) or sys.executable
+    extra = {"creationflags": NO_WINDOW} if os.name == "nt" else {}
+    try:
+        with open(t.path(RESTART_LOG), "w", encoding="utf-8") as err:   # the child keeps its own copy of the handle
+            (popen or subprocess.Popen)([py, script, "serve", "--no-browser"], stdin=subprocess.DEVNULL,
+                                        stdout=subprocess.DEVNULL, stderr=err, close_fds=True, **extra)
+        return True
+    except Exception as e:
+        t.log(f"page server restart failed: {e!r}")
+        return False
+
+
 def serve(args):
     try:
         return _serve(args)
@@ -1557,8 +1655,9 @@ def _serve(args):
     for attempt in range(5):
         if already_running():
             if "--no-browser" not in args:
-                webbrowser.open(url)
-            say(f"Already running: {url}")
+                say(f"Already running: {url} (opened in the {show_page(url)})")
+            else:
+                say(f"Already running: {url}")
             return 0
         try:
             server = Server(("127.0.0.1", PORT), Handler)
@@ -1568,12 +1667,14 @@ def _serve(args):
                 raise
             time.sleep(1)
     sweep_temp()
-    say(f"Claude sessions page: {url}  (runs until log-off, the Stop server button, or Ctrl+C)")
+    say(f"Claude sessions page: {url}  (runs until log-off, the Stop server button, or Ctrl+C; the page's Server menu"
+        " can also restart it)")
     if "--no-browser" not in args:
-        webbrowser.open(url)
+        say(f"Opened in the {show_page(url)}.")
     stop = threading.Event()
+    state = load_sent()
     if os.name == "nt":
-        threading.Thread(target=notifier, args=(stop,), daemon=True).start()
+        threading.Thread(target=notifier, args=(stop,), kwargs={"state": state}, daemon=True).start()
     try:
         server.serve_forever()
     except KeyboardInterrupt:
@@ -1581,6 +1682,9 @@ def _serve(args):
     finally:
         stop.set()
         server.server_close()
+    if getattr(server, "restart", False):
+        save_sent(state)
+        restart_self()
     return 0
 
 
