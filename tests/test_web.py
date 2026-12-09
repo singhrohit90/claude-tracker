@@ -1165,6 +1165,24 @@ class Notify(unittest.TestCase):
         again = {"s1": self.entry(self.at(4000))}                             # blocked again later: a new one
         self.assertEqual(len(self.w.notify_due(again, 4000 + after, st)), 1)
 
+    def test_each_question_is_its_own_notification(self):
+        st, after = {"started": 0}, self.w.NOTIFY_AFTER
+        q1 = {"s1": self.entry(self.at(1000), why="asks: Push?", episode="t1")}
+        self.assertEqual([k for k, _ in self.w.notify_due(q1, 1000 + after, st)], [("s1", 1, "t1")])
+        q2 = {"s1": self.entry(self.at(1002), why="asks: Merge?", episode="t2")}   # answered and asked again
+        self.assertEqual([k for k, _ in self.w.notify_due(q2, 1002 + after, st)], [("s1", 1, "t2")])  # between looks
+        self.assertEqual(self.w.notify_due(q2, 1100 + after, st), [])
+
+    def test_question_asked_before_the_server_started_gets_none(self):
+        st, after = {}, self.w.NOTIFY_AFTER
+        self.assertEqual(self.w.notify_due({}, 5000, st), [])                       # server starts at 5000
+        old = {"s1": self.entry(self.at(1000), why="asks: Push?", episode="q")}     # asked overnight
+        self.assertEqual(self.w.notify_due(old, 6000, st), [])
+        prompt = {"s2": self.entry(self.at(1000))}                                  # a prompt still notifies
+        self.assertEqual(len(self.w.notify_due(dict(old, **prompt), 6000, st)), 1)
+        new = {"s1": self.entry(self.at(7000), why="asks: Merge?", episode="q2")}  # a new question does
+        self.assertEqual(len(self.w.notify_due(new, 7000 + after, st)), 1)
+
     def test_due_without_a_status_time_counts_from_first_seen(self):
         st, after = {}, self.w.NOTIFY_AFTER
         b = {"s1": self.entry(None)}

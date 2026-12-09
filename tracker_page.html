@@ -250,11 +250,15 @@ const leaving={}; // session ID -> when its live status went away (it is closing
 const fresh=new Set(); // closing sessions whose mark was reloaded since
 const tries={};   // reloads spent on a Running row that has no live status
 let live={}, liveNote="", onlyWaiting=false, waitKey="", idKey=null, seen={};
-try{seen=JSON.parse(localStorage.getItem("seen")||"{}")||{}}catch(e){}
+let seenAsk={};   // session -> the question last clicked: by its text, as the status time can change while idle
+try{seen=JSON.parse(localStorage.getItem("seen")||"{}")||{};seenAsk=JSON.parse(localStorage.getItem("seenAsk")||"{}")||{}}catch(e){}
 const sinceMs=v=>v.since?Date.parse(v.since):0;
-function saveSeen(){try{localStorage.setItem("seen",JSON.stringify(seen))}catch(e){}}
-function look(id){if(live[id]){seen[id]=Date.now();saveSeen();patch()}}
-function isWaiting(i){return i.kind==="session"&&(live[i.id]||{}).status==="waiting"}
+function saveSeen(){try{localStorage.setItem("seen",JSON.stringify(seen));localStorage.setItem("seenAsk",JSON.stringify(seenAsk))}catch(e){}}
+function look(id){if(live[id]){seen[id]=Date.now();if(live[id].asks)seenAsk[id]=live[id].asks;saveSeen();patch()}}
+// Needs me: blocked on a permission prompt, or idle after a reply that asks something (until its row is clicked).
+function asksNew(id){const v=live[id]||{};return v.status==="idle"&&!!v.asks&&seenAsk[id]!==v.asks}
+function needsMe(id){return(live[id]||{}).status==="waiting"||asksNew(id)}
+function isWaiting(i){return i.kind==="session"&&needsMe(i.id)}
 // A session that just ended stays in Running for a few seconds, so its closing label can be read: its end line is
 // often written before its status goes away, and then the row would leave Running without any label.
 const HOLD=4000;
@@ -266,13 +270,14 @@ function endingSig(id){const f=d=>d&&Object.values(d.groups).flat().find(i=>i.id
  return m==="park"?["ending","parking…"]:m==="done"?["ending","closing…"]:["unmarked","exiting…"]}
 function sigOf(id){const v=live[id];if(!v)return endingSig(id);switch(v.status){
  case"waiting":return["waiting","✋ "+(v.waitingFor||"waiting")];case"busy":return["working","working"];
- case"idle":return sinceMs(v)>(seen[id]||0)?["fresh","● new reply"]:["","idle"];default:return["",""]}}
-function paint(r){const g=sigOf(r.dataset.sid);if(!g)return;const[c,t]=g,e=r.querySelector(".sig");
+ case"idle":if(v.asks)return asksNew(id)?["waiting","❓ asks you"]:["","❓ asked"];
+  return sinceMs(v)>(seen[id]||0)?["fresh","● new reply"]:["","idle"];default:return["",""]}}
+function paint(r){const g=sigOf(r.dataset.sid);if(!g)return;const[c,t]=g,e=r.querySelector(".sig"),q=(live[r.dataset.sid]||{}).asks;
  if(e.textContent!==t)e.textContent=t;e.className="sig "+c;r.classList.toggle("hand",c==="waiting");
- e.title=c==="waiting"?"Blocked: answer in its window":c==="fresh"?"Click the row to mark as seen":c==="unmarked"?"Closing without /park or /close":""}
+ e.title=q&&(live[r.dataset.sid]||{}).status==="idle"?q+(c==="waiting"?"\n(click the row once seen)":""):c==="waiting"?"Blocked: answer in its window":c==="fresh"?"Click the row to mark as seen":c==="unmarked"?"Closing without /park or /close":""}
 function patch(){document.querySelectorAll(".row[data-sid]").forEach(paint);waitChip();
  const n=waitingCount();document.title=(n?"("+n+") ":"")+"Claude sessions";badge(n)}
-function waitingCount(){return Object.values(live).filter(v=>v.status==="waiting").length}
+function waitingCount(){return Object.keys(live).filter(needsMe).length}
 function waitChip(){const n=waitingCount(),box=$("#waits");if(!box.firstChild){const ch=el("label","chip"),c=el("input");
   c.type="checkbox";c.onchange=()=>{onlyWaiting=c.checked;redraw()};ch.append(c,"✋ Waiting for me",el("b",null,0));box.append(ch)}
  const ch=box.firstChild;ch.querySelector("b").textContent=n;ch.classList.toggle("on",onlyWaiting);
@@ -285,10 +290,10 @@ async function poll(){clearTimeout(pollTimer);if(stopped||polling)return;polling
   live=d.sessions;for(const id in leaving)if(live[id]||Date.now()-leaving[id]>30000)delete leaving[id];
   const ids=Object.keys(live).sort();let dirty=false;
   for(const id of ids)if(!(id in seen)){seen[id]=Math.max(Date.now(),sinceMs(live[id]));dirty=true}
-  if(ids.length)for(const id of Object.keys(seen))if(!live[id]){delete seen[id];dirty=true}
+  if(ids.length)for(const id of new Set([...Object.keys(seen),...Object.keys(seenAsk)]))if(!live[id]){delete seen[id];delete seenAsk[id];dirty=true}
   if(dirty)saveSeen();
   setNote(!d.available?" · live status unavailable (Claude Code changed its files?)":d.unknown?" · "+d.unknown+" open without a status":"");
-  const wk=ids.filter(i=>live[i].status==="waiting").join(),k=ids.join();
+  const wk=ids.filter(needsMe).join(),k=ids.join();
   // A closing session loses its status file before its end line is written, so one reload can come too early:
   // keep reloading (up to 15 times) while a Running row has no live status.
   let late=false;const c=pending||data;if(d.available&&c)for(const i of c.groups.running){

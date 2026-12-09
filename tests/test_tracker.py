@@ -292,6 +292,13 @@ class SelftestSettings(unittest.TestCase):
             self.assertEqual(code, 1)
 
 
+    def test_bad_ask_pattern_fails_and_is_named(self):
+        code, out = self.run_selftest('{"ask_patterns": ["^Q:", "("]}')
+        self.assertIn("FAIL  ask_patterns: skipped (:", out)
+        code, out = self.run_selftest('{"ask_patterns": ["^Q:"]}')
+        self.assertIn("OK    ask_patterns: 1 patterns", out)
+
+
 class SuggestAreas(unittest.TestCase):
     def ev(self, sid, cwd, host="", entry="cli"):
         e = {"event": "start", "session_id": sid, "cwd": cwd, "entrypoint": entry}
@@ -563,6 +570,18 @@ class Wsl(unittest.TestCase):
         self.assertEqual(tracker.live_status(wsl=False)["sessions"], {})
         os.remove(os.path.join(self.win, "tracker-wsl.json"))
         self.assertIsNone(self.row())
+
+    def test_asks_reads_the_wsl_transcript_only_with_wsl_on(self):
+        tracker._ask_text.clear(); tracker._ask_files.clear()
+        d = os.path.join(self.wh, "projects", "-home-u-proj")
+        os.makedirs(d)
+        with open(os.path.join(d, self.SID + ".jsonl"), "w") as f:
+            f.write(json.dumps({"type": "assistant", "message": {"content": [{"type": "text", "text": "Ship it?"}]}})
+                    + "\n")
+        self.assertEqual(tracker.live_status()["sessions"][self.SID]["asks"], "Ship it?")
+        e = {"id": self.SID, "status": "idle", "host": "wsl"}
+        tracker.mark_asks([e], None)                       # WSL box unticked: no WSL read
+        self.assertEqual(e["asks"], "")
 
     def test_cost_comes_from_the_hosts_own_cost_folder(self):
         def save(folder, sid, v):
@@ -949,13 +968,169 @@ class Live(unittest.TestCase):
         self.assertEqual(got["s1"]["since"], tracker.from_ms(self.MS))
         self.assertEqual(tracker.needs_you(lambda p, t: False), {})   # not running: nothing
 
+    # ---- asks you (#14)
+
+    def reply(self, sid, *lines, folder="C--p", tail=True):
+        """A transcript for sid; each line a dict, or a str for raw text. tail: the metadata Claude Code writes
+        after a reply (turn_duration and friends)."""
+        d = os.path.join(self.dir.name, "projects", folder)
+        os.makedirs(d, exist_ok=True)
+        f = os.path.join(d, sid + ".jsonl")
+        out = [x if isinstance(x, str) else json.dumps(x, separators=(",", ":")) for x in lines]
+        if tail:
+            out += [json.dumps({"type": "system", "subtype": "turn_duration"}, separators=(",", ":")),
+                    json.dumps({"type": "last-prompt", "lastPrompt": "x?"}, separators=(",", ":"))]
+        with open(f, "w", encoding="utf-8") as fh:
+            fh.write("\n".join(out) + "\n")
+        return f
+
+    @staticmethod
+    def said(text, kind="text"):
+        block = {"type": kind, kind: text} if kind != "tool_use" else {"type": "tool_use", "name": "Bash"}
+        return {"type": "assistant", "message": {"role": "assistant", "content": [block]}}
+
+    @staticmethod
+    def typed(text):
+        return {"type": "user", "message": {"role": "user", "content": text}}
+
+    def config(self, **kw):
+        with open(os.path.join(self.dir.name, "tracker-config.json"), "w") as f:
+            json.dump(kw, f)
+
+    def setup_asks(self):
+        tracker._ask_text.clear()
+        tracker._ask_files.clear()
+        tracker._ask_logged.clear()
+
+    def test_asks_default_rule_last_paragraph_ends_with_question(self):
+        self.setup_asks()
+        q = "Merged.\n\nShall I fast-forward local main and start /release-ready?"
+        for pid, st, text in ((1, "idle", q), (2, "idle", "Done. Tests pass, nothing pending."),
+                              (3, "busy", q), (4, "idle", "Which one?**"), (5, "waiting", q)):
+            self.put(pid, status=st)
+            self.reply(f"s{pid}", self.typed("go"), self.said("thinking", "thinking"), self.said(text))
+        got = self.status()["sessions"]
+        self.assertEqual({k: v["asks"] for k, v in got.items()},
+                         {"s1": "Shall I fast-forward local main and start /release-ready?", "s2": "", "s3": "",
+                          "s4": "Which one?**", "s5": ""})
+        ny = tracker.needs_you(lambda p, t: True)
+        self.assertEqual(set(ny), {"s1", "s4", "s5"})
+        self.assertEqual(ny["s1"]["why"], "asks: Shall I fast-forward local main and start /release-ready?")
+        self.assertEqual(ny["s1"]["episode"], "asks: Shall I fast-forward local main and start /release-ready?")
+        self.assertIsNone(ny["s5"]["episode"])               # a permission prompt has none
+
+    def test_asks_question_only_in_earlier_text_does_not_count(self):
+        self.setup_asks()
+        self.put(1, status="idle")
+        self.reply("s1", self.said("Is it right? Yes.\n\n```\nwhy?\n```\n\nAll done, merged."))
+        self.assertEqual(self.status()["sessions"]["s1"]["asks"], "")
+
+    def test_how_the_turn_ended(self):
+        self.setup_asks()
+        q = self.said("Go ahead?")
+        cases = {
+            "tool call after the text": ([q, self.said("", "tool_use")], ""),
+            "user typed after it": ([q, self.typed("yes")], ""),
+            "interrupted": ([q, self.typed("[Request interrupted by user]")], ""),
+            "local command after it": ([q, self.typed("<command-name>/rename</command-name>"),
+                                        self.typed("<local-command-stdout>ok</local-command-stdout>")], "Go ahead?"),
+            "meta and sidechain lines": ([q, dict(self.typed("note"), isMeta=True),
+                                          dict(self.said("Sub?"), isSidechain=True)], "Go ahead?"),
+            "half-written last line": ([q, '{"type":"assistant","message":{"content":[{"type":"text","text":"Ok.'],
+                                       "Go ahead?"),
+            "no reply yet": ([self.typed("hi")], ""),
+        }
+        for name, (lines, want) in cases.items():
+            with self.subTest(name):
+                f = self.reply("s1", *lines, tail=not name.startswith("half"))
+                self.assertEqual(tracker.last_paragraph(tracker.last_reply(f)), want)
+
+    def test_custom_pattern_takes_effect_on_the_next_poll(self):
+        self.setup_asks()
+        self.put(1, status="idle")
+        self.reply("s1", self.said("Report ready.\n\nQuestion: which site goes first"))
+        self.assertEqual(self.status()["sessions"]["s1"]["asks"], "")            # default: no "?"
+        self.config(ask_patterns=["^Question:", r"^Shall I\b"])
+        self.assertEqual(self.status()["sessions"]["s1"]["asks"], "Question: which site goes first")
+        self.config(ask_patterns=[])                                             # empty list: off
+        self.assertEqual(self.status()["sessions"]["s1"]["asks"], "")
+
+    def test_invalid_pattern_is_skipped_and_logged_once(self):
+        self.setup_asks()
+        self.put(1, status="idle")
+        self.reply("s1", self.said("Q: deploy now"))
+        self.config(ask_patterns=["(", 5, "^Q:"])
+        with unittest.mock.patch.object(tracker, "log") as log:
+            self.assertEqual(self.status()["sessions"]["s1"]["asks"], "Q: deploy now")
+            self.status()
+        self.assertEqual(len(log.call_args_list), 2)                           # "(" and 5, once each
+        self.assertIn("ask_patterns: skipped (", log.call_args_list[0][0][0])
+        pats, bad = tracker.ask_patterns({"ask_patterns": "^Q:"})              # not a list: default, named
+        self.assertEqual([p for p, _ in pats], [tracker.DEFAULT_ASK])
+        self.assertEqual(bad[0][0], "ask_patterns")
+
+    def test_default_token_and_clear_alias_and_forgetting(self):
+        self.setup_asks()
+        self.config(ask_patterns=["default", "^Q:"])
+        self.assertEqual([p for p, _ in tracker.ask_patterns()[0]], [tracker.DEFAULT_ASK, "^Q:"])
+        self.put(1, status="idle")
+        self.reply("s1", self.said("Shall I push?"))                     # before /clear
+        self.reply("s1b", self.said("Pushed."))                          # after /clear, file still says s1
+        tracker._alias = {"s1": "s1b"}
+        self.assertEqual(self.status()["sessions"]["s1b"]["asks"], "")
+        tracker._alias = {}
+        self.assertEqual(self.status()["sessions"]["s1"]["asks"], "Shall I push?")
+        self.assertIn(("", "s1"), tracker._ask_files)
+        os.remove(os.path.join(self.dir.name, "sessions", "1.json"))    # ended
+        self.status()
+        self.assertEqual((tracker._ask_files, tracker._ask_text), ({}, {}))
+
+    def test_huge_transcript_reads_only_its_end(self):
+        self.setup_asks()
+        big = json.dumps({"type": "attachment", "data": "x" * 300000})      # one line larger than a read piece
+        f = self.reply("s1", self.said("Old question?"), *([big] * 15), self.said("New question?"), big)
+        self.assertEqual(tracker.last_reply(f), "New question?")
+        f = self.reply("s1", self.said("Old question?"), *([big] * 15))     # over ASK_MAX of metadata after it
+        self.assertGreater(os.path.getsize(f), tracker.ASK_MAX)
+        self.assertEqual(tracker.last_reply(f), "")                         # gave up: never reads it all
+
+    def test_unchanged_transcript_is_not_read_again(self):
+        self.setup_asks()
+        self.put(1, status="idle")
+        f = self.reply("s1", self.said("Ok?"))
+        with unittest.mock.patch.object(tracker, "last_reply", wraps=tracker.last_reply) as lr:
+            self.status()
+            self.status()
+            self.assertEqual(lr.call_count, 1)
+            with open(f, "a", encoding="utf-8") as fh:
+                fh.write(json.dumps(self.typed("yes")) + "\n")
+            self.assertEqual(self.status()["sessions"]["s1"]["asks"], "")
+            self.assertEqual(lr.call_count, 2)
+
+    def test_asks_command(self):
+        self.setup_asks()
+        out = io.StringIO()
+        with unittest.mock.patch("sys.stdout", out):
+            self.assertEqual(tracker.main(["asks", "--test", "Done.\n\nShall I push?"]), 0)
+            self.assertEqual(tracker.main(["asks", "--test", "Done, pushed."]), 1)
+            self.assertEqual(tracker.main(["asks", "--test"]), 2)
+        self.assertIn("match: " + tracker.DEFAULT_ASK, out.getvalue())
+        self.assertIn("no match (last paragraph: 'Done, pushed.')", out.getvalue())
+        self.put(1, status="idle")
+        self.reply("s1", self.said("Shall I push?"))
+        out, real = io.StringIO(), tracker.live_sessions
+        with unittest.mock.patch("sys.stdout", out), \
+                unittest.mock.patch.object(tracker, "live_sessions", lambda wsl=None: real(lambda p, t: True, wsl)):
+            tracker.main(["asks"])
+        self.assertIn("asks  n1: Shall I push?", out.getvalue())
+
     def test_waiting_and_exact_keys(self):
         self.put(1, status="waiting", waitingFor="permission prompt")
         self.put(2, status="idle", waitingFor="stale")
         st = self.status()
         self.assertEqual(set(st), {"available", "unknown", "sessions"})
         self.assertEqual(st["sessions"]["s1"]["waitingFor"], "permission prompt")
-        self.assertEqual(set(st["sessions"]["s1"]), {"status", "waitingFor", "since"})
+        self.assertEqual(set(st["sessions"]["s1"]), {"status", "waitingFor", "asks", "since"})
         self.assertEqual(st["sessions"]["s2"]["waitingFor"], "")
 
     def test_dead_reused_or_unverifiable_pid_is_ignored(self):

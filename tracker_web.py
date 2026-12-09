@@ -1154,19 +1154,22 @@ NOTIFY_TRIES = 3        # attempts per blocking when showing the notification fa
 
 def notify_due(blocked, now, state):
     """Which blocked sessions get a notification now: [(key, entry)]. blocked: tracker.needs_you().
-    One notification per blocking: a key (session ID, pid) stays while the session stays blocked, also when its
+    One notification per blocking: a key (session ID, pid[, episode]) stays while the session stays blocked, also when its
     status file is rewritten meanwhile, and is dropped once it is no longer blocked. Due once the blocking has
     lasted NOTIFY_AFTER seconds, counted from the status file's statusUpdatedAt when first seen (else from first
-    seen), so a session already blocked when the server starts gets one at once. state, kept between calls:
-    {"first": {key: start}, "sent": {keys}, "fails": {key: count}}. Callers mark a key sent with sent_ok/failed."""
+    seen), so a session already blocked on a prompt when the server starts gets one at once; a question asked
+    before the server started gets none. state, kept between calls: {"first": {key: start}, "sent": {keys},
+    "fails": {key: count}, "started": time of the first call}. Callers mark a key sent with sent_ok/failed."""
     first, sent = state.setdefault("first", {}), state.setdefault("sent", set())
-    fails = state.setdefault("fails", {})
+    fails, started = state.setdefault("fails", {}), state.setdefault("started", now)
     keys, due = set(), []
     for sid, e in blocked.items():
-        key = (sid, e.get("pid"))
+        key = (sid, e.get("pid")) + ((e["episode"],) if e.get("episode") else ())
         keys.add(key)
         if key not in first:
             first[key] = min(now, e["since"].timestamp()) if e.get("since") else now
+            if e.get("episode") and first[key] < started:
+                sent.add(key)   # a question asked before the server started (sign-in): idle ones pile up overnight
         if key not in sent and now - first[key] >= NOTIFY_AFTER:
             sent.add(key)
             due.append((key, e))
