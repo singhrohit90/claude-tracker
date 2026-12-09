@@ -73,6 +73,8 @@ class Web(unittest.TestCase):
         self.assertTrue(ctype.startswith("application/manifest+json"))
         m = json.loads(body)
         self.assertEqual((m["start_url"], m["display"]), ("/", "standalone"))
+        self.assertEqual(m["launch_handler"], {"client_mode": "focus-existing"})   # one app window (#17)
+        self.assertEqual(m["name"], "Claude sessions")    # also the Start-menu shortcut open-app looks for
         for icon in m["icons"]:
             ctype, png = self.fetch(icon["src"])
             self.assertEqual(ctype, "image/png")
@@ -99,6 +101,24 @@ class Web(unittest.TestCase):
 
     def token(self):
         return re.search(r'const TOKEN="([^"]+)"', self.get("/")).group(1)
+
+    def test_page_knows_its_server_run(self):
+        """A page left open across a server restart reloads itself (#17): the run in the page differs from the
+        one /api/sessions and /ping report."""
+        run = json.loads(self.get("/ping"))["run"]
+        self.assertEqual(json.loads(self.get("/ping"))["app"], "claude-tracker")
+        self.assertRegex(run, r"^[0-9a-f]{16}$")
+        page = self.get("/")
+        self.assertIn(f'RUN="{run}"', page)
+        self.assertNotIn("__RUN__", page)
+        self.assertEqual(json.loads(self.get("/api/sessions"))["run"], run)
+
+    def test_page_reload_keeps_filters_and_waits_for_the_user(self):
+        page = self.get("/")
+        self.assertIn('sessionStorage.setItem("pageState"', page)       # filters, search, open rows, scroll
+        self.assertIn("restoreState();load();", page)                   # restored before the first load
+        self.assertIn("if(holding()||document.activeElement===", page)  # not mid-press, mid-selection or typing
+        self.assertIn("reload this page (F5)", page)                    # a stale copy came back: say so
 
     @unittest.skipUnless(__import__("shutil").which("node"), "node not installed")
     def test_page_script_parses(self):
@@ -1145,6 +1165,10 @@ class Notify(unittest.TestCase):
         p.start()
         self.addCleanup(p.stop)
         self.w._page_wsl[0] = 0.0
+        sch = self.mock.patch.object(self.w, "register_scheme", return_value=False)   # never the real registry
+        self.scheme = sch.start()
+        self.addCleanup(sch.stop)
+        self.addCleanup(self.w._scheme_ok.__setitem__, 0, False)
         if os.name != "nt":   # notify_on() is False off Windows; these tests are about the logic
             on = self.mock.patch.object(self.w, "notify_on", lambda cfg=None: (
                 self.w.t.read_config() if cfg is None else cfg).get("notify", True) not in self.w.NOTIFY_OFF)
@@ -1349,6 +1373,7 @@ class Notify(unittest.TestCase):
             self.w._notify_once(st, lambda *a: sent.append(a))
         reg.assert_called_once()                       # tried again with the next notification
         self.assertTrue(st["registered"])
+        self.assertEqual(self.scheme.call_count, 2)    # the scheme is checked with each due notification
         with open(os.path.join(self.home, "tracker.log"), encoding="utf-8") as f:
             self.assertIn("cannot register the app name", f.read())
 
@@ -1372,6 +1397,10 @@ class Notify(unittest.TestCase):
         self.assertTrue(env["CT_TITLE"].startswith("a b x") and len(env["CT_TITLE"]) == 120)
         self.assertEqual((env["CT_APP"], env["CT_TAG"]), (self.w.APP_ID, "s1"))
         self.assertEqual(kw["creationflags"], self.w.NO_WINDOW)
+        self.assertEqual(env["CT_URL"], f"http://127.0.0.1:{self.w.PORT}/")   # scheme not registered
+        self.w._scheme_ok[0] = True
+        self.w.toast("t", "b", "s1", run=run)
+        self.assertEqual(calls[1][1]["env"]["CT_URL"], "claude-tracker:open")   # registered: no browser tab
 
     def test_toast_failure_raises(self):
         fail = lambda argv, **kw: subprocess.CompletedProcess(argv, 1, "error: blocked", "")   # noqa: E731
@@ -1407,6 +1436,176 @@ class Notify(unittest.TestCase):
         n = struct.unpack(">I", png[33:37])[0]
         self.assertEqual(png[37:41], b"IDAT")
         self.assertEqual(len(zlib.decompress(png[41:41 + n])), 192 * (1 + 192 * 3))
+
+
+class OpenApp(unittest.TestCase):
+    """#17: a notification click starts the installed app's shortcut through the claude-tracker: scheme."""
+
+    def setUp(self):
+        import unittest.mock
+        import tracker_web
+        self.w, self.mock = tracker_web, unittest.mock
+        self.home = tempfile.mkdtemp()
+        self.addCleanup(lambda: __import__("shutil").rmtree(self.home, ignore_errors=True))
+        p = unittest.mock.patch.dict(os.environ, {"TRACKER_HOME": self.home})
+        p.start()
+        self.addCleanup(p.stop)
+        self.addCleanup(self.w._scheme_ok.__setitem__, 0, False)
+        self.chrome = os.path.join(self.home, self.w.START_MENU[0], "Claude sessions.lnk")
+        self.edge = os.path.join(self.home, self.w.START_MENU[1], "Claude sessions.lnk")
+
+    def lnk(self, path, data=b"x"):
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "wb") as f:
+            f.write(data)
+
+    def log(self):
+        try:
+            with open(os.path.join(self.home, "tracker.log"), encoding="utf-8") as f:
+                return f.read()
+        except OSError:
+            return ""
+
+    def find(self, kinds, default=None):
+        return self.w.find_app(read=lambda p: (True, kinds[p]), default=lambda: default, appdata=self.home)
+
+    def test_found_runs_that_shortcut(self):
+        self.lnk(self.chrome)
+        self.assertEqual(self.find({self.chrome: "chrome"}), self.chrome)
+        started = []
+        self.assertIn("Started", self.w.open_app(start=started.append, find=lambda: self.chrome,
+                                                 running=lambda: self.fail("no browser"), browse=self.fail))
+        self.assertEqual(started, [self.chrome])
+
+    def test_none_opens_the_http_url(self):
+        self.assertIsNone(self.find({}))
+        opened = []
+        self.w.open_app(start=self.fail, find=lambda: None, running=lambda: True, browse=opened.append)
+        self.assertEqual(opened, [f"http://127.0.0.1:{self.w.PORT}/"])
+        self.assertIsNone(self.w.open_app(start=self.fail, find=lambda: None, running=lambda: False,
+                                          browse=self.fail))
+        self.assertIn("notifications: open-app: server not running", self.log())
+
+    def test_a_shortcut_that_fails_to_start_opens_the_page(self):
+        def broken(p):
+            raise FileNotFoundError(2, "chrome_proxy.exe missing")
+        opened = []
+        self.assertIn("Opened", self.w.open_app(start=broken, find=lambda: self.chrome, running=lambda: True,
+                                                browse=opened.append))
+        self.assertEqual(opened, [f"http://127.0.0.1:{self.w.PORT}/"])
+        self.assertIn("open-app: cannot start", self.log())
+
+    def test_open_app_command_with_no_app_and_no_server_exits_1(self):
+        import tracker
+        with self.mock.patch.object(self.w, "open_app", return_value=None), \
+                self.mock.patch.object(self.w, "already_running", side_effect=AssertionError("checked twice")):
+            self.assertEqual(tracker.main(["open-app"]), 1)
+
+    def test_a_shortcut_without_app_id_is_not_the_app(self):
+        self.lnk(self.chrome)
+        self.assertIsNone(self.w.find_app(read=lambda p: (False, "chrome"), appdata=self.home))
+
+    def test_both_uses_the_default_browser(self):
+        self.lnk(self.chrome)
+        self.lnk(self.edge)
+        kinds = {self.chrome: "chrome", self.edge: "edge"}
+        self.assertEqual(self.find(kinds, "edge"), self.edge)
+        self.assertEqual(self.find(kinds, "chrome"), self.chrome)
+
+    def test_both_with_the_default_unknown_uses_chrome(self):
+        self.lnk(self.chrome)
+        self.lnk(self.edge)
+        self.assertEqual(self.find({self.chrome: "chrome", self.edge: "edge"}, None), self.chrome)
+
+    def test_read_shortcut_finds_app_id_and_browser_in_ansi_and_utf16(self):
+        target = b"C:\\Program Files\\Google\\Chrome\\Application\\chrome_proxy.exe\0"
+        args = " --profile-directory=Default --app-id=abc".encode("utf-16-le")
+        for pad in (b"", b"\0"):                       # UTF-16 at an even and an odd offset
+            self.lnk(self.chrome, b"L\0\0\0" + target + pad + args)
+            self.assertEqual(self.w.read_shortcut(self.chrome), (True, "chrome"))
+        self.lnk(self.edge, b"L" + "C:\\x\\Microsoft\\Edge\\Application\\msedge_proxy.exe".encode("utf-16-le"))
+        self.assertEqual(self.w.read_shortcut(self.edge), (False, "edge"))
+        self.assertEqual(self.w.read_shortcut(os.path.join(self.home, "missing.lnk")), (False, None))
+
+    def test_scheme_command_needs_pythonw_and_takes_no_input(self):
+        d = os.path.join(self.home, "py")
+        os.makedirs(d)
+        self.assertIsNone(self.w.scheme_command(os.path.join(d, "python.exe")))
+        self.lnk(os.path.join(d, "pythonw.exe"))
+        cmd = self.w.scheme_command(os.path.join(d, "python.exe"))
+        self.assertTrue(cmd.startswith(f'"{os.path.join(d, "pythonw.exe")}" "'))
+        self.assertTrue(cmd.endswith('tracker.py" open-app'))
+        self.assertNotIn("%1", cmd)
+
+    def test_register_scheme_without_pythonw_is_logged(self):
+        with self.mock.patch.object(self.w, "scheme_command", return_value=None):
+            self.assertFalse(self.w.register_scheme())
+        self.assertIn("notifications: no pythonw.exe, scheme not registered", self.log())
+        self.assertFalse(self.w._scheme_ok[0])
+
+    def fake_winreg(self, keys, fail=False):
+        """A dict-backed winreg: keys {subkey: {value name: data}}."""
+        import types
+
+        class Key:
+            def __init__(self, sub):
+                self.sub = sub
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *a):
+                return False
+
+        def open_key(root, sub):
+            if sub not in keys:
+                raise FileNotFoundError(sub)
+            return Key(sub)
+
+        def create_key(root, sub):
+            if fail:
+                raise PermissionError("denied")
+            keys.setdefault(sub, {})
+            return Key(sub)
+
+        def query(k, name):
+            if name not in keys[k.sub]:
+                raise FileNotFoundError(name)
+            return keys[k.sub][name], 1
+
+        def set_value(k, name, _r, _t, data):
+            keys[k.sub][name] = data
+        return types.SimpleNamespace(HKEY_CURRENT_USER=0, REG_SZ=1, OpenKey=open_key, CreateKey=create_key,
+                                     QueryValueEx=query, SetValueEx=set_value)
+
+    def register(self, keys, cmd="CMD", fail=False):
+        with self.mock.patch.dict(sys.modules, {"winreg": self.fake_winreg(keys, fail)}):
+            return self.w.register_scheme(cmd)
+
+    def test_register_scheme_missing_same_differs_and_failure(self):
+        base = "Software\\Classes\\claude-tracker"
+        keys = {}
+        self.assertTrue(self.register(keys))                                  # missing: written
+        self.assertEqual(keys[base]["URL Protocol"], "")
+        self.assertEqual(keys[base + "\\shell\\open\\command"][""], "CMD")
+        self.assertTrue(self.w._scheme_ok[0])
+        self.assertEqual(self.log().count("registered the URL scheme"), 1)
+        self.assertTrue(self.register(keys))                                  # same: not written again
+        self.assertEqual(self.log().count("registered the URL scheme"), 1)
+        self.assertTrue(self.register(keys, "NEW"))                           # differs: rewritten
+        keys[base][""] = "old name"
+        self.assertTrue(self.register(keys, "NEW"))                           # description differs: rewritten
+        self.assertEqual(keys[base][""], "URL:Claude sessions")
+        self.assertEqual(keys[base + "\\shell\\open\\command"][""], "NEW")
+        self.assertFalse(self.register({}, fail=True))                        # failure: logged, flag off
+        self.assertFalse(self.w._scheme_ok[0])
+        self.assertIn("cannot register the URL scheme", self.log())
+
+    def test_open_app_command_logs_errors_under_pythonw(self):
+        import tracker
+        with self.mock.patch.object(self.w, "open_app", side_effect=OSError("boom")):
+            self.assertEqual(tracker.main(["open-app"]), 1)
+        self.assertIn("notifications: open-app: OSError('boom')", self.log())
 
 
 if __name__ == "__main__":

@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased
+
+- A notification click opens the installed taskbar app "Claude sessions" (its window, not a browser tab); without
+  the app it opens the page in the browser as before. The server registers a per-user URL scheme
+  `claude-tracker:` (`HKCU\Software\Classes\claude-tracker`) that runs the new `python tracker.py open-app`,
+  which finds the app's Start-menu shortcut at run time. Issue #17.
+- The installed app keeps one window: a launch brings the open one to the front (`launch_handler`
+  `focus-existing` in the manifest). Issue #17.
+- A page left open across a server restart reloads itself once the new server answers, instead of keeping the
+  "Server stopped" message and stale buttons until F5.
+
 ## v1.5.0 (2026-12-09)
 
 - **❓ asks you**: a session that is idle after a reply ending with a question is highlighted and counted like
