@@ -105,7 +105,8 @@ About 10 minutes.
 5. **Open the page.** Double-click `sessions.cmd` in the clone. It starts the page server (no window stays
    open) and opens `http://127.0.0.1:47321/` in your browser, or the taskbar app once it is installed
    ([below](#notifications-and-the-taskbar-app-windows)). The server listens on `127.0.0.1` only, uses about
-   25 MB, and runs until you sign out or press **Stop server** on the page. If no page opens, see
+   25 MB, and runs until you sign out or choose **Server ▾ > Stop server** on the page (**Restart server** there
+   starts it again with the clone's current code). If no page opens, see
    [Troubleshooting](#troubleshooting). In Claude Code, `/sessions` opens the page
    while the server runs.
 
@@ -474,8 +475,10 @@ python tracker.py install       # refreshes the commands and the hook
 python tracker.py wsl-setup <distro> <linux-user>   # only if you use WSL
 python tracker.py selftest
 ```
-Then restart the page server: press **Stop server** on the page and double-click `sessions.cmd` (or use the
-Start-menu shortcut). Open Claude Code sessions keep the old command text until restarted.
+Then restart the page server: choose **Server ▾ > Restart server** on the page; the page reloads by itself when
+the new server answers. When updating from a version without that menu, press **Stop server** once and
+double-click `sessions.cmd` (or use the Start-menu shortcut). Open Claude Code sessions keep the old command text
+until restarted.
 
 **After moving the clone or upgrading Python,** run the same steps from the new place, and run
 `install-shortcuts.ps1` and `install-backup-task.ps1` again if you use them: they also store both paths.
@@ -490,7 +493,7 @@ To use another port than 47321, set it for your user:
 
 ## Uninstall
 
-1. Press **Stop server** on the page.
+1. Choose **Server ▾ > Stop server** on the page.
 2. In `$env:USERPROFILE\.claude\settings.json`, under `"hooks"`, in `SessionStart` and `SessionEnd`, delete
    each entry whose `command` ends with `tracker.py hook`, for example
    `{"hooks": [{"type": "command", "command": "<python.exe> -I -S <clone>/tracker.py hook", "timeout": 10}]}`.
@@ -518,7 +521,7 @@ To use another port than 47321, set it for your user:
    ```
 6. Delete the clone. If you want no trace, also delete these from `$env:USERPROFILE\.claude`:
    `session-events.jsonl`, `session-intent.jsonl`, `tracker-legacy.json`, `tracker.log`, `tracker-config.json`,
-   `tracker-wsl.json`, `diff-warnings.json`, `toast-icon.png`, `tracker-backup\` and `settings.json.bak-*`. Do **not** delete `sessions\` or `projects\`:
+   `tracker-wsl.json`, `diff-warnings.json`, `toast-icon.png`, `restart.log`, `notify-sent.json`, `tracker-backup\` and `settings.json.bak-*`. Do **not** delete `sessions\` or `projects\`:
    they are Claude Code's own (your session history).
 
 Check: `tracker.py hook` no longer appears in `settings.json`, and a new session says `/park` is unknown.
@@ -536,6 +539,8 @@ Check: `tracker.py hook` no longer appears in `settings.json`, and a new session
 | `~/.claude/tracker.log` | Hook errors, backup results, page actions (`web diff:`, `web dismiss:` ...), config problems |
 | `~/.claude/diff-warnings.json` | Windows only: warnings from diff runs (the repo changed while the viewer was open), until dismissed on the page |
 | `~/.claude/toast-icon.png` | Windows only: the notifications' icon, written by the page server |
+| `~/.claude/restart.log` | Errors of the server that **Restart server** started (empty when it started fine) |
+| `~/.claude/notify-sent.json` | Notifications already shown, handed to the next run during a restart, then removed |
 | `~/.claude/session-cost/<id>.json` | Each session's cost, saved by the status-line script (created empty by `install` / `wsl-setup`) |
 | `~/.claude/tracker-config.json` | Your settings: project areas, ignored folders, `"notify": false`, `notify_after`, `ask_patterns` (optional) |
 | `~/.claude/tracker-wsl.json` | Windows only: which WSL distro and user to read (written by `wsl-setup`) |
@@ -585,7 +590,7 @@ opening a browser.
   without asking. Fix it and press **Back up now**.
 - **Page not reachable, or `sessions.cmd` opens nothing:** run `python tracker.py serve` in PowerShell to see
   the error (or look for `serve failed` in `tracker.log`). If port 47321 is in use, set `TRACKER_PORT`
-  ([Update](#update)). **Stop server** keeps it stopped until you start it again (or the next sign-in, with the
+  ([Update](#update)). **Server ▾ > Stop server** keeps it stopped until you start it again (or the next sign-in, with the
   Startup shortcut).
 - **Page buttons say "Server was restarted":** reload the page (it normally reloads itself within 30 s).
 - **No diff button:** the diff program is not installed for that row's side (Windows or WSL), it is turned off
@@ -614,6 +619,7 @@ opening a browser.
     against the repos it finds in that folder);
   - child processes start with `CREATE_NO_WINDOW`, never detached; a notification starts one Windows
     PowerShell (`notify.ps1`, run as `-EncodedCommand`, text in environment variables only), and only when a session is blocked;
+    **Restart server** starts one `tracker.py serve --no-browser` the same way, after the old server has closed its port;
   - the service worker caches nothing (the page holds a per-run token);
   - the diff button knows only [docs/diff-provider.md](docs/diff-provider.md); a change to what it runs or reads
     changes that page, `tracker_web.py` and the `ShowDiff` tests together;

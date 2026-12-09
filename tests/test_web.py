@@ -2,12 +2,14 @@
 import json
 import os
 import re
+import shutil
 import socket
 import subprocess
 import sys
 import tempfile
 import time
 import unittest
+import unittest.mock
 import urllib.error
 import urllib.request
 
@@ -1259,6 +1261,135 @@ class Stop(unittest.TestCase):
                 if proc.poll() is None:
                     proc.kill()
                     proc.wait(5)
+
+
+class Restart(unittest.TestCase):
+    """Restart server (#25): a real server restarts itself as a new process on the same port and data folder."""
+
+    def post(self, base, path, token):
+        req = urllib.request.Request(base + path, data=b"", method="POST", headers={"X-Tracker-Token": token})
+        try:
+            with urllib.request.urlopen(req, timeout=5) as r:
+                return r.status
+        except urllib.error.HTTPError as e:
+            with e:
+                return e.code
+
+    @staticmethod
+    def ping(base):
+        try:
+            with urllib.request.urlopen(base + "/ping", timeout=1) as r:
+                return json.loads(r.read())["run"]
+        except (OSError, ValueError):
+            return None
+
+    def test_restart_needs_token_then_a_new_run_answers(self):
+        d = tempfile.mkdtemp()
+        port = free_port()
+        base = f"http://127.0.0.1:{port}"
+        env = dict(os.environ, TRACKER_HOME=d, TRACKER_PORT=str(port))
+        proc = subprocess.Popen([sys.executable, os.path.join(ROOT, "tracker.py"), "serve", "--no-browser"],
+                                env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        tok = None
+        try:
+            for _ in range(50):
+                if self.ping(base):
+                    break
+                time.sleep(0.1)
+            run = self.ping(base)
+            tok = re.search(r'const TOKEN="([^"]+)"', urllib.request.urlopen(base + "/", timeout=5)
+                            .read().decode()).group(1)
+            page = urllib.request.urlopen(base + "/", timeout=5).read().decode()
+            self.assertIn("/api/restart", page)
+            self.assertIn("Restart server", page)
+            self.assertEqual(self.post(base, "/api/restart", "wrong"), 403)
+            self.assertIsNone(proc.poll())
+            self.assertEqual(self.ping(base), run)
+            self.assertEqual(self.post(base, "/api/restart", tok), 200)
+            self.assertEqual(proc.wait(10), 0)
+            new = None
+            for _ in range(150):
+                new = self.ping(base)
+                if new and new != run:
+                    break
+                time.sleep(0.1)
+            self.assertTrue(new and new != run, "no new run within 15 s")
+            tok = re.search(r'const TOKEN="([^"]+)"', urllib.request.urlopen(base + "/", timeout=5)
+                            .read().decode()).group(1)
+            self.assertEqual(self.post(base, "/api/backup", tok), 400)   # the new token works (no backup clone: 400)
+            with open(os.path.join(d, "tracker.log"), encoding="utf-8") as f:
+                self.assertIn("page server restarting from the page", f.read())
+        finally:
+            if proc.poll() is None:
+                proc.kill()
+                proc.wait(5)
+            if self.ping(base):   # the new server's PID is unknown: stop it through the page, with its own token
+                try:
+                    tok = re.search(r'const TOKEN="([^"]+)"', urllib.request.urlopen(base + "/", timeout=5)
+                                    .read().decode()).group(1)
+                except (OSError, AttributeError):
+                    pass
+                if tok:
+                    self.post(base, "/api/stop", tok)
+            for _ in range(100):
+                if not self.ping(base):
+                    break
+                time.sleep(0.1)
+            time.sleep(1)
+            shutil.rmtree(d, ignore_errors=True)
+
+    def test_restart_self_uses_no_window_and_never_raises(self):
+        import tracker_web
+        calls = []
+        with tempfile.TemporaryDirectory() as d, unittest.mock.patch.dict(os.environ, {"TRACKER_HOME": d}):
+            self.assertTrue(tracker_web.restart_self(popen=lambda cmd, **kw: calls.append((cmd, kw))))
+            self.assertTrue(os.path.isfile(os.path.join(d, tracker_web.RESTART_LOG)))   # the child's stderr
+        cmd, kw = calls[0]
+        self.assertEqual(cmd[-2:], ["serve", "--no-browser"])
+        self.assertNotIn("env", kw)
+        self.assertNotIn("start_new_session", kw)
+        if os.name == "nt":
+            self.assertEqual(kw["creationflags"], tracker_web.NO_WINDOW)
+        with tempfile.TemporaryDirectory() as d, unittest.mock.patch.dict(os.environ, {"TRACKER_HOME": d}):
+            def boom(*a, **kw):
+                raise OSError("no python")
+            self.assertFalse(tracker_web.restart_self(popen=boom))
+            with open(os.path.join(d, "tracker.log"), encoding="utf-8") as f:
+                self.assertIn("page server restart failed", f.read())
+
+
+class RestartNotifications(unittest.TestCase):
+    """A restart hands the notifications already shown to the next run, so none is shown twice (#25)."""
+
+    def setUp(self):
+        import tracker_web
+        self.w = tracker_web
+        self.d = tempfile.mkdtemp()
+        p = unittest.mock.patch.dict(os.environ, {"TRACKER_HOME": self.d})
+        p.start()
+        self.addCleanup(p.stop)
+        self.addCleanup(shutil.rmtree, self.d, True)
+
+    def test_sent_keys_survive_a_restart_once(self):
+        keys = {("s1", 12), ("s2", 34, "asks: Shall I push?")}
+        self.w.save_sent({"sent": keys})
+        self.assertEqual(self.w.load_sent(), {"sent": keys})
+        self.assertEqual(self.w.load_sent(), {})   # read once: the file is gone
+
+    def test_an_old_hand_over_file_is_ignored(self):
+        self.w.save_sent({"sent": {("s1", 12)}})
+        f = os.path.join(self.d, self.w.NOTIFY_SENT_FILE)
+        old = time.time() - self.w.NOTIFY_SENT_FRESH - 5
+        os.utime(f, (old, old))
+        self.assertEqual(self.w.load_sent(), {})
+        self.assertFalse(os.path.exists(f))
+
+    def test_a_seeded_key_is_not_notified_again(self):
+        import datetime as dt
+        state = {"sent": {("s1", 12)}}
+        since = dt.datetime.now(dt.timezone.utc) - dt.timedelta(seconds=60)
+        blocked = {"s1": {"pid": 12, "since": since, "why": "approve Bash"}}
+        self.assertEqual(self.w.notify_due(blocked, time.time(), state, 0), [])
 
 
 class Notify(unittest.TestCase):

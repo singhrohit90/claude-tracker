@@ -4,6 +4,9 @@
 
 - With the taskbar app installed, `sessions.cmd` and the Start-menu shortcut open the app window (or bring it to
   the front) instead of a browser tab; without the app they open the browser as before. Issue #24.
+- Page: the **Stop server** button is now a **Server ▾** menu with **Restart server** (new POST `/api/restart`):
+  the server starts a new copy of itself from the clone's current code once it has closed its port, and the open
+  page or app window reloads by itself. Issue #25.
 - Page: a **❓ patterns** chip opens a read-only panel with the `ask_patterns` in use, the skipped ones with the
   reason, and a box to test a reply, with the same result as `tracker.py asks --test` (new POST
   `/api/asks-test`). Issue #19.
