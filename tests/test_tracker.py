@@ -1044,6 +1044,11 @@ class Live(unittest.TestCase):
         code = "Here is the query I ran:\n\n```sql\nSELECT * FROM t WHERE id = ?\n\nORDER BY id\n```"
         self.assertIsNone(tracker.asks_match(code, pats, 3))
         self.assertEqual(len(tracker.last_paragraphs(code, 5)), 2)
+        # with n = 1 the split is the old one; ```inline``` at a line start is no fence
+        odd = "```npm test``` first.\n\nShall I go?\n\nDone."
+        self.assertEqual(tracker.last_paragraph(odd), "Done.")
+        self.assertEqual(tracker.last_paragraphs(odd, 3), ["Done.", "Shall I go?", "```npm test``` first."])
+        self.assertEqual(tracker.last_paragraph(code), "ORDER BY id\n```")
 
     def test_ask_paragraphs_setting_falls_back_to_1(self):
         for v in (0, 9, "x", True, 3.0, None):

@@ -533,9 +533,10 @@ function askChip(){const b=el("button","chip","❓ patterns");b.id="askchip";
 // "^..." pattern may then miss). One UTF-16 unit costs 1 to 6 bytes in JSON, so a pass never drops much too much.
 // Returns [body, cut].
 let askParas=1;
-// The same split as last_paragraphs in tracker.py: blank lines, but a fenced code block stays one paragraph.
-function askParts(text){const parts=[],fence=/^[ \t]*(```|~~~)/gm;
- for(const x of text.trim().split(/\n\s*\n/)){if(parts.length&&((parts[parts.length-1].match(fence)||[]).length%2))parts[parts.length-1]+="\n\n"+x;
+// The same split as last_paragraphs in tracker.py: blank lines, but with more than one paragraph tested a fenced
+// code block stays one paragraph.
+function askParts(text){const parts=[],fence=/^[ \t]*(```|~~~)(?!.*\1)/gm;
+ for(const x of text.trim().split(/\n\s*\n/)){if(askParas>1&&parts.length&&((parts[parts.length-1].match(fence)||[]).length%2))parts[parts.length-1]+="\n\n"+x;
   else if(x.trim())parts.push(x)}return parts.map(x=>x.trim()).filter(x=>x)}
 function askBody(text){const enc=new TextEncoder(),size=t=>enc.encode(JSON.stringify({text:t})).length;
  if(size(text)<=9000)return[JSON.stringify({text}),0];

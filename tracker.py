@@ -1325,15 +1325,17 @@ def ask_paragraphs(cfg=None):
     return v if ask_paragraphs_ok(v) else 1
 
 
-_FENCE = re.compile(r"^[ \t]*(```|~~~)", re.M)
+_FENCE = re.compile(r"^[ \t]*(```|~~~)(?!.*\1)", re.M)   # a fence line; not ```inline code``` at a line start
 
 
 def last_paragraphs(text, n):
-    """The last n paragraphs (text between blank lines) of text, newest first. A fenced code block with blank lines
-    inside stays one paragraph, so a "?" in its code never looks like a question on its own (#26 review)."""
+    """The last n paragraphs (text between blank lines) of text, newest first. With n > 1 a fenced code block with
+    blank lines inside stays one paragraph, so a "?" in its code never looks like a question on its own (#26
+    review); with n = 1 the split is exactly the old one (last_paragraph), so nothing changes until
+    "ask_paragraphs" is set."""
     parts = []
     for x in re.split(r"\n\s*\n", str(text or "").strip()):
-        if parts and len(_FENCE.findall(parts[-1])) % 2:   # inside an open fence: still the same block
+        if n > 1 and parts and len(_FENCE.findall(parts[-1])) % 2:   # inside an open fence: still the same block
             parts[-1] += "\n\n" + x
         elif x.strip():
             parts.append(x)
@@ -1426,7 +1428,8 @@ def reply_end(file):
     seen = _ask_text.get(file)
     if seen and seen[0] == stat:
         return seen[1]
-    text = "\n\n".join(reversed(last_paragraphs(last_reply(file), ASK_PARAGRAPHS_MAX)))
+    text = "\n\n".join(reversed(last_paragraphs(last_reply(file), ASK_PARAGRAPHS_MAX)))   # whole blocks; n=1 re-splits
+                                                                                            # to the old last paragraph
     _ask_text[file] = (stat, text)
     return text
 
