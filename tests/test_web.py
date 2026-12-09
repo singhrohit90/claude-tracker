@@ -102,7 +102,6 @@ class Web(unittest.TestCase):
     def token(self):
         return re.search(r'const TOKEN="([^"]+)"', self.get("/")).group(1)
 
-    @unittest.skipUnless(__import__("shutil").which("node"), "node not installed")
     def test_page_knows_its_server_run(self):
         """A page left open across a server restart reloads itself (#17): the run in the page differs from the
         one /api/sessions and /ping report."""
@@ -114,6 +113,14 @@ class Web(unittest.TestCase):
         self.assertNotIn("__RUN__", page)
         self.assertEqual(json.loads(self.get("/api/sessions"))["run"], run)
 
+    def test_page_reload_keeps_filters_and_waits_for_the_user(self):
+        page = self.get("/")
+        self.assertIn('sessionStorage.setItem("pageState"', page)       # filters, search, open rows, scroll
+        self.assertIn("restoreState();load();", page)                   # restored before the first load
+        self.assertIn("if(holding()||document.activeElement===", page)  # not mid-press, mid-selection or typing
+        self.assertIn("reload this page (F5)", page)                    # a stale copy came back: say so
+
+    @unittest.skipUnless(__import__("shutil").which("node"), "node not installed")
     def test_page_script_parses(self):
         js = re.search(r"<script>(.*)</script>", self.get("/"), re.S).group(1)
         with tempfile.NamedTemporaryFile("w", suffix=".js", delete=False, encoding="utf-8") as f:
