@@ -1145,6 +1145,11 @@ class Notify(unittest.TestCase):
         p.start()
         self.addCleanup(p.stop)
         self.w._page_wsl[0] = 0.0
+        if os.name != "nt":   # notify_on() is False off Windows; these tests are about the logic
+            on = self.mock.patch.object(self.w, "notify_on", lambda cfg=None: (
+                self.w.t.read_config() if cfg is None else cfg).get("notify", True) not in self.w.NOTIFY_OFF)
+            on.start()
+            self.addCleanup(on.stop)
 
     def entry(self, since=None, **kw):
         return {"pid": 1, "host": "", "cwd": "C:/p", "name": "n", "why": "approve Bash", "since": since, **kw}
@@ -1158,13 +1163,60 @@ class Notify(unittest.TestCase):
         self.assertEqual(self.w.notify_due(b, 1000 + after - 1, st), [])      # answered at once: nothing
         self.assertEqual([k for k, _ in self.w.notify_due(b, 1000 + after, st)], [("s1", 1)])
         self.assertEqual(self.w.notify_due(b, 1000 + after + 100, st), [])     # once per blocking
-        moved = {"s1": self.entry(self.at(1500), why="other")}                # status file rewritten, still blocked
+        moved = {"s1": self.entry(self.at(1500))}                             # status file rewritten, still blocked
         self.assertEqual(self.w.notify_due(moved, 1500 + after, st), [])
         self.assertEqual(self.w.notify_due({}, 3000, st), [])                 # no longer blocked:
         self.assertEqual(self.w.notify_due({}, 3000 + self.w.NOTIFY_FORGET, st), [])   # forgotten after a while
         self.assertEqual((st["first"], st["sent"]), ({}, set()))
         again = {"s1": self.entry(self.at(4000))}                             # blocked again later: a new one
         self.assertEqual(len(self.w.notify_due(again, 4000 + after, st)), 1)
+
+    def test_rewrite_then_glitch_does_not_repeat(self):
+        st, after = {}, self.w.NOTIFY_AFTER
+        self.assertEqual(len(self.w.notify_due({"s1": self.entry(self.at(1000))}, 1000 + after, st)), 1)
+        moved = {"s1": self.entry(self.at(1500))}
+        self.assertEqual(self.w.notify_due(moved, 1501, st), [])
+        self.assertEqual(self.w.notify_due({}, 1502, st), [])
+        self.assertEqual(self.w.notify_due(moved, 1503, st), [])              # same rewrite, not a new prompt
+
+    def test_new_prompt_between_two_looks_is_notified(self):
+        st, after = {}, self.w.NOTIFY_AFTER
+        self.assertEqual(len(self.w.notify_due({"s1": self.entry(self.at(1000))}, 1000 + after, st)), 1)
+        nxt = {"s1": self.entry(self.at(1010), why="approve Write")}           # never seen not blocked
+        self.assertEqual(self.w.notify_due(nxt, 1011, st), [])
+        self.assertEqual(len(self.w.notify_due(nxt, 1010 + after, st)), 1)
+
+    def test_wsl_keys_stay_while_wsl_is_not_read(self):
+        st, after = {}, self.w.NOTIFY_AFTER
+        w = {"s1": self.entry(self.at(1000), host="wsl", why="asks: Push?", episode="q")}
+        st["started"] = 0
+        self.assertEqual(len(self.w.notify_due(w, 1000 + after, st)), 1)
+        for t_ in (1100, 1200, 1300):
+            self.assertEqual(self.w.notify_due({}, t_, st, wsl_read=False), [])   # page closed
+        self.assertEqual(self.w.notify_due(w, 2000, st), [])                    # back: no repeat
+        self.assertEqual(self.w.notify_due({}, 2100, st), [])
+        self.assertEqual(self.w.notify_due({}, 2100 + self.w.NOTIFY_FORGET, st), [])   # read and gone: forgotten
+        self.assertNotIn(("s1", 1, "q"), st["sent"])
+
+    def test_off_then_on_notifies_a_new_prompt_not_the_old_one(self):
+        st, after = {}, self.w.NOTIFY_AFTER
+        b = {"s1": self.entry(self.at(1000))}
+        with self.mock.patch.object(self.w.t, "needs_you", return_value=b), \
+                self.mock.patch.object(self.w, "register_app", return_value=False):
+            with self.mock.patch.object(self.w, "notify_on", return_value=True):
+                self.assertEqual(self.w._notify_once(st, lambda *a: None, now=1000 + after), 1)
+            with self.mock.patch.object(self.w, "notify_on", return_value=False):
+                self.assertEqual(self.w._notify_once(st, lambda *a: None, now=1100), 0)
+            with self.mock.patch.object(self.w, "notify_on", return_value=True):
+                self.assertEqual(self.w._notify_once(st, lambda *a: None, now=1200), 0)   # same prompt: none
+        b2 = {"s1": self.entry(self.at(1300))}
+        st2 = dict(st)
+        with self.mock.patch.object(self.w.t, "needs_you", return_value=b2), \
+                self.mock.patch.object(self.w, "register_app", return_value=False):
+            with self.mock.patch.object(self.w, "notify_on", return_value=False):
+                self.w._notify_once(st2, lambda *a: None, now=1300)
+            with self.mock.patch.object(self.w, "notify_on", return_value=True):
+                self.assertEqual(self.w._notify_once(st2, lambda *a: None, now=1300 + after), 1)  # a new one
 
     def test_a_glitch_does_not_repeat_and_a_new_prompt_does(self):
         st, after = {}, self.w.NOTIFY_AFTER
@@ -1309,7 +1361,11 @@ class Notify(unittest.TestCase):
         self.w.toast("a\nb\x07" + "x" * 300, "body; $(evil)", "s1", run=run)
         argv, kw = calls[0]
         self.assertTrue(argv[0].lower().endswith(os.path.join("windowspowershell", "v1.0", "powershell.exe")))
-        self.assertEqual(argv[-2:], ["-File", os.path.join(ROOT, "notify.ps1")])
+        self.assertEqual(argv[-2], "-EncodedCommand")                     # not -File: no execution policy
+        import base64
+        with open(os.path.join(ROOT, "notify.ps1"), encoding="utf-8-sig") as f:
+            self.assertEqual(base64.b64decode(argv[-1]).decode("utf-16-le"), f.read())
+        self.assertNotIn("ExecutionPolicy", argv)
         self.assertNotIn("evil", " ".join(argv))
         env = kw["env"]
         self.assertEqual(env["CT_BODY"], "body; $(evil)")

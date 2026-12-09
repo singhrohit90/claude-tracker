@@ -589,7 +589,7 @@ opening a browser.
     a row's ID from the page (the server looks up the folder itself; for diff also a repo name, checked
     against the repos it finds in that folder);
   - child processes start with `CREATE_NO_WINDOW`, never detached; a notification starts one Windows
-    PowerShell (`notify.ps1`, text in environment variables only), and only when a session is blocked;
+    PowerShell (`notify.ps1`, run as `-EncodedCommand`, text in environment variables only), and only when a session is blocked;
   - the service worker caches nothing (the page holds a per-run token);
   - the diff button knows only [docs/diff-provider.md](docs/diff-provider.md); a change to what it runs or reads
     changes that page, `tracker_web.py` and the `ShowDiff` tests together;

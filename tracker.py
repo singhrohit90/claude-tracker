@@ -12,6 +12,7 @@ Commands:
   python tracker.py backup          copy the three data files below into the backup clone, commit, push
   python tracker.py wsl-setup <distro> <user>   also track the Claude sessions of that WSL user (README)
   python tracker.py areas --suggest [--write]   propose project areas for the page from your past sessions
+  python tracker.py asks [--test "<text>"]      sessions whose last reply asks you something; try a pattern
   python tracker.py status | mark park|done | intents | exclude <file>...
                                     used by the session commands /park, /close, /done, /can-close, /handoff
 
@@ -1146,7 +1147,9 @@ def state_of(r, alive, now):
 # ---------------------------------------------------------------- live status
 
 STATUSES = ("busy", "idle", "waiting")
-_last_good = {}  # status file -> last readable content, used for one unreadable read
+_last_good = {}  # status file -> last readable content, used for one unreadable read (callers with and without
+                 # WSL each keep their own: the page and the notifier read at the same time)
+_last_good_by = {}
 _alias = {}      # session ID in a status file -> ID of the row that shows it (after /clear)
 
 
@@ -1171,7 +1174,7 @@ def live_sessions(alive=claude_alive, wsl=None):
             with open(f, encoding="utf-8") as fh:
                 d = good[f] = json.load(fh)
         except (OSError, ValueError):
-            d = _last_good.get(f)  # half-written: last value for one read
+            d = _last_good_by.get(bool(wsl), _last_good).get(f)  # half-written: last value for one read
         if not isinstance(d, dict):
             continue
         sid, pid, started = d.get("sessionId"), d.get("pid"), from_ms(d.get("startedAt"))
@@ -1191,7 +1194,7 @@ def live_sessions(alive=claude_alive, wsl=None):
                     "entrypoint": str(d.get("entrypoint") or "cli") if kind == "interactive" else str(kind),
                     "waiting_for": str(d.get("waitingFor") or "") if st == "waiting" else "",
                     "since": from_ms(d.get("statusUpdatedAt")), "host": host}
-    _last_good = good
+    _last_good = _last_good_by[bool(wsl)] = good
     return out
 
 
@@ -1266,7 +1269,7 @@ def needs_you(alive=claude_alive, wsl=None):
 # A reply asks something when its last paragraph matches one of "ask_patterns" in tracker-config.json (regular
 # expressions, case-insensitive, ^ and $ at each line). Without that key: the last paragraph ends with "?"
 # (markdown such as **...?** or `...?` allowed after it); "default" in the list stands for that rule.
-DEFAULT_ASK = r"\?[\s*_`)\]]*\Z"
+DEFAULT_ASK = r"\?[ \t*_`)\]]*\Z"   # on the same line: a "?" before a closing ``` fence does not count
 ASK_CHUNK = 65536             # the transcript is read backwards in pieces of this size,
 ASK_MAX = 4 * 1024 * 1024     # never more than this from its end (one line can be 300 KB)
 ASK_FIND_AGAIN = 30           # seconds before looking again for a transcript that was not there
@@ -1275,6 +1278,7 @@ _ask_logged = set()           # bad patterns already named in tracker.log
 _ask_text = {}                # transcript -> ((size, mtime), last paragraph of the last reply, or "")
 _ask_files = {}               # (host, session ID) -> (transcript or "", when searched)
 _TURN_LINE = re.compile(rb'"type"\s*:\s*"(?:assistant|user)"')   # cheap test before parsing a line
+_ask_lock = threading.RLock()   # mark_asks runs in the notifier and in the page's request threads
 _LOCAL_CMD = ("<command-name>", "<command-message>", "<command-args>", "<local-command-")
 
 
@@ -1392,6 +1396,11 @@ def reply_end(file):
 def mark_asks(entries, wsl=None, cfg=None):
     """Sets e["asks"] on live_sessions() entries: the last paragraph of the reply when the session is idle and
     that paragraph matches "ask_patterns", else "". Bad patterns are skipped and named once in tracker.log."""
+    with _ask_lock:
+        _mark_asks(entries, wsl, cfg)
+
+
+def _mark_asks(entries, wsl, cfg):
     pats, bad = ask_patterns(cfg)
     for p, why in bad:
         if p not in _ask_logged:
@@ -1413,7 +1422,7 @@ def mark_asks(entries, wsl=None, cfg=None):
         if para and asks_match(para, pats):
             e["asks"] = para
     for k in set(_ask_files) - keep:   # ended sessions: forget them (the server runs for weeks)
-        _ask_text.pop(_ask_files.pop(k)[0], None)
+        _ask_text.pop(_ask_files.pop(k, ("",))[0], None)
 
 
 def cmd_asks(args):
@@ -1433,6 +1442,7 @@ def cmd_asks(args):
         return 2
     print("patterns: " + (", ".join(p for p, _ in pats) or "none (asks is off)"))
     wsl = wsl_config()
+    collect(wsl=bool(wsl))   # sets the /clear aliases, so a cleared session's new transcript is read
     live = [e for e in live_sessions(wsl=wsl).values() if e["entrypoint"] == "cli"]
     mark_asks(live, wsl)
     asking = [e for e in live if e["asks"]]

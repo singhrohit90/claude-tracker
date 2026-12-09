@@ -5,6 +5,8 @@
 #   CT_TITLE  first line;  CT_BODY  second line;  CT_URL  page opened by a click
 #   CT_TAG    replaces an earlier notification with the same tag (one per session)
 # Prints "shown" and exits 0, or prints the error and exits 1.
+# tracker_web.toast runs this text with -EncodedCommand, not -File, so a machine's script execution policy
+# does not block it.
 $ErrorActionPreference = 'Stop'
 try {
     [void][Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType = WindowsRuntime]

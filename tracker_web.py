@@ -23,6 +23,7 @@ service worker that caches nothing), whose taskbar icon shows how many sessions 
 Nothing else calls out, starts or ends a process. Runs until log-off or the page's Stop server button (POST /api/stop).
 If a tracker page is already running on the port, it just opens the browser and exits.
 """
+import base64
 import datetime as dt
 import json
 import os
@@ -1098,7 +1099,9 @@ NOTIFY_LOOK = 1        # seconds between looks at the status files (and over \\w
 NOTIFY_AFTER = t.NOTIFY_AFTER   # default seconds a session must need you ("notify_after"); answered at once: none
 NOTIFY_RETRY = 15      # seconds before a notification that failed is tried again (notify_after if longer)
 NOTIFY_FORGET = 5      # seconds a session must be gone from needs_you() before its notification is forgotten
-PAGE_WSL_FRESH = 60    # WSL is read only while the page, with its WSL box ticked, asked within this many seconds
+PAGE_WSL_FRESH = 180   # WSL is read only while the page, with its WSL box ticked, asked within this many seconds
+                       # (a hidden app window may poll only once a minute)
+ALIAS_EVERY = 30       # seconds between the notifier's refreshes of the /clear aliases (tracker.collect)
 _page_wsl = [0.0]      # time of the page's last request with the WSL box ticked
 
 
@@ -1146,11 +1149,14 @@ def toast(title, body, tag, run=subprocess.run):
     never on the command line). Raises OSError when it fails."""
     ps = os.path.join(os.environ.get("SystemRoot") or "C:\\Windows", "System32", "WindowsPowerShell", "v1.0",
                       "powershell.exe")
-    script = os.path.join(os.path.dirname(os.path.abspath(__file__)), "notify.ps1")
+    # sent as -EncodedCommand, not -File: a machine's execution policy (Group Policy) or a downloaded file's
+    # mark would block a script file, not a command
+    with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "notify.ps1"), encoding="utf-8-sig") as f:
+        script = base64.b64encode(f.read().encode("utf-16-le")).decode("ascii")
     env = dict(os.environ, CT_APP=APP_ID, CT_TITLE=_plain(title, 120), CT_BODY=_plain(body, 240),
                CT_TAG=_plain(tag, 64), CT_URL=f"http://127.0.0.1:{PORT}/")
     try:
-        r = run([ps, "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", script], env=env,
+        r = run([ps, "-NoProfile", "-NonInteractive", "-EncodedCommand", script], env=env,
                 stdin=subprocess.DEVNULL, capture_output=True, text=True, errors="replace", creationflags=NO_WINDOW,
                 timeout=30)
     except subprocess.TimeoutExpired:
@@ -1162,38 +1168,46 @@ def toast(title, body, tag, run=subprocess.run):
 NOTIFY_TRIES = 3        # attempts per blocking when showing the notification fails
 
 
-def notify_due(blocked, now, state, after=NOTIFY_AFTER):
+def notify_due(blocked, now, state, after=NOTIFY_AFTER, wsl_read=True):
     """Which blocked sessions get a notification now: [(key, entry)]. blocked: tracker.needs_you().
     One notification per blocking: a key (session ID, pid[, episode]) stays while the session stays blocked, also when its
     status file is rewritten meanwhile, and is dropped once it has been gone for NOTIFY_FORGET seconds; one that
     comes back sooner with the same status time was a glitch (a locked file) and is not notified again. Due once the blocking has
     lasted `after` seconds, counted from the status file's statusUpdatedAt when first seen (else from first
     seen), so a session already blocked on a prompt when the server starts gets one at once; a question asked
-    before the server started gets none. state, kept between calls: {"first": {key: start}, "sent": {keys},
-    "fails": {key: count}, "started": time of the first call, "gone": {key: since when}, "since": {key: time}}. Callers mark a key sent with sent_ok/failed."""
+    before the server started gets none. A prompt key that stays present but changes both its status time and its
+    reason after it was notified is a new prompt (answered and blocked again between two looks). wsl_read=False:
+    WSL was not read this time, so WSL keys are kept, not aged out. state, kept between calls: {"first": {key:
+    start}, "sent": {keys}, "fails": {key: count}, "started": time of the first call, "gone": {key: since when},
+    "since": {key: (status time, reason)}, "host": {key: host}}."""
     first, sent = state.setdefault("first", {}), state.setdefault("sent", set())
     fails, started = state.setdefault("fails", {}), state.setdefault("started", now)
-    gone, was = state.setdefault("gone", {}), state.setdefault("since", {})
+    gone, was, hosts = state.setdefault("gone", {}), state.setdefault("since", {}), state.setdefault("host", {})
     keys, due = set(), []
     for sid, e in blocked.items():
         key = (sid, e.get("pid")) + ((e["episode"],) if e.get("episode") else ())
         keys.add(key)
         since = e["since"].timestamp() if e.get("since") else None
-        if gone.pop(key, None) is not None and was.get(key) != since:   # answered, then blocked again
+        old = was.get(key)
+        back = gone.pop(key, None) is not None
+        if old is not None and ((back and old[0] != since) or        # answered, then blocked again
+                                (key in sent and not e.get("episode") and old[0] != since and old[1] != e.get("why"))):
             first.pop(key, None)
             sent.discard(key)
             fails.pop(key, None)
+        was[key], hosts[key] = (since, e.get("why")), e.get("host") or ""
         if key not in first:
             first[key] = min(now, since) if since is not None else now
-            was[key] = since
             if e.get("episode") and first[key] < started:
                 sent.add(key)   # a question asked before the server started (sign-in): idle ones pile up overnight
         if key not in sent and now - first[key] >= after:
             sent.add(key)
             due.append((key, e))
     for k in (set(first) | sent | set(fails)) - keys:
+        if hosts.get(k) and not wsl_read:
+            continue   # WSL not read now (page closed or box unticked): not gone
         if now - gone.setdefault(k, now) >= NOTIFY_FORGET:
-            for d in (first, fails, gone, was):
+            for d in (first, fails, gone, was, hosts):
                 d.pop(k, None)
             sent.discard(k)
     return due
@@ -1204,12 +1218,14 @@ def _notify_once(state, send=toast, now=None):
     fails is logged and tried again after NOTIFY_RETRY seconds (notify_after if longer), up to NOTIFY_TRIES times; it never stops the
     others."""
     cfg = t.read_config()
-    if not notify_on(cfg):
-        return 0   # state is kept: turning it on again does not repeat notifications already shown
     now = time.time() if now is None else now
+    if not notify_on(cfg):
+        for k in state.get("first", {}):   # not watched while off: on again, compare as if each had been gone
+            state.setdefault("gone", {}).setdefault(k, now)
+        return 0   # what was shown is kept: on again, a prompt still waiting is not notified again
     after = notify_after(cfg)
     wsl = t.wsl_config() if now - _page_wsl[0] < PAGE_WSL_FRESH else None
-    due = notify_due(t.needs_you(wsl=wsl), now, state, after)
+    due = notify_due(t.needs_you(wsl=wsl), now, state, after, wsl_read=bool(wsl))
     if due and not state.get("registered"):
         try:
             if register_app():
@@ -1235,9 +1251,12 @@ def _notify_once(state, send=toast, now=None):
 def notifier(stop, look=NOTIFY_LOOK):
     """The page server's notification thread: looks every NOTIFY_LOOK seconds until stop is set. An error is logged once
     (until a different one comes), never ends the thread."""
-    state, last = {}, None
+    state, last, aliased = {}, None, 0.0
     while not stop.wait(look):
         try:
+            if time.time() - aliased >= ALIAS_EVERY:   # with the page closed nobody else refreshes them
+                aliased = time.time()
+                t.collect(wsl=time.time() - _page_wsl[0] < PAGE_WSL_FRESH)
             _notify_once(state)
             last = None
         except Exception as e:

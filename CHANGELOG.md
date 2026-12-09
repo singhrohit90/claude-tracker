@@ -1,6 +1,6 @@
 # Changelog
 
-## v1.5.0 (unreleased)
+## v1.5.0 (2026-12-09)
 
 - **❓ asks you**: a session that is idle after a reply ending with a question is highlighted and counted like
   one waiting on a permission prompt (until its row is clicked), and gets a notification after `notify_after` seconds (default 5).

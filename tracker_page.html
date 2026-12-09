@@ -253,12 +253,15 @@ let live={}, liveNote="", onlyWaiting=false, waitKey="", idKey=null, seen={};
 let seenAsk={};   // session -> the question last clicked: by its text, as the status time can change while idle
 try{seen=JSON.parse(localStorage.getItem("seen")||"{}")||{};seenAsk=JSON.parse(localStorage.getItem("seenAsk")||"{}")||{}}catch(e){}
 const sinceMs=v=>v.since?Date.parse(v.since):0;
-function saveSeen(){try{localStorage.setItem("seen",JSON.stringify(seen));localStorage.setItem("seenAsk",JSON.stringify(seenAsk))}catch(e){}}
-function look(id){if(live[id]){seen[id]=Date.now();if(live[id].asks)seenAsk[id]=live[id].asks;saveSeen();patch()}}
+function saveSeen(){const k=Object.keys(seenAsk);for(const id of k.slice(0,Math.max(0,k.length-200)))delete seenAsk[id];
+ try{localStorage.setItem("seen",JSON.stringify(seen));localStorage.setItem("seenAsk",JSON.stringify(seenAsk))}catch(e){}}
+const opened=new Set();   // rows clicked while "Waiting for me" is ticked stay shown until it is ticked again
+function look(id){if(live[id]){seen[id]=Date.now();if(live[id].asks){delete seenAsk[id];seenAsk[id]=live[id].asks}
+ if(onlyWaiting)opened.add(id);saveSeen();patch()}}
 // Needs me: blocked on a permission prompt, or idle after a reply that asks something (until its row is clicked).
 function asksNew(id){const v=live[id]||{};return v.status==="idle"&&!!v.asks&&seenAsk[id]!==v.asks}
 function needsMe(id){return(live[id]||{}).status==="waiting"||asksNew(id)}
-function isWaiting(i){return i.kind==="session"&&needsMe(i.id)}
+function isWaiting(i){return i.kind==="session"&&(needsMe(i.id)||opened.has(i.id))}
 // A session that just ended stays in Running for a few seconds, so its closing label can be read: its end line is
 // often written before its status goes away, and then the row would leave Running without any label.
 const HOLD=4000;
@@ -279,7 +282,7 @@ function patch(){document.querySelectorAll(".row[data-sid]").forEach(paint);wait
  const n=waitingCount();document.title=(n?"("+n+") ":"")+"Claude sessions";badge(n)}
 function waitingCount(){return Object.keys(live).filter(needsMe).length}
 function waitChip(){const n=waitingCount(),box=$("#waits");if(!box.firstChild){const ch=el("label","chip"),c=el("input");
-  c.type="checkbox";c.onchange=()=>{onlyWaiting=c.checked;redraw()};ch.append(c,"✋ Waiting for me",el("b",null,0));box.append(ch)}
+  c.type="checkbox";c.onchange=()=>{onlyWaiting=c.checked;opened.clear();redraw()};ch.append(c,"✋ Waiting for me",el("b",null,0));box.append(ch)}
  const ch=box.firstChild;ch.querySelector("b").textContent=n;ch.classList.toggle("on",onlyWaiting);
  ch.querySelector("input").checked=onlyWaiting}
 function setNote(t){liveNote=t;const f=$("#livenote");if(f)f.textContent=t}
@@ -290,7 +293,10 @@ async function poll(){clearTimeout(pollTimer);if(stopped||polling)return;polling
   live=d.sessions;for(const id in leaving)if(live[id]||Date.now()-leaving[id]>30000)delete leaving[id];
   const ids=Object.keys(live).sort();let dirty=false;
   for(const id of ids)if(!(id in seen)){seen[id]=Math.max(Date.now(),sinceMs(live[id]));dirty=true}
-  if(ids.length)for(const id of new Set([...Object.keys(seen),...Object.keys(seenAsk)]))if(!live[id]){delete seen[id];delete seenAsk[id];dirty=true}
+  if(ids.length)for(const id of Object.keys(seen))if(!live[id]){delete seen[id];dirty=true}
+  // a clicked question is forgotten once the session works again (answered), so the same words asked later count;
+  // not when it is missing (WSL box unticked, one bad read): seenAsk keeps the newest 200
+  for(const id of ids)if(seenAsk[id]&&live[id].status!=="idle"){delete seenAsk[id];dirty=true}
   if(dirty)saveSeen();
   setNote(!d.available?" · live status unavailable (Claude Code changed its files?)":d.unknown?" · "+d.unknown+" open without a status":"");
   const wk=ids.filter(needsMe).join(),k=ids.join();
@@ -303,7 +309,8 @@ async function poll(){clearTimeout(pollTimer);if(stopped||polling)return;polling
   if(wk!==waitKey&&data){waitKey=wk;if(onlyWaiting)waitDue=true;else{rebuild();patch()}}else patch();
  }catch(e){live={};waitKey="";setNote(" · live status not reachable");patch()}
  polling=false;clearTimeout(pollTimer);if(!stopped)pollTimer=setTimeout(poll,2000)}
-window.addEventListener("storage",e=>{if(e.key==="seen"){try{seen=JSON.parse(e.newValue||"{}")||{}}catch(x){}patch()}});
+window.addEventListener("storage",e=>{if(e.key==="seen"||e.key==="seenAsk"){try{const v=JSON.parse(e.newValue||"{}")||{};
+ if(e.key==="seen")seen=v;else seenAsk=v}catch(x){}patch()}});   // the app window and a tab stay in step
 function selecting(){const x=getSelection();return!x.isCollapsed&&($("#main").contains(x.anchorNode)||$("#diffwarn").contains(x.anchorNode))}
 // New data re-sorts the rows, so a click landing during a rebuild can hit another row (issue #3). What a row says
 // (status text, dot, pending count, live label, diff buttons) always updates in place (takeStatus, takeDiff, patch);

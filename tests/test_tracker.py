@@ -945,6 +945,7 @@ class Live(unittest.TestCase):
         self.addCleanup(lambda: os.environ.pop("TRACKER_HOME") if old is None
                         else os.environ.__setitem__("TRACKER_HOME", old))
         tracker._last_good, tracker._alias = {}, {}
+        tracker._last_good_by.clear()
 
     def put(self, pid, text=None, **kw):
         d = {"pid": pid, "sessionId": f"s{pid}", "cwd": "C:/p", "name": f"n{pid}", "kind": "interactive",
@@ -1022,6 +1023,12 @@ class Live(unittest.TestCase):
         self.assertEqual(ny["s1"]["why"], "asks: Shall I fast-forward local main and start /release-ready?")
         self.assertEqual(ny["s1"]["episode"], "asks: Shall I fast-forward local main and start /release-ready?")
         self.assertIsNone(ny["s5"]["episode"])               # a permission prompt has none
+
+    def test_question_inside_a_closing_code_fence_does_not_count(self):
+        pats = tracker.ask_patterns({})[0]
+        self.assertIsNone(tracker.asks_match("The query:\n\n```sql\nSELECT * FROM t WHERE id = ?\n```", pats))
+        self.assertTrue(tracker.asks_match("Merge it?**", pats))
+        self.assertTrue(tracker.asks_match("Run `make`?", pats))
 
     def test_asks_question_only_in_earlier_text_does_not_count(self):
         self.setup_asks()
