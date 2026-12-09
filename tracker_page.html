@@ -10,12 +10,15 @@
 *{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);
 font:14px/1.45 system-ui,-apple-system,"Segoe UI",sans-serif}
 header{position:sticky;top:0;z-index:2;background:var(--bg);border-bottom:1px solid var(--line);
-padding:12px 24px;display:flex;gap:12px;align-items:flex-start;flex-wrap:wrap}
+padding:12px max(24px,calc((100% - 1552px)/2));display:flex;gap:12px;align-items:flex-start;flex-wrap:wrap}
 html{scrollbar-gutter:stable}
 h1{font-size:18px;margin:0 6px 0 0}.counts{display:flex;gap:6px;flex-wrap:wrap}
 .filters{flex:1 1 500px;min-width:0;display:flex;flex-direction:column;gap:6px}
 .chip{border:1px solid var(--line);border-radius:999px;padding:3px 8px;background:var(--card);cursor:pointer;
 color:var(--ink);font:inherit}.chip b{display:inline-block;min-width:3ch;margin-left:4px;font-variant-numeric:tabular-nums}.chip input{margin:0 6px 0 0;vertical-align:-1px;accent-color:var(--accent)}.chip.on{border-color:var(--accent);color:var(--accent)}
+.chip.zero{opacity:.55}.areagrid{display:grid;grid-template-columns:auto auto 1fr;gap:6px;align-items:center}
+.areagrid .envlbl{color:var(--muted);font-size:12px;display:flex;gap:5px;align-items:center;padding:0 2px 0 4px}
+.areagrid .counts{grid-column:3}.areagrid>.small{grid-column:1/-1}
 .tools{flex:none;margin-left:auto;display:flex;flex-direction:column;gap:6px;align-items:flex-end}
 .tools div{display:flex;gap:12px;align-items:center}.chip.room{visibility:hidden}input[type=search]{border:1px solid var(--line);background:var(--card);color:var(--ink);
 border-radius:8px;padding:6px 10px;width:180px;font:inherit}label.small{color:var(--muted);font-size:12px}
@@ -27,7 +30,7 @@ button.primary{background:var(--accent);border-color:var(--accent);color:#fff}
 #bkinfo .fail{color:var(--warn)}@keyframes blink{to{visibility:hidden}}
 @media (prefers-reduced-motion:reduce){#bkinfo.stale{animation:none;text-decoration:underline wavy}}
 #banner{display:none;background:var(--warn);color:#fff;padding:8px 24px;font-size:13px}#banner.show{display:block}
-main{padding:4px 24px 48px;max-width:1300px}
+main{padding:4px 24px 48px;max-width:1600px;margin:0 auto}
 section h2{font-size:12px;text-transform:uppercase;letter-spacing:.06em;color:var(--muted);margin:20px 0 6px}
 section h2 button{all:unset;cursor:pointer;display:inline-flex;gap:8px;align-items:center;padding:2px 6px 2px 0;border-radius:4px}
 section h2 button:hover{color:var(--ink)}section h2 button:focus-visible{outline:2px solid var(--accent)}
@@ -69,7 +72,7 @@ button.diff,button.stopdiff{padding:1px 7px;font-size:11px;flex:none}button.diff
 .empty{color:var(--muted);font-size:13px;padding:8px 12px}
 .foot{color:var(--muted);font-size:12px;margin-top:24px}
 #pill{position:fixed;bottom:58px;left:50%;transform:translateX(-50%);z-index:60;background:var(--accent);color:#fff;border-color:var(--accent);box-shadow:0 4px 14px #0005}#pill[hidden]{display:none}
-#askpanel{margin:8px 24px 0;padding:10px 12px;border:1px solid var(--line);border-radius:8px;background:var(--card);max-width:1252px;font-size:13px}
+#askpanel{margin:8px auto 0;width:calc(100% - 48px);padding:10px 12px;border:1px solid var(--line);border-radius:8px;background:var(--card);max-width:1552px;font-size:13px}
 #askpanel[hidden]{display:none}#askpanel .hd{color:var(--muted);font-size:12px;margin-bottom:6px}#askpanel code{font-family:var(--mono);font-size:12px;
 background:var(--hover);border-radius:4px;padding:1px 5px;overflow-wrap:anywhere}#askpats div{margin:3px 0}#askpats .skip,#askres .skip{color:var(--warn)}
 #asktext{display:block;width:100%;margin:8px 0 6px;font:12px/1.4 var(--mono);background:var(--bg);color:var(--ink);border:1px solid var(--line);
@@ -91,6 +94,7 @@ padding:8px 14px;border-radius:8px;opacity:0;transition:opacity .2s;pointer-even
   <label class="small" title="Sessions closed with /close or dismissed"><input type="checkbox" id="done"> done</label>
   <label class="small" title="Automated runs (claude -p), and session IDs left behind by /clear"><input type="checkbox" id="headless"> headless</label>
   <label class="small" id="wslbox" hidden title="Show Claude sessions running in WSL. Reading them starts WSL if it has stopped, and keeps it running while this page is open."><input type="checkbox" id="wsl"> WSL</label>
+  </div><div>
   <span class="small" id="bkinfo"></span>
   <button class="btn" id="backup" title="Copy the session files to your private backup repo now (README, Back up). The scheduled task does this every day at 13:00." hidden>Back up now</button>
   <button class="btn" id="stop" title="Restart the local page server (loads new code after git pull or a checkout), or stop it">Server ▾</button>
@@ -429,12 +433,20 @@ function row(i){const r=el("div","row "+(i.state||"legacy")+(open.has(key(i))?" 
 function inArea(i){return(!onlyEnv.size||onlyEnv.has(env(i)))&&(!onlyArea.size||onlyArea.has(area(i)))}
 function inGroup(g){return!only.size||only.has(g)}
 // One row of checkbox filters. "All" clears the others; the others can be combined.
+// opts: [key,label,count(,env)]. With options of more than one env (the area row), one line per env, labelled,
+// with All before the first line: Windows and WSL folders differ, and a name can exist in both.
 function chips(box,sel,opts){const total=opts.reduce((n,o)=>n+o[2],0);
  const focus=box.contains(document.activeElement)?document.activeElement.dataset.k:null;box.replaceChildren();
- for(const[k,label,n]of[["","All",total],...opts]){const on=k?sel.has(k):!sel.size;
-  const ch=el("label","chip"+(on?" on":"")),c=el("input");c.type="checkbox";c.checked=on;c.dataset.k=k;
+ const envs=[...new Set(opts.map(o=>o[3]).filter(Boolean))],split=envs.length>1;box.classList.toggle("areagrid",split);
+ const chip=([k,label,n])=>{const on=k?sel.has(k):!sel.size;
+  const ch=el("label","chip"+(on?" on":"")+(k&&!n?" zero":"")),c=el("input");c.type="checkbox";c.checked=on;c.dataset.k=k;
   c.onchange=()=>{if(!k)sel.clear();else sel.has(k)?sel.delete(k):sel.add(k);redraw()};
-  ch.append(c,label,el("b",null,n));box.append(ch);if(focus===k)c.focus()}}
+  ch.append(c,label,el("b",null,n));return ch};
+ if(!split)for(const o of[["","All",total],...opts])box.append(chip(o));
+ else envs.forEach((e,n)=>{const all=n?el("span"):chip(["","All",total]),lbl=el("span","envlbl"),line=el("div","counts");
+  lbl.innerHTML=e==="wsl"?UBUNTU:WINLOGO;lbl.append(e==="wsl"?"WSL":"Windows");
+  for(const o of opts)if(o[3]===e)line.append(chip(o));box.append(all,lbl,line)});
+ if(focus!=null){const c=[...box.querySelectorAll("input")].find(c=>c.dataset.k===focus);if(c)c.focus()}}
 function match(i){if(!inArea(i)||(onlyWaiting&&!isWaiting(i)))return false;const q=$("#q").value.trim().toLowerCase();return!q||((i.name||"")+" "+(i.cwd||"")).toLowerCase().includes(q)}
 function sets(){const showDone=$("#done").checked;return GROUPS.filter(g=>g[0]!=="done"||showDone).map(g=>{
  const items=g[0]==="legacy"?data.legacy:g[0]==="batch"?data.batch:g[0]!=="running"?data.groups[g[0]].filter(i=>!held(i)):
@@ -455,7 +467,7 @@ function render(){if(!data)return;stale=false;const fa=document.activeElement,fr
  if(data.wsl||inGroups.some(i=>env(i)==="wsl"))chips($("#envs"),onlyEnv,ENVS.map(e=>[e[0],e[1],inGroups.filter(i=>env(i)===e[0]).length]));
  else{onlyEnv.clear();$("#envs").replaceChildren()}
  const areas=AREAS.filter(a=>!onlyEnv.size||onlyEnv.has(a[3]));for(const k of[...onlyArea])if(!areas.some(a=>a[0]===k))onlyArea.delete(k);
- chips($("#areas"),onlyArea,areas.map(a=>[a[0],a[1],inGroups.filter(i=>area(i)===a[0]&&(!onlyEnv.size||onlyEnv.has(env(i)))).length]));
+ chips($("#areas"),onlyArea,areas.map(a=>[a[0],a[1],inGroups.filter(i=>area(i)===a[0]&&(!onlyEnv.size||onlyEnv.has(env(i)))).length,a[3]]));
  if(AREAS.length===OTHERS.length){const h=el("span","small");h.textContent="Group by project: python tracker.py areas --suggest";
   h.title="Proposes project areas from your past sessions (README, Project areas)";$("#areas").append(h)}
  for(const[g,items]of sets()){if(!inGroup(g[0]))continue;
