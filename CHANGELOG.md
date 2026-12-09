@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- The test suite passes in WSL too: off Windows the page server no longer passes Windows-only
+  `creationflags` (it made `/api/sessions` fail on Linux), and Windows-only tests are skipped there.
 - Page layout: the header and the list share one centred column (up to 1600 px); the area filters are split
   into a Windows line and a WSL line, so same-named folders are told apart; chips with a count of 0, and the areas
   of an environment not chosen, are dimmed; a row's single diff button no longer shows a long repo name;
