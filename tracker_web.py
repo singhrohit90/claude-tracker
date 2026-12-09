@@ -14,7 +14,13 @@ running it there. For both the page sends only the row (and a repo name the serv
 own list), never a path. The diff buttons appear only where that command is installed (checked every 5 minutes, in WSL through
 wsl.exe) and not turned off in tracker-config.json. Stop diff (POST /api/diff-stop) ends an open Windows
 diff run of that row's repo: the process tree this server started for it, sparing every Windows GUI program
-(the viewer). Nothing else calls out, starts or ends a process. Runs until log-off or the page's Stop server button (POST /api/stop).
+(the viewer). On Windows a thread looks at the live status files every few seconds and, when a session has been
+blocked on a permission prompt for NOTIFY_AFTER seconds, shows one Windows notification through notify.ps1 (Windows
+PowerShell, CREATE_NO_WINDOW); the first one registers the app name under
+HKCU\\Software\\Classes\\AppUserModelId\\ClaudeTracker.Sessions. "notify": false in tracker-config.json turns this off.
+It reads WSL only while the page's WSL box is ticked. The page is also an installable app (manifest, icons and a
+service worker that caches nothing), whose taskbar icon shows how many sessions wait.
+Nothing else calls out, starts or ends a process. Runs until log-off or the page's Stop server button (POST /api/stop).
 If a tracker page is already running on the port, it just opens the browser and exits.
 """
 import datetime as dt
@@ -1018,7 +1024,7 @@ class Handler(BaseHTTPRequestHandler):
     def _send(self, code, body, ctype="application/json"):
         data = body if isinstance(body, bytes) else body.encode("utf-8")
         self.send_response(code)
-        self.send_header("Content-Type", ctype + "; charset=utf-8")
+        self.send_header("Content-Type", ctype if ctype.startswith("image/") else ctype + "; charset=utf-8")
         self.send_header("Content-Length", str(len(data)))
         self.send_header("Cache-Control", "no-store")
         self.send_header("X-Content-Type-Options", "nosniff")
@@ -1032,6 +1038,14 @@ class Handler(BaseHTTPRequestHandler):
         if route in ("/", "/index.html"):
             return self._send(200, page().replace("__TOKEN__", TOKEN), "text/html")
         wsl = "wsl=0" not in query.split("&")
+        if wsl and route in ("/api/sessions", "/api/status"):
+            _page_wsl[0] = time.time()   # the WSL box is ticked: notifications may read WSL too
+        if route == "/manifest.webmanifest":
+            return self._send(200, MANIFEST, "application/manifest+json")
+        if route in ("/icon-192.png", "/icon-512.png"):
+            return self._send(200, icon_png(int(route[6:9])), "image/png")
+        if route == "/sw.js":
+            return self._send(200, SERVICE_WORKER, "text/javascript")
         if route == "/api/sessions":
             return self._send(200, json.dumps(snapshot("all=1" in query.split("&"), wsl), default=str))
         if route == "/api/status":
@@ -1073,6 +1087,172 @@ class Handler(BaseHTTPRequestHandler):
             t.log(f"web {self.path} error: {e!r}")
             ok, msg = False, "error"
         self._send(200 if ok else 400, json.dumps({"ok": ok, "message": msg}))
+
+
+# ---------------------------------------------------------------- notifications and the installable app (#15)
+
+APP_ID = "ClaudeTracker.Sessions"   # Windows app ID of the notifications
+APP_NAME = "claude-session-tracker"  # the name Windows shows on them
+NOTIFY_LOOK = 3        # seconds between looks at the status files
+NOTIFY_AFTER = 15      # seconds a session must stay blocked: a prompt answered at once gives no notification
+PAGE_WSL_FRESH = 60    # WSL is read only while the page, with its WSL box ticked, asked within this many seconds
+_page_wsl = [0.0]      # time of the page's last request with the WSL box ticked
+
+
+NOTIFY_OFF = (False, 0, "false", "off", "no", "0")
+
+
+def notify_on(cfg=None):
+    """Notifications are on unless tracker-config.json says "notify": false (also 0, "false", "off", "no"; any
+    case). Windows only."""
+    v = (t.read_config() if cfg is None else cfg).get("notify", True)
+    return os.name == "nt" and (v.strip().lower() if isinstance(v, str) else v) not in NOTIFY_OFF
+
+
+def register_app():
+    """Register APP_ID under HKCU with its display name, which Windows needs to show the notifications under that
+    name. Writes only that key, and only when it is missing or differs."""
+    import winreg
+    key = "Software\\Classes\\AppUserModelId\\" + APP_ID
+    try:
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, key) as k:
+            if winreg.QueryValueEx(k, "DisplayName")[0] == APP_NAME:
+                return False
+    except OSError:
+        pass
+    with winreg.CreateKey(winreg.HKEY_CURRENT_USER, key) as k:
+        winreg.SetValueEx(k, "DisplayName", 0, winreg.REG_SZ, APP_NAME)
+    return True
+
+
+def _plain(s, n):
+    """One line of at most n characters, without control characters."""
+    s = re.sub(r"[\x00-\x1f\x7f]+", " ", str(s or "")).strip()
+    return s if len(s) <= n else s[:n - 1] + "\u2026"
+
+
+def toast(title, body, tag, run=subprocess.run):
+    """Show one Windows notification through notify.ps1 (Windows PowerShell 5.1, text in environment variables,
+    never on the command line). Raises OSError when it fails."""
+    ps = os.path.join(os.environ.get("SystemRoot") or "C:\\Windows", "System32", "WindowsPowerShell", "v1.0",
+                      "powershell.exe")
+    script = os.path.join(os.path.dirname(os.path.abspath(__file__)), "notify.ps1")
+    env = dict(os.environ, CT_APP=APP_ID, CT_TITLE=_plain(title, 120), CT_BODY=_plain(body, 240),
+               CT_TAG=_plain(tag, 64), CT_URL=f"http://127.0.0.1:{PORT}/")
+    try:
+        r = run([ps, "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", script], env=env,
+                stdin=subprocess.DEVNULL, capture_output=True, text=True, errors="replace", creationflags=NO_WINDOW,
+                timeout=30)
+    except subprocess.TimeoutExpired:
+        raise OSError("notify.ps1 timed out") from None
+    if r.returncode != 0:
+        raise OSError(f"notify.ps1 exit {r.returncode}: {_plain(r.stdout or r.stderr, 300)}")
+
+
+NOTIFY_TRIES = 3        # attempts per blocking when showing the notification fails
+
+
+def notify_due(blocked, now, state):
+    """Which blocked sessions get a notification now: [(key, entry)]. blocked: tracker.needs_you().
+    One notification per blocking: a key (session ID, pid) stays while the session stays blocked, also when its
+    status file is rewritten meanwhile, and is dropped once it is no longer blocked. Due once the blocking has
+    lasted NOTIFY_AFTER seconds, counted from the status file's statusUpdatedAt when first seen (else from first
+    seen), so a session already blocked when the server starts gets one at once. state, kept between calls:
+    {"first": {key: start}, "sent": {keys}, "fails": {key: count}}. Callers mark a key sent with sent_ok/failed."""
+    first, sent = state.setdefault("first", {}), state.setdefault("sent", set())
+    fails = state.setdefault("fails", {})
+    keys, due = set(), []
+    for sid, e in blocked.items():
+        key = (sid, e.get("pid"))
+        keys.add(key)
+        if key not in first:
+            first[key] = min(now, e["since"].timestamp()) if e.get("since") else now
+        if key not in sent and now - first[key] >= NOTIFY_AFTER:
+            sent.add(key)
+            due.append((key, e))
+    for k in set(first) - keys:
+        del first[k]
+    for k in set(fails) - keys:
+        del fails[k]
+    sent &= keys
+    return due
+
+
+def _notify_once(state, send=toast, now=None):
+    """One look: notify the sessions that are due. Returns how many notifications were shown. A notification that
+    fails is logged and tried again after NOTIFY_AFTER seconds, up to NOTIFY_TRIES times; it never stops the
+    others."""
+    if not notify_on():
+        return 0   # state is kept: turning it on again does not repeat notifications already shown
+    now = time.time() if now is None else now
+    wsl = t.wsl_config() if now - _page_wsl[0] < PAGE_WSL_FRESH else None
+    due = notify_due(t.needs_you(wsl=wsl), now, state)
+    if due and not state.get("registered"):
+        try:
+            if register_app():
+                t.log(f"notifications: registered the app name {APP_NAME} (HKCU\\Software\\Classes\\AppUserModelId\\{APP_ID})")
+            state["registered"] = True
+        except OSError as e:
+            t.log(f"notifications: cannot register the app name: {e!r}")
+    shown = 0
+    for key, e in due:
+        where = ("WSL " if e["host"] else "") + e["cwd"]
+        try:
+            send(f"{e['name']} needs you", f"{e['why']} \u00b7 {where}", key[0])
+            shown += 1
+        except Exception as x:
+            n = state["fails"][key] = state["fails"].get(key, 0) + 1
+            t.log(f"notifications: {e['name']}: {x!r}" + (", giving up" if n >= NOTIFY_TRIES else ", will retry"))
+            if n < NOTIFY_TRIES:
+                state["sent"].discard(key)
+                state["first"][key] = now
+    return shown
+
+
+def notifier(stop, look=NOTIFY_LOOK):
+    """The page server's notification thread: looks every few seconds until stop is set. An error is logged once
+    (until a different one comes), never ends the thread."""
+    state, last = {}, None
+    while not stop.wait(look):
+        try:
+            _notify_once(state)
+            last = None
+        except Exception as e:
+            if repr(e) != last:
+                t.log(f"notifications: {e!r}")
+            last = repr(e)
+
+
+MANIFEST = json.dumps({
+    "name": "Claude sessions", "short_name": "Claude sessions", "start_url": "/", "scope": "/",
+    "display": "standalone", "background_color": "#f6f7f9", "theme_color": "#3b5bdb",
+    "icons": [{"src": f"/icon-{n}.png", "sizes": f"{n}x{n}", "type": "image/png", "purpose": "any"}
+              for n in (192, 512)]})
+# The service worker only makes the page installable. It caches nothing: the page holds a per-run token, and a
+# cached copy would break every button after a server restart.
+SERVICE_WORKER = ("self.addEventListener('install', () => self.skipWaiting());\n"
+                  "self.addEventListener('activate', e => e.waitUntil(self.clients.claim()));\n")
+_icons = {}
+
+
+def icon_png(size):
+    """The app icon as PNG bytes: a white ring on the page's accent blue (drawn here, no image file)."""
+    if size not in _icons:
+        import struct
+        import zlib
+        c, outer, inner = (size - 1) / 2, size * 0.30, size * 0.18
+        raw = bytearray()
+        for y in range(size):
+            raw.append(0)
+            for x in range(size):
+                d = ((x - c) ** 2 + (y - c) ** 2) ** 0.5
+                raw += b"\xff\xff\xff" if inner <= d <= outer else b"\x3b\x5b\xdb"
+
+        def chunk(kind, data):
+            return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
+        _icons[size] = (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", size, size, 8, 2, 0, 0, 0))
+                        + chunk(b"IDAT", zlib.compress(bytes(raw), 9)) + chunk(b"IEND", b""))
+    return _icons[size]
 
 
 class Server(ThreadingHTTPServer):
@@ -1125,11 +1305,15 @@ def _serve(args):
     say(f"Claude sessions page: {url}  (runs until log-off, the Stop server button, or Ctrl+C)")
     if "--no-browser" not in args:
         webbrowser.open(url)
+    stop = threading.Event()
+    if os.name == "nt":
+        threading.Thread(target=notifier, args=(stop,), daemon=True).start()
     try:
         server.serve_forever()
     except KeyboardInterrupt:
         pass
     finally:
+        stop.set()
         server.server_close()
     return 0
 

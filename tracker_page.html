@@ -1,6 +1,7 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Claude sessions</title>
+<link rel="manifest" href="/manifest.webmanifest"><link rel="icon" href="/icon-192.png"><meta name="theme-color" content="#3b5bdb">
 <style>
 :root{--bg:#f6f7f9;--card:#fff;--ink:#1d2330;--muted:#667085;--line:#e4e7ec;--hover:#eef1f6;--accent:#3b5bdb;
 --run:#12b76a;--park:#f79009;--gone:#98a2b3;--warn:#d92d20;--work:#079455;--sweep:#6ce9a6;--mono:ui-monospace,Consolas,monospace}
@@ -95,6 +96,10 @@ padding:8px 14px;border-radius:8px;opacity:0;transition:opacity .2s;pointer-even
 <div id="toast"></div><button id="pill" class="btn" hidden title="Rows are kept in place while you point at the list; click to show the newer list now"></button>
 <script>
 const TOKEN="__TOKEN__";
+// Installable app (#15): the service worker caches nothing; the badge on the taskbar icon (only while the app
+// window is open, also minimised) is the same count as the title's (n).
+if("serviceWorker" in navigator)navigator.serviceWorker.register("/sw.js").catch(()=>{});
+let badged=-1;function badge(n){if(n===badged||!navigator.setAppBadge)return;badged=n;(n?navigator.setAppBadge(n):navigator.clearAppBadge()).catch(()=>{})}
 const GROUPS=[["running","Running"],["parked","Parked"],["notparked","Ended without /park or /close"],["done","Done"],
  ["legacy","Old Notion rows"],["batch","Skill batch sessions (v4.x)"]];
 // Where a session runs: Windows, or WSL (host "wsl").
@@ -266,7 +271,7 @@ function paint(r){const g=sigOf(r.dataset.sid);if(!g)return;const[c,t]=g,e=r.que
  if(e.textContent!==t)e.textContent=t;e.className="sig "+c;r.classList.toggle("hand",c==="waiting");
  e.title=c==="waiting"?"Blocked: answer in its window":c==="fresh"?"Click the row to mark as seen":c==="unmarked"?"Closing without /park or /close":""}
 function patch(){document.querySelectorAll(".row[data-sid]").forEach(paint);waitChip();
- const n=waitingCount();document.title=(n?"("+n+") ":"")+"Claude sessions"}
+ const n=waitingCount();document.title=(n?"("+n+") ":"")+"Claude sessions";badge(n)}
 function waitingCount(){return Object.values(live).filter(v=>v.status==="waiting").length}
 function waitChip(){const n=waitingCount(),box=$("#waits");if(!box.firstChild){const ch=el("label","chip"),c=el("input");
   c.type="checkbox";c.onchange=()=>{onlyWaiting=c.checked;redraw()};ch.append(c,"✋ Waiting for me",el("b",null,0));box.append(ch)}

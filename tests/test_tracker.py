@@ -932,6 +932,23 @@ class Live(unittest.TestCase):
     def status(self):
         return tracker.live_status(lambda p, t: True)
 
+    def test_needs_you_is_waiting_interactive_sessions_only(self):
+        self.put(1, status="waiting", waitingFor="approve Bash")
+        self.put(2, status="idle")
+        self.put(3, status="busy")
+        self.put(4, status="waiting", kind="bg")                      # not an interactive session
+        self.put(5, status="waiting", name="", cwd="C:/work/proj/")   # no name: the folder's name
+        self.put(6, status="waiting", cwd="C:/skip/x")
+        with open(os.path.join(self.dir.name, "tracker-config.json"), "w") as f:
+            json.dump({"ignore": ["C:/skip"]}, f)
+        got = tracker.needs_you(lambda p, t: True)
+        self.assertEqual(set(got), {"s1", "s5"})
+        self.assertEqual((got["s1"]["name"], got["s1"]["why"], got["s1"]["pid"], got["s1"]["host"]),
+                         ("n1", "approve Bash", 1, ""))
+        self.assertEqual((got["s5"]["name"], got["s5"]["why"]), ("proj", "waiting for you"))
+        self.assertEqual(got["s1"]["since"], tracker.from_ms(self.MS))
+        self.assertEqual(tracker.needs_you(lambda p, t: False), {})   # not running: nothing
+
     def test_waiting_and_exact_keys(self):
         self.put(1, status="waiting", waitingFor="permission prompt")
         self.put(2, status="idle", waitingFor="stale")

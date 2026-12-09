@@ -64,6 +64,28 @@ class Web(unittest.TestCase):
         with urllib.request.urlopen(self.base + p, timeout=5) as r:
             return r.read().decode()
 
+    def fetch(self, p):
+        with urllib.request.urlopen(self.base + p, timeout=10) as r:
+            return r.headers.get("Content-Type"), r.read()
+
+    def test_manifest_icons_and_service_worker(self):
+        ctype, body = self.fetch("/manifest.webmanifest")
+        self.assertTrue(ctype.startswith("application/manifest+json"))
+        m = json.loads(body)
+        self.assertEqual((m["start_url"], m["display"]), ("/", "standalone"))
+        for icon in m["icons"]:
+            ctype, png = self.fetch(icon["src"])
+            self.assertEqual(ctype, "image/png")
+            self.assertEqual(png[:4], b"\x89PNG")
+        ctype, sw = self.fetch("/sw.js")
+        self.assertTrue(ctype.startswith("text/javascript"))
+        self.assertNotIn(b"cache", sw.lower().replace(b"caches nothing", b""))
+        self.assertNotIn(b"fetch", sw)          # never answers requests itself, so the token page is always fresh
+        page = self.get("/")
+        self.assertIn('rel="manifest" href="/manifest.webmanifest"', page)
+        self.assertIn('serviceWorker.register("/sw.js")', page)
+        self.assertIn("badge(n)", page)
+
     def post(self, body, token, host=None):
         req = urllib.request.Request(self.base + "/api/dismiss", data=json.dumps(body).encode(), method="POST",
                                      headers={"Content-Type": "application/json", "X-Tracker-Token": token})
@@ -1107,6 +1129,181 @@ class Stop(unittest.TestCase):
                 if proc.poll() is None:
                     proc.kill()
                     proc.wait(5)
+
+
+class Notify(unittest.TestCase):
+    """Windows notifications for blocked sessions (#15); nothing here shows a real notification."""
+
+    def setUp(self):
+        import datetime as dt
+        import unittest.mock
+        import tracker_web
+        self.w, self.dt, self.mock = tracker_web, dt, unittest.mock
+        self.home = tempfile.mkdtemp()
+        self.addCleanup(lambda: __import__("shutil").rmtree(self.home, ignore_errors=True))
+        p = unittest.mock.patch.dict(os.environ, {"TRACKER_HOME": self.home})
+        p.start()
+        self.addCleanup(p.stop)
+        self.w._page_wsl[0] = 0.0
+
+    def entry(self, since=None, **kw):
+        return {"pid": 1, "host": "", "cwd": "C:/p", "name": "n", "why": "approve Bash", "since": since, **kw}
+
+    def at(self, t):
+        return self.dt.datetime.fromtimestamp(t, self.dt.timezone.utc)
+
+    def test_due_once_after_the_delay(self):
+        st, after = {}, self.w.NOTIFY_AFTER
+        b = {"s1": self.entry(self.at(1000))}
+        self.assertEqual(self.w.notify_due(b, 1000 + after - 1, st), [])      # answered at once: nothing
+        self.assertEqual([k for k, _ in self.w.notify_due(b, 1000 + after, st)], [("s1", 1)])
+        self.assertEqual(self.w.notify_due(b, 1000 + after + 100, st), [])     # once per blocking
+        moved = {"s1": self.entry(self.at(1500), why="other")}                # status file rewritten, still blocked
+        self.assertEqual(self.w.notify_due(moved, 1500 + after, st), [])
+        self.assertEqual(self.w.notify_due({}, 3000, st), [])                 # no longer blocked: forgotten
+        self.assertEqual((st["first"], st["sent"]), ({}, set()))
+        again = {"s1": self.entry(self.at(4000))}                             # blocked again later: a new one
+        self.assertEqual(len(self.w.notify_due(again, 4000 + after, st)), 1)
+
+    def test_due_without_a_status_time_counts_from_first_seen(self):
+        st, after = {}, self.w.NOTIFY_AFTER
+        b = {"s1": self.entry(None)}
+        self.assertEqual(self.w.notify_due(b, 500, st), [])
+        self.assertEqual(self.w.notify_due(b, 500 + after - 1, st), [])
+        self.assertEqual(len(self.w.notify_due(b, 500 + after, st)), 1)
+
+    def test_blocked_before_the_server_started_is_due_at_once(self):
+        b = {"s1": self.entry(self.at(1000))}
+        self.assertEqual(len(self.w.notify_due(b, 5000, {})), 1)
+
+    def test_once_sends_with_name_reason_and_folder(self):
+        sent = []
+        b = {"s1": self.entry(self.at(0), host="wsl", cwd="/home/u/p")}
+        with self.mock.patch.object(self.w.t, "needs_you", return_value=b) as nyou, \
+                self.mock.patch.object(self.w, "register_app", return_value=False) as reg:
+            self.assertEqual(self.w._notify_once({}, lambda *a: sent.append(a)), 1)
+        self.assertEqual(sent, [("n needs you", "approve Bash \u00b7 WSL /home/u/p", "s1")])
+        self.assertEqual(nyou.call_args.kwargs, {"wsl": None})   # the page's WSL box was not ticked lately
+        reg.assert_called_once()
+
+    def test_one_failed_notification_does_not_stop_the_others_and_is_retried(self):
+        sent, after = [], self.w.NOTIFY_AFTER
+        b = {"s1": self.entry(self.at(0), name="a"), "s2": self.entry(self.at(0), name="b", pid=2)}
+
+        def send(title, body, tag):
+            if tag == "s1":
+                raise OSError("notify.ps1 timed out")
+            sent.append(tag)
+        st = {}
+        with self.mock.patch.object(self.w.t, "needs_you", return_value=b), \
+                self.mock.patch.object(self.w, "register_app", return_value=False):
+            self.assertEqual(self.w._notify_once(st, send, now=1000), 1)
+            self.assertEqual(sent, ["s2"])
+            self.assertEqual(self.w._notify_once(st, send, now=1000 + after - 1), 0)   # waits before a retry
+            for k in range(self.w.NOTIFY_TRIES):
+                self.w._notify_once(st, send, now=1000 + after * (k + 1))
+            self.assertEqual(st["fails"][("s1", 1)], self.w.NOTIFY_TRIES)
+            self.assertEqual(self.w._notify_once(st, send, now=1000 + after * 10), 0)   # gave up
+        self.assertEqual(sent, ["s2"])
+        with open(os.path.join(self.home, "tracker.log"), encoding="utf-8") as f:
+            log = f.read()
+        self.assertEqual((log.count("will retry"), log.count("giving up")), (self.w.NOTIFY_TRIES - 1, 1))
+
+    def test_wsl_is_read_only_while_the_page_has_its_box_ticked(self):
+        with open(os.path.join(self.home, "tracker-wsl.json"), "w") as f:
+            json.dump({"distro": "Ubuntu", "user": "u"}, f)
+        self.w._page_wsl[0] = time.time()
+        with self.mock.patch.object(self.w.t, "needs_you", return_value={}) as nyou:
+            self.w._notify_once({}, lambda *a: None)
+        self.assertEqual(nyou.call_args.kwargs["wsl"]["distro"], "Ubuntu")
+        self.w._page_wsl[0] = time.time() - self.w.PAGE_WSL_FRESH - 1
+        with self.mock.patch.object(self.w.t, "needs_you", return_value={}) as nyou:
+            self.w._notify_once({}, lambda *a: None)
+        self.assertIsNone(nyou.call_args.kwargs["wsl"])
+
+    def test_off_in_the_config_reads_nothing_and_keeps_what_was_shown(self):
+        with open(os.path.join(self.home, "tracker-config.json"), "w") as f:
+            json.dump({"notify": False}, f)
+        st = {"sent": {("s1", 1)}}
+        with self.mock.patch.object(self.w.t, "needs_you") as nyou:
+            self.assertEqual(self.w._notify_once(st, lambda *a: None), 0)
+        nyou.assert_not_called()
+        self.assertEqual(st, {"sent": {("s1", 1)}})   # on again: no repeat for prompts already notified
+        if os.name == "nt":
+            for off in (False, 0, "false", " OFF ", "no", "0"):
+                self.assertFalse(self.w.notify_on({"notify": off}), off)
+            for on in (True, None, "yes", 1):
+                self.assertTrue(self.w.notify_on({"notify": on}), on)
+            self.assertTrue(self.w.notify_on({}))
+
+    def test_registry_failure_is_logged_retried_and_the_notification_still_sent(self):
+        sent = []
+        b = {"s1": self.entry(self.at(0)), "s2": self.entry(self.at(0), pid=2)}
+        st = {}
+        with self.mock.patch.object(self.w.t, "needs_you", return_value={"s1": b["s1"]}), \
+                self.mock.patch.object(self.w, "register_app", side_effect=OSError("denied")):
+            self.w._notify_once(st, lambda *a: sent.append(a))
+        self.assertEqual(len(sent), 1)
+        self.assertFalse(st.get("registered"))
+        with self.mock.patch.object(self.w.t, "needs_you", return_value=b), \
+                self.mock.patch.object(self.w, "register_app", return_value=True) as reg:
+            self.w._notify_once(st, lambda *a: sent.append(a))
+        reg.assert_called_once()                       # tried again with the next notification
+        self.assertTrue(st["registered"])
+        with open(os.path.join(self.home, "tracker.log"), encoding="utf-8") as f:
+            self.assertIn("cannot register the app name", f.read())
+
+    def test_toast_passes_text_in_the_environment_only(self):
+        calls = []
+
+        def run(argv, **kw):
+            calls.append((argv, kw))
+            return subprocess.CompletedProcess(argv, 0, "shown", "")
+        self.w.toast("a\nb\x07" + "x" * 300, "body; $(evil)", "s1", run=run)
+        argv, kw = calls[0]
+        self.assertTrue(argv[0].lower().endswith(os.path.join("windowspowershell", "v1.0", "powershell.exe")))
+        self.assertEqual(argv[-2:], ["-File", os.path.join(ROOT, "notify.ps1")])
+        self.assertNotIn("evil", " ".join(argv))
+        env = kw["env"]
+        self.assertEqual(env["CT_BODY"], "body; $(evil)")
+        self.assertTrue(env["CT_TITLE"].startswith("a b x") and len(env["CT_TITLE"]) == 120)
+        self.assertEqual((env["CT_APP"], env["CT_TAG"]), (self.w.APP_ID, "s1"))
+        self.assertEqual(kw["creationflags"], self.w.NO_WINDOW)
+
+    def test_toast_failure_raises(self):
+        fail = lambda argv, **kw: subprocess.CompletedProcess(argv, 1, "error: blocked", "")   # noqa: E731
+        with self.assertRaisesRegex(OSError, "blocked"):
+            self.w.toast("t", "b", "s", run=fail)
+
+        def slow(argv, **kw):
+            raise subprocess.TimeoutExpired(argv, 30)
+        with self.assertRaisesRegex(OSError, "timed out"):
+            self.w.toast("t", "b", "s", run=slow)
+
+    def test_notifier_logs_a_repeated_error_once_and_keeps_going(self):
+        import threading
+        stop, n = threading.Event(), []
+
+        def boom(state):
+            n.append(1)
+            if len(n) >= 4:
+                stop.set()
+            raise ValueError("bad")
+        with self.mock.patch.object(self.w, "_notify_once", boom):
+            self.w.notifier(stop, look=0)
+        self.assertEqual(len(n), 4)
+        with open(os.path.join(self.home, "tracker.log"), encoding="utf-8") as f:
+            self.assertEqual(f.read().count("notifications: ValueError"), 1)
+
+    def test_icon_is_a_valid_png(self):
+        import struct
+        import zlib
+        png = self.w.icon_png(192)
+        self.assertEqual(png[:8], b"\x89PNG\r\n\x1a\n")
+        self.assertEqual(struct.unpack(">II", png[16:24]), (192, 192))
+        n = struct.unpack(">I", png[33:37])[0]
+        self.assertEqual(png[37:41], b"IDAT")
+        self.assertEqual(len(zlib.decompress(png[41:41 + n])), 192 * (1 + 192 * 3))
 
 
 if __name__ == "__main__":

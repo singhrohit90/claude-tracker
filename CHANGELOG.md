@@ -1,5 +1,15 @@
 # Changelog
 
+## v1.5.0 (unreleased)
+
+- Windows notifications: the page server shows one notification when a session has been stuck on a permission
+  prompt for 15 seconds (name, what it waits for, folder; a click opens the page), also with no browser open.
+  Sent as an important notification, so it comes through Do not disturb once claude-session-tracker is a
+  priority app. The first one registers the app name under `HKCU\Software\Classes\AppUserModelId`. Off with
+  `"notify": false` in `tracker-config.json`. New file `notify.ps1`. Issue #15.
+- The page is an installable app (manifest, icons, a service worker that caches nothing): pinned to the
+  taskbar, its icon shows how many sessions wait while its window is open. Issue #15.
+
 ## v1.4.2 (2026-12-09)
 
 - `/park` and `/close` (session rules B6): a learning for all projects is proposed for the right global rules

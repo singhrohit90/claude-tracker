@@ -20,7 +20,8 @@ Data (all in ~/.claude, override the folder with env TRACKER_HOME):
   session-intent.jsonl   park/done lines, written by `mark` (/park, /close) and dismiss
   tracker-legacy.json    old Notion rows with no session ID, shown until parked or dismissed
   tracker.log            hook errors
-  tracker-config.json    your settings (optional): "areas" (page filters) and "ignore" (folders never tracked)
+  tracker-config.json    your settings (optional): "areas" (page filters), "ignore" (folders never tracked),
+                         "diff" (the diff button's command) and "notify" (false: no Windows notifications)
   tracker-wsl.json       {"distro": ..., "user": ...}, written by wsl-setup: also read that WSL user's ~/.claude
                          through \\wsl.localhost (event, intent and status files, /proc/<pid>/stat for liveness)
   sessions/<pid>.json    Claude Code's own live status per open session (read only; the .key files are never opened)
@@ -1222,6 +1223,20 @@ def live_status(alive=claude_alive, wsl=True):
             "sessions": {_alias.get(e["id"], e["id"]): {"status": e["status"], "waitingFor": e["waiting_for"],
                                                         "since": e["since"].isoformat() if e["since"] else None}
                          for e in live}}
+
+
+def needs_you(alive=claude_alive, wsl=None):
+    """Interactive sessions that are blocked on the user now, for the page server's notifications:
+    {session id: {"pid", "name", "cwd", "host", "why", "since"}}. Today that is a permission prompt (status
+    "waiting"); this is the one place that decides it. wsl: wsl_config() to include that WSL user, else None."""
+    out = {}
+    for e in live_sessions(alive, wsl).values():
+        if e["entrypoint"] != "cli" or e["status"] != "waiting":
+            continue
+        out[e["id"]] = {"pid": e["pid"], "host": e["host"], "cwd": e["cwd"], "since": e["since"],
+                        "name": e["name"] or os.path.basename(e["cwd"].rstrip("\\/")) or e["id"][:8],
+                        "why": e["waiting_for"] or "waiting for you"}
+    return out
 
 
 # ---------------------------------------------------------------- artifact links
