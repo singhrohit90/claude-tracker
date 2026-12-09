@@ -539,17 +539,20 @@ function askParts(text){const parts=[],fence=/^[ \t]*(```|~~~)(?!.*\1)/gm;
  for(const x of text.trim().split(/\n\s*\n/)){if(askParas>1&&parts.length&&((parts[parts.length-1].match(fence)||[]).length%2))parts[parts.length-1]+="\n\n"+x;
   else if(x.trim())parts.push(x)}return parts.map(x=>x.trim()).filter(x=>x)}
 function askBody(text){const enc=new TextEncoder(),size=t=>enc.encode(JSON.stringify({text:t})).length;
- if(size(text)<=9000)return[JSON.stringify({text}),0];
- text=askParts(text).slice(-askParas).join("\n\n");const n=text.length;
- if(text.length>9000)text=text.slice(-9000);let over;
- while((over=size(text)-9000)>0)text=text.slice(Math.ceil(over/6));return[JSON.stringify({text}),n-text.length]}
+ if(size(text)<=9000)return[JSON.stringify({text}),0,false];
+ const parts=askParts(text).slice(-askParas),n=parts.join("\n\n").length;
+ while(parts.length>1&&size(parts.join("\n\n"))>9000)parts.shift();   // whole oldest paragraphs first: a cut fence
+ text=parts.join("\n\n");if(text.length>9000)text=text.slice(-9000);let over;   // would merge the rest into one block
+ while((over=size(text)-9000)>0)text=text.slice(Math.ceil(over/6));return[JSON.stringify({text}),n-text.length,true]}
 let askSeq=0;
-async function askTest(test){const my=++askSeq,res=$("#askres");if(test)res.textContent="Testing…";
- const[body,cut]=askBody(test?$("#asktext").value:"");
+async function askTest(test,again){const my=++askSeq,res=$("#askres");if(test)res.textContent="Testing…";
+ const sentParas=askParas,[body,cut,trimmed]=askBody(test?$("#asktext").value:"");
  try{const r=await fetch("/api/asks-test",{method:"POST",headers:{"Content-Type":"application/json","X-Tracker-Token":TOKEN},body});
   const j=await r.json().catch(()=>({}));if(my!==askSeq)return;
   if(!r.ok){res.textContent=(j.error||"request failed")+(r.status===403?" (the server was restarted: reload this page)":"");return}
-  askParas=j.paragraphs||1;const box=$("#askpats");box.textContent="";
+  askParas=j.paragraphs||1;
+  if(test&&trimmed&&!again&&askParas!==sentParas)return askTest(true,true);   // ask_paragraphs changed: cut again
+  const box=$("#askpats");box.textContent="";
   const use=el("div",null,"In use: ");if(j.patterns.length)j.patterns.forEach((p,i)=>{if(i)use.append(" ");use.append(el("code",null,p))});
   else use.append("none (asks is off)");box.append(use);
   if(j.paragraphs>1)box.append(el("div",null,"Tested: each of the last "+j.paragraphs+" paragraphs (ask_paragraphs), newest first"));

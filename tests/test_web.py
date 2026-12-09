@@ -1388,11 +1388,49 @@ class RestartNotifications(unittest.TestCase):
         self.addCleanup(p.stop)
         self.addCleanup(shutil.rmtree, self.d, True)
 
-    def test_sent_keys_survive_a_restart_once(self):
-        keys = {("s1", 12), ("s2", 34, "asks: Shall I push?")}
-        self.w.save_sent({"sent": keys})
-        self.assertEqual(self.w.load_sent(), {"sent": keys})
+    def test_the_notifier_state_survives_a_restart_once(self):
+        state = {"started": 1000.0, "sent": {("s1", 12)}, "first": {("s1", 12): 900.0, ("s2", 34, "asks: Q?"): 990.0},
+                 "since": {("s1", 12): (899.5, "approve Bash"), ("s2", 34, "asks: Q?"): (None, "asks: Q?")},
+                 "host": {("s1", 12): "", ("s2", 34, "asks: Q?"): "Ubuntu"}, "gone": {}, "fails": {}}
+        self.w.save_sent(state)
+        got = self.w.load_sent()
+        self.assertEqual(got, {k: state[k] for k in ("started", "sent", "first", "since", "host")})
         self.assertEqual(self.w.load_sent(), {})   # read once: the file is gone
+
+    def test_a_question_waiting_for_notify_after_keeps_its_timer(self):
+        """Seen 30 s before the restart with notify_after 60: due 30 s after it, not dropped as 'before start'."""
+        import datetime as dt
+        key, now = ("s2", 34, "asks: Q?"), time.time()
+        self.w.save_sent({"started": now - 3600, "sent": set(), "first": {key: now - 30},
+                          "since": {key: (None, "asks: Q?")}, "host": {key: ""}})
+        state = self.w.load_sent()
+        e = {"pid": 34, "since": None, "why": "asks: Q?", "episode": "asks: Q?"}
+        self.assertEqual(self.w.notify_due({"s2": e}, now, state, 60), [])
+        self.assertEqual([k for k, _ in self.w.notify_due({"s2": e}, now + 31, state, 60)], [key])
+
+    def test_a_bad_hand_over_file_never_stops_the_start(self):
+        f = os.path.join(self.d, self.w.NOTIFY_SENT_FILE)
+        for body in ('[["s1", [1]]]', '{"sent": [["s1", [1]]], "first": [[["s1", 1], "x"]]}', "{", '{"sent": 5}'):
+            with open(f, "w") as fh:
+                fh.write(body)
+            got = self.w.load_sent()
+            self.assertEqual(got.get("sent", set()), set(), body)
+            self.assertFalse(os.path.exists(f))
+
+    def test_save_never_raises(self):
+        self.w.save_sent({"sent": {("s1", object())}})   # not JSON: logged, not raised
+        self.assertIn("cannot keep the notification state", open(os.path.join(self.d, "tracker.log")).read())
+
+    def test_a_page_that_went_away_is_not_an_error(self):
+        srv = self.w.Server.__new__(self.w.Server)
+        for e, logged in ((ConnectionResetError(), False), (ConnectionAbortedError(), False), (KeyError("x"), True)):
+            try:
+                raise e
+            except Exception:
+                srv.handle_error(None, ("127.0.0.1", 1))
+            log = os.path.join(self.d, "tracker.log")
+            text = open(log).read() if os.path.exists(log) else ""
+            self.assertEqual("request error" in text, logged, e)
 
     def test_an_old_hand_over_file_is_ignored(self):
         self.w.save_sent({"sent": {("s1", 12)}})
