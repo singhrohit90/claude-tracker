@@ -1389,6 +1389,9 @@ def notifier(stop, look=NOTIFY_LOOK):
 MANIFEST = json.dumps({
     "name": MANIFEST_NAME, "short_name": MANIFEST_NAME, "start_url": "/", "scope": "/",
     "display": "standalone", "background_color": "#f6f7f9", "theme_color": "#3b5bdb",
+    # a launch (Start menu, a notification click through open-app) brings the open window to the front instead
+    # of opening another one (#17)
+    "launch_handler": {"client_mode": "focus-existing"},
     "icons": [{"src": f"/icon-{n}.png", "sizes": f"{n}x{n}", "type": "image/png", "purpose": "any"}
               for n in (192, 512)]})
 # The service worker only makes the page installable. It caches nothing: the page holds a per-run token, and a

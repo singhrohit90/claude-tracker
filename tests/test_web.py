@@ -73,6 +73,8 @@ class Web(unittest.TestCase):
         self.assertTrue(ctype.startswith("application/manifest+json"))
         m = json.loads(body)
         self.assertEqual((m["start_url"], m["display"]), ("/", "standalone"))
+        self.assertEqual(m["launch_handler"], {"client_mode": "focus-existing"})   # one app window (#17)
+        self.assertEqual(m["name"], self.w.MANIFEST_NAME if hasattr(self, "w") else "Claude sessions")
         for icon in m["icons"]:
             ctype, png = self.fetch(icon["src"])
             self.assertEqual(ctype, "image/png")
