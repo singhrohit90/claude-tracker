@@ -21,7 +21,8 @@ Data (all in ~/.claude, override the folder with env TRACKER_HOME):
   tracker-legacy.json    old Notion rows with no session ID, shown until parked or dismissed
   tracker.log            hook errors
   tracker-config.json    your settings (optional): "areas" (page filters), "ignore" (folders never tracked),
-                         "diff" (the diff button's command), "notify" (false: no Windows notifications) and
+                         "diff" (the diff button's command), "notify" (false: no Windows notifications),
+                         "notify_after" (seconds before a notification) and
                          "ask_patterns" (when a reply counts as asking you)
   tracker-wsl.json       {"distro": ..., "user": ...}, written by wsl-setup: also read that WSL user's ~/.claude
                          through \\wsl.localhost (event, intent and status files, /proc/<pid>/stat for liveness)
@@ -178,6 +179,14 @@ def folder_re(pattern):
     body = re.escape(s[1:] if home else s).replace("\\*", "[^/]*")
     start = _HOME_RE if home else ("" if "/" in s else "(?:.*/)?")
     return re.compile("^" + start + body + "(/|$)")
+
+
+NOTIFY_AFTER = 5         # "notify_after" default: seconds a session must need you before the page server notifies
+NOTIFY_AFTER_MAX = 3600
+
+
+def notify_after_ok(v):
+    return isinstance(v, (int, float)) and not isinstance(v, bool) and 0 <= v <= NOTIFY_AFTER_MAX
 
 
 def ignore_patterns(cfg=None):
@@ -1891,6 +1900,10 @@ def cmd_selftest():
             check(obj and shapes, f"settings: {len(areas) if shapes else 0} areas, "
                   f"{len(ignore_patterns(c)) if shapes else 0} ignored folders",
                   f"{cfile}: " + ("not a JSON object" if not obj else '"areas" and "ignore" must be lists'))
+            if obj and "notify_after" in c:
+                v = c["notify_after"]
+                check(notify_after_ok(v), f"notify_after: {v} seconds",
+                      f"notify_after must be a number from 0 to {NOTIFY_AFTER_MAX}, not {v!r}; {NOTIFY_AFTER} is used")
             if obj and "ask_patterns" in c:
                 pats, bad = ask_patterns(c)
                 check(not bad, f"ask_patterns: {len(pats)} patterns",

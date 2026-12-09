@@ -262,11 +262,11 @@ python tracker.py open                 # open the page if the server runs
 
 You do not need to keep the page open to see that a session needs you.
 
-- **Notifications.** When a session has been stuck on a permission prompt (the hand) for 15 seconds, or has
-  been idle for 15 seconds after a reply that asks you something (❓), the page server shows a Windows
+- **Notifications.** When a session has been stuck on a permission prompt (the hand) for 5 seconds, or has
+  been idle for 5 seconds after a reply that asks you something (❓), the page server shows a Windows
   notification: the session's name, what it waits for (or the question), and its folder. Click it (or
-  **Open tracker**) to open the page. One notification each time a session gets stuck; a prompt you answer within 15 seconds
-  gives none. Sessions already waiting on a prompt when the server starts get one too; a question asked before
+  **Open tracker**) to open the page. One notification each time a session gets stuck; a prompt you answer within 5 seconds
+  gives none (the delay is the `notify_after` setting). Sessions already waiting on a prompt when the server starts get one too; a question asked before
   it started (overnight, before sign-in) gets none, but still shows ❓ on the page. It works with no browser open, because the
   server runs in the background from sign-in (`install-shortcuts.ps1`). WSL sessions are included only while the
   page is open with its **WSL** box ticked.
@@ -284,8 +284,9 @@ One-time Windows setup:
    apps** > claude-session-tracker. The notifications are sent as important ones, which then come through.
 3. Settings > System > Notifications must be on, with claude-session-tracker allowed.
 
-To turn notifications off, put `"notify": false` in `tracker-config.json` (see Project areas); the page server picks it up
-within a few seconds.
+To turn notifications off, put `"notify": false` in `tracker-config.json` (see Project areas). To change the
+delay, put `"notify_after": <seconds>` there (0 to 3600; default 5; `0` notifies at the server's next look, within
+a second). The page server picks up both within a second, without a restart.
 
 ## Add WSL (optional)
 
@@ -335,6 +336,7 @@ Your own settings go in one file, `$env:USERPROFILE\.claude\tracker-config.json`
 - **diff**: which program the **diff** button runs (default `git pushdiff`; `""` turns the button off), see
   [docs/diff-provider.md](docs/diff-provider.md).
 - **notify**: `false` turns the Windows notifications off (see Notifications and the taskbar app).
+- **notify_after**: seconds a session must need you before it is notified (default 5, `0` at once).
 - **ask_patterns**: when a reply counts as asking you (❓ on the page, and a notification). A list of regular
   expressions, tried on the last paragraph of the session's last reply only (a `?` in earlier text or in code
   above it does not count), case-insensitive, with `^` and `$` at the start and end of each line. Without
@@ -491,7 +493,7 @@ Check: `tracker.py hook` no longer appears in `settings.json`, and a new session
 | `~/.claude/tracker.log` | Hook errors, backup results, page actions (`web diff:`, `web dismiss:` ...), config problems |
 | `~/.claude/diff-warnings.json` | Windows only: warnings from diff runs (the repo changed while the viewer was open), until dismissed on the page |
 | `~/.claude/session-cost/<id>.json` | Each session's cost, saved by the status-line script (created empty by `install` / `wsl-setup`) |
-| `~/.claude/tracker-config.json` | Your settings: project areas, ignored folders, `"notify": false`, `ask_patterns` (optional) |
+| `~/.claude/tracker-config.json` | Your settings: project areas, ignored folders, `"notify": false`, `notify_after`, `ask_patterns` (optional) |
 | `~/.claude/tracker-wsl.json` | Windows only: which WSL distro and user to read (written by `wsl-setup`) |
 | `~/.claude/tracker/session-rules.md` | The rules the session commands follow (written by `install` / `wsl-setup`) |
 | `~/.claude/tracker-backup/` | Windows only: clone of your private backup repo (optional) |
@@ -517,7 +519,7 @@ opening a browser.
 - **`python` opens the Microsoft Store, or `pythonw` is under `WindowsApps`:** see install step 1.
 - **No notification:** look for `notifications:` lines in `tracker.log` (a company policy may block PowerShell
   scripts or notifications), check Settings > System > Notifications (on, claude-session-tracker allowed, Do
-  not disturb as above), and that the page server was restarted after the update. A prompt answered within 15
+  not disturb as above), and that the page server was restarted after the update. A prompt answered within `notify_after` (5)
   seconds gives none by design.
 - **A question is not shown as ❓ (or a plain reply is):** run `python tracker.py asks --test "<the last
   paragraph>"` to see which pattern matches, and adjust `ask_patterns` (Project areas). Only the last

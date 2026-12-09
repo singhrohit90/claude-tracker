@@ -3,14 +3,15 @@
 ## v1.5.0 (unreleased)
 
 - **❓ asks you**: a session that is idle after a reply ending with a question is highlighted and counted like
-  one waiting on a permission prompt (until its row is clicked), and gets a notification after 15 seconds.
+  one waiting on a permission prompt (until its row is clicked), and gets a notification after 5 seconds.
   What counts as a question is a list of regular expressions, `ask_patterns` in `tracker-config.json`
   (default: the last paragraph ends with `?`); `python tracker.py asks [--test "<text>"]` shows the matches,
   and `selftest` names an invalid pattern. Only the end of the transcript is read, and only when it changed.
   Issue #14.
-
+- Notification delay: `"notify_after": <seconds>` in `tracker-config.json` (default 5, `0` at once); the server
+  looks every second.
 - Windows notifications: the page server shows one notification when a session has been stuck on a permission
-  prompt for 15 seconds (name, what it waits for, folder; a click opens the page), also with no browser open.
+  prompt for 5 seconds (name, what it waits for, folder; a click opens the page), also with no browser open.
   Sent as an important notification, so it comes through Do not disturb once claude-session-tracker is a
   priority app. The first one registers the app name under `HKCU\Software\Classes\AppUserModelId`. Off with
   `"notify": false` in `tracker-config.json`. New file `notify.ps1`. Issue #15.

@@ -14,9 +14,9 @@ running it there. For both the page sends only the row (and a repo name the serv
 own list), never a path. The diff buttons appear only where that command is installed (checked every 5 minutes, in WSL through
 wsl.exe) and not turned off in tracker-config.json. Stop diff (POST /api/diff-stop) ends an open Windows
 diff run of that row's repo: the process tree this server started for it, sparing every Windows GUI program
-(the viewer). On Windows a thread looks at the live status files every few seconds and, when a session has been
-blocked on a permission prompt for NOTIFY_AFTER seconds, shows one Windows notification through notify.ps1 (Windows
-PowerShell, CREATE_NO_WINDOW); the first one registers the app name under
+(the viewer). On Windows a thread looks at the live status files every second and, when a session has been
+blocked on a permission prompt or idle after a question for "notify_after" seconds (default NOTIFY_AFTER), shows one
+Windows notification through notify.ps1 (Windows PowerShell, CREATE_NO_WINDOW); the first one registers the app name under
 HKCU\\Software\\Classes\\AppUserModelId\\ClaudeTracker.Sessions. "notify": false in tracker-config.json turns this off.
 It reads WSL only while the page's WSL box is ticked. The page is also an installable app (manifest, icons and a
 service worker that caches nothing), whose taskbar icon shows how many sessions wait.
@@ -1093,8 +1093,11 @@ class Handler(BaseHTTPRequestHandler):
 
 APP_ID = "ClaudeTracker.Sessions"   # Windows app ID of the notifications
 APP_NAME = "claude-session-tracker"  # the name Windows shows on them
-NOTIFY_LOOK = 3        # seconds between looks at the status files
-NOTIFY_AFTER = 15      # seconds a session must stay blocked: a prompt answered at once gives no notification
+NOTIFY_LOOK = 1        # seconds between looks at the status files (and over \\wsl.localhost while the page's WSL box
+                       # is ticked); transcripts are read only when they changed
+NOTIFY_AFTER = t.NOTIFY_AFTER   # default seconds a session must need you ("notify_after"); answered at once: none
+NOTIFY_RETRY = 15      # seconds before a notification that failed is tried again (notify_after if longer)
+NOTIFY_FORGET = 5      # seconds a session must be gone from needs_you() before its notification is forgotten
 PAGE_WSL_FRESH = 60    # WSL is read only while the page, with its WSL box ticked, asked within this many seconds
 _page_wsl = [0.0]      # time of the page's last request with the WSL box ticked
 
@@ -1107,6 +1110,13 @@ def notify_on(cfg=None):
     case). Windows only."""
     v = (t.read_config() if cfg is None else cfg).get("notify", True)
     return os.name == "nt" and (v.strip().lower() if isinstance(v, str) else v) not in NOTIFY_OFF
+
+
+def notify_after(cfg=None):
+    """Seconds a session must need you before it is notified: "notify_after" in tracker-config.json, a number from
+    0 to t.NOTIFY_AFTER_MAX; NOTIFY_AFTER when missing or invalid (selftest names an invalid one)."""
+    v = (t.read_config() if cfg is None else cfg).get("notify_after", NOTIFY_AFTER)
+    return v if t.notify_after_ok(v) else NOTIFY_AFTER
 
 
 def register_app():
@@ -1152,44 +1162,54 @@ def toast(title, body, tag, run=subprocess.run):
 NOTIFY_TRIES = 3        # attempts per blocking when showing the notification fails
 
 
-def notify_due(blocked, now, state):
+def notify_due(blocked, now, state, after=NOTIFY_AFTER):
     """Which blocked sessions get a notification now: [(key, entry)]. blocked: tracker.needs_you().
     One notification per blocking: a key (session ID, pid[, episode]) stays while the session stays blocked, also when its
-    status file is rewritten meanwhile, and is dropped once it is no longer blocked. Due once the blocking has
-    lasted NOTIFY_AFTER seconds, counted from the status file's statusUpdatedAt when first seen (else from first
+    status file is rewritten meanwhile, and is dropped once it has been gone for NOTIFY_FORGET seconds; one that
+    comes back sooner with the same status time was a glitch (a locked file) and is not notified again. Due once the blocking has
+    lasted `after` seconds, counted from the status file's statusUpdatedAt when first seen (else from first
     seen), so a session already blocked on a prompt when the server starts gets one at once; a question asked
     before the server started gets none. state, kept between calls: {"first": {key: start}, "sent": {keys},
-    "fails": {key: count}, "started": time of the first call}. Callers mark a key sent with sent_ok/failed."""
+    "fails": {key: count}, "started": time of the first call, "gone": {key: since when}, "since": {key: time}}. Callers mark a key sent with sent_ok/failed."""
     first, sent = state.setdefault("first", {}), state.setdefault("sent", set())
     fails, started = state.setdefault("fails", {}), state.setdefault("started", now)
+    gone, was = state.setdefault("gone", {}), state.setdefault("since", {})
     keys, due = set(), []
     for sid, e in blocked.items():
         key = (sid, e.get("pid")) + ((e["episode"],) if e.get("episode") else ())
         keys.add(key)
+        since = e["since"].timestamp() if e.get("since") else None
+        if gone.pop(key, None) is not None and was.get(key) != since:   # answered, then blocked again
+            first.pop(key, None)
+            sent.discard(key)
+            fails.pop(key, None)
         if key not in first:
-            first[key] = min(now, e["since"].timestamp()) if e.get("since") else now
+            first[key] = min(now, since) if since is not None else now
+            was[key] = since
             if e.get("episode") and first[key] < started:
                 sent.add(key)   # a question asked before the server started (sign-in): idle ones pile up overnight
-        if key not in sent and now - first[key] >= NOTIFY_AFTER:
+        if key not in sent and now - first[key] >= after:
             sent.add(key)
             due.append((key, e))
-    for k in set(first) - keys:
-        del first[k]
-    for k in set(fails) - keys:
-        del fails[k]
-    sent &= keys
+    for k in (set(first) | sent | set(fails)) - keys:
+        if now - gone.setdefault(k, now) >= NOTIFY_FORGET:
+            for d in (first, fails, gone, was):
+                d.pop(k, None)
+            sent.discard(k)
     return due
 
 
 def _notify_once(state, send=toast, now=None):
     """One look: notify the sessions that are due. Returns how many notifications were shown. A notification that
-    fails is logged and tried again after NOTIFY_AFTER seconds, up to NOTIFY_TRIES times; it never stops the
+    fails is logged and tried again after NOTIFY_RETRY seconds (notify_after if longer), up to NOTIFY_TRIES times; it never stops the
     others."""
-    if not notify_on():
+    cfg = t.read_config()
+    if not notify_on(cfg):
         return 0   # state is kept: turning it on again does not repeat notifications already shown
     now = time.time() if now is None else now
+    after = notify_after(cfg)
     wsl = t.wsl_config() if now - _page_wsl[0] < PAGE_WSL_FRESH else None
-    due = notify_due(t.needs_you(wsl=wsl), now, state)
+    due = notify_due(t.needs_you(wsl=wsl), now, state, after)
     if due and not state.get("registered"):
         try:
             if register_app():
@@ -1208,12 +1228,12 @@ def _notify_once(state, send=toast, now=None):
             t.log(f"notifications: {e['name']}: {x!r}" + (", giving up" if n >= NOTIFY_TRIES else ", will retry"))
             if n < NOTIFY_TRIES:
                 state["sent"].discard(key)
-                state["first"][key] = now
+                state["first"][key] = now + max(0, NOTIFY_RETRY - after)   # due again in NOTIFY_RETRY (or after) s
     return shown
 
 
 def notifier(stop, look=NOTIFY_LOOK):
-    """The page server's notification thread: looks every few seconds until stop is set. An error is logged once
+    """The page server's notification thread: looks every NOTIFY_LOOK seconds until stop is set. An error is logged once
     (until a different one comes), never ends the thread."""
     state, last = {}, None
     while not stop.wait(look):
