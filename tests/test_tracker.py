@@ -708,6 +708,16 @@ class ClaudeConfigDir(unittest.TestCase):
             self.assertEqual(tracker.backup_dir(), os.path.join(env["CLAUDE_CONFIG_DIR"], "tracker-backup"))
 
 
+@unittest.skipIf(os.name == "nt", "Linux only")
+class InstallOffWindows(unittest.TestCase):
+    def test_install_refuses_and_points_to_wsl_setup(self):
+        out = io.StringIO()
+        with unittest.mock.patch("sys.stdout", out):
+            self.assertEqual(tracker.cmd_install([]), 1)
+        self.assertIn("wsl-setup <distro> <user>", out.getvalue())
+
+
+@unittest.skipUnless(os.name == "nt", "install sets up Windows; on Linux it refuses (InstallOffWindows)")
 class Install(unittest.TestCase):
     """tracker.py install: hooks and session commands for this Windows machine, filled in with the clone's path."""
 

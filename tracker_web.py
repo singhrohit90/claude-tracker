@@ -203,7 +203,9 @@ def folder_of(body):
     return _checked(cwd)
 
 
-NO_WINDOW = 0x08000000  # CREATE_NO_WINDOW. Never DETACHED_PROCESS (see HANDOFF: no spawnDetached).
+# CREATE_NO_WINDOW. Never DETACHED_PROCESS (see HANDOFF: no spawnDetached). 0 off Windows: there Python accepts
+# only 0 for creationflags (the tests also run in WSL).
+NO_WINDOW = 0x08000000 if os.name == "nt" else 0
 PLAN_TIMEOUT = 30
 
 
