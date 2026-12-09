@@ -1091,6 +1091,9 @@ class Handler(BaseHTTPRequestHandler):
         if not self._host_ok() or self.headers.get("X-Tracker-Token") != TOKEN:
             return self._send(403, '{"error":"forbidden"}')
         if self.path == "/api/restart":   # issue #25: _serve starts the new server once this one has closed its port
+            if _runs:   # open diff runs live only in this process: a new one would lose their stop and warnings
+                return self._send(409, json.dumps({"error": "close the open diff viewer first (or press ■ stop), "
+                                                   "then restart"}))
             t.log("page server restarting from the page")
             self.server.restart = True   # set and shut down first: a reply that fails to send must not leave the
             threading.Thread(target=self.server.shutdown, daemon=True).start()   # flag for a later Stop
@@ -1183,6 +1186,7 @@ def register_app():
 
 
 SCHEME = "claude-tracker"   # per-user URL scheme a notification click launches (claude-tracker:open), #17
+_scheme_failed = [None]     # the last scheme failure logged (_scheme_log)
 _scheme_ok = [False]        # register_scheme() succeeded in this server run: toast() then uses the scheme
 
 
@@ -1203,6 +1207,13 @@ def scheme_command(executable=None):
     return f'"{pyw}" "{script}" open-app'
 
 
+def _scheme_log(msg):
+    """A scheme failure, logged once per server run until the message changes (it is retried per notification)."""
+    if _scheme_failed[0] != msg:
+        _scheme_failed[0] = msg
+        t.log(msg)
+
+
 def register_scheme(command=None):
     """Register SCHEME under HKCU\\Software\\Classes, writing only when the key is missing or its command differs.
     Returns True when the key has the right command afterwards (kept in _scheme_ok for toast()); a failure is
@@ -1210,7 +1221,7 @@ def register_scheme(command=None):
     _scheme_ok[0] = False
     cmd = scheme_command() if command is None else command
     if not cmd:
-        t.log("notifications: no pythonw.exe, scheme not registered")
+        _scheme_log("notifications: no pythonw.exe, scheme not registered")
         return False
     key = "Software\\Classes\\" + SCHEME
     try:
@@ -1231,7 +1242,7 @@ def register_scheme(command=None):
                 winreg.SetValueEx(k, "", 0, winreg.REG_SZ, cmd)
             t.log(f"notifications: registered the URL scheme {SCHEME} (HKCU\\{key}): {cmd}")
     except Exception as e:
-        t.log(f"notifications: cannot register the URL scheme {SCHEME}: {e!r}")
+        _scheme_log(f"notifications: cannot register the URL scheme {SCHEME}: {e!r}")
         return False
     _scheme_ok[0] = True
     return True
@@ -1320,7 +1331,7 @@ def open_app(start=None, find=find_app, running=None, browse=webbrowser.open):
     """tracker.py open-app, run by the claude-tracker: scheme (a notification click), usually under pythonw: start
     the installed app's shortcut from this process (it has the click's right to bring a window to the front), else
     open the page in the browser like `open`. Returns a line for the console."""
-    lnk = find()
+    lnk = find() if PORT == DEFAULT_PORT else None   # the app always loads the default port
     if lnk:
         try:
             (start or os.startfile)(lnk)
@@ -1449,7 +1460,8 @@ def toast(title, line2, attribution, tag, run=subprocess.run):
         script = base64.b64encode(f.read().encode("utf-16-le")).decode("ascii")
     env = dict(os.environ, CT_APP=APP_ID, CT_TITLE=_plain(title, 120), CT_BODY=_plain(line2, 240),
                CT_ATTR=_plain(attribution, 120), CT_TAG=_plain(tag, 64),
-               CT_URL=SCHEME + ":open" if _scheme_ok[0] else f"http://127.0.0.1:{PORT}/")
+               CT_URL=SCHEME + ":open" if _scheme_ok[0] and PORT == DEFAULT_PORT else f"http://127.0.0.1:{PORT}/")
+    # the app always loads DEFAULT_PORT, and open-app runs without this server's TRACKER_PORT
     env.pop("CT_ICON", None)   # never one inherited from the server's own environment
     icon = toast_icon()
     if icon:
@@ -1635,7 +1647,7 @@ def say(msg):
 NOTIFY_SENT_FILE = "notify-sent.json"   # shown notifications, handed from a restarting server to the next run
 RESTART_LOG = "restart.log"             # stderr of the server a restart started (an import error after git pull)
 NOTIFY_SENT_FRESH = 60                  # seconds: an older hand-over file (a crash between the two) is ignored
-NOTIFY_JOIN = 15                        # seconds a restart waits for the notification thread to finish a look
+NOTIFY_JOIN = 40                        # seconds a restart waits for the notification thread to finish a look
 
 
 def _key_ok(k):

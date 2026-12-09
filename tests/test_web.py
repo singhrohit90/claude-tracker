@@ -7,6 +7,7 @@ import socket
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import unittest
 import unittest.mock
@@ -243,11 +244,17 @@ class Web(unittest.TestCase):
         self.assertNotIn("__RUN__", page)
         self.assertEqual(json.loads(self.get("/api/sessions"))["run"], run)
 
+    def test_a_removed_area_is_not_kept_ticked_and_no_wsl_line_without_wsl(self):
+        page = self.get("/")
+        self.assertIn("if(!areas.some(a=>a[0]===k&&!offEnv(a)))onlyArea.delete(k)", page)
+        self.assertIn('AREAS.filter(a=>a[3]!=="wsl")', page)
+
     def test_page_reload_keeps_filters_and_waits_for_the_user(self):
         page = self.get("/")
         self.assertIn('sessionStorage.setItem("pageState"', page)       # filters, search, open rows, scroll
         self.assertIn("restoreState();load();", page)                   # restored before the first load
-        self.assertIn("if(holding()||document.activeElement===", page)  # not mid-press, mid-selection or typing
+        self.assertIn("if(holding()||focusWait&&(document.activeElement===", page)  # not mid-press or typing,
+        self.assertIn("Date.now()-reloadWait[1]<10000", page)          # but focus holds it 10 s at most
         self.assertIn("reload this page (F5)", page)                    # a stale copy came back: say so
 
     @unittest.skipUnless(__import__("shutil").which("node"), "node not installed")
@@ -1341,6 +1348,10 @@ class Restart(unittest.TestCase):
             if proc.poll() is None:
                 proc.kill()
                 proc.wait(5)
+            for _ in range(50):   # a late new server must not be left running: wait up to 5 s for it to answer
+                if self.ping(base):
+                    break
+                time.sleep(0.1)
             if self.ping(base):   # the new server's PID is unknown: stop it through the page, with its own token
                 try:
                     tok = re.search(r'const TOKEN="([^"]+)"', urllib.request.urlopen(base + "/", timeout=5)
@@ -2081,3 +2092,58 @@ class OpenApp(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ReleaseReviewFixes(unittest.TestCase):
+    """The v1.6.0 release review: restart with an open diff, a custom port, the scheme log."""
+
+    def setUp(self):
+        import importlib
+        self.d = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.d, True)
+        patcher = unittest.mock.patch.dict(os.environ, {"TRACKER_HOME": self.d})
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        import tracker_web
+        self.w = tracker_web
+
+    def test_open_app_on_another_port_never_starts_the_app(self):
+        opened = []
+        with unittest.mock.patch.object(self.w, "PORT", self.w.DEFAULT_PORT + 7):
+            self.w.open_app(start=lambda p: self.fail("app started"), find=lambda: "x.lnk", running=lambda: True,
+                            browse=opened.append)
+        self.assertEqual(opened, [f"http://127.0.0.1:{self.w.DEFAULT_PORT + 7}/"])
+
+    def test_toast_on_another_port_opens_the_http_url(self):
+        seen = {}
+
+        def run(argv, env=None, **kw):
+            seen.update(env)
+            return subprocess.CompletedProcess(argv, 0, "shown", "")
+        with unittest.mock.patch.object(self.w, "PORT", self.w.DEFAULT_PORT + 7), \
+                unittest.mock.patch.object(self.w, "_scheme_ok", [True]), \
+                unittest.mock.patch.object(self.w, "toast_icon", return_value=None):
+            self.w.toast("t", "l", "a", "tag", run=run)
+        self.assertEqual(seen["CT_URL"], f"http://127.0.0.1:{self.w.DEFAULT_PORT + 7}/")
+
+    def test_a_scheme_failure_is_logged_once(self):
+        with unittest.mock.patch.object(self.w, "_scheme_failed", [None]):
+            for _ in range(3):
+                self.assertFalse(self.w.register_scheme(command=""))
+        with open(os.path.join(self.d, "tracker.log"), encoding="utf-8") as f:
+            self.assertEqual(f.read().count("no pythonw.exe"), 1)
+
+    def test_restart_is_refused_while_a_diff_is_open(self):
+        port = free_port()
+        srv = self.w.Server(("127.0.0.1", port), self.w.Handler)
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        self.addCleanup(srv.server_close)
+        self.addCleanup(srv.shutdown)
+        req = urllib.request.Request(f"http://127.0.0.1:{port}/api/restart", data=b"", method="POST",
+                                     headers={"X-Tracker-Token": self.w.TOKEN, "Host": f"127.0.0.1:{port}"})
+        with unittest.mock.patch.dict(self.w._runs, {"c:/repo": None}), unittest.mock.patch.object(self.w, "PORT", port):
+            with self.assertRaises(urllib.error.HTTPError) as cm:
+                urllib.request.urlopen(req, timeout=5)
+        self.assertEqual(cm.exception.code, 409)
+        self.assertIn("close the open diff viewer", cm.exception.read().decode())
+        self.assertFalse(getattr(srv, "restart", False))

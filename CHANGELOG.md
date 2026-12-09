@@ -1,7 +1,14 @@
 # Changelog
 
-## Unreleased
+## v1.6.0 (2026-12-10)
 
+Tested on Windows 11 and WSL 2 (Ubuntu 24.04).
+
+- Fixes from the release review: **Restart server** is refused (with the reason) while a diff viewer is open,
+  since a new server could not stop it or record its warnings; on a `TRACKER_PORT` other than 47321 a
+  notification click opens the page on that port instead of the app; a ticked area that was removed from
+  tracker-config.json no longer hides every session; without WSL the area filters show no WSL line; after a
+  restart, focus in the search box delays the page's reload by 10 s at most; a URL-scheme failure is logged once.
 - The test suite passes in WSL too: off Windows the page server no longer passes Windows-only
   `creationflags` (it made `/api/sessions` fail on Linux), and Windows-only tests are skipped there.
 - Page layout: the header and the list share one centred column (up to 1600 px); the area filters are split

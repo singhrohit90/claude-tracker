@@ -116,10 +116,12 @@ const TOKEN="__TOKEN__", RUN="__RUN__";
 // or the search box has focus: then the banner says so and the next load tries again. Once per new run, in case
 // the reload brings back a stale copy; then the banner asks for F5. True when the page is reloading.
 let reloadTimer=0;
+let reloadWait=[null,0];
 function reloadFor(run){if(!run||run===RUN)return false;const b=$("#banner");
  try{if(sessionStorage.getItem("reloadedFor")===run){b.textContent="Server was restarted: reload this page (F5).";
   b.classList.add("show");return false}}catch(e){}
- if(holding()||document.activeElement===$("#q")||document.activeElement===$("#asktext")){b.textContent="Server was restarted: this page reloads when you let go.";
+ if(reloadWait[0]!==run)reloadWait=[run,Date.now()];const focusWait=Date.now()-reloadWait[1]<10000;   // focus waits 10 s at most
+ if(holding()||focusWait&&(document.activeElement===$("#q")||document.activeElement===$("#asktext"))){b.textContent="Server was restarted: this page reloads when you let go.";
   b.classList.add("show");clearTimeout(reloadTimer);reloadTimer=setTimeout(()=>reloadFor(run),2000);return false}
  try{sessionStorage.setItem("reloadedFor",run);sessionStorage.setItem("pageState",JSON.stringify({q:$("#q").value,
   done:$("#done").checked,headless:$("#headless").checked,only:[...only],onlyArea:[...onlyArea],onlyEnv:[...onlyEnv],
@@ -470,7 +472,7 @@ function render(){if(!data)return;stale=false;const fa=document.activeElement,fr
  if(data.wsl||inGroups.some(i=>env(i)==="wsl"))chips($("#envs"),onlyEnv,ENVS.map(e=>[e[0],e[1],inGroups.filter(i=>env(i)===e[0]).length]));
  else{onlyEnv.clear();$("#envs").replaceChildren()}
  // Areas of an environment not chosen stay in place, dimmed (owner's request): the layout does not jump.
- const areas=AREAS,offEnv=a=>onlyEnv.size>0&&!onlyEnv.has(a[3]);for(const k of[...onlyArea])if(areas.some(a=>a[0]===k&&offEnv(a)))onlyArea.delete(k);
+ const areas=data.wsl||inGroups.some(i=>env(i)==="wsl")?AREAS:AREAS.filter(a=>a[3]!=="wsl"),offEnv=a=>onlyEnv.size>0&&!onlyEnv.has(a[3]);for(const k of[...onlyArea])if(!areas.some(a=>a[0]===k&&!offEnv(a)))onlyArea.delete(k);
  chips($("#areas"),onlyArea,areas.map(a=>[a[0],a[1],inGroups.filter(i=>area(i)===a[0]&&(!onlyEnv.size||onlyEnv.has(env(i)))).length,a[3],offEnv(a)]));
  if(AREAS.length===OTHERS.length){const h=el("span","small");h.textContent="Group by project: python tracker.py areas --suggest";
   h.title="Proposes project areas from your past sessions (README, Project areas)";$("#areas").append(h)}
@@ -525,16 +527,17 @@ function waitForNewRun(text,giveUpMs){stopped=true;live={};patch();const b=$("#b
   try{const r=await fetch("/ping",{cache:"no-store"});const run=r.ok&&(await r.json()).run;
   if(run&&run!==RUN){clearInterval(back);stopped=false;load()}}catch(e){}},1000)}   // load() reloads the page
 async function serverPost(path,verb){try{const r=await fetch(path,{method:"POST",headers:{"X-Tracker-Token":TOKEN}});
-  if(r.ok)return true;toast(r.status===403?"Not "+verb+". Server was restarted: reload this page first":
-   path==="/api/restart"?"Not restarted: error "+r.status+". Use Stop server, then the Start-menu shortcut.":"Not "+verb+": error "+r.status)}
+  if(r.ok)return true;let why="";try{why=(await r.json()).error||""}catch(e){}
+  toast(r.status===403?"Not "+verb+". Server was restarted: reload this page first":r.status===409&&why?"Not "+verb+": "+why:
+   path==="/api/restart"?"Not restarted: error "+r.status+". Use Stop server, then double-click sessions.cmd.":"Not "+verb+": error "+r.status)}
  catch(e){toast("Page server not reachable")}return false}
-async function stopServer(){if(!confirm("Stop the sessions page server?\nStart it again with the claude-session-tracker shortcut (Start menu)."))return;
+async function stopServer(){if(!confirm("Stop the sessions page server?\nStart it again with sessions.cmd in the clone (or the claude-session-tracker Start-menu shortcut)."))return;
  if(await serverPost("/api/stop","stopped"))waitForNewRun(STOPPED,0)}
 async function restartServer(){if(await serverPost("/api/restart","restarted"))waitForNewRun("Restarting the server… this page reloads when it is back.",20000)}
 $("#stop").onclick=e=>{e.stopPropagation();const open=document.querySelector(".repomenu");closeMenu();if(open&&open.dataset.k==="server")return;
  const m=el("div","repomenu"),b=$("#stop");m.dataset.k="server";
  for(const[label,fn,tip]of[["Restart server",restartServer,"Stop the server and start it again from this clone's current code; this page reloads"],
-   ["Stop server",stopServer,"Stop the server. Start it again with the claude-session-tracker shortcut (Start menu)"]]){
+   ["Stop server",stopServer,"Stop the server. Start it again with sessions.cmd in the clone (or the claude-session-tracker Start-menu shortcut)"]]){
   const x=el("button","btn",label);x.title=tip;x.onclick=ev=>{ev.stopPropagation();closeMenu();fn()};m.append(x)}
  m.onclick=ev=>ev.stopPropagation();document.body.append(m);const r=b.getBoundingClientRect();
  m.style.top=Math.min(r.bottom+4,innerHeight-m.offsetHeight-8)+"px";m.style.left=Math.max(8,Math.min(r.right-m.offsetWidth,innerWidth-m.offsetWidth-8))+"px"};

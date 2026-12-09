@@ -586,6 +586,8 @@ opening a browser.
   scripts or notifications), check Settings > System > Notifications (on, claude-session-tracker allowed, Do
   not disturb as above), and that the page server is running (started, or restarted after an update). A prompt answered within `notify_after` (5)
   seconds gives none by design.
+- **The app window shows the browser's offline page:** it was reloaded while the server was stopped; starting the
+  server brings that window to the front but does not reload it. Press F5 in it.
 - **After Restart server the page stays unreachable:** read `~/.claude/restart.log` (the new server's errors,
   for example after a `git pull` that needs `python tracker.py install`), fix the cause, then double-click
   `sessions.cmd`.
