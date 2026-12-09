@@ -26,7 +26,8 @@ private Git repo of yours; the **diff** button and `git pushdiff` fetch from you
 `/close` run `gh pr list` when the GitHub CLI is installed.
 
 **Contents:** [Requirements](#requirements) · [Install on Windows](#install-on-windows) ·
-[Using it](#using-it) · [The page](#the-page) · [Add WSL](#add-wsl-optional) ·
+[Using it](#using-it) · [The page](#the-page) ·
+[Notifications](#notifications-and-the-taskbar-app-windows) · [Add WSL](#add-wsl-optional) ·
 [Project areas](#project-areas-optional) · [Back up](#back-up-optional) · [Update](#update) ·
 [Uninstall](#uninstall) · [Files](#files) · [Troubleshooting](#troubleshooting) · [Develop](#develop)
 
@@ -183,15 +184,16 @@ python tracker.py open                 # open the page if the server runs
 
 | Group | Means |
 |---|---|
-| Running | Claude Code is open for that session. Status: working, waiting for you (hand), asks you (❓, see below), new reply, idle |
+| Running | Claude Code is open for that session. Status: working, ✋ waiting for you (a permission prompt), asks you (❓, see below), new reply, idle |
 | Parked | `/park` was typed, then the window was closed. Shows the next step and a resume command |
 | Ended without /park or /close | The window was closed without either (`python tracker.py` calls it NOT PARKED) |
 | Done | `/close` or `/done` was typed, or the row was dismissed. Hidden until the **done** checkbox is ticked |
 
 - **❓ asks you**: the session is idle and its last reply ends with a question ("Shall I push?"), so it waits for
-  your answer as much as a permission prompt does. It is highlighted and counted like the hand, until you click
+  your answer as much as a permission prompt does. It is highlighted and counted like ✋, until you click
   the row; then it shows **❓ asked** and is no longer counted, so a question you chose to skip does not stay in
-  the count. Hover over it to read the question. What counts as a question: see **ask_patterns** under Project areas.
+  the count (the click only changes the page; each question still gives one notification). Hover over it to read
+  the question. What counts as a question: see **ask_patterns** under [Project areas](#project-areas-optional).
 - **N pending** on a row: the open items in that session's HANDOFF file, under "Next steps" and "Open questions".
   Items marked finished are not counted and never shown as the next step: `Done 2026-..:`, `Done:` or
   `**Done**` at the start (not "Done criteria ..." or "Done 2 of 5"), `[x]`, a check mark (✅ ✔ ✓ ☑) at the
@@ -207,8 +209,8 @@ python tracker.py open                 # open the page if the server runs
 - **Filters** at the top: by group, by Windows / WSL, by project area (see below), and "Waiting for me".
   Ticking the **headless** checkbox also shows `claude -p` runs (Claude Code run by scripts, with no window) and the session IDs a
   session leaves behind when you type `/clear`. Click a group heading to collapse it. A session that just
-  ended stays in Running for 4 s with "exiting…", "parking…" or "closing…". The page refreshes every 30 s.
-  What a row says updates in place at once (at the next 30 s refresh): its name (after `/rename`), status text ("running, 5 min ago", "exited just now"), dot
+  ended stays in Running for 4 s with "exiting…", "parking…" or "closing…". The live status (working, ✋, ❓,
+  new reply) updates every 2 s; the full list every 30 s. What a row says updates in place at the next 30 s refresh: its name (after `/rename`), status text ("running, 5 min ago", "exited just now"), dot
   colour, pending count, live label and diff buttons. Only changes that move rows (a session changing group,
   a new or removed row) wait while you are using the list, so a click never lands on a row that just moved:
   while a button is pressed, text is selected or a repo menu is open, while the pointer rests on the
@@ -262,31 +264,35 @@ python tracker.py open                 # open the page if the server runs
 
 You do not need to keep the page open to see that a session needs you.
 
-- **Notifications.** When a session has been stuck on a permission prompt (the hand) for 5 seconds, or has
+- **Notifications.** When a session has been stuck on a permission prompt (✋) for 5 seconds, or has
   been idle for 5 seconds after a reply that asks you something (❓), the page server shows a Windows
   notification: the session's name, what it waits for (or the question), and its folder. Click it (or
   **Open tracker**) to open the page. One notification each time a session gets stuck; a prompt you answer within 5 seconds
   gives none (the delay is the `notify_after` setting). Sessions already waiting on a prompt when the server starts get one too; a question asked before
-  it started (overnight, before sign-in) gets none, but still shows ❓ on the page. It works with no browser open, because the
-  server runs in the background from sign-in (`install-shortcuts.ps1`). WSL sessions are included only while the
-  page is open with its **WSL** box ticked.
+  it started (overnight, before sign-in) gets none, but still shows ❓ on the page. It works with no browser open, as long
+  as the page server runs: install the Startup shortcut (Install step 5), or double-click `sessions.cmd` after each
+  sign-in. WSL sessions are included only while the page is open with its **WSL** box ticked (and for a minute
+  after). A notification that fails to show is tried again after 15 s, up to 3 times (`notifications:` lines in
+  `tracker.log`).
 - **Taskbar app.** In Chrome or Edge, open the page and choose **Install** (the icon at the right of the address
-  bar, or the menu: Cast, save and share > Install page as app). Pin it to the taskbar. While its window is
+  bar, or the menu: Chrome: Cast, save and share > Install page as app; Edge: Apps > Install this site as an app). Pin it to the taskbar. While its window is
   open, also minimised, the taskbar icon shows how many sessions wait, the same number as the page title's
   `(n)`. With the window closed there is no number, but the notifications still come.
 
-One-time Windows setup:
+One-time Windows setup (Windows 11 names; on Windows 10 these are Focus assist and its Priority list, not tested):
 1. The first notification registers the name **claude-session-tracker** for your user (registry key
    `HKCU\Software\Classes\AppUserModelId\ClaudeTracker.Sessions`). Windows then asks once whether to
-   **allow important notifications** from claude-session-tracker: choose **Allow**.
+   **allow important notifications** from claude-session-tracker (Windows' name for notifications that may show
+   during Do not disturb): choose **Allow**.
 2. **Do not disturb should not hide these.** It is meant to stop people interrupting you, not to hide a session
    that cannot go on without you. Settings > System > Notifications > **Set priority notifications** > **Add
    apps** > claude-session-tracker. The notifications are sent as important ones, which then come through.
 3. Settings > System > Notifications must be on, with claude-session-tracker allowed.
 
-To turn notifications off, put `"notify": false` in `tracker-config.json` (see Project areas). To change the
-delay, put `"notify_after": <seconds>` there (0 to 3600; default 5; `0` notifies at the server's next look, within
-a second). The page server picks up both within a second, without a restart.
+To turn notifications off, put `"notify": false` in `tracker-config.json` (see
+[Project areas](#project-areas-optional) for the file). To change the delay, put `"notify_after": <seconds>` there
+(0 to 3600, default 5; the server checks every second, so `0` notifies within a second). The page server picks up
+both within a second, without a restart.
 
 ## Add WSL (optional)
 
@@ -336,19 +342,27 @@ Your own settings go in one file, `$env:USERPROFILE\.claude\tracker-config.json`
 - **diff**: which program the **diff** button runs (default `git pushdiff`; `""` turns the button off), see
   [docs/diff-provider.md](docs/diff-provider.md).
 - **notify**: `false` turns the Windows notifications off (see Notifications and the taskbar app).
-- **notify_after**: seconds a session must need you before it is notified (default 5, `0` at once).
+- **notify_after**: seconds a session must need you before it is notified (0 to 3600, default 5, `0` at once;
+  any other value uses 5 and `selftest` says FAIL).
 - **ask_patterns**: when a reply counts as asking you (❓ on the page, and a notification). A list of regular
-  expressions, tried on the last paragraph of the session's last reply only (a `?` in earlier text or in code
+  expressions, tried on the last paragraph (the text after the last blank line) of the session's last reply only (a `?` in earlier text or in code
   above it does not count), case-insensitive, with `^` and `$` at the start and end of each line. Without
   this setting: the last paragraph ends with `?` (bold or code marks after it allowed). Setting it replaces
   that default, so keep `"default"` in your list if you still want it; `[]` turns asking off. Example:
   ```json
   "ask_patterns": ["default", "^\\**Question:", "^Shall I\\b", "^Should I\\b"]
   ```
-  In JSON each backslash is written twice. A change counts at the page's next refresh (2 seconds), with no
-  restart. A pattern that is not a valid regular expression is skipped, named once in `tracker.log` and
-  by `selftest`. Try one before saving it: `python tracker.py asks --test "Question: which site first"`
-  prints the pattern that matches, or `no match`; `python tracker.py asks` lists the sessions asking now.
+  In JSON each backslash is written twice. A change counts at the page's next status update (2 seconds), with
+  no restart. A pattern that is not a valid regular expression, or an entry that is not text, is skipped and
+  named once in `tracker.log` and by `selftest` (a value that is not a list falls back to the default). Try a
+  pattern before saving it:
+  ```powershell
+  python tracker.py asks --test "Question: which site first"
+  ```
+  It prints `match: <pattern>` (exit code 0; `default` shows as its regular expression) or
+  `no match (last paragraph: '...')` (exit code 1), after a `SKIPPED` line for each bad pattern.
+  `python tracker.py asks` prints the patterns in use and the sessions asking now (also ones you clicked on the
+  page; with WSL set up it reads WSL too, which starts the distro if it is stopped).
 
 **Let the tracker propose the areas.** It looks at the folders your past sessions ran in and proposes one area
 per folder used two or more times:
@@ -368,9 +382,15 @@ with you.
     {"name": "personal", "env": "windows", "folders": ["C:/code", "~/projects"]},
     {"name": "linux", "env": "wsl", "folders": ["~/src"]}
   ],
-  "ignore": ["node_modules", "~/scratch", "C:/temp/eval-*"]
+  "ignore": ["node_modules", "~/scratch", "C:/temp/eval-*"],
+  "notify": true,
+  "notify_after": 5,
+  "ask_patterns": ["default"]
 }
 ```
+Every setting is optional; leave out the ones you do not need. If the file does not exist, create it with
+Notepad (`notepad $env:USERPROFILE\.claude\tracker-config.json`). It must be one valid JSON object, as above: a
+file that does not parse is ignored as a whole, and `python tracker.py selftest` says why.
 
 - Each area becomes a filter button. `env` is `windows` or `wsl`. `folders` is a list of folders whose sessions
   (in them or below them) belong to the area; upper and lower case are the same. `~/` means the home folder of
@@ -463,8 +483,9 @@ To use another port than 47321, set it for your user:
    Remove-Item "$env:APPDATA\Microsoft\Windows\Start Menu\Programs\claude-session-tracker.lnk", "$env:APPDATA\Microsoft\Windows\Start Menu\Programs\Startup\claude-session-tracker.lnk"
    Unregister-ScheduledTask -TaskName claude-tracker-backup
    ```
-   Remove the notifications' app name, and uninstall the taskbar app if you installed it (in its window: the
-   menu > Uninstall):
+   Remove the notifications' app name, uninstall the taskbar app if you installed it (in its window: the
+   menu > Uninstall), and remove claude-session-tracker from Settings > System > Notifications > Set priority
+   notifications if you added it:
    ```powershell
    Remove-Item -Recurse "HKCU:\Software\Classes\AppUserModelId\ClaudeTracker.Sessions" -ErrorAction SilentlyContinue
    ```
@@ -519,7 +540,7 @@ opening a browser.
 - **`python` opens the Microsoft Store, or `pythonw` is under `WindowsApps`:** see install step 1.
 - **No notification:** look for `notifications:` lines in `tracker.log` (a company policy may block PowerShell
   scripts or notifications), check Settings > System > Notifications (on, claude-session-tracker allowed, Do
-  not disturb as above), and that the page server was restarted after the update. A prompt answered within `notify_after` (5)
+  not disturb as above), and that the page server is running (started, or restarted after an update). A prompt answered within `notify_after` (5)
   seconds gives none by design.
 - **A question is not shown as ❓ (or a plain reply is):** run `python tracker.py asks --test "<the last
   paragraph>"` to see which pattern matches, and adjust `ask_patterns` (Project areas). Only the last
