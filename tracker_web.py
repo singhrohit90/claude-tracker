@@ -1265,18 +1265,50 @@ def default_browser():
     return "chrome" if prog.startswith("ChromeHTML") else "edge" if prog.startswith("MSEdgeHTM") else None
 
 
-def find_app(read=read_shortcut, default=default_browser, appdata=None):
-    """The installed app's Start-menu shortcut ("<MANIFEST_NAME>.lnk" whose arguments hold --app-id=), looked up
-    now, never stored: its path, or None (not installed). With both a Chrome and an Edge one, the default
-    browser's; when that cannot be told, Chrome's."""
+USER_DATA = {"chrome": "Google\\Chrome\\User Data", "edge": "Microsoft\\Edge\\User Data"}
+
+
+def app_installed(lnk, browser, local=None):
+    """False only when the shortcut's app is known to be gone: a shortcut left behind after the app was uninstalled
+    still starts, but the browser then shows nothing (owner's check, 2026-12-10). The app's --app-id and
+    --profile-directory come from the .lnk bytes; an installed app has the folder <User Data>\\<profile>\\Web
+    Applications\\Manifest Resources\\<app id> (Chrome and Edge alike). True when that cannot be told (no app id
+    read, no browser data folder): then the shortcut is tried as before. Never raises."""
+    try:
+        with open(lnk, "rb") as f:
+            raw = f.read(1 << 20)
+        text = "\n".join((raw.decode("latin-1"), raw.decode("utf-16-le", "replace"),
+                          raw[1:].decode("utf-16-le", "replace")))
+        app = re.search(r"--app-id=([a-p]{32})", text)
+        if not app:
+            return True
+        prof = re.search(r'--profile-directory=("[^"\x00\n]*"|[^\s\x00]+)', text)
+        prof = prof.group(1).strip('"') if prof else "Default"
+        local = local or os.environ.get("LOCALAPPDATA") or ""
+        bases = [os.path.join(local, USER_DATA[b]) for b in ([browser] if browser in USER_DATA else USER_DATA)]
+        bases = [b for b in bases if local and os.path.isdir(b)]
+        if not bases:
+            return True
+        return any(os.path.isdir(os.path.join(b, prof, "Web Applications", "Manifest Resources", app.group(1)))
+                   for b in bases)
+    except Exception:
+        return True
+
+
+def find_app(read=read_shortcut, default=default_browser, appdata=None, installed=app_installed):
+    """The installed app's Start-menu shortcut ("<MANIFEST_NAME>.lnk" whose arguments hold --app-id=, and whose app
+    is still installed: app_installed), looked up now, never stored: its path, or None (not installed). With both
+    a Chrome and an Edge one, the default browser's; when that cannot be told, Chrome's."""
     base = appdata or os.environ.get("APPDATA") or ""
     found = {}
     for d in START_MENU:
         p = os.path.join(base, d, MANIFEST_NAME + ".lnk")
         if base and os.path.isfile(p):
             app, browser = read(p)
-            if app:
+            if app and installed(p, browser):
                 found.setdefault(browser, p)
+            elif app:
+                t.log(f"app shortcut {p} is left over: its app is not installed; the browser is used")
     if len(found) <= 1:
         return next(iter(found.values()), None)
     return found.get(default()) or found.get("chrome") or next(iter(found.values()))

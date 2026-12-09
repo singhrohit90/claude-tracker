@@ -1951,6 +1951,27 @@ class OpenApp(unittest.TestCase):
                 self.mock.patch.object(self.w, "already_running", side_effect=AssertionError("checked twice")):
             self.assertEqual(tracker.main(["open-app"]), 1)
 
+    def test_a_shortcut_left_after_the_app_was_uninstalled_is_not_the_app(self):
+        app_id = "nklkljnnlhnllmgbebddkpplohopbgoj"
+        args = f'--profile-directory="Profile 2" --app-id={app_id}'.encode("utf-16-le")
+        self.lnk(self.chrome, b"\x00junk" + args + b"\x00\x00")
+        local = os.path.join(self.home, "local")
+        resources = os.path.join(local, "Google", "Chrome", "User Data", "Profile 2", "Web Applications",
+                                 "Manifest Resources")
+        os.makedirs(resources)
+        self.assertFalse(self.w.app_installed(self.chrome, "chrome", local=local))   # uninstalled: no folder
+        self.assertIsNone(self.w.find_app(read=lambda p: (True, "chrome"), appdata=self.home,
+                                          installed=lambda p, b: self.w.app_installed(p, b, local=local)))
+        self.assertIn("is left over", self.log())
+        os.makedirs(os.path.join(resources, app_id))
+        self.assertTrue(self.w.app_installed(self.chrome, "chrome", local=local))
+        self.assertEqual(self.w.find_app(read=lambda p: (True, "chrome"), appdata=self.home,
+                                         installed=lambda p, b: self.w.app_installed(p, b, local=local)), self.chrome)
+        # cannot tell (no app id in the file, or no browser data folder): the shortcut is tried as before
+        self.lnk(self.edge, b"no app id here")
+        self.assertTrue(self.w.app_installed(self.edge, "edge", local=local))
+        self.assertTrue(self.w.app_installed(self.chrome, "edge", local=local))
+
     def test_a_shortcut_without_app_id_is_not_the_app(self):
         self.lnk(self.chrome)
         self.assertIsNone(self.w.find_app(read=lambda p: (False, "chrome"), appdata=self.home))
