@@ -1079,6 +1079,10 @@ class Live(unittest.TestCase):
                       out.getvalue())
         self.assertIn("no match (last 3 paragraphs: 'Three.' | 'Two.' | 'One.')", out.getvalue())
         self.assertIn("no match (last paragraph: 'Done, pushed.')", out.getvalue())
+        out = io.StringIO()
+        with unittest.mock.patch("sys.stdout", out):   # one whole code block tested: that is what is named
+            self.assertEqual(tracker.main(["asks", "--test", "```sql\nSELECT 1\n\nORDER BY id\n```"]), 1)
+        self.assertIn("no match (last paragraph: '```sql SELECT 1 ORDER BY id ```')", out.getvalue())
 
     def test_question_inside_a_closing_code_fence_does_not_count(self):
         pats = tracker.ask_patterns({})[0]

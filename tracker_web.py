@@ -1265,18 +1265,50 @@ def default_browser():
     return "chrome" if prog.startswith("ChromeHTML") else "edge" if prog.startswith("MSEdgeHTM") else None
 
 
-def find_app(read=read_shortcut, default=default_browser, appdata=None):
-    """The installed app's Start-menu shortcut ("<MANIFEST_NAME>.lnk" whose arguments hold --app-id=), looked up
-    now, never stored: its path, or None (not installed). With both a Chrome and an Edge one, the default
-    browser's; when that cannot be told, Chrome's."""
+USER_DATA = {"chrome": "Google\\Chrome\\User Data", "edge": "Microsoft\\Edge\\User Data"}
+
+
+def app_installed(lnk, browser, local=None):
+    """False only when the shortcut's app is known to be gone: a shortcut left behind after the app was uninstalled
+    still starts, but the browser then shows nothing (owner's check, 2026-12-10). The app's --app-id and
+    --profile-directory come from the .lnk bytes; an installed app has the folder <User Data>\\<profile>\\Web
+    Applications\\Manifest Resources\\<app id> (Chrome and Edge alike). True when that cannot be told (no app id
+    read, no browser data folder): then the shortcut is tried as before. Never raises."""
+    try:
+        with open(lnk, "rb") as f:
+            raw = f.read(1 << 20)
+        text = "\n".join((raw.decode("latin-1"), raw.decode("utf-16-le", "replace"),
+                          raw[1:].decode("utf-16-le", "replace")))
+        app = re.search(r"--app-id=([a-p]{32})", text)
+        if not app:
+            return True
+        prof = re.search(r'--profile-directory=("[^"\x00\n]*"|[^\s\x00]+)', text)
+        prof = prof.group(1).strip('"') if prof else "Default"
+        local = local or os.environ.get("LOCALAPPDATA") or ""
+        bases = [os.path.join(local, USER_DATA[b]) for b in ([browser] if browser in USER_DATA else USER_DATA)]
+        bases = [b for b in bases if local and os.path.isdir(b)]
+        if not bases:
+            return True
+        return any(os.path.isdir(os.path.join(b, prof, "Web Applications", "Manifest Resources", app.group(1)))
+                   for b in bases)
+    except Exception:
+        return True
+
+
+def find_app(read=read_shortcut, default=default_browser, appdata=None, installed=app_installed):
+    """The installed app's Start-menu shortcut ("<MANIFEST_NAME>.lnk" whose arguments hold --app-id=, and whose app
+    is still installed: app_installed), looked up now, never stored: its path, or None (not installed). With both
+    a Chrome and an Edge one, the default browser's; when that cannot be told, Chrome's."""
     base = appdata or os.environ.get("APPDATA") or ""
     found = {}
     for d in START_MENU:
         p = os.path.join(base, d, MANIFEST_NAME + ".lnk")
         if base and os.path.isfile(p):
             app, browser = read(p)
-            if app:
+            if app and installed(p, browser):
                 found.setdefault(browser, p)
+            elif app:
+                t.log(f"app shortcut {p} is left over: its app is not installed; the browser is used")
     if len(found) <= 1:
         return next(iter(found.values()), None)
     return found.get(default()) or found.get("chrome") or next(iter(found.values()))
@@ -1572,6 +1604,14 @@ class Server(ThreadingHTTPServer):
     # SO_REUSEADDR on Windows would let a second server bind the port of a running one.
     allow_reuse_address = os.name != "nt"
 
+    def handle_error(self, request, client_address):
+        """A request that failed: a page that went away (reload, closed window) is normal and says nothing; anything
+        else goes to tracker.log, not to stderr (under pythonw there is none, and after a restart it is
+        restart.log)."""
+        e = sys.exc_info()[1]
+        if not isinstance(e, (ConnectionError, TimeoutError)):
+            t.log(f"page server: request error: {e!r}")
+
 
 def already_running():
     try:
@@ -1593,33 +1633,59 @@ def say(msg):
 NOTIFY_SENT_FILE = "notify-sent.json"   # shown notifications, handed from a restarting server to the next run
 RESTART_LOG = "restart.log"             # stderr of the server a restart started (an import error after git pull)
 NOTIFY_SENT_FRESH = 60                  # seconds: an older hand-over file (a crash between the two) is ignored
+NOTIFY_JOIN = 15                        # seconds a restart waits for the notification thread to finish a look
+
+
+def _key_ok(k):
+    """A notifier key from the hand-over file: (session ID, pid[, episode]) of plain values."""
+    return isinstance(k, list) and 2 <= len(k) <= 3 and all(isinstance(x, (str, int)) or x is None for x in k)
 
 
 def save_sent(state):
-    """Before a restart: the notifications already shown, so the new run does not show them again."""
+    """Before a restart: the notifier's state (what was shown, when each was first seen, the status times and
+    hosts, the run's start), so the new run continues it: nothing is shown twice, a question still waiting for
+    notify_after keeps its timer, and an answered-then-blocked-again prompt is still told apart. The notifier
+    has stopped (joined) before this is called. Never raises."""
     try:
+        first, was, hosts = dict(state.get("first", {})), dict(state.get("since", {})), dict(state.get("host", {}))
+        data = {"started": state.get("started"), "sent": [list(k) for k in list(state.get("sent", ()))],
+                "first": [[list(k), v] for k, v in first.items()],
+                "since": [[list(k), list(v)] for k, v in was.items()],
+                "host": [[list(k), v] for k, v in hosts.items()]}
         with open(t.path(NOTIFY_SENT_FILE), "w", encoding="utf-8") as f:
-            json.dump([list(k) for k in state.get("sent", ())], f)
-    except (OSError, TypeError, ValueError) as e:
-        t.log(f"page server restart: cannot keep the shown notifications: {e!r}")
+            json.dump(data, f)
+    except Exception as e:
+        t.log(f"page server restart: cannot keep the notification state: {e!r}")
 
 
 def load_sent():
-    """At start: the notifier's state seeded with what the previous run showed, if it restarted within
-    NOTIFY_SENT_FRESH seconds; the file is removed either way."""
+    """At start: the notifier's state handed over by a restart within NOTIFY_SENT_FRESH seconds, else {}; the file
+    is removed either way. A malformed entry is skipped; a malformed file gives {}. Never raises."""
     p = t.path(NOTIFY_SENT_FILE)
     try:
         fresh = time.time() - os.path.getmtime(p) < NOTIFY_SENT_FRESH
-        with open(p, encoding="utf-8") as f:
-            keys = json.load(f)
-        os.remove(p)
-        if fresh and isinstance(keys, list):
-            return {"sent": {tuple(k) for k in keys if isinstance(k, list)}}
+        try:
+            with open(p, encoding="utf-8") as f:
+                d = json.load(f)
+        finally:
+            os.remove(p)   # read once, also when it is not valid JSON
+        if not fresh or not isinstance(d, dict):
+            return {}
+        num = (int, float)
+        pairs = lambda name: [x for x in d.get(name) or [] if isinstance(x, list) and len(x) == 2 and _key_ok(x[0])]  # noqa: E731
+        state = {"sent": {tuple(k) for k in d.get("sent") or [] if _key_ok(k)},
+                 "first": {tuple(k): v for k, v in pairs("first") if isinstance(v, num) and not isinstance(v, bool)},
+                 "since": {tuple(k): tuple(v) for k, v in pairs("since") if isinstance(v, list) and len(v) == 2
+                           and (v[0] is None or isinstance(v[0], num)) and (v[1] is None or isinstance(v[1], str))},
+                 "host": {tuple(k): v for k, v in pairs("host") if isinstance(v, str)}}
+        if isinstance(d.get("started"), num) and not isinstance(d.get("started"), bool):
+            state["started"] = d["started"]   # questions first seen in the old run are not "asked before the start"
+        return state
     except FileNotFoundError:
-        pass
-    except (OSError, ValueError) as e:
+        return {}
+    except Exception as e:
         t.log(f"page server: cannot read {NOTIFY_SENT_FILE}: {e!r}")
-    return {}
+        return {}
 
 
 def restart_self(popen=None):
@@ -1627,7 +1693,8 @@ def restart_self(popen=None):
     closed its port (a new serve exits at once while the old one still answers /ping). Design rule: child processes
     start with CREATE_NO_WINDOW, never detached; a Windows child keeps running after its parent exits. No env=: the
     child inherits TRACKER_HOME and TRACKER_PORT. Its stderr goes to RESTART_LOG in the data folder, so an error in
-    pulled code that stops it before it can log is still written down. Never raises."""
+    pulled code that stops it before it can log is still written down; once running, request errors go to
+    tracker.log (Server.handle_error), so the file stays empty after a good start. Never raises."""
     script = os.path.join(os.path.dirname(os.path.abspath(__file__)), "tracker.py")
     py = (pythonw() if os.name == "nt" else None) or sys.executable
     extra = {"creationflags": NO_WINDOW} if os.name == "nt" else {}
@@ -1673,8 +1740,10 @@ def _serve(args):
         say(f"Opened in the {show_page(url)}.")
     stop = threading.Event()
     state = load_sent()
+    watcher = None
     if os.name == "nt":
-        threading.Thread(target=notifier, args=(stop,), kwargs={"state": state}, daemon=True).start()
+        watcher = threading.Thread(target=notifier, args=(stop,), kwargs={"state": state}, daemon=True)
+        watcher.start()
     try:
         server.serve_forever()
     except KeyboardInterrupt:
@@ -1683,8 +1752,12 @@ def _serve(args):
         stop.set()
         server.server_close()
     if getattr(server, "restart", False):
-        save_sent(state)
-        restart_self()
+        try:
+            if watcher:
+                watcher.join(NOTIFY_JOIN)   # let a look (and a toast) in progress finish before its state is saved
+            save_sent(state)
+        finally:
+            restart_self()
     return 0
 
 

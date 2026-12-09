@@ -1487,8 +1487,8 @@ def cmd_asks(args):
             print(f"match: {hit[0]}" + (f" (paragraph: {one_line(hit[1], 80)!r})" if n > 1 else ""))
         elif len(tested) > 1:
             print(f"no match (last {len(tested)} paragraphs: " + " | ".join(repr(one_line(x, 80)) for x in tested) + ")")
-        else:
-            print(f"no match (last paragraph: {one_line(last_paragraph(args[1]), 80)!r})")
+        else:   # one paragraph tested: with n > 1 a whole code block, so name what was tested
+            print(f"no match (last paragraph: {one_line(tested[0] if tested else '', 80)!r})")
         return 0 if hit else 1
     if args:
         print('usage: tracker.py asks [--test "<text>"]')
