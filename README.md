@@ -268,7 +268,17 @@ You do not need to keep the page open to see that a session needs you.
 
 - **Notifications.** When a session has been stuck on a permission prompt (✋) for 5 seconds, or has
   been idle for 5 seconds after a reply that asks you something (❓), the page server shows a Windows
-  notification: the session's name, what it waits for (or the question), and its folder. Click it (or
+  notification with the app icon: the session's name after ✋ (a prompt) or ❓ (a question), what it waits for
+  or the question, and its folder in small text (`WSL ` before a WSL folder). A question is shown in full up to
+  about 120 characters, cut at a word, without markdown marks such as `**` or `` ` ``:
+
+  ```
+  ✋ my-project-261208                    ❓ my-project-261208
+  approve Bash                           Question: who enables notifications for the team?
+  C:\work\my-project                     WSL /home/me/my-project
+  ```
+
+  The icon is written to `toast-icon.png` in the data folder; if that fails, the notification comes without it. Click it (or
   **Open tracker**): with the taskbar app installed (below), that opens its window or brings it to the front;
   without it, the page opens in your default browser. (The click runs `tracker.py open-app` through the URL scheme
   `claude-tracker:`, which the server registers for your user when it shows a notification.) One notification each time a session gets stuck; a prompt you answer within 5 seconds
@@ -501,7 +511,7 @@ To use another port than 47321, set it for your user:
    ```
 6. Delete the clone. If you want no trace, also delete these from `$env:USERPROFILE\.claude`:
    `session-events.jsonl`, `session-intent.jsonl`, `tracker-legacy.json`, `tracker.log`, `tracker-config.json`,
-   `tracker-wsl.json`, `diff-warnings.json`, `tracker-backup\` and `settings.json.bak-*`. Do **not** delete `sessions\` or `projects\`:
+   `tracker-wsl.json`, `diff-warnings.json`, `toast-icon.png`, `tracker-backup\` and `settings.json.bak-*`. Do **not** delete `sessions\` or `projects\`:
    they are Claude Code's own (your session history).
 
 Check: `tracker.py hook` no longer appears in `settings.json`, and a new session says `/park` is unknown.
@@ -518,6 +528,7 @@ Check: `tracker.py hook` no longer appears in `settings.json`, and a new session
 | `~/.claude/tracker-legacy.json` | Old rows with no session ID (from an earlier version; most installs have none) |
 | `~/.claude/tracker.log` | Hook errors, backup results, page actions (`web diff:`, `web dismiss:` ...), config problems |
 | `~/.claude/diff-warnings.json` | Windows only: warnings from diff runs (the repo changed while the viewer was open), until dismissed on the page |
+| `~/.claude/toast-icon.png` | Windows only: the notifications' icon, written by the page server |
 | `~/.claude/session-cost/<id>.json` | Each session's cost, saved by the status-line script (created empty by `install` / `wsl-setup`) |
 | `~/.claude/tracker-config.json` | Your settings: project areas, ignored folders, `"notify": false`, `notify_after`, `ask_patterns` (optional) |
 | `~/.claude/tracker-wsl.json` | Windows only: which WSL distro and user to read (written by `wsl-setup`) |

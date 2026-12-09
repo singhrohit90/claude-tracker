@@ -29,6 +29,7 @@ import base64
 import datetime as dt
 import json
 import os
+import pathlib
 import posixpath
 import re
 import secrets
@@ -1263,17 +1264,95 @@ def _plain(s, n):
     return s if len(s) <= n else s[:n - 1] + "\u2026"
 
 
-def toast(title, body, tag, run=subprocess.run):
+_MD_CODE = re.compile(r"(`+)(.+?)\1", re.S)                                  # `code`: kept as written
+_MD_LINK = re.compile(r"\[([^\]\n]+)\]\((?:[^()\s]|\([^()\s]*\))+\)")           # [text](link), also link_(x)
+_MD_LINE = re.compile(r"^\s{0,3}(?:#{1,6}\s+|>\s?)", re.M)                       # heading and quote marks
+_MD_PAIR = re.compile(r"(?<![\w*~])(\*\*|\*|~~)(?=[\w(\[\"'*])(.+?)(?<=\S)\1(?![\w*~])")   # **bold**, *it*, ~~x~~
+# only as pairs that open on a word: 2*3*4, 2**3, **kwargs and *.log,*.tmp stay; underscores are never marks here (__init__.py, snake_case)
+
+
+def _no_markdown(s):
+    """s without markdown marks: the text of code spans and links, no bold, italic, strike, heading or quote marks."""
+    spans = []
+
+    def keep(m):
+        spans.append(m.group(2).strip())
+        return f"\ue000{len(spans) - 1}\ue001"
+    s = _MD_CODE.sub(keep, s)      # out of the way first: the other rules never touch code (`*.log`)
+    s = _MD_LINE.sub("", _MD_LINK.sub(r"\1", s))
+    for _ in range(2):             # ***both*** is two pairs
+        s = _MD_PAIR.sub(r"\2", s)
+    return re.sub("\ue000(\\d+)\ue001", lambda m: spans[int(m.group(1))], s)
+
+
+def _cut_word(s, n):
+    """s cut to at most n characters at a word boundary, with … when cut."""
+    if len(s) <= n:
+        return s
+    cut = s[:n - 1]
+    space = cut.rfind(" ")
+    if space >= n // 2:    # a single very long word is cut inside it
+        cut = cut[:space]
+    return cut.rstrip(" ,;:-") + "…"
+
+
+def toast_text(entry):
+    """(title, line 2, attribution) of the notification for one tracker.needs_you() entry (#18):
+    a prompt   "✋ <name>" / its reason / "<folder>";
+    a question "❓ <name>" / the full question without markdown marks, cut at a word near 120 characters / "<folder>".
+    A WSL folder starts with "WSL "; a folder longer than 120 characters keeps its end (the project's name)."""
+    pre, cwd = "WSL " if entry.get("host") else "", str(entry.get("cwd") or "")
+    n = 120 - len(pre)
+    where = pre + (cwd if len(cwd) <= n else "\u2026" + cwd[-(n - 1):])
+    ep = entry.get("episode")
+    if ep:
+        q = ep[len("asks: "):] if ep.startswith("asks: ") else ep
+        q = " ".join(_no_markdown(q).split()) or "asks you something"
+        return f"❓ {entry['name']}", _cut_word(q, 120), where
+    return f"✋ {entry['name']}", entry.get("why") or "waiting for you", where
+
+
+_icon_failed = [False]      # toast_icon() already logged a failure in this server run
+
+
+def toast_icon():
+    """file:/// URI of the app icon for a notification, written to the data folder when missing or different;
+    None when it cannot be written (the notification then shows without it; logged once per server run)."""
+    p, data = t.path("toast-icon.png"), icon_png(64)
+    try:
+        with open(p, "rb") as f:
+            same = f.read() == data
+    except OSError:            # missing or unreadable: write it
+        same = False
+    try:
+        if not same:
+            with open(p, "wb") as f:
+                f.write(data)
+    except OSError as e:
+        if not _icon_failed[0]:
+            t.log(f"notifications: cannot write {p}: {e!r}; shown without the icon")
+        _icon_failed[0] = True
+        return None
+    _icon_failed[0] = False
+    return pathlib.Path(os.path.abspath(p)).as_uri()
+
+
+def toast(title, line2, attribution, tag, run=subprocess.run):
     """Show one Windows notification through notify.ps1 (Windows PowerShell 5.1, text in environment variables,
-    never on the command line). Raises OSError when it fails."""
+    never on the command line), with the app icon when it can be written. Raises OSError when it fails."""
     ps = os.path.join(os.environ.get("SystemRoot") or "C:\\Windows", "System32", "WindowsPowerShell", "v1.0",
                       "powershell.exe")
     # sent as -EncodedCommand, not -File: a machine's execution policy (Group Policy) or a downloaded file's
     # mark would block a script file, not a command
     with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "notify.ps1"), encoding="utf-8-sig") as f:
         script = base64.b64encode(f.read().encode("utf-16-le")).decode("ascii")
-    env = dict(os.environ, CT_APP=APP_ID, CT_TITLE=_plain(title, 120), CT_BODY=_plain(body, 240),
-               CT_TAG=_plain(tag, 64), CT_URL=SCHEME + ":open" if _scheme_ok[0] else f"http://127.0.0.1:{PORT}/")
+    env = dict(os.environ, CT_APP=APP_ID, CT_TITLE=_plain(title, 120), CT_BODY=_plain(line2, 240),
+               CT_ATTR=_plain(attribution, 120), CT_TAG=_plain(tag, 64),
+               CT_URL=SCHEME + ":open" if _scheme_ok[0] else f"http://127.0.0.1:{PORT}/")
+    env.pop("CT_ICON", None)   # never one inherited from the server's own environment
+    icon = toast_icon()
+    if icon:
+        env["CT_ICON"] = icon
     try:
         r = run([ps, "-NoProfile", "-NonInteractive", "-EncodedCommand", script], env=env,
                 stdin=subprocess.DEVNULL, capture_output=True, text=True, errors="replace", creationflags=NO_WINDOW,
@@ -1357,9 +1436,8 @@ def _notify_once(state, send=toast, now=None):
                             # failure last time); a failure is logged and the http URL is used
     shown = 0
     for key, e in due:
-        where = ("WSL " if e["host"] else "") + e["cwd"]
         try:
-            send(f"{e['name']} needs you", f"{e['why']} \u00b7 {where}", key[0])
+            send(*toast_text(e), key[0])
             shown += 1
         except Exception as x:
             n = state["fails"][key] = state["fails"].get(key, 0) + 1
