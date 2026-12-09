@@ -1094,6 +1094,7 @@ class Handler(BaseHTTPRequestHandler):
 
 APP_ID = "ClaudeTracker.Sessions"   # Windows app ID of the notifications
 APP_NAME = "claude-session-tracker"  # the name Windows shows on them
+MANIFEST_NAME = "Claude sessions"    # the installed app's name, also its Start-menu shortcut "<name>.lnk"
 NOTIFY_LOOK = 1        # seconds between looks at the status files (and over \\wsl.localhost while the page's WSL box
                        # is ticked); transcripts are read only when they changed
 NOTIFY_AFTER = t.NOTIFY_AFTER   # default seconds a session must need you ("notify_after"); answered at once: none
@@ -1138,6 +1139,117 @@ def register_app():
     return True
 
 
+SCHEME = "claude-tracker"   # per-user URL scheme a notification click launches (claude-tracker:open), #17
+_scheme_ok = [False]        # register_scheme() succeeded in this server run: toast() then uses the scheme
+
+
+def scheme_command(executable=None):
+    """The command the scheme runs: "<pythonw.exe>" "<clone>\\tracker.py" open-app, or None when there is no
+    pythonw.exe next to the running Python. No %1: any web page can launch a claude-tracker: link, so the
+    command takes no input from it."""
+    pyw = os.path.join(os.path.dirname(executable or sys.executable), "pythonw.exe")
+    if not os.path.isfile(pyw):
+        return None
+    script = os.path.join(os.path.dirname(os.path.abspath(__file__)), "tracker.py")
+    return f'"{pyw}" "{script}" open-app'
+
+
+def register_scheme(command=None):
+    """Register SCHEME under HKCU\\Software\\Classes, writing only when the key is missing or its command differs.
+    Returns True when the key has the right command afterwards (kept in _scheme_ok for toast()); a failure is
+    logged and returns False, and the notification then opens the http URL."""
+    _scheme_ok[0] = False
+    cmd = scheme_command() if command is None else command
+    if not cmd:
+        t.log("notifications: no pythonw.exe, scheme not registered")
+        return False
+    key = "Software\\Classes\\" + SCHEME
+    try:
+        import winreg
+        try:
+            with winreg.OpenKey(winreg.HKEY_CURRENT_USER, key + "\\shell\\open\\command") as k:
+                same = winreg.QueryValueEx(k, "")[0] == cmd
+            with winreg.OpenKey(winreg.HKEY_CURRENT_USER, key) as k:
+                same = same and winreg.QueryValueEx(k, "URL Protocol")[0] == ""
+        except OSError:
+            same = False
+        if not same:
+            with winreg.CreateKey(winreg.HKEY_CURRENT_USER, key) as k:
+                winreg.SetValueEx(k, "", 0, winreg.REG_SZ, "URL:" + MANIFEST_NAME)
+                winreg.SetValueEx(k, "URL Protocol", 0, winreg.REG_SZ, "")
+            with winreg.CreateKey(winreg.HKEY_CURRENT_USER, key + "\\shell\\open\\command") as k:
+                winreg.SetValueEx(k, "", 0, winreg.REG_SZ, cmd)
+            t.log(f"notifications: registered the URL scheme {SCHEME} (HKCU\\{key}): {cmd}")
+    except Exception as e:
+        t.log(f"notifications: cannot register the URL scheme {SCHEME}: {e!r}")
+        return False
+    _scheme_ok[0] = True
+    return True
+
+
+START_MENU = ("Microsoft\\Windows\\Start Menu\\Programs\\Chrome Apps", "Microsoft\\Windows\\Start Menu\\Programs")
+
+
+def read_shortcut(lnk):
+    """What step 3 of #17 needs from a .lnk, read from its bytes (no COM, no child process): (is an installed web
+    app, i.e. its arguments hold --app-id=; browser "chrome", "edge" or None from its target). Tests replace it."""
+    try:
+        with open(lnk, "rb") as f:
+            raw = f.read(1 << 20)
+    except OSError:
+        return False, None
+    # ANSI (the target in LinkInfo) and UTF-16 at both byte offsets (StringData strings need not be even-aligned)
+    text = "\n".join((raw.decode("latin-1"), raw.decode("utf-16-le", "replace"),
+                      raw[1:].decode("utf-16-le", "replace"))).lower()
+    browser = "chrome" if "chrome_proxy.exe" in text else "edge" if "msedge_proxy.exe" in text else None
+    return "--app-id=" in text, browser
+
+
+def default_browser():
+    """"chrome", "edge" or None: the ProgId of the http UserChoice under HKCU. Tests replace it."""
+    try:
+        import winreg
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, "Software\\Microsoft\\Windows\\Shell\\Associations\\"
+                            "UrlAssociations\\http\\UserChoice") as k:
+            prog = str(winreg.QueryValueEx(k, "ProgId")[0])
+    except Exception:
+        return None
+    return "chrome" if prog.startswith("ChromeHTML") else "edge" if prog.startswith("MSEdgeHTM") else None
+
+
+def find_app(read=read_shortcut, default=default_browser, appdata=None):
+    """The installed app's Start-menu shortcut ("<MANIFEST_NAME>.lnk" whose arguments hold --app-id=), looked up
+    now, never stored: its path, or None (not installed). With both a Chrome and an Edge one, the default
+    browser's; when that cannot be told, Chrome's."""
+    base = appdata or os.environ.get("APPDATA") or ""
+    found = {}
+    for d in START_MENU:
+        p = os.path.join(base, d, MANIFEST_NAME + ".lnk")
+        if base and os.path.isfile(p):
+            app, browser = read(p)
+            if app:
+                found.setdefault(browser, p)
+    if len(found) <= 1:
+        return next(iter(found.values()), None)
+    return found.get(default()) or found.get("chrome") or next(iter(found.values()))
+
+
+def open_app(start=None, find=find_app, running=None, browse=webbrowser.open):
+    """tracker.py open-app, run by the claude-tracker: scheme (a notification click), usually under pythonw: start
+    the installed app's shortcut from this process (it has the click's right to bring a window to the front), else
+    open the page in the browser like `open`. Returns a line for the console."""
+    lnk = find()
+    if lnk:
+        (start or os.startfile)(lnk)
+        return f"Started {lnk}."
+    url = f"http://127.0.0.1:{PORT}/"
+    if (running or already_running)():
+        browse(url)
+        return f"Opened {url} in your browser."
+    t.log("notifications: open-app: server not running")
+    return None
+
+
 def _plain(s, n):
     """One line of at most n characters, without control characters."""
     s = re.sub(r"[\x00-\x1f\x7f]+", " ", str(s or "")).strip()
@@ -1154,7 +1266,7 @@ def toast(title, body, tag, run=subprocess.run):
     with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "notify.ps1"), encoding="utf-8-sig") as f:
         script = base64.b64encode(f.read().encode("utf-16-le")).decode("ascii")
     env = dict(os.environ, CT_APP=APP_ID, CT_TITLE=_plain(title, 120), CT_BODY=_plain(body, 240),
-               CT_TAG=_plain(tag, 64), CT_URL=f"http://127.0.0.1:{PORT}/")
+               CT_TAG=_plain(tag, 64), CT_URL=SCHEME + ":open" if _scheme_ok[0] else f"http://127.0.0.1:{PORT}/")
     try:
         r = run([ps, "-NoProfile", "-NonInteractive", "-EncodedCommand", script], env=env,
                 stdin=subprocess.DEVNULL, capture_output=True, text=True, errors="replace", creationflags=NO_WINDOW,
@@ -1233,6 +1345,9 @@ def _notify_once(state, send=toast, now=None):
             state["registered"] = True
         except OSError as e:
             t.log(f"notifications: cannot register the app name: {e!r}")
+    if due and not state.get("scheme"):
+        state["scheme"] = True    # once per server run; a failure is logged and leaves the http URL in use
+        register_scheme()
     shown = 0
     for key, e in due:
         where = ("WSL " if e["host"] else "") + e["cwd"]
@@ -1266,7 +1381,7 @@ def notifier(stop, look=NOTIFY_LOOK):
 
 
 MANIFEST = json.dumps({
-    "name": "Claude sessions", "short_name": "Claude sessions", "start_url": "/", "scope": "/",
+    "name": MANIFEST_NAME, "short_name": MANIFEST_NAME, "start_url": "/", "scope": "/",
     "display": "standalone", "background_color": "#f6f7f9", "theme_color": "#3b5bdb",
     "icons": [{"src": f"/icon-{n}.png", "sizes": f"{n}x{n}", "type": "image/png", "purpose": "any"}
               for n in (192, 512)]})

@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- A notification click opens the installed taskbar app "Claude sessions" (its window, not a browser tab); without
+  the app it opens the page in the browser as before. The server registers a per-user URL scheme
+  `claude-tracker:` (`HKCU\Software\Classes\claude-tracker`) that runs the new `python tracker.py open-app`,
+  which finds the app's Start-menu shortcut at run time. Issue #17.
+
 ## v1.5.0 (2026-12-09)
 
 - **❓ asks you**: a session that is idle after a reply ending with a question is highlighted and counted like

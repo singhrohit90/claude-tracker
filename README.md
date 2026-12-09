@@ -178,6 +178,7 @@ python tracker.py lineage <id>         # earlier IDs of a session that used /cle
 python tracker.py areas --suggest      # propose project areas for the page (Project areas)
 python tracker.py asks                 # sessions whose last reply asks you something (--test "<text>" to try a pattern)
 python tracker.py open                 # open the page if the server runs
+python tracker.py open-app             # open the taskbar app's window (Notifications and the taskbar app), else like open
 ```
 
 ## The page
@@ -267,7 +268,9 @@ You do not need to keep the page open to see that a session needs you.
 - **Notifications.** When a session has been stuck on a permission prompt (✋) for 5 seconds, or has
   been idle for 5 seconds after a reply that asks you something (❓), the page server shows a Windows
   notification: the session's name, what it waits for (or the question), and its folder. Click it (or
-  **Open tracker**) to open the page. One notification each time a session gets stuck; a prompt you answer within 5 seconds
+  **Open tracker**): with the taskbar app installed (below), that opens its window or brings it to the front;
+  without it, the page opens in your default browser. (The click runs `tracker.py open-app` through the URL scheme
+  `claude-tracker:`, which the server registers for your user with its first notification.) One notification each time a session gets stuck; a prompt you answer within 5 seconds
   gives none (the delay is the `notify_after` setting). Sessions already waiting on a prompt when the server starts get one too; a question asked before
   it started (overnight, before sign-in) gets none, but still shows ❓ on the page. It works with no browser open, as long
   as the page server runs: install the Startup shortcut (Install step 5), or double-click `sessions.cmd` after each
@@ -483,11 +486,12 @@ To use another port than 47321, set it for your user:
    Remove-Item "$env:APPDATA\Microsoft\Windows\Start Menu\Programs\claude-session-tracker.lnk", "$env:APPDATA\Microsoft\Windows\Start Menu\Programs\Startup\claude-session-tracker.lnk"
    Unregister-ScheduledTask -TaskName claude-tracker-backup
    ```
-   Remove the notifications' app name, uninstall the taskbar app if you installed it (in its window: the
+   Remove the notifications' app name and URL scheme, uninstall the taskbar app if you installed it (in its window: the
    menu > Uninstall), and remove claude-session-tracker from Settings > System > Notifications > Set priority
    notifications if you added it:
    ```powershell
    Remove-Item -Recurse "HKCU:\Software\Classes\AppUserModelId\ClaudeTracker.Sessions" -ErrorAction SilentlyContinue
+   Remove-Item -Recurse "HKCU:\Software\Classes\claude-tracker" -ErrorAction SilentlyContinue
    ```
 5. WSL, if set up: run `python tracker.py wsl-setup off`. Inside WSL, delete the `tracker.py hook` entries from
    `~/.claude/settings.json` as in step 2, then (bash):
@@ -528,6 +532,7 @@ Check: `tracker.py hook` no longer appears in `settings.json`, and a new session
 | `install-backup-task.ps1` | Create the daily backup task |
 | `notify.ps1` | Shows one Windows notification for the page server (Windows PowerShell 5.1) |
 | `HKCU\Software\Classes\AppUserModelId\ClaudeTracker.Sessions` | Windows registry: the notifications' app name, written by the page server on its first notification |
+| `HKCU\Software\Classes\claude-tracker` | Windows registry: the URL scheme a notification click launches (runs `pythonw tracker.py open-app`), written by the page server on its first notification of each run |
 
 Environment variables: `TRACKER_PORT` the page's port. The tracker reads Claude Code's folder from
 `CLAUDE_CONFIG_DIR` like Claude Code does. (`TRACKER_HOME` and `TRACKER_BACKUP` exist for the tests.) `python tracker.py serve --no-browser` starts the server without

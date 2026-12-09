@@ -9,6 +9,9 @@ Commands:
   python tracker.py lineage <session id>   IDs this session had before /clear
   python tracker.py selftest
   python tracker.py serve           browser page on http://127.0.0.1:47321 (tracker_web.py)
+  python tracker.py open            open that page in the browser (when the server is running)
+  python tracker.py open-app        open the installed app "Claude sessions" (else like open); run by a
+                                    notification click through the claude-tracker: URL scheme
   python tracker.py backup          copy the three data files below into the backup clone, commit, push
   python tracker.py wsl-setup <distro> <user>   also track the Claude sessions of that WSL user (README)
   python tracker.py areas --suggest [--write]   propose project areas for the page from your past sessions
@@ -2044,6 +2047,18 @@ def main(argv):
         return cmd_exclude(args)
     if cmd == "asks":
         return cmd_asks(args)
+    if cmd == "open-app":
+        sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+        try:   # usually under pythonw (the URL scheme): nothing can be shown, so errors go to tracker.log
+            import tracker_web
+            done = tracker_web.open_app()
+        except Exception as e:
+            log(f"notifications: open-app: {e!r}")
+            return 1
+        if done:
+            print(done)
+            return 0
+        cmd = "open"   # no app and no server: say how to start it, as open does
     if cmd == "open":
         sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
         import tracker_web
