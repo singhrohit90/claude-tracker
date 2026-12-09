@@ -17,7 +17,7 @@ h1{font-size:18px;margin:0 6px 0 0}.counts{display:flex;gap:6px;flex-wrap:wrap}
 .chip{border:1px solid var(--line);border-radius:999px;padding:3px 8px;background:var(--card);cursor:pointer;
 color:var(--ink);font:inherit}.chip b{display:inline-block;min-width:3ch;margin-left:4px;font-variant-numeric:tabular-nums}.chip input{margin:0 6px 0 0;vertical-align:-1px;accent-color:var(--accent)}.chip.on{border-color:var(--accent);color:var(--accent)}
 .chip.zero{opacity:.55}.areagrid{display:grid;grid-template-columns:auto auto 1fr;gap:6px;align-items:center}
-.areagrid .envlbl{color:var(--muted);font-size:12px;display:flex;gap:5px;align-items:center;padding:0 2px 0 4px}
+.envlbl.zero{opacity:.55}.areagrid .envlbl{color:var(--muted);font-size:12px;display:flex;gap:5px;align-items:center;padding:0 2px 0 4px}
 .areagrid .counts{grid-column:3}.areagrid>.small{grid-column:1/-1}
 .tools{flex:none;margin-left:auto;display:flex;flex-direction:column;gap:6px;align-items:flex-end}
 .tools div{display:flex;gap:12px;align-items:center}.chip.room{visibility:hidden}input[type=search]{border:1px solid var(--line);background:var(--card);color:var(--ink);
@@ -181,7 +181,7 @@ function folderIcon(i,own){const f=el("span","fold","\u{1F4C2}");f.title="Open i
 const diffing=new Set();  // rows whose diff is being worked out; their buttons stay disabled across re-renders
 // One diff button per repo the server found for the row: "" = the folder itself, else a child repo's name.
 // Row button: one repo = "diff"; several = "diff ▾ n", which opens a small menu of the repos (keeps the folder visible).
-function rowDiff(i){const rs=i.repos||[];if(rs.length<2)return rs.flatMap(r=>[diffBtn(i,r),stopBtn(i,r)]);
+function rowDiff(i){const rs=i.repos||[];if(rs.length<2)return rs.flatMap(r=>[diffBtn(i,r,null,true),stopBtn(i,r)]);
  const b=el("button","btn diff");b.dataset.diff="";b.upd=()=>{const busy=rs.some(r=>diffing.has(key(i)+"|"+r)),warn=rs.some(r=>diffState(i,r)==="warn");
   b.classList.toggle("warn",warn);b.textContent=(warn?"⚠ ":"")+"diff ▾ "+rs.length+(busy?"…":"")};b.upd();
  b.title="Show diff: "+rs.length+" repos in this folder ("+rs.join(", ")+")";b.onclick=e=>{e.stopPropagation();repoMenu(i,b)};return [b]}
@@ -197,9 +197,11 @@ function repoMenu(i,b){const open=document.querySelector(".repomenu");closeMenu(
 document.addEventListener("click",closeMenu);document.addEventListener("keydown",e=>{if(e.key==="Escape")closeMenu()});
 addEventListener("scroll",closeMenu,true);
 function diffState(i,repo){const d=i.diff||{};return (d.warnings||[]).includes(repo)?"warn":(d.running||[]).includes(repo)?"open":""}
-function diffBtn(i,repo,label){const k=key(i)+"|"+repo,b=el("button","btn diff");b.dataset.diff="";
+// short (the row's single button): just "diff", the repo's name only in the tooltip, so a long subfolder name
+// does not push the folder path aside (owner's request, 2026-12-10).
+function diffBtn(i,repo,label,short){const k=key(i)+"|"+repo,b=el("button","btn diff");b.dataset.diff="";
  b.upd=()=>{const busy=diffing.has(k),st=diffState(i,repo);b.classList.toggle("warn",st==="warn");
- b.textContent=(st==="warn"?"⚠ ":"")+(label||"diff")+(repo?" "+repo:"")+(busy?"…":st==="open"?" (open)":"");
+ b.textContent=(st==="warn"?"⚠ ":"")+(label||"diff")+(repo&&!short?" "+repo:"")+(busy?"…":st==="open"?" (open)":"");
  b.disabled=busy;b.title=st==="warn"?"The repo changed while its diff was open: click to see the red box at the top; Dismiss it to diff again":
   st==="open"?"Its diff viewer is still open: close it there, or click ■ stop to open no more files":
   "Show diff: what "+(repo||"this repo")+" has committed and not pushed"+(env(i)==="wsl"?", in a Windows Terminal tab":"")};b.upd();
@@ -433,18 +435,19 @@ function row(i){const r=el("div","row "+(i.state||"legacy")+(open.has(key(i))?" 
 function inArea(i){return(!onlyEnv.size||onlyEnv.has(env(i)))&&(!onlyArea.size||onlyArea.has(area(i)))}
 function inGroup(g){return!only.size||only.has(g)}
 // One row of checkbox filters. "All" clears the others; the others can be combined.
-// opts: [key,label,count(,env)]. With options of more than one env (the area row), one line per env, labelled,
+// opts: [key,label,count(,env,off)]; off: shown dimmed and cannot be ticked. With options of more than one env (the area row), one line per env, labelled,
 // with All before the first line: Windows and WSL folders differ, and a name can exist in both.
 function chips(box,sel,opts){const total=opts.reduce((n,o)=>n+o[2],0);
  const focus=box.contains(document.activeElement)?document.activeElement.dataset.k:null;box.replaceChildren();
  const envs=[...new Set(opts.map(o=>o[3]).filter(Boolean))],split=envs.length>1;box.classList.toggle("areagrid",split);
- const chip=([k,label,n])=>{const on=k?sel.has(k):!sel.size;
-  const ch=el("label","chip"+(on?" on":"")+(k&&!n?" zero":"")),c=el("input");c.type="checkbox";c.checked=on;c.dataset.k=k;
+ const chip=([k,label,n,,off])=>{const on=k?sel.has(k):!sel.size;
+  const ch=el("label","chip"+(on?" on":"")+(k&&(!n||off)?" zero":"")),c=el("input");c.type="checkbox";c.checked=on;c.dataset.k=k;
+  if(off){c.disabled=true;ch.title="Not in the chosen environment"}
   c.onchange=()=>{if(!k)sel.clear();else sel.has(k)?sel.delete(k):sel.add(k);redraw()};
   ch.append(c,label,el("b",null,n));return ch};
  if(!split)for(const o of[["","All",total],...opts])box.append(chip(o));
  else envs.forEach((e,n)=>{const all=n?el("span"):chip(["","All",total]),lbl=el("span","envlbl"),line=el("div","counts");
-  lbl.innerHTML=e==="wsl"?UBUNTU:WINLOGO;lbl.append(e==="wsl"?"WSL":"Windows");
+  lbl.innerHTML=e==="wsl"?UBUNTU:WINLOGO;if(opts.every(o=>o[3]!==e||o[4]))lbl.classList.add("zero");lbl.append(e==="wsl"?"WSL":"Windows");
   for(const o of opts)if(o[3]===e)line.append(chip(o));box.append(all,lbl,line)});
  if(focus!=null){const c=[...box.querySelectorAll("input")].find(c=>c.dataset.k===focus);if(c)c.focus()}}
 function match(i){if(!inArea(i)||(onlyWaiting&&!isWaiting(i)))return false;const q=$("#q").value.trim().toLowerCase();return!q||((i.name||"")+" "+(i.cwd||"")).toLowerCase().includes(q)}
@@ -466,8 +469,9 @@ function render(){if(!data)return;stale=false;const fa=document.activeElement,fr
  const inGroups=shown.flatMap(([g,items])=>inGroup(g[0])?items:[]);
  if(data.wsl||inGroups.some(i=>env(i)==="wsl"))chips($("#envs"),onlyEnv,ENVS.map(e=>[e[0],e[1],inGroups.filter(i=>env(i)===e[0]).length]));
  else{onlyEnv.clear();$("#envs").replaceChildren()}
- const areas=AREAS.filter(a=>!onlyEnv.size||onlyEnv.has(a[3]));for(const k of[...onlyArea])if(!areas.some(a=>a[0]===k))onlyArea.delete(k);
- chips($("#areas"),onlyArea,areas.map(a=>[a[0],a[1],inGroups.filter(i=>area(i)===a[0]&&(!onlyEnv.size||onlyEnv.has(env(i)))).length,a[3]]));
+ // Areas of an environment not chosen stay in place, dimmed (owner's request): the layout does not jump.
+ const areas=AREAS,offEnv=a=>onlyEnv.size>0&&!onlyEnv.has(a[3]);for(const k of[...onlyArea])if(areas.some(a=>a[0]===k&&offEnv(a)))onlyArea.delete(k);
+ chips($("#areas"),onlyArea,areas.map(a=>[a[0],a[1],inGroups.filter(i=>area(i)===a[0]&&(!onlyEnv.size||onlyEnv.has(env(i)))).length,a[3],offEnv(a)]));
  if(AREAS.length===OTHERS.length){const h=el("span","small");h.textContent="Group by project: python tracker.py areas --suggest";
   h.title="Proposes project areas from your past sessions (README, Project areas)";$("#areas").append(h)}
  for(const[g,items]of sets()){if(!inGroup(g[0]))continue;
