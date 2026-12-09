@@ -292,6 +292,10 @@ class SelftestSettings(unittest.TestCase):
             self.assertEqual(code, 1)
 
 
+    def test_notify_after_is_checked(self):
+        self.assertIn("OK    notify_after: 0 seconds", self.run_selftest('{"notify_after": 0}')[1])
+        self.assertIn("FAIL  notify_after must be a number", self.run_selftest('{"notify_after": "5"}')[1])
+
     def test_bad_ask_pattern_fails_and_is_named(self):
         code, out = self.run_selftest('{"ask_patterns": ["^Q:", "("]}')
         self.assertIn("FAIL  ask_patterns: skipped (:", out)

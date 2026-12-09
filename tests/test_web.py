@@ -1160,10 +1160,22 @@ class Notify(unittest.TestCase):
         self.assertEqual(self.w.notify_due(b, 1000 + after + 100, st), [])     # once per blocking
         moved = {"s1": self.entry(self.at(1500), why="other")}                # status file rewritten, still blocked
         self.assertEqual(self.w.notify_due(moved, 1500 + after, st), [])
-        self.assertEqual(self.w.notify_due({}, 3000, st), [])                 # no longer blocked: forgotten
+        self.assertEqual(self.w.notify_due({}, 3000, st), [])                 # no longer blocked:
+        self.assertEqual(self.w.notify_due({}, 3000 + self.w.NOTIFY_FORGET, st), [])   # forgotten after a while
         self.assertEqual((st["first"], st["sent"]), ({}, set()))
         again = {"s1": self.entry(self.at(4000))}                             # blocked again later: a new one
         self.assertEqual(len(self.w.notify_due(again, 4000 + after, st)), 1)
+
+    def test_a_glitch_does_not_repeat_and_a_new_prompt_does(self):
+        st, after = {}, self.w.NOTIFY_AFTER
+        b = {"s1": self.entry(self.at(1000))}
+        self.assertEqual(len(self.w.notify_due(b, 1000 + after, st)), 1)
+        self.assertEqual(self.w.notify_due({}, 1100, st), [])                 # gone for one look (a locked file)
+        self.assertEqual(self.w.notify_due(b, 1101, st), [])                  # back, same status time: no repeat
+        self.assertEqual(self.w.notify_due({}, 1200, st), [])                 # answered,
+        new = {"s1": self.entry(self.at(1202))}                               # a new prompt 2 s later
+        self.assertEqual(self.w.notify_due(new, 1202, st), [])
+        self.assertEqual(len(self.w.notify_due(new, 1202 + after, st)), 1)
 
     def test_each_question_is_its_own_notification(self):
         st, after = {"started": 0}, self.w.NOTIFY_AFTER
@@ -1204,8 +1216,25 @@ class Notify(unittest.TestCase):
         self.assertEqual(nyou.call_args.kwargs, {"wsl": None})   # the page's WSL box was not ticked lately
         reg.assert_called_once()
 
+    def test_notify_after_setting(self):
+        for cfg, want in (({}, 5), ({"notify_after": 0}, 0), ({"notify_after": 2.5}, 2.5), ({"notify_after": 60}, 60),
+                          ({"notify_after": -1}, 5), ({"notify_after": "3"}, 5), ({"notify_after": True}, 5),
+                          ({"notify_after": 99999}, 5)):
+            self.assertEqual(self.w.notify_after(cfg), want, cfg)
+        b = {"s1": self.entry(self.at(1000))}
+        self.assertEqual(self.w.notify_due(b, 1000, {}, after=0)[0][0], ("s1", 1))   # 0: at the first look
+        with open(os.path.join(self.home, "tracker-config.json"), "w") as f:
+            json.dump({"notify_after": 30}, f)
+        sent = []
+        with self.mock.patch.object(self.w.t, "needs_you", return_value=b), \
+                self.mock.patch.object(self.w, "notify_on", return_value=True), \
+                self.mock.patch.object(self.w, "register_app", return_value=False):
+            st = {}
+            self.assertEqual(self.w._notify_once(st, lambda *a: sent.append(a), now=1029), 0)
+            self.assertEqual(self.w._notify_once(st, lambda *a: sent.append(a), now=1030), 1)
+
     def test_one_failed_notification_does_not_stop_the_others_and_is_retried(self):
-        sent, after = [], self.w.NOTIFY_AFTER
+        sent, after = [], self.w.NOTIFY_RETRY      # a retry waits NOTIFY_RETRY, however short notify_after is
         b = {"s1": self.entry(self.at(0), name="a"), "s2": self.entry(self.at(0), name="b", pid=2)}
 
         def send(title, body, tag):
