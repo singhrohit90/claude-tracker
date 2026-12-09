@@ -658,7 +658,7 @@ class ShowDiff(OpenFolder):
         self.assertEqual(self.popen.call_count, 1)
         a = self.popen.call_args
         self.assertEqual(a.args[0], ["git", "pushdiff"])
-        self.assertEqual((a.kwargs["cwd"], a.kwargs["creationflags"]), (self.proj, 0x08000000))
+        self.assertEqual((a.kwargs["cwd"], a.kwargs["creationflags"]), (self.proj, self.w.NO_WINDOW))
 
     def test_workspace_click_runs_in_that_child_repo_only(self):
         import shutil
@@ -711,7 +711,7 @@ class ShowDiff(OpenFolder):
             with self.assertRaises(sp.TimeoutExpired):
                 self.w._plan(["git", "pushdiff", "--plan"], self.proj)
         self.assertEqual(pop.call_args.args[0], ["git", "pushdiff", "--plan"])
-        self.assertEqual((pop.call_args.kwargs["creationflags"], pop.call_args.kwargs["errors"]), (0x08000000, "replace"))
+        self.assertEqual((pop.call_args.kwargs["creationflags"], pop.call_args.kwargs["errors"]), (self.w.NO_WINDOW, "replace"))
         self.assertEqual(run.call_args.args[0], ["taskkill", "/T", "/F", "/PID", "42"])
 
     def test_unknown_row_runs_nothing(self):
@@ -735,7 +735,7 @@ class ShowDiff(OpenFolder):
                          [r"C:\wt\wt.exe", "-w", "0", "new-tab", "--title", "diff a\\;b", "--suppressApplicationTitle",
                           "wsl.exe", "-d", "Ubuntu-24.04", "-u", "u", "--cd", "/home/u/work/a\\;b", "--", "bash", "-lc",
                           "git pushdiff\\; exec bash"])
-        self.assertEqual(self.popen.call_args.kwargs["creationflags"], 0x08000000)
+        self.assertEqual(self.popen.call_args.kwargs["creationflags"], self.w.NO_WINDOW)
 
     def test_wsl_folder_with_a_quote_is_refused(self):
         wsl_dir = self.wsl_rows()

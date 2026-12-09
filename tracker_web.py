@@ -203,7 +203,9 @@ def folder_of(body):
     return _checked(cwd)
 
 
-NO_WINDOW = 0x08000000  # CREATE_NO_WINDOW. Never DETACHED_PROCESS (see HANDOFF: no spawnDetached).
+# CREATE_NO_WINDOW. Never DETACHED_PROCESS (see HANDOFF: no spawnDetached). 0 off Windows: there Python accepts
+# only 0 for creationflags (the tests also run in WSL).
+NO_WINDOW = 0x08000000 if os.name == "nt" else 0
 PLAN_TIMEOUT = 30
 
 
@@ -1265,7 +1267,7 @@ def default_browser():
     return "chrome" if prog.startswith("ChromeHTML") else "edge" if prog.startswith("MSEdgeHTM") else None
 
 
-USER_DATA = {"chrome": "Google\\Chrome\\User Data", "edge": "Microsoft\\Edge\\User Data"}
+USER_DATA = {"chrome": ("Google", "Chrome", "User Data"), "edge": ("Microsoft", "Edge", "User Data")}
 
 
 def app_installed(lnk, browser, local=None):
@@ -1285,7 +1287,7 @@ def app_installed(lnk, browser, local=None):
         prof = re.search(r'--profile-directory=("[^"\x00\n]*"|[^\s\x00]+)', text)
         prof = prof.group(1).strip('"') if prof else "Default"
         local = local or os.environ.get("LOCALAPPDATA") or ""
-        bases = [os.path.join(local, USER_DATA[b]) for b in ([browser] if browser in USER_DATA else USER_DATA)]
+        bases = [os.path.join(local, *USER_DATA[b]) for b in ([browser] if browser in USER_DATA else USER_DATA)]
         bases = [b for b in bases if local and os.path.isdir(b)]
         if not bases:
             return True

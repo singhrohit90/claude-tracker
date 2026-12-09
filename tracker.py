@@ -249,7 +249,7 @@ def cmd_hook():
 def is_claude_image(path):
     """claude.exe, or the name Claude Code gives a running claude.exe when it updates itself:
     claude.exe.old.<time>.<pid>. Every session open during an update keeps running from that file."""
-    name = os.path.basename(path).lower()
+    name = re.split(r"[\\/]", str(path))[-1].lower()   # either separator: the same answer on every platform
     return name == "claude.exe" or name.startswith("claude.exe.old.")
 
 

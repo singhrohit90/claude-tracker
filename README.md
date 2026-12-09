@@ -615,8 +615,9 @@ opening a browser.
 
 ## Develop
 
-- Tests: `python -m unittest discover -s tests` (Windows; some tests start a local server). The result starts
-  with `OK`; one page test is skipped without Node.js.
+- Tests: `python -m unittest discover -s tests` (Windows, and `python3` in WSL; some tests start a local
+  server). The result starts with `OK`; one page test is skipped without Node.js, and the `Install` tests are
+  skipped off Windows.
 - The page (`tracker_page.html`) is read on every request; changes to the Python files need a server restart.
 - After changing `commands/*.md` or `docs/session-rules.md`, run `python tracker.py install` (and `wsl-setup`)
   to install them.
