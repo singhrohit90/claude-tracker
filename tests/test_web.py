@@ -1421,6 +1421,7 @@ class Notify(unittest.TestCase):
         for raw, want in (("Delete `*.log`,`*.tmp`?", "Delete *.log,*.tmp?"),     # code is kept as written
                           ("Edit `__main__` and __init__.py?", "Edit __main__ and __init__.py?"),
                           ("Use **kwargs here, 2**3?", "Use **kwargs here, 2**3?"),   # not pairs
+                          ("Delete *.log,*.tmp?", "Delete *.log,*.tmp?"),
                           ("A ***big*** ~~old~~ one?", "A big old one?"),
                           ("See [Foo](https://e.org/wiki/Foo_(bar))?", "See Foo?"),
                           ("> quoted\n## head?", "quoted head?")):

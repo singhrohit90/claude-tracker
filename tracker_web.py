@@ -1267,8 +1267,8 @@ def _plain(s, n):
 _MD_CODE = re.compile(r"(`+)(.+?)\1", re.S)                                  # `code`: kept as written
 _MD_LINK = re.compile(r"\[([^\]\n]+)\]\((?:[^()\s]|\([^()\s]*\))+\)")           # [text](link), also link_(x)
 _MD_LINE = re.compile(r"^\s{0,3}(?:#{1,6}\s+|>\s?)", re.M)                       # heading and quote marks
-_MD_PAIR = re.compile(r"(?<![\w*~])(\*\*|\*|~~)(?=\S)(.+?)(?<=\S)\1(?![\w*~])")   # **bold**, *it*, ~~x~~ only
-# as pairs: 2*3*4, 2**3 and **kwargs stay; underscores are never marks here (__init__.py, snake_case)
+_MD_PAIR = re.compile(r"(?<![\w*~])(\*\*|\*|~~)(?=[\w(\[\"'*])(.+?)(?<=\S)\1(?![\w*~])")   # **bold**, *it*, ~~x~~
+# only as pairs that open on a word: 2*3*4, 2**3, **kwargs and *.log,*.tmp stay; underscores are never marks here (__init__.py, snake_case)
 
 
 def _no_markdown(s):
