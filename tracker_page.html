@@ -95,7 +95,10 @@ padding:8px 14px;border-radius:8px;opacity:0;transition:opacity .2s;pointer-even
 <main id="main"></main>
 <div id="toast"></div><button id="pill" class="btn" hidden title="Rows are kept in place while you point at the list; click to show the newer list now"></button>
 <script>
-const TOKEN="__TOKEN__";
+const TOKEN="__TOKEN__", RUN="__RUN__";
+// the server was restarted: this page's token is stale, so reload it (once per new run, in case of a stale copy)
+function reloadFor(run){if(!run||run===RUN)return false;try{if(sessionStorage.getItem("reloadedFor")===run)return false;
+ sessionStorage.setItem("reloadedFor",run)}catch(e){}location.reload();return true}
 // Installable app (#15): the service worker caches nothing; the badge on the taskbar icon (only while the app
 // window is open, also minimised) is the same count as the title's (n).
 if("serviceWorker" in navigator)navigator.serviceWorker.register("/sw.js").catch(()=>{});
@@ -457,7 +460,7 @@ $("#collapse").onclick=()=>{open.clear();redraw()};
 function q(){const p=[];if($("#headless").checked)p.push("all=1");if(!$("#wsl").checked)p.push("wsl=0");return p.length?"?"+p.join("&"):""}
 let loadSeq=0,newestSeq=0;   // replies can overlap: an older one never replaces a newer one
 async function load(auto){if(stopped)return;const my=++loadSeq;try{const r=await fetch("/api/sessions"+q(),{cache:"no-store"});
- if(!r.ok)throw new Error(r.status);const d=await r.json();
+ if(!r.ok)throw new Error(r.status);const d=await r.json();if(reloadFor(d.run))return;
  if(my<newestSeq){if(!auto&&pending)show();return}newestSeq=my;$("#banner").classList.remove("show");   // an older reply never replaces a newer one
  if(auto&&data&&holding()){pending=d;later();for(const id in leaving)fresh.add(id);data.backup=d.backup;showBackup();takeDiff(d);takeStatus(d);patch();pill();return}
  pending=null;apply(d);render();pill()}
@@ -467,7 +470,8 @@ $("#stop").onclick=async()=>{if(!confirm("Stop the sessions page server?\nStart 
  try{const r=await fetch("/api/stop",{method:"POST",headers:{"X-Tracker-Token":TOKEN}});
   if(!r.ok)return toast(r.status===403?"Not stopped. Server was restarted: reload this page first":"Not stopped: error "+r.status)}
  catch(e){return toast("Page server not reachable")}stopped=true;live={};patch();
- const b=$("#banner");b.textContent="Server stopped. Start it again with the claude-session-tracker shortcut (Start menu), then reload this page.";b.classList.add("show")};
+ const b=$("#banner");b.textContent="Server stopped. Start it again with the claude-session-tracker shortcut (Start menu); this page reloads by itself when it is back.";b.classList.add("show");
+ setInterval(async()=>{try{const r=await fetch("/ping",{cache:"no-store"});if(r.ok)reloadFor((await r.json()).run)}catch(e){}},3000)};
 $("#q").oninput=redraw;$("#done").onchange=redraw;$("#headless").onchange=()=>load();
 try{$("#wsl").checked=localStorage.getItem("wsl")!=="0"}catch(e){$("#wsl").checked=true}
 $("#wsl").onchange=()=>{try{localStorage.setItem("wsl",$("#wsl").checked?"1":"0")}catch(e){}load();poll()};load();poll();setInterval(()=>load(true),30000);

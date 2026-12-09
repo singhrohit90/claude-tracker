@@ -46,6 +46,7 @@ import tracker as t
 
 PORT = int(os.environ.get("TRACKER_PORT") or 47321)
 TOKEN = secrets.token_urlsafe(16)
+RUN = secrets.token_hex(8)   # names this server run (not a secret): a page from an earlier run reloads itself
 
 
 def iso(v):
@@ -89,7 +90,7 @@ def snapshot(show_all=False, wsl=True):
             "diff": runs_of(l.get("cwd") if isinstance(l.get("cwd"), str) else None,
                             repos(l.get("cwd") if isinstance(l.get("cwd"), str) else None, "windows"), warns)}
            for l in legacy]
-    return {"generated": t.stamp(), "groups": groups, "legacy": [o for o in old if not o["batch"]],
+    return {"generated": t.stamp(), "run": RUN, "groups": groups, "legacy": [o for o in old if not o["batch"]],
             "batch": [o for o in old if o["batch"]], "bad_lines": bad, "last_error": t.last_error(),
             "backup": t.last_backup(), "wsl": t.wsl_config() is not None, "areas": areas(),
             "diff_warnings": warns}
@@ -1039,7 +1040,7 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(403, '{"error":"host"}')
         route, _, query = self.path.partition("?")
         if route in ("/", "/index.html"):
-            return self._send(200, page().replace("__TOKEN__", TOKEN), "text/html")
+            return self._send(200, page().replace("__TOKEN__", TOKEN).replace("__RUN__", RUN), "text/html")
         wsl = "wsl=0" not in query.split("&")
         if wsl and route in ("/api/sessions", "/api/status"):
             _page_wsl[0] = time.time()   # the WSL box is ticked: notifications may read WSL too
@@ -1054,7 +1055,7 @@ class Handler(BaseHTTPRequestHandler):
         if route == "/api/status":
             return self._send(200, json.dumps(t.live_status(wsl=wsl)))
         if self.path == "/ping":
-            return self._send(200, '{"app":"claude-tracker"}')
+            return self._send(200, json.dumps({"app": "claude-tracker", "run": RUN}))
         self._send(404, '{"error":"not found"}')
 
     def do_POST(self):

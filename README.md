@@ -259,7 +259,8 @@ python tracker.py open-app             # open the taskbar app's window (Notifica
   then exits 3), a red box at the top of the page shows its warning until you dismiss it.
 - **Back up now** and the last backup time appear once a backup is set up (below).
 - The page is served to `127.0.0.1` only. Its buttons send a token that changes each time the server starts,
-  so after a server restart reload the page.
+  so a page left open reloads itself once it sees the restarted server (within 30 s, or 3 s after **Stop
+  server**; at once when you switch back to it).
 
 ## Notifications and the taskbar app (Windows)
 
@@ -568,7 +569,7 @@ opening a browser.
   the error (or look for `serve failed` in `tracker.log`). If port 47321 is in use, set `TRACKER_PORT`
   ([Update](#update)). **Stop server** keeps it stopped until you start it again (or the next sign-in, with the
   Startup shortcut).
-- **Page buttons say "Server was restarted":** reload the page.
+- **Page buttons say "Server was restarted":** reload the page (it normally reloads itself within 30 s).
 - **No diff button:** the diff program is not installed for that row's side (Windows or WSL), it is turned off
   (`"diff": {"command": ""}`), or the folder is not a git repo. For git-pushdiff check that
   `git config --global --get alias.pushdiff` prints something, then reload after 5 minutes.

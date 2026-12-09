@@ -74,7 +74,7 @@ class Web(unittest.TestCase):
         m = json.loads(body)
         self.assertEqual((m["start_url"], m["display"]), ("/", "standalone"))
         self.assertEqual(m["launch_handler"], {"client_mode": "focus-existing"})   # one app window (#17)
-        self.assertEqual(m["name"], self.w.MANIFEST_NAME if hasattr(self, "w") else "Claude sessions")
+        self.assertEqual(m["name"], "Claude sessions")    # also the Start-menu shortcut open-app looks for
         for icon in m["icons"]:
             ctype, png = self.fetch(icon["src"])
             self.assertEqual(ctype, "image/png")
@@ -103,6 +103,17 @@ class Web(unittest.TestCase):
         return re.search(r'const TOKEN="([^"]+)"', self.get("/")).group(1)
 
     @unittest.skipUnless(__import__("shutil").which("node"), "node not installed")
+    def test_page_knows_its_server_run(self):
+        """A page left open across a server restart reloads itself (#17): the run in the page differs from the
+        one /api/sessions and /ping report."""
+        run = json.loads(self.get("/ping"))["run"]
+        self.assertEqual(json.loads(self.get("/ping"))["app"], "claude-tracker")
+        self.assertRegex(run, r"^[0-9a-f]{16}$")
+        page = self.get("/")
+        self.assertIn(f'RUN="{run}"', page)
+        self.assertNotIn("__RUN__", page)
+        self.assertEqual(json.loads(self.get("/api/sessions"))["run"], run)
+
     def test_page_script_parses(self):
         js = re.search(r"<script>(.*)</script>", self.get("/"), re.S).group(1)
         with tempfile.NamedTemporaryFile("w", suffix=".js", delete=False, encoding="utf-8") as f:
