@@ -458,13 +458,15 @@ $("#expand").onclick=()=>{shut.clear();saveShut();allItems().forEach(i=>open.add
 $("#collapse").onclick=()=>{open.clear();redraw()};
 // auto: a timed refresh, which must not drop a text selection
 function q(){const p=[];if($("#headless").checked)p.push("all=1");if(!$("#wsl").checked)p.push("wsl=0");return p.length?"?"+p.join("&"):""}
-let loadSeq=0,newestSeq=0;   // replies can overlap: an older one never replaces a newer one
+let loadSeq=0,newestSeq=0,loadFails=0;   // one failed load is retried after 1 s before the banner shows:
+                                         // a window brought back to the front can lose its first request   // replies can overlap: an older one never replaces a newer one
 async function load(auto){if(stopped)return;const my=++loadSeq;try{const r=await fetch("/api/sessions"+q(),{cache:"no-store"});
- if(!r.ok)throw new Error(r.status);const d=await r.json();if(reloadFor(d.run))return;
+ if(!r.ok)throw new Error(r.status);const d=await r.json();loadFails=0;if(reloadFor(d.run))return;
  if(my<newestSeq){if(!auto&&pending)show();return}newestSeq=my;$("#banner").classList.remove("show");   // an older reply never replaces a newer one
  if(auto&&data&&holding()){pending=d;later();for(const id in leaving)fresh.add(id);data.backup=d.backup;showBackup();takeDiff(d);takeStatus(d);patch();pill();return}
  pending=null;apply(d);render();pill()}
- catch(e){if(my<newestSeq)return;const b=$("#banner");b.textContent="Page server not reachable - showing the last list. Start it with the claude-session-tracker shortcut (Start menu); this page reconnects by itself.";
+ catch(e){if(my<newestSeq)return;clearTimeout(retry);if(++loadFails<2){retry=setTimeout(()=>load(true),1000);return}
+  const b=$("#banner");b.textContent="Page server not reachable ("+(e&&e.message||e)+") - showing the last list. Start it with the claude-session-tracker shortcut (Start menu); this page reconnects by itself.";
   b.classList.add("show");clearTimeout(retry);retry=setTimeout(()=>load(true),5000)}}
 $("#stop").onclick=async()=>{if(!confirm("Stop the sessions page server?\nStart it again with the claude-session-tracker shortcut (Start menu)."))return;
  try{const r=await fetch("/api/stop",{method:"POST",headers:{"X-Tracker-Token":TOKEN}});
