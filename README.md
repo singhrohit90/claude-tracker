@@ -270,7 +270,7 @@ You do not need to keep the page open to see that a session needs you.
   notification: the session's name, what it waits for (or the question), and its folder. Click it (or
   **Open tracker**): with the taskbar app installed (below), that opens its window or brings it to the front;
   without it, the page opens in your default browser. (The click runs `tracker.py open-app` through the URL scheme
-  `claude-tracker:`, which the server registers for your user with its first notification.) One notification each time a session gets stuck; a prompt you answer within 5 seconds
+  `claude-tracker:`, which the server registers for your user when it shows a notification.) One notification each time a session gets stuck; a prompt you answer within 5 seconds
   gives none (the delay is the `notify_after` setting). Sessions already waiting on a prompt when the server starts get one too; a question asked before
   it started (overnight, before sign-in) gets none, but still shows ❓ on the page. It works with no browser open, as long
   as the page server runs: install the Startup shortcut (Install step 5), or double-click `sessions.cmd` after each
@@ -532,7 +532,7 @@ Check: `tracker.py hook` no longer appears in `settings.json`, and a new session
 | `install-backup-task.ps1` | Create the daily backup task |
 | `notify.ps1` | Shows one Windows notification for the page server (Windows PowerShell 5.1) |
 | `HKCU\Software\Classes\AppUserModelId\ClaudeTracker.Sessions` | Windows registry: the notifications' app name, written by the page server on its first notification |
-| `HKCU\Software\Classes\claude-tracker` | Windows registry: the URL scheme a notification click launches (runs `pythonw tracker.py open-app`), written by the page server on its first notification of each run |
+| `HKCU\Software\Classes\claude-tracker` | Windows registry: the URL scheme a notification click launches (runs `pythonw tracker.py open-app`), written by the page server when a notification is due and the key is missing or different |
 
 Environment variables: `TRACKER_PORT` the page's port. The tracker reads Claude Code's folder from
 `CLAUDE_CONFIG_DIR` like Claude Code does. (`TRACKER_HOME` and `TRACKER_BACKUP` exist for the tests.) `python tracker.py serve --no-browser` starts the server without

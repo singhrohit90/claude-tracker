@@ -2015,6 +2015,12 @@ def last_backup():
     return out
 
 
+def _not_running():
+    return ("The sessions page is not running. Start it by double-clicking "
+            + os.path.join(os.path.dirname(os.path.abspath(__file__)), "sessions.cmd")
+            + " (or the claude-session-tracker shortcut in the Start menu).")
+
+
 def main(argv):
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(encoding="utf-8", errors="replace")
@@ -2058,7 +2064,8 @@ def main(argv):
         if done:
             print(done)
             return 0
-        cmd = "open"   # no app and no server: say how to start it, as open does
+        print(_not_running())
+        return 1
     if cmd == "open":
         sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
         import tracker_web
@@ -2067,9 +2074,7 @@ def main(argv):
             webbrowser.open(f"http://127.0.0.1:{tracker_web.PORT}/")
             print(f"Opened http://127.0.0.1:{tracker_web.PORT}/ in your browser.")
             return 0
-        print("The sessions page is not running. Start it by double-clicking "
-              + os.path.join(os.path.dirname(os.path.abspath(__file__)), "sessions.cmd")
-              + " (or the claude-session-tracker shortcut in the Start menu).")
+        print(_not_running())
         return 0
     if cmd == "serve":
         sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))

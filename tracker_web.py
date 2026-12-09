@@ -17,7 +17,9 @@ diff run of that row's repo: the process tree this server started for it, sparin
 (the viewer). On Windows a thread looks at the live status files every second and, when a session has been
 blocked on a permission prompt or idle after a question for "notify_after" seconds (default NOTIFY_AFTER), shows one
 Windows notification through notify.ps1 (Windows PowerShell, CREATE_NO_WINDOW); the first one registers the app name under
-HKCU\\Software\\Classes\\AppUserModelId\\ClaudeTracker.Sessions. "notify": false in tracker-config.json turns this off.
+HKCU\\Software\\Classes\\AppUserModelId\\ClaudeTracker.Sessions, and each due one checks the per-user URL scheme
+HKCU\\Software\\Classes\\claude-tracker (rewritten when missing or different), whose command `tracker.py open-app`
+(open_app, a separate process) starts the installed app's Start-menu shortcut. "notify": false in tracker-config.json turns this off.
 It reads WSL only while the page's WSL box is ticked. The page is also an installable app (manifest, icons and a
 service worker that caches nothing), whose taskbar icon shows how many sessions wait.
 Nothing else calls out, starts or ends a process. Runs until log-off or the page's Stop server button (POST /api/stop).
@@ -1168,9 +1170,10 @@ def register_scheme(command=None):
         import winreg
         try:
             with winreg.OpenKey(winreg.HKEY_CURRENT_USER, key + "\\shell\\open\\command") as k:
-                same = winreg.QueryValueEx(k, "")[0] == cmd
+                got_cmd = winreg.QueryValueEx(k, "")[0]
             with winreg.OpenKey(winreg.HKEY_CURRENT_USER, key) as k:
-                same = same and winreg.QueryValueEx(k, "URL Protocol")[0] == ""
+                got = (winreg.QueryValueEx(k, "")[0], winreg.QueryValueEx(k, "URL Protocol")[0])
+            same = got_cmd == cmd and got == ("URL:" + MANIFEST_NAME, "")
         except OSError:
             same = False
         if not same:
@@ -1240,8 +1243,11 @@ def open_app(start=None, find=find_app, running=None, browse=webbrowser.open):
     open the page in the browser like `open`. Returns a line for the console."""
     lnk = find()
     if lnk:
-        (start or os.startfile)(lnk)
-        return f"Started {lnk}."
+        try:
+            (start or os.startfile)(lnk)
+            return f"Started {lnk}."
+        except OSError as e:   # a shortcut left behind by an uninstalled browser: open the page instead
+            t.log(f"notifications: open-app: cannot start {lnk}: {e!r}")
     url = f"http://127.0.0.1:{PORT}/"
     if (running or already_running)():
         browse(url)
@@ -1345,9 +1351,9 @@ def _notify_once(state, send=toast, now=None):
             state["registered"] = True
         except OSError as e:
             t.log(f"notifications: cannot register the app name: {e!r}")
-    if due and not state.get("scheme"):
-        state["scheme"] = True    # once per server run; a failure is logged and leaves the http URL in use
-        register_scheme()
+    if due:
+        register_scheme()   # each time: a registry read, written only when missing or changed (an uninstall, a
+                            # failure last time); a failure is logged and the http URL is used
     shown = 0
     for key, e in due:
         where = ("WSL " if e["host"] else "") + e["cwd"]

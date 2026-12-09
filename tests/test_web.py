@@ -1353,7 +1353,7 @@ class Notify(unittest.TestCase):
             self.w._notify_once(st, lambda *a: sent.append(a))
         reg.assert_called_once()                       # tried again with the next notification
         self.assertTrue(st["registered"])
-        self.scheme.assert_called_once()               # the scheme is tried once per run, despite the failure
+        self.assertEqual(self.scheme.call_count, 2)    # the scheme is checked with each due notification
         with open(os.path.join(self.home, "tracker.log"), encoding="utf-8") as f:
             self.assertIn("cannot register the app name", f.read())
 
@@ -1418,10 +1418,6 @@ class Notify(unittest.TestCase):
         self.assertEqual(len(zlib.decompress(png[41:41 + n])), 192 * (1 + 192 * 3))
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 class OpenApp(unittest.TestCase):
     """#17: a notification click starts the installed app's shortcut through the claude-tracker: scheme."""
 
@@ -1469,6 +1465,21 @@ class OpenApp(unittest.TestCase):
         self.assertIsNone(self.w.open_app(start=self.fail, find=lambda: None, running=lambda: False,
                                           browse=self.fail))
         self.assertIn("notifications: open-app: server not running", self.log())
+
+    def test_a_shortcut_that_fails_to_start_opens_the_page(self):
+        def broken(p):
+            raise FileNotFoundError(2, "chrome_proxy.exe missing")
+        opened = []
+        self.assertIn("Opened", self.w.open_app(start=broken, find=lambda: self.chrome, running=lambda: True,
+                                                browse=opened.append))
+        self.assertEqual(opened, [f"http://127.0.0.1:{self.w.PORT}/"])
+        self.assertIn("open-app: cannot start", self.log())
+
+    def test_open_app_command_with_no_app_and_no_server_exits_1(self):
+        import tracker
+        with self.mock.patch.object(self.w, "open_app", return_value=None), \
+                self.mock.patch.object(self.w, "already_running", side_effect=AssertionError("checked twice")):
+            self.assertEqual(tracker.main(["open-app"]), 1)
 
     def test_a_shortcut_without_app_id_is_not_the_app(self):
         self.lnk(self.chrome)
@@ -1562,6 +1573,9 @@ class OpenApp(unittest.TestCase):
         self.assertTrue(self.register(keys))                                  # same: not written again
         self.assertEqual(self.log().count("registered the URL scheme"), 1)
         self.assertTrue(self.register(keys, "NEW"))                           # differs: rewritten
+        keys[base][""] = "old name"
+        self.assertTrue(self.register(keys, "NEW"))                           # description differs: rewritten
+        self.assertEqual(keys[base][""], "URL:Claude sessions")
         self.assertEqual(keys[base + "\\shell\\open\\command"][""], "NEW")
         self.assertFalse(self.register({}, fail=True))                        # failure: logged, flag off
         self.assertFalse(self.w._scheme_ok[0])
@@ -1572,3 +1586,7 @@ class OpenApp(unittest.TestCase):
         with self.mock.patch.object(self.w, "open_app", side_effect=OSError("boom")):
             self.assertEqual(tracker.main(["open-app"]), 1)
         self.assertIn("notifications: open-app: OSError('boom')", self.log())
+
+
+if __name__ == "__main__":
+    unittest.main()
