@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Page: a **❓ patterns** chip opens a read-only panel with the `ask_patterns` in use, the skipped ones with the
+  reason, and a box to test a reply, with the same result as `tracker.py asks --test` (new POST
+  `/api/asks-test`). Issue #19.
 - Notifications show the app icon and tell a prompt from a question: title `✋ <session>` or `❓ <session>`,
   then the reason or the full question (markdown marks removed, cut at a word near 120 characters, no longer
   cut short before), and the folder on its own small line. The icon is written to `toast-icon.png` in the data

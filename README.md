@@ -377,6 +377,9 @@ Your own settings go in one file, `$env:USERPROFILE\.claude\tracker-config.json`
   `no match (last paragraph: '...')` (exit code 1), after a `SKIPPED` line for each bad pattern.
   `python tracker.py asks` prints the patterns in use and the sessions asking now (also ones you clicked on the
   page; with WSL set up it reads WSL too, which starts the distro if it is stopped).
+  On the page, the **❓ patterns** chip (next to "✋ Waiting for me") opens a panel with the same information:
+  the patterns in use, the skipped ones with the reason, and a box to paste a reply and test it, with the same
+  result as `asks --test`. The panel only reads; change the patterns in `tracker-config.json`.
 
 **Let the tracker propose the areas.** It looks at the folders your past sessions ran in and proposes one area
 per folder used two or more times:

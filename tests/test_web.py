@@ -102,6 +102,116 @@ class Web(unittest.TestCase):
     def token(self):
         return re.search(r'const TOKEN="([^"]+)"', self.get("/")).group(1)
 
+    # ---- the ❓ patterns panel (#19)
+
+    def asks(self, body, tok=None, raw=None):
+        """POST /api/asks-test: (status, parsed JSON answer)."""
+        data = raw if raw is not None else json.dumps(body, ensure_ascii=False).encode()
+        req = urllib.request.Request(self.base + "/api/asks-test", data=data, method="POST",
+                                     headers={"X-Tracker-Token": tok if tok is not None else self.token(),
+                                              "Content-Type": "application/json"})
+        try:
+            with urllib.request.urlopen(req, timeout=10) as r:
+                return r.status, json.loads(r.read())
+        except urllib.error.HTTPError as e:
+            with e:
+                return e.code, json.loads(e.read())
+
+    def set_patterns(self, pats):
+        p = os.path.join(self.dir.name, "tracker-config.json")
+        with open(p, "w", encoding="utf-8") as f:
+            json.dump({"ask_patterns": pats}, f)
+        self.addCleanup(self.unset_config, p)
+
+    @staticmethod
+    def unset_config(p):
+        """The server's notifier reads the file every second; on Windows a remove fails while it is open, so retry,
+        and leave {} (the same as no file) if it never succeeds."""
+        for _ in range(40):
+            try:
+                return os.remove(p)
+            except PermissionError:
+                time.sleep(0.05)
+        with open(p, "w") as f:
+            f.write("{}")
+
+    def test_asks_test_default_matches_a_question(self):
+        import tracker
+        st, j = self.asks({"text": "Done.\n\nShall I push?"})
+        self.assertEqual(st, 200)
+        self.assertEqual(j, {"patterns": [tracker.DEFAULT_ASK], "skipped": [], "match": tracker.DEFAULT_ASK,
+                             "paragraph": "Shall I push?"})
+
+    def test_asks_test_no_match_shows_the_paragraph(self):
+        st, j = self.asks({"text": "Question: which site first?\n\nDone, pushed."})
+        self.assertEqual(st, 200)
+        self.assertIsNone(j["match"])
+        self.assertEqual(j["paragraph"], "Done, pushed.")
+
+    def test_asks_test_empty_text_returns_the_lists_only(self):
+        """The panel posts "" when it opens, to show the patterns without a result."""
+        st, j = self.asks({"text": ""})
+        self.assertEqual(st, 200)
+        self.assertIsNone(j["match"])
+        self.assertEqual(j["paragraph"], "")
+        self.assertEqual(len(j["patterns"]), 1)
+
+    def test_asks_test_uses_the_config_and_shows_a_skipped_pattern(self):
+        import tracker
+        self.set_patterns(["^Question:", "default", "([bad", 5])
+        st, j = self.asks({"text": "Intro\n\nQuestion: which site first"})
+        self.assertEqual(st, 200)
+        self.assertEqual(j["patterns"], ["^Question:", tracker.DEFAULT_ASK])
+        self.assertEqual(j["match"], "^Question:")
+        self.assertEqual([p for p, _ in j["skipped"]], ["([bad", "5"])
+        self.assertTrue(all(isinstance(why, str) and why for _, why in j["skipped"]))
+
+    def test_asks_test_agrees_with_the_command_line(self):
+        self.set_patterns(["^Question:"])
+        env = dict(os.environ, TRACKER_HOME=self.dir.name)
+        for text in ("Question: which site first", "Shall I push?", "Done, pushed."):
+            cli = subprocess.run([sys.executable, os.path.join(ROOT, "tracker.py"), "asks", "--test", text], env=env,
+                                 capture_output=True, text=True, encoding="utf-8", timeout=30)
+            _, j = self.asks({"text": text})
+            self.assertEqual(cli.returncode == 0, j["match"] is not None, text)
+            if j["match"]:
+                self.assertIn(f"match: {j['match']}", cli.stdout)
+
+    def test_asks_test_refuses_a_missing_token_and_a_bad_body(self):
+        self.assertEqual(self.asks({"text": "x?"}, tok="")[0], 403)
+        for raw in (b"", b"not json", b"[1]", json.dumps({"txt": "x"}).encode(), json.dumps({"text": 5}).encode(),
+                    b"\xff\xfe", b"[" * 5000):
+            st, j = self.asks(None, raw=raw)
+            self.assertEqual((st, j), (400, {"error": "bad body"}), raw)
+
+    def test_asks_test_a_long_reply_trimmed_like_the_page_still_matches(self):
+        """The page keeps the UTF-8 body at 9,000 bytes or less (askBody): first the last paragraph only, then,
+        if that alone is too long, text dropped from its front."""
+        def page_body(text):
+            size = lambda s: len(json.dumps({"text": s}, ensure_ascii=False).encode())   # noqa: E731
+            if size(text) <= 9000:
+                return json.dumps({"text": text}, ensure_ascii=False).encode()
+            text = re.split(r"\n\s*\n", text.strip())[-1].strip()[-9000:]
+            while size(text) > 9000:
+                text = text[(size(text) - 9000 + 5) // 6:]   # Math.ceil(over / 6), as the page does
+            return json.dumps({"text": text}, ensure_ascii=False).encode()
+
+        text = "─" * 6000 + "\n\nShall I push?"
+        self.assertGreater(len(json.dumps({"text": text}, ensure_ascii=False).encode()), 10000)
+        st, j = self.asks(None, raw=page_body(text))
+        self.assertEqual((st, j["paragraph"]), (200, "Shall I push?"))
+        self.assertIsNotNone(j["match"])
+        # one paragraph of 6,000 "─" ending in a question: its front is dropped, its end still matches
+        st, j = self.asks(None, raw=page_body("─" * 6000 + " Shall I push?"))
+        self.assertEqual(st, 200)
+        self.assertIsNotNone(j["match"])
+        self.assertTrue(j["paragraph"].endswith("Shall I push?"))
+
+    def test_page_has_the_patterns_panel(self):
+        page = self.get("/")
+        for s in ('id="askpanel" hidden', 'id="asktext"', 'id="asktest"', "/api/asks-test", "box.append(ch,askChip())"):
+            self.assertIn(s, page)
+
     def test_page_knows_its_server_run(self):
         """A page left open across a server restart reloads itself (#17): the run in the page differs from the
         one /api/sessions and /ping report."""

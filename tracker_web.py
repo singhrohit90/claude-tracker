@@ -1005,6 +1005,15 @@ def _safe_front(before, cwd):
         t.log(f"web open: cannot bring the window to the front: {e!r}")
 
 
+def asks_test(text):
+    """The page's ❓ patterns panel (issue #19): the ask_patterns in use, the skipped ones with the reason, and
+    which one matches the last paragraph of text; the same answer as `tracker.py asks --test`. Settings are read
+    now, so a change to tracker-config.json shows at the next test."""
+    pats, bad = t.ask_patterns()
+    return {"patterns": [p for p, _ in pats], "skipped": [[p, why] for p, why in bad],
+            "match": t.asks_match(text, pats), "paragraph": t.last_paragraph(text)}
+
+
 BACKUP_LOCK = threading.Lock()
 
 
@@ -1081,6 +1090,18 @@ class Handler(BaseHTTPRequestHandler):
                 t.log(f"web backup error: {e!r}")
                 ok, msg = False, "error, see tracker.log"
             return self._send(200 if ok else 400, json.dumps({"ok": ok, "message": msg}))
+        if self.path == "/api/asks-test":
+            try:
+                body = json.loads(raw)
+            except (ValueError, RecursionError):   # RecursionError: a deeply nested body such as "[[[[..."
+                body = None
+            if not isinstance(body, dict) or not isinstance(body.get("text"), str):
+                return self._send(400, '{"error":"bad body"}')
+            try:
+                return self._send(200, json.dumps(asks_test(body["text"])))
+            except Exception as e:
+                t.log(f"web asks-test error: {e!r}")
+                return self._send(500, '{"error":"error, see tracker.log"}')
         actions = {"/api/dismiss": dismiss, "/api/open": open_folder, "/api/diff": show_diff,
                    "/api/diff-dismiss": dismiss_warning, "/api/diff-stop": stop_diff}
         if self.path not in actions:
