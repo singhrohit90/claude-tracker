@@ -441,6 +441,12 @@ class PhoneView(unittest.TestCase):
         self.assertEqual(g["Running"][0]["host"], "WSL")
         self.assertEqual(g["Old Notion rows"][0]["resume"], 'cd "C:\\o"; claude --resume "s9"')
 
+    def test_rows_sort_by_moment_across_utc_offsets(self):
+        utc = dt.timezone.utc
+        win = _row("win", "running", start=dt.datetime(2026, 12, 10, 9, 30, tzinfo=T0.tzinfo))  # 01:30 UTC
+        wsl = _row("wsl", "running", host="wsl", start=dt.datetime(2026, 12, 10, 2, 0, tzinfo=utc))  # later
+        self.assertEqual([i["id"] for i in tracker.phone_groups([win, wsl], [])[0][1]], ["wsl", "win"])
+
     def test_markdown_has_tables_no_times_of_the_run_and_is_stable(self):
         md = tracker.phone_markdown(self.groups(), "a" * 64, image=True)
         self.assertTrue(md.startswith(tracker.PHONE_MARK))
@@ -520,6 +526,15 @@ class PhoneView(unittest.TestCase):
             with unittest.mock.patch.object(tracker, "phone_png", self.fake_png):
                 self.backup(tmp, clone)
             self.assertEqual(self.shots, 1)
+            with open(os.path.join(tmp, "session-intent.jsonl"), "w") as f:
+                f.write('{"b": 2}\n')
+            with unittest.mock.patch.object(tracker, "phone_png", side_effect=PermissionError("[WinError 5] denied")), \
+                    unittest.mock.patch.object(tracker, "phone_html", return_value=("<p>changed</p>", 100)), \
+                    unittest.mock.patch.object(tracker, "phone_markdown", return_value=tracker.PHONE_MARK + "\nnew\n"):
+                ok, msg = self.backup(tmp, clone)
+            self.assertTrue(ok, msg)
+            self.assertIn("(phone view image skipped: [WinError 5] denied)", msg)  # Edge cannot start:
+            self.assertIn("new", git("--git-dir", remote, "show", "HEAD:README.md"))  # the tables are still written
             with unittest.mock.patch.object(tracker, "write_phone_view", side_effect=RuntimeError("boom")):
                 ok, msg = self.backup(tmp, clone)
             self.assertTrue(ok, msg)

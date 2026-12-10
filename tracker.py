@@ -2032,7 +2032,8 @@ def phone_groups(rows, legacy):
             {"name": l.get("name") or "", "host": "Windows", "state": "old Notion row", "dot": "legacy", "at": None,
              "next": "", "resume": legacy_resume(l), "id": l.get("session_id") or l.get("name") or ""})
     for k in ("running", "parked", "notparked"):
-        g[k].sort(key=lambda i: (i["at"].isoformat() if isinstance(i["at"], dt.datetime) else "", i["id"]),
+        # by the moment, not the text: Windows and WSL events can carry different UTC offsets
+        g[k].sort(key=lambda i: (i["at"].timestamp() if isinstance(i["at"], dt.datetime) else 0, i["id"]),
                   reverse=True)
     return [(h, g[k]) for k, h in PHONE_GROUPS if g[k]]
 
@@ -2143,7 +2144,10 @@ def write_phone_view(d):
     m = re.search(r"<!-- phone-view ([0-9a-f]{64}) -->", old)
     have, note = (m.group(1) if m else ""), ""
     if digest != have or not os.path.isfile(png):
-        why = phone_png(page, height, png) if PHONE_IMAGE else "-"
+        try:  # a failed screenshot (Edge cannot start, a copy fails) must still leave the tables written
+            why = phone_png(page, height, png) if PHONE_IMAGE else "-"
+        except Exception as e:
+            why = str(e) or type(e).__name__
         if why:
             digest = have
             if why != "-":
