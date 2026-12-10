@@ -259,14 +259,25 @@ class Web(unittest.TestCase):
 
     @unittest.skipUnless(__import__("shutil").which("node"), "node not installed")
     def test_page_script_parses(self):
-        js = re.search(r"<script>(.*)</script>", self.get("/"), re.S).group(1)
-        with tempfile.NamedTemporaryFile("w", suffix=".js", delete=False, encoding="utf-8") as f:
-            f.write(js)
-        try:
-            r = subprocess.run(["node", "--check", f.name], capture_output=True, text=True)
-            self.assertEqual(r.returncode, 0, r.stderr)
-        finally:
-            os.unlink(f.name)
+        blocks = re.findall(r"<script>(.*?)</script>", self.get("/"), re.S)
+        self.assertEqual(len(blocks), 2)                # the early theme script and the main script
+        for js in blocks:
+            with tempfile.NamedTemporaryFile("w", suffix=".js", delete=False, encoding="utf-8") as f:
+                f.write(js)
+            try:
+                r = subprocess.run(["node", "--check", f.name], capture_output=True, text=True)
+                self.assertEqual(r.returncode, 0, r.stderr)
+            finally:
+                os.unlink(f.name)
+
+    def test_page_theme_switch(self):
+        page = self.get("/")
+        head = page[:page.index("<style>")]
+        self.assertIn('localStorage.getItem("theme")', head)          # applied before the first paint
+        self.assertIn(":root[data-theme=dark]{", page)                  # Dark forces the dark colours
+        self.assertIn(":root:not([data-theme=light])", page)            # Light overrides a dark system
+        for t in ("light", "system", "dark"):
+            self.assertIn(f'data-t="{t}"', page)
 
     def test_api_groups(self):
         d = json.loads(self.get("/api/sessions"))
