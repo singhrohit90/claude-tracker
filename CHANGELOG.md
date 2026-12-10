@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- Page: the expand arrow is a drawn chevron that turns smoothly around its centre, and a row's details slide
+  open and closed at the same speed (no animation when the system asks for reduced motion).
+
 ## v1.6.1 (2026-12-10)
 
 Tested on Windows 11.

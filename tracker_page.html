@@ -3,7 +3,7 @@
 <title>Claude sessions</title>
 <link rel="manifest" href="/manifest.webmanifest"><link rel="icon" href="/icon-192.png"><meta name="theme-color" content="#3b5bdb">
 <style>
-:root{--bg:#f6f7f9;--card:#fff;--ink:#1d2330;--muted:#667085;--line:#e4e7ec;--hover:#eef1f6;--accent:#3b5bdb;
+:root{--ease:cubic-bezier(.2,.8,.2,1);--bg:#f6f7f9;--card:#fff;--ink:#1d2330;--muted:#667085;--line:#e4e7ec;--hover:#eef1f6;--accent:#3b5bdb;
 --run:#12b76a;--park:#f79009;--gone:#98a2b3;--warn:#d92d20;--work:#079455;--sweep:#6ce9a6;--mono:ui-monospace,Consolas,monospace}
 @media (prefers-color-scheme:dark){:root{--bg:#0f1218;--card:#171b23;--ink:#e6e9ef;--muted:#98a2b3;
 --line:#262c38;--hover:#1e2430;--accent:#7c95ff;--work:#12b76a;--sweep:#c4fadf}}
@@ -48,7 +48,8 @@ gap:10px;align-items:center;padding:8px 12px;cursor:pointer}.line .name,.line .d
 @media (prefers-reduced-motion:reduce){.sig.working{animation:none;background:none;color:var(--work)}}
 .row.hand{box-shadow:inset 3px 0 0 var(--park)}
 .line:hover{background:var(--hover)}
-.caret{color:var(--muted);font-size:11px;transition:transform .15s}.row.open .caret{transform:rotate(90deg)}
+.caret{width:12px;height:12px;display:inline-grid;place-items:center;vertical-align:-1px;color:var(--muted);transition:transform .22s var(--ease),color .15s}
+.caret svg{width:10px;height:10px;display:block}.row.open .caret{transform:rotate(90deg);color:var(--ink)}
 .dot{width:10px;height:10px;border-radius:50%;background:var(--gone)}
 .running .dot{background:var(--run)}.parked .dot{background:var(--park)}.crashed .dot{background:var(--warn)}
 .env{padding-left:44px;display:flex;align-items:center;gap:5px;font-size:12px;color:var(--muted);white-space:nowrap}.logo{display:inline-flex}.env.wsl{color:var(--accent);font-weight:600}
@@ -65,7 +66,12 @@ button.diff,button.stopdiff{padding:1px 7px;font-size:11px;flex:none}button.diff
 .links{display:flex;flex-direction:column;gap:2px}.links a{color:var(--accent)}.links span{color:var(--muted);font-size:12px}
 .when{font-size:12px;color:var(--muted);white-space:nowrap}.pend{font-size:12px;color:var(--muted);text-align:right}
 .cost{font-size:12px;color:var(--muted);text-align:right;font-variant-numeric:tabular-nums}h2 .total{color:var(--muted);font-weight:400}
-.detail{display:none;padding:4px 16px 14px 62px;gap:8px;flex-direction:column}.row.open .detail{display:flex}
+/* Details slide open at the arrow's speed (grid 0fr -> 1fr); hidden when closed so Tab and Ctrl+F skip them. */
+.detail{display:grid;grid-template-rows:0fr;opacity:0;visibility:hidden;transition:grid-template-rows .22s var(--ease),opacity .18s,visibility 0s .22s}
+.row.open .detail{grid-template-rows:1fr;opacity:1;visibility:visible;transition-delay:0s}
+.detin{min-height:0;overflow:hidden;display:flex;padding:0 16px 0 62px;gap:8px;flex-direction:column;transition:padding .22s var(--ease)}
+.row.open .detin{padding:4px 16px 14px 62px}
+@media (prefers-reduced-motion:reduce){.caret,.detail,.detin{transition:none}}
 .kv{display:grid;grid-template-columns:110px 1fr;gap:4px 12px;font-size:13px}
 .kv .k{color:var(--muted)}.kv .v{overflow-wrap:anywhere}.mono{font-family:var(--mono);font-size:12px}
 .actions{display:flex;gap:8px;flex-wrap:wrap;margin-top:4px}
@@ -161,6 +167,8 @@ let data=null, stopped=false; let retry=0;const only=new Set(), onlyArea=new Set
 let shut=new Set();try{shut=new Set(JSON.parse(localStorage.getItem("shut")||"[]"))}catch(e){}  // collapsed groups
 function saveShut(){try{localStorage.setItem("shut",JSON.stringify([...shut]))}catch(e){}}
 const $=s=>document.querySelector(s);
+// The expand arrow: a drawn chevron, so it turns around its own centre (a text ▶ wobbles).
+function caret(){const c=el("span","caret");c.innerHTML='<svg viewBox="0 0 10 10" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3.5 1.8 6.8 5 3.5 8.2"/></svg>';return c}
 function el(tag,cls,text){const e=document.createElement(tag);if(cls)e.className=cls;if(text!=null)e.textContent=text;return e}
 function ago(iso){if(!iso)return"";const d=new Date(iso),s=(Date.now()-d)/1000;
  if(s<90)return"just now";if(s<3600)return Math.round(s/60)+" min ago";if(s<86400)return Math.round(s/3600)+" h ago";
@@ -402,7 +410,7 @@ setInterval(()=>{if(!data)return;if(onlyWaiting&&waitDue&&!pressing()&&!selectin
 function rebuild(){if(data&&holding())later();else show()}   // every automatic rebuild goes through here
 function row(i){const r=el("div","row "+(i.state||"legacy")+(open.has(key(i))?" open":""));r.dataset.k=key(i);r.dataset.state=i.state||"legacy";
  const l=el("div","line");l.title="Click to expand, drag to select text";
- l.append(el("span","caret","▶"));l.append(el("span","dot"));l.append(el("span","name",i.name||"(no name)"));const ev=el("span","env "+env(i));{const g=el("span","logo");g.innerHTML=env(i)==="wsl"?UBUNTU:WINLOGO;ev.append(g)}ev.append(env(i)==="wsl"?"WSL":"Windows");l.append(ev);l.append(el("span","sig"));
+ l.append(caret());l.append(el("span","dot"));l.append(el("span","name",i.name||"(no name)"));const ev=el("span","env "+env(i));{const g=el("span","logo");g.innerHTML=env(i)==="wsl"?UBUNTU:WINLOGO;ev.append(g)}ev.append(env(i)==="wsl"?"WSL":"Windows");l.append(ev);l.append(el("span","sig"));
  const d=el("span","dir");if(i.cwd)d.append(folderIcon(i));d.append(i.cwd||"(folder unknown)");
  if(i.cwd){d.classList.add("link");d.title="Open in File Explorer: "+i.cwd;let pend;d.onclick=e=>{e.stopPropagation();clearTimeout(pend);if(e.detail===1)pend=setTimeout(()=>{if(!selecting())openDir(i)},300)}}
  // Show diff sits next to the folder, outside .dir (a click inside .dir opens File Explorer).
@@ -416,7 +424,7 @@ function row(i){const r=el("div","row "+(i.state||"legacy")+(open.has(key(i))?" 
  // Drag selects text without expanding; a double-click selects a word and undoes its first click.
  l.onclick=e=>{if(!selecting()&&i.id)look(i.id);if(e.detail===2){if(l.flipped)flip();l.flipped=false}
   else if(e.detail<2){l.flipped=!selecting();if(l.flipped)flip()}};r.append(l);
- const det=el("div","detail");const box=el("div","kv");
+ const det=el("div","detin");const box=el("div","kv");
  kv(box,"Next step",i.next);kv(box,"Folder",i.cwd,true);if(i.cwd){const v=box.lastChild;v.prepend(folderIcon(i,true))}kv(box,"Resume",i.resume,true);kv(box,"Session id",i.id,true);
  kv(box,"HANDOFF",i.handoff,true);kv(box,"Started",full(i.start));
  kv(box,"Ended",i.end?full(i.end)+(i.end_reason?" ("+i.end_reason+")":""):"");
@@ -433,7 +441,7 @@ function row(i){const r=el("div","row "+(i.state||"legacy")+(open.has(key(i))?" 
  for(const repo of i.repos||[]){const b=diffBtn(i,repo,"Show diff");b.classList.remove("diff");a.append(b)}
  if(i.state!=="running"&&i.state!=="done"){const b=el("button","btn","Dismiss");
   b.onclick=()=>dismiss(i.kind==="legacy"?{kind:"legacy",name:i.name,id:i.id}:{kind:"session",id:i.id},i.name);a.append(b)}
- det.append(a);r.append(det);if(i.kind==="session"){r.dataset.sid=i.id;paint(r)}return r}
+ det.append(a);{const w=el("div","detail");w.append(det);r.append(w)}if(i.kind==="session"){r.dataset.sid=i.id;paint(r)}return r}
 function inArea(i){return(!onlyEnv.size||onlyEnv.has(env(i)))&&(!onlyArea.size||onlyArea.has(area(i)))}
 function inGroup(g){return!only.size||only.has(g)}
 // One row of checkbox filters. "All" clears the others; the others can be combined.
@@ -478,7 +486,7 @@ function render(){if(!data)return;stale=false;const fa=document.activeElement,fr
   h.title="Proposes project areas from your past sessions (README, Project areas)";$("#areas").append(h)}
  for(const[g,items]of sets()){if(!inGroup(g[0]))continue;
   const s=el("section"),list=items.filter(match);
-  const h=el("h2"),hb=el("button");hb.append(el("span","caret","▶"),g[1]+" ("+(list.length<items.length?list.length+" of ":"")+items.length+")");
+  const h=el("h2"),hb=el("button");hb.append(caret(),g[1]+" ("+(list.length<items.length?list.length+" of ":"")+items.length+")");
   const fold=()=>{s.classList.toggle("shut",shut.has(g[0]));hb.setAttribute("aria-expanded",!shut.has(g[0]))};
   hb.onclick=()=>{shut.has(g[0])?shut.delete(g[0]):shut.add(g[0]);saveShut();fold()};fold();h.append(hb);s.append(h);
   const box=el("div","list");if(!list.length)box.append(el("div","empty",items.length?"No match for the filter.":"None."));
