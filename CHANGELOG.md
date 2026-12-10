@@ -1,13 +1,19 @@
 # Changelog
 
-## Unreleased
+## v1.8.0 (2026-12-10)
 
-- Backup: each backup also writes a phone view into the backup repo (`README.md` with a dark screenshot,
-  `phone-view.png`, and the same rows as tables), so the GitHub app on a phone shows your Running and Parked
-  sessions (#34). Ended, done and old rows stay in the data backup only.
-- Page: artifacts published with the claude-artifacts MCP tools (`publish_files`, `publish_version`,
-  `edit_version`) now show on the session's row, as those from the built-in tool did; a page deleted with
-  `delete_artifact` drops off again. Before, a session that published only that way showed none.
+Tested on Windows 11; test suite also run in WSL (Ubuntu 24.04).
+
+- Backup: each backup also writes a phone view into the backup repo: `README.md` showing a dark screenshot
+  (`phone-view.png`, made by Microsoft Edge running hidden) and then the same rows as tables, so the GitHub app on
+  a phone shows your Running and Parked sessions (#34). Ended and done sessions and the old Notion rows stay in
+  the data files only. If you already back up, the phone view starts with your next backup and includes each
+  session's next step and resume command; to keep it out, put your own `README.md` in the backup repo (README,
+  "Back up (optional)").
+- Page: artifacts published with the claude-artifacts MCP server's tools (`publish_files`, `publish_version`,
+  `edit_version`) now show on the session's row, as those from Claude's own artifact tool did; a page the same
+  session deleted with `delete_artifact` drops off again. Before, a session that published only that way showed
+  none.
 - Page: a small copy button beside each artifact link in a row's details copies the link.
 
 ## v1.7.0 (2026-12-10)

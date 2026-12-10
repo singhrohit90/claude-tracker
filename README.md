@@ -265,6 +265,9 @@ python tracker.py open-app             # open the taskbar app's window (Notifica
   default) follows the browser's light/dark mode, which by default is the Windows setting; Light or Dark is saved
   in this browser only. Opening or closing a row slides its details, with no animation when Windows animation
   effects are off.
+- **Artifacts:** a row's details list the pages that session published on claude.ai, with Claude's own artifact
+  tool or the claude-artifacts MCP server's publish tools, newest first, each with a small copy-link button. A page
+  the same session deleted (`delete_artifact`) drops off.
 - **Back up now** and the last backup time appear once a backup is set up (below).
 - The page is served to `127.0.0.1` only. Its buttons send a token that changes each time the server starts,
   so a page left open reloads itself once it sees the restarted server (within 30 s, or 1 s after **Stop
@@ -452,8 +455,8 @@ file that does not parse is ignored as a whole, and `python tracker.py selftest`
 The data files (`session-events.jsonl`, `session-intent.jsonl`, `tracker-legacy.json`) are all the tracker
 needs to rebuild its lists. To keep a daily copy in a private Git repo of your own:
 
-1. Create an empty **private** repo, for example on GitHub. The backup contains session names and folder
-   paths, so do not make it public. Git must be able to push to it without asking (for example, you pushed to
+1. Create an empty **private** repo, for example on GitHub (do not let it add a README: the phone view below
+   writes its own). The backup contains session names and folder paths, so do not make it public. Git must be able to push to it without asking (for example, you pushed to
    GitHub from this laptop before, so the login is saved).
 2. In PowerShell, from the clone:
    ```powershell
@@ -468,12 +471,18 @@ needs to rebuild its lists. To keep a daily copy in a private Git repo of your o
 
 **Phone view.** Each backup also writes `README.md` and `phone-view.png` into the backup repo, so opening the
 repo in the GitHub app (or on github.com) on your phone shows your Running and Parked sessions: a dark screenshot
-in the page's style (no buttons or filters), then the same rows as tables you can search and copy a resume
-command from. Ended, done and old rows are left out of the phone view; the data files above still hold them. Times are absolute; the latest commit's time says when it
-was written. The screenshot is made by Microsoft Edge running hidden (about 20 s), only when its content changed;
-without Edge, or if it fails, the tables are still written and the result line says `(phone view image skipped:
-...)`. A `README.md` you wrote yourself in that repo is left alone (the phone view is then skipped). The phone
-view includes each session's next step from its HANDOFF file, so keep the backup repo private.
+in the page's style (no buttons or filters), then the same rows as tables (name, Windows or WSL, state, time,
+next step, resume command) you can search and copy from. Only sessions from Claude Code windows appear (no
+headless runs, no dismissed rows); ended and done sessions and the old Notion rows (`tracker-legacy.json`) stay in
+the data files only. Times are the laptop's local time, never "x min ago", so a day with no change adds no
+commit: the latest commit's time is when the content last changed.
+The screenshot is made by Microsoft Edge running hidden (about 20 s; stopped after 90 s), only when its content
+changed. If Edge is missing or fails, the `backup:` line (in `tracker.log` and on the page) ends with
+`(phone view image skipped: ...)`; the tables are still current, the previous screenshot (if any) stays and may be
+out of date, and the next backup tries again. If the backup repo already has a `README.md` that claude-tracker
+did not write, the phone view is skipped and the `backup:` line says why: delete or rename that file to get it,
+or keep it there to keep the phone view out. The phone view includes each session's next step from its HANDOFF
+file and its resume command, so keep the backup repo private.
 
 HANDOFF and LEARN files are not backed up; they live in each project folder (only their next step appears in the
 phone view).
@@ -574,7 +583,7 @@ Check: `tracker.py hook` no longer appears in `settings.json`, and a new session
 | `~/.claude/tracker-config.json` | Your settings: `areas`, `ignore`, `diff`, `notify`, `notify_after`, `ask_patterns`, `ask_paragraphs` (all optional) |
 | `~/.claude/tracker-wsl.json` | Windows only: which WSL distro and user to read (written by `wsl-setup`) |
 | `~/.claude/tracker/session-rules.md` | The rules the session commands follow (written by `install` / `wsl-setup`) |
-| `~/.claude/tracker-backup/` | Windows only: clone of your private backup repo (optional) |
+| `~/.claude/tracker-backup/` | Windows only: clone of your private backup repo (optional); also holds the phone view (`README.md`, `phone-view.png`) |
 | `~/.claude/sessions/<pid>.json` | Claude Code's own live status (read only; the `.key` files are never opened) |
 | `~/.claude/projects/*/<id>.jsonl` | Claude Code's transcripts: read for titles and artifact links; `/park` and `/close` append the title lines `/rename` writes |
 | `tracker.py` | Hook, installer, session list, the commands' helper (`status`, `mark`, `intents`, `exclude`) |
