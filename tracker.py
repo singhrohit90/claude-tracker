@@ -42,6 +42,7 @@ your own private backup repo; its clone is ~/.claude/tracker-backup (env TRACKER
 """
 import datetime as dt
 import glob
+import hashlib
 import json
 import math
 import os
@@ -1986,6 +1987,173 @@ def cmd_selftest():
     return 0 if ok else 1
 
 
+# ---------------------------------------------------------------- phone view (written by the backup, issue #34)
+# Each backup also writes README.md (Markdown tables) and phone-view.png (a dark screenshot from headless Edge) into
+# the backup clone, so the GitHub phone app shows the sessions. Nothing in them depends on when the backup runs, so
+# a day with no change makes no commit; Edge (about 20 s) runs only when the screenshot's page changed.
+
+PHONE_MARK = "<!-- written by claude-tracker backup (phone view); each backup replaces this file -->"
+PHONE_IMAGE = True  # tests turn the screenshot off
+EDGE = (r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe",
+        r"C:\Program Files\Microsoft\Edge\Application\msedge.exe")
+PHONE_W, PHONE_TOP, PHONE_HEAD, PHONE_ROW, PHONE_MAX = 430, 52, 36, 50, 4000  # CSS px; rows have a fixed height
+PHONE_GROUPS = (("running", "Running"), ("parked", "Parked"), ("notparked", "Ended without /park or /close"),
+                ("legacy", "Old Notion rows"), ("batch", "Skill batch sessions (v4.x)"))  # as tracker_page.html
+PHONE_CSS = """*{box-sizing:border-box;margin:0}body{background:#0f1218;color:#e6e9ef;width:430px;
+font:14px/1.3 "Segoe UI",system-ui,sans-serif}h1{height:52px;padding:14px 14px 0;font-size:20px}
+h2{height:36px;padding:13px 14px 0;font-size:11px;letter-spacing:.06em;text-transform:uppercase;color:#98a2b3}
+h2 span{font-weight:400}.r{height:50px;padding:7px 14px 0;border-top:1px solid #262c38;background:#171b23}
+.r p{display:flex;gap:8px;align-items:center;white-space:nowrap;overflow:hidden}
+.n{flex:1;overflow:hidden;text-overflow:ellipsis;font-weight:600}.t{color:#98a2b3;font-size:12px}
+.r p.s{display:block;margin-top:3px;color:#98a2b3;font-size:12px;text-overflow:ellipsis}
+.d{width:8px;height:8px;border-radius:50%;flex:none;background:#98a2b3}.d.running{background:#12b76a}
+.d.parked{background:#f79009}.more{height:50px;padding:16px 14px 0;color:#98a2b3;font-size:12px}"""
+
+
+def _phone_at(v):
+    return v.astimezone().strftime("%Y-%m-%d %H:%M") if isinstance(v, dt.datetime) else ""
+
+
+def phone_groups(rows, legacy):
+    """The page's default view (done, headless and hidden rows left out) as [(heading, items)], empty groups
+    dropped, sorted as tracker_web.snapshot() sorts them; ties broken by id, so the same data gives the same text."""
+    g = {k: [] for k, _ in PHONE_GROUPS}
+    for r in rows:
+        if r.get("hidden") or r.get("entrypoint") not in ("", "cli") or r["state"] == "done":
+            continue
+        k = r["state"] if r["state"] in ("running", "parked") else "notparked"
+        at = {"running": r["start"], "parked": r["intent_at"]}.get(k, r["end"]) or r["start"]
+        g[k].append({"name": r["name"] or r["id"], "host": "WSL" if r.get("host") == "wsl" else "Windows",
+                     "state": {"exited": "ended", "crashed": "ended"}.get(r["state"], r["state"]), "dot": k,
+                     "at": at, "next": (r.get("handoff") or {}).get("next") or "", "resume": resume_cmd(r),
+                     "id": r["id"]})
+    for l in legacy:
+        g["batch" if is_batch(l) else "legacy"].append(
+            {"name": l.get("name") or "", "host": "Windows", "state": "old Notion row", "dot": "legacy", "at": None,
+             "next": "", "resume": legacy_resume(l), "id": l.get("session_id") or l.get("name") or ""})
+    for k in ("running", "parked", "notparked"):
+        g[k].sort(key=lambda i: (i["at"].isoformat() if isinstance(i["at"], dt.datetime) else "", i["id"]),
+                  reverse=True)
+    return [(h, g[k]) for k, h in PHONE_GROUPS if g[k]]
+
+
+def _md(s):  # one table cell of plain text
+    return " ".join(str(s).split()).replace("|", "\\|").replace("<", "&lt;")
+
+
+def _md_code(s):  # one table cell holding a command
+    s = " ".join(str(s).split()).replace("`", "'").replace("|", "\\|")
+    return f"`{s}`" if s else ""
+
+
+def phone_markdown(groups, digest="", image=False):
+    """README.md for the backup repo. digest: the hash of the page phone-view.png was made from."""
+    out = [PHONE_MARK] + ([f"<!-- phone-view {digest} -->"] if digest else []) + ["", "# Claude sessions", "",
+           "Written by each claude-tracker backup; the latest commit's time says when.", ""]
+    if image:
+        out += ["![The sessions page in the dark theme](phone-view.png)", ""]
+    for h, items in groups:
+        out += [f"## {h} ({len(items)})", "", "| Name | Host | State | Time | Next step | Resume |",
+                "|---|---|---|---|---|---|"]
+        out += [f"| {_md(i['name'])} | {i['host']} | {i['state']} | {_phone_at(i['at'])} | {_md(i['next'])} | "
+                f"{_md_code(i['resume'])} |" for i in items]
+        out.append("")
+    if not groups:
+        out.append("No sessions to show.")
+    return "\n".join(out).rstrip("\n") + "\n"
+
+
+def phone_html(groups):
+    """A standalone dark page for the screenshot, and its height in CSS px (at most PHONE_MAX: past that the page
+    ends with 'N more sessions in the table below')."""
+    from html import escape as esc
+    parts, y, shown, total = [], PHONE_TOP, 0, sum(len(items) for _, items in groups)
+    for h, items in groups:
+        if y + PHONE_HEAD + 2 * PHONE_ROW > PHONE_MAX:
+            break
+        parts.append(f"<h2>{esc(h)} <span>{len(items)}</span></h2>")
+        y += PHONE_HEAD
+        for i in items:
+            if y + 2 * PHONE_ROW > PHONE_MAX:  # keep room for the "more" line
+                break
+            sub = " · ".join(x for x in (i["host"], i["state"], " ".join(i["next"].split())) if x)
+            parts.append(f'<div class="r"><p><b class="d {i["dot"]}"></b><span class="n">{esc(i["name"])}</span>'
+                         f'<span class="t">{esc(_phone_at(i["at"]))}</span></p><p class="s">{esc(sub)}</p></div>')
+            y += PHONE_ROW
+            shown += 1
+    if shown < total:
+        parts.append(f'<div class="more">{total - shown} more sessions in the table below</div>')
+        y += PHONE_ROW
+    if not total:
+        parts.append('<div class="more">No sessions to show.</div>')
+        y += PHONE_ROW
+    page = ('<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Claude sessions</title><style>'
+            + PHONE_CSS + "</style></head><body><h1>Claude sessions</h1>" + "".join(parts) + "</body></html>\n")
+    return page, y + 12
+
+
+def phone_png(page, height, out):
+    """Screenshot page (HTML text) with headless Microsoft Edge into the file out, at twice the pixels so it is
+    sharp on a phone. Returns "" when done, else why not. Edge starts without a window, ends within 90 s
+    (its whole process tree is killed after that), and uses a throwaway profile so an open Edge is not touched."""
+    import urllib.parse
+    edge = next((p for p in EDGE if os.path.isfile(p)), None) if os.name == "nt" else None
+    if not edge:
+        return "Microsoft Edge not found"
+    tmp = tempfile.mkdtemp(prefix="tracker-phone-")
+    try:
+        src, png = os.path.join(tmp, "phone-view.html"), os.path.join(tmp, "phone-view.png")
+        with open(src, "w", encoding="utf-8") as f:
+            f.write(page)
+        url = "file:///" + urllib.parse.quote(src.replace("\\", "/"), safe="/:")
+        p = subprocess.Popen([edge, "--headless", "--disable-gpu", "--hide-scrollbars", "--force-device-scale-factor=2",
+                              "--user-data-dir=" + os.path.join(tmp, "profile"), "--screenshot=" + png,
+                              f"--window-size={PHONE_W},{height}", url],
+                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, creationflags=0x08000000)
+        try:
+            p.wait(timeout=90)
+        except subprocess.TimeoutExpired:
+            subprocess.run(["taskkill", "/T", "/F", "/PID", str(p.pid)], capture_output=True, timeout=30,
+                           creationflags=0x08000000)
+            return "Edge took longer than 90 s"
+        if not os.path.isfile(png) or not os.path.getsize(png):
+            return f"Edge made no image (exit code {p.returncode})"
+        shutil.copyfile(png, out)
+        return ""
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
+def write_phone_view(d):
+    """Write README.md, and phone-view.png when its page changed, into the backup clone d. Returns (files, note).
+    A README.md not written by the tracker is left alone. A failed screenshot keeps the old image and the old hash,
+    so the next backup tries again."""
+    readme, png = os.path.join(d, "README.md"), os.path.join(d, "phone-view.png")
+    try:
+        with open(readme, encoding="utf-8") as f:
+            old = f.read()
+    except FileNotFoundError:
+        old = ""
+    if old and PHONE_MARK not in old:
+        return [], " (phone view skipped: the backup repo's README.md was not written by claude-tracker)"
+    rows, legacy, _ = collect(show_all=True)
+    groups = phone_groups(rows, legacy)
+    page, height = phone_html(groups)
+    digest = hashlib.sha256(page.encode("utf-8")).hexdigest()
+    m = re.search(r"<!-- phone-view ([0-9a-f]{64}) -->", old)
+    have, note = (m.group(1) if m else ""), ""
+    if digest != have or not os.path.isfile(png):
+        why = phone_png(page, height, png) if PHONE_IMAGE else "-"
+        if why:
+            digest = have
+            if why != "-":
+                note = f" (phone view image skipped: {why})"
+    image = os.path.isfile(png)
+    with open(readme, "w", encoding="utf-8", newline="\n") as f:
+        f.write(phone_markdown(groups, digest if image else "", image))
+    return ["README.md"] + (["phone-view.png"] if image else []), note
+
+
 # ---------------------------------------------------------------- backup (optional, README "Back up")
 
 BACKUP_FILES = ("session-events.jsonl", "session-intent.jsonl", "tracker-legacy.json")
@@ -2030,6 +2198,11 @@ def run_backup():
                         files.append("wsl/" + f)
             except OSError as e:
                 note = f" (WSL files skipped: {e})"
+        try:
+            more, why = write_phone_view(d)
+            files, note = files + more, note + why
+        except Exception as e:  # any failure of the phone view must leave the data backup to go on
+            note += f" (phone view skipped: {e})"
         if files:
             git("add", "--", *files)
         if git("diff", "--cached", "--quiet").returncode == 0:
