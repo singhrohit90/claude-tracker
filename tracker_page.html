@@ -73,6 +73,9 @@ button.diff,button.stopdiff{padding:1px 7px;font-size:11px;flex:none}button.diff
 .fold{margin-right:6px;cursor:pointer;user-select:none;text-decoration:none;display:inline-block}.v .fold:hover{transform:scale(1.2)}
 .art{font-size:12px;color:var(--accent);text-align:right;white-space:nowrap}
 .links{display:flex;flex-direction:column;gap:2px}.links a{color:var(--accent)}.links span{color:var(--muted);font-size:12px}
+.cp{all:unset;cursor:pointer;display:inline-grid;place-items:center;width:18px;height:18px;margin-left:4px;vertical-align:-4px;
+border-radius:4px;color:var(--muted)}.cp:hover{color:var(--accent);background:var(--hover)}.cp:focus-visible{outline:2px solid var(--accent)}
+.cp svg{width:13px;height:13px;display:block}
 .when{font-size:12px;color:var(--muted);white-space:nowrap}.pend{font-size:12px;color:var(--muted);text-align:right}
 .cost{font-size:12px;color:var(--muted);text-align:right;font-variant-numeric:tabular-nums}h2 .total{color:var(--muted);font-weight:400}
 /* Details slide open at the arrow's speed (grid 0fr -> 1fr); hidden when closed so Tab and Ctrl+F skip them.
@@ -190,6 +193,11 @@ function full(iso){return iso?new Date(iso).toLocaleString():""}
 let toastT;function toast(m){const t=$("#toast");t.textContent=m;t.classList.add("show");clearTimeout(toastT);toastT=setTimeout(()=>t.classList.remove("show"),Math.max(1800,Math.min(12000,m.length*70)))}
 async function copy(text,where){try{await navigator.clipboard.writeText(text)}catch(e){const a=el("textarea");a.value=text;
  document.body.append(a);a.select();document.execCommand("copy");a.remove()}toast("Copied - paste it in "+(where||"PowerShell"))}
+function copyLink(url){  // a small copy button beside an artifact link (two overlapping squares)
+ const b=el("button","cp");b.type="button";b.title="Copy link";b.setAttribute("aria-label","Copy link");
+ b.innerHTML='<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true">'
+  +'<rect x="5.5" y="5.5" width="8" height="8" rx="1.5"/><path d="M10.5 3.5v-.5A1.5 1.5 0 0 0 9 1.5H4A1.5 1.5 0 0 0 2.5 3v5A1.5 1.5 0 0 0 4 9.5h.5"/></svg>';
+ b.onclick=()=>copy(url,"a browser or a chat");return b}
 async function dismiss(body,label){if(!confirm("Hide "+label+" from the list?\n(Undo: resume it and /park.)"))return;
  try{const r=await fetch("/api/dismiss",{method:"POST",headers:{"Content-Type":"application/json","X-Tracker-Token":TOKEN},
  body:JSON.stringify(body)});if(r.status===403)return toast("Server was restarted: reload this page first");const j=await r.json();toast(j.message||"done")}catch(e){toast("Page server not reachable")}load()}
@@ -447,7 +455,7 @@ function row(i){const r=el("div","row "+(i.state||"legacy")+(open.has(key(i))?" 
  kv(box,"Marked",i.marked?(i.state==="done"?"done ":"parked ")+full(i.marked):"");
  if(arts.length){box.append(el("div","k",arts.length>1?"Artifacts":"Artifact"));const v=el("div","v links");
   for(const x of arts){const d=el("div"),n=el("a",null,x.title);n.href=x.url;n.target="_blank";n.rel="noopener noreferrer";
-   d.append(n,el("span",null,"  "+ago(x.at)));v.append(d)}box.append(v)}
+   d.append(n,copyLink(x.url),el("span",null," "+ago(x.at)));v.append(d)}box.append(v)}
  det.append(box);
  const a=el("div","actions");
  if(i.state!=="running"){const b=el("button","btn primary","Copy resume command");b.onclick=()=>copy(i.resume);a.append(b)}

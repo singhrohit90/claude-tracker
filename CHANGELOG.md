@@ -7,6 +7,7 @@
 - Page: artifacts published with the claude-artifacts MCP tools (`publish_files`, `publish_version`,
   `edit_version`) now show on the session's row, as those from the built-in tool did; a page deleted with
   `delete_artifact` drops off again. Before, a session that published only that way showed none.
+- Page: a small copy button beside each artifact link in a row's details copies the link.
 
 ## v1.7.0 (2026-12-10)
 
