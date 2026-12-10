@@ -1,5 +1,11 @@
 # Changelog
 
+## v1.6.1 (2026-12-10)
+
+Tested on Windows 11.
+
+- Page: an open row's details and buttons line up with the session name.
+
 ## v1.6.0 (2026-12-10)
 
 Tested on Windows 11 and WSL 2 (Ubuntu 24.04).
