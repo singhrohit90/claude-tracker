@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- Backup: each backup also writes a phone view into the backup repo (`README.md` with a dark screenshot of the
+  page, `phone-view.png`, and the same rows as tables), so the GitHub app on a phone shows your sessions (#34).
+
 ## v1.7.0 (2026-12-10)
 
 Tested on Windows 11; test suite also run in WSL (Ubuntu 24.04).

@@ -14,6 +14,8 @@ ROOT = os.path.dirname(HERE)
 sys.path.insert(0, ROOT)
 import tracker  # noqa: E402
 
+tracker.PHONE_IMAGE = False  # backups in tests make no screenshot (PhoneView turns it back on where tested)
+
 T0 = dt.datetime(2026, 11, 29, 10, 0, tzinfo=dt.timezone(dt.timedelta(hours=8)))
 
 
@@ -407,6 +409,158 @@ class Image(unittest.TestCase):
         self.assertTrue(tracker.is_claude_image(r"C:\Users\u\.local\bin\claude.exe.old.1796078507297.40972"))
         self.assertFalse(tracker.is_claude_image(r"C:\Windows\notepad.exe"))
         self.assertFalse(tracker.is_claude_image(r"C:\x\claude.exe.bak"))
+
+
+def _row(sid, state, name=None, **kw):
+    r = {"id": sid, "name": name or sid, "state": state, "start": T0, "end": None, "intent_at": None, "cwd": "C:\\p",
+         "host": "", "hidden": False, "entrypoint": "cli", "handoff": None}
+    r.update(kw)
+    return r
+
+
+class PhoneView(unittest.TestCase):
+    """Issue #34: README.md and phone-view.png written into the backup clone for the GitHub phone app."""
+
+    def groups(self):
+        rows = [_row("r1", "running", handoff={"next": "ship it | today"}),
+                _row("p1", "parked", intent_at=T0 + dt.timedelta(hours=1)),
+                _row("p2", "parked", intent_at=T0 + dt.timedelta(hours=2)),
+                _row("e1", "exited", end=T0 + dt.timedelta(hours=3)), _row("c1", "crashed"),
+                _row("d1", "done"), _row("h1", "running", entrypoint="sdk-cli"), _row("x1", "running", hidden=True),
+                _row("w1", "running", host="wsl", name="<b>wsl</b>")]
+        legacy = [{"name": "old one", "cwd": "C:\\o", "session_id": "s9"}, {"name": "v4.1 batch", "cwd": ""}]
+        return tracker.phone_groups(rows, legacy)
+
+    def test_groups_follow_the_page_default_view(self):
+        g = dict(self.groups())
+        self.assertEqual([h for h, _ in self.groups()], ["Running", "Parked", "Ended without /park or /close",
+                                                         "Old Notion rows", "Skill batch sessions (v4.x)"])
+        self.assertEqual([i["id"] for i in g["Running"]], ["w1", "r1"])         # done, headless, hidden left out
+        self.assertEqual([i["id"] for i in g["Parked"]], ["p2", "p1"])          # newest first
+        self.assertEqual({i["state"] for i in g["Ended without /park or /close"]}, {"ended"})
+        self.assertEqual(g["Running"][0]["host"], "WSL")
+        self.assertEqual(g["Old Notion rows"][0]["resume"], 'cd "C:\\o"; claude --resume "s9"')
+
+    def test_rows_sort_by_moment_across_utc_offsets(self):
+        utc = dt.timezone.utc
+        win = _row("win", "running", start=dt.datetime(2026, 12, 10, 9, 30, tzinfo=T0.tzinfo))  # 01:30 UTC
+        wsl = _row("wsl", "running", host="wsl", start=dt.datetime(2026, 12, 10, 2, 0, tzinfo=utc))  # later
+        self.assertEqual([i["id"] for i in tracker.phone_groups([win, wsl], [])[0][1]], ["wsl", "win"])
+
+    def test_markdown_has_tables_no_times_of_the_run_and_is_stable(self):
+        md = tracker.phone_markdown(self.groups(), "a" * 64, image=True)
+        self.assertTrue(md.startswith(tracker.PHONE_MARK))
+        self.assertIn("<!-- phone-view " + "a" * 64 + " -->", md)
+        self.assertIn("![The sessions page in the dark theme](phone-view.png)", md)
+        self.assertIn("## Running (2)", md)
+        self.assertIn("ship it \\| today", md)                     # a | in text does not break the table
+        self.assertIn("&lt;b>wsl&lt;/b>", md)                      # nor does HTML in a name
+        self.assertIn("2026-11-29 ", md)                           # absolute local times
+        self.assertNotIn(" ago", md)
+        self.assertEqual(md, tracker.phone_markdown(self.groups(), "a" * 64, image=True))
+        self.assertNotIn("phone-view.png", tracker.phone_markdown(self.groups()))  # no image yet: no broken link
+
+    def test_html_is_escaped_has_no_controls_and_is_capped(self):
+        page, h = tracker.phone_html(self.groups())
+        self.assertIn("&lt;b&gt;wsl&lt;/b&gt;", page)
+        for tag in ("<button", "<input", "<script", "<label"):
+            self.assertNotIn(tag, page)
+        self.assertEqual(h, tracker.PHONE_TOP + 5 * tracker.PHONE_HEAD + 8 * tracker.PHONE_ROW + 12)
+        many = [("Parked", [{"name": f"s{n}", "host": "Windows", "state": "parked", "dot": "parked", "at": T0,
+                             "next": "", "resume": "", "id": f"s{n}"} for n in range(200)])]
+        page, h = tracker.phone_html(many)
+        self.assertLessEqual(h, tracker.PHONE_MAX + 12)
+        self.assertRegex(page, r"\d+ more sessions in the table below")
+
+    def clone(self, tmp):
+        remote, clone = os.path.join(tmp, "remote.git"), os.path.join(tmp, "clone")
+        git = lambda *a: subprocess.run(["git", *a], capture_output=True, text=True, check=True).stdout
+        git("init", "-q", "--bare", remote)
+        git("clone", "-q", remote, clone)
+        git("-C", clone, "config", "user.email", "t@example.invalid")
+        git("-C", clone, "config", "user.name", "t")
+        return remote, clone, git
+
+    def backup(self, tmp, clone):
+        rows = [_row("r1", "running"), _row("p1", "parked", intent_at=T0)]
+        env = {"TRACKER_HOME": tmp, "TRACKER_BACKUP": clone}
+        with unittest.mock.patch.dict(os.environ, env), \
+                unittest.mock.patch.object(tracker, "collect", return_value=(rows, [], 0)):
+            return tracker.run_backup()
+
+    def fake_png(self, page, height, out):
+        self.shots += 1
+        with open(out, "wb") as f:
+            f.write(b"png")
+        return ""
+
+    def test_backup_writes_the_view_once_and_commits_nothing_when_unchanged(self):
+        self.shots = 0
+        with tempfile.TemporaryDirectory() as tmp, unittest.mock.patch.object(tracker, "PHONE_IMAGE", True), \
+                unittest.mock.patch.object(tracker, "phone_png", self.fake_png):
+            remote, clone, git = self.clone(tmp)
+            ok, msg = self.backup(tmp, clone)
+            self.assertTrue(ok, msg)
+            files = git("--git-dir", remote, "ls-tree", "-r", "--name-only", "HEAD").split()
+            self.assertEqual(sorted(files), ["README.md", "phone-view.png"])  # nothing *.json*, nothing under wsl/
+            readme = git("--git-dir", remote, "show", "HEAD:README.md")
+            self.assertIn("![The sessions page", readme)
+            n = git("--git-dir", remote, "rev-list", "--count", "HEAD")
+            ok, msg = self.backup(tmp, clone)
+            self.assertEqual(msg, "backup: nothing changed, pushed")
+            self.assertEqual(git("--git-dir", remote, "rev-list", "--count", "HEAD"), n)
+            self.assertEqual(self.shots, 1)                      # Edge runs only when the page changed
+
+    def test_a_failed_screenshot_still_backs_up_and_retries(self):
+        with tempfile.TemporaryDirectory() as tmp, unittest.mock.patch.object(tracker, "PHONE_IMAGE", True):
+            remote, clone, git = self.clone(tmp)
+            with open(os.path.join(tmp, "session-events.jsonl"), "w") as f:
+                f.write('{"a": 1}\n')
+            with unittest.mock.patch.object(tracker, "phone_png", return_value="Edge took longer than 90 s"):
+                ok, msg = self.backup(tmp, clone)
+            self.assertTrue(ok, msg)
+            self.assertIn("(phone view image skipped: Edge took longer than 90 s)", msg)
+            self.assertIn("session-events.jsonl", git("--git-dir", remote, "ls-tree", "--name-only", "HEAD"))
+            self.assertNotIn("phone-view ", git("--git-dir", remote, "show", "HEAD:README.md"))  # no hash: retry
+            self.shots = 0
+            with unittest.mock.patch.object(tracker, "phone_png", self.fake_png):
+                self.backup(tmp, clone)
+            self.assertEqual(self.shots, 1)
+            with open(os.path.join(tmp, "session-intent.jsonl"), "w") as f:
+                f.write('{"b": 2}\n')
+            with unittest.mock.patch.object(tracker, "phone_png", side_effect=PermissionError("[WinError 5] denied")), \
+                    unittest.mock.patch.object(tracker, "phone_html", return_value=("<p>changed</p>", 100)), \
+                    unittest.mock.patch.object(tracker, "phone_markdown", return_value=tracker.PHONE_MARK + "\nnew\n"):
+                ok, msg = self.backup(tmp, clone)
+            self.assertTrue(ok, msg)
+            self.assertIn("(phone view image skipped: [WinError 5] denied)", msg)  # Edge cannot start:
+            self.assertIn("new", git("--git-dir", remote, "show", "HEAD:README.md"))  # the tables are still written
+            with unittest.mock.patch.object(tracker, "write_phone_view", side_effect=RuntimeError("boom")):
+                ok, msg = self.backup(tmp, clone)
+            self.assertTrue(ok, msg)
+            self.assertIn("(phone view skipped: boom)", msg)
+
+    def test_a_readme_of_the_users_own_is_left_alone(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            remote, clone, git = self.clone(tmp)
+            with open(os.path.join(clone, "README.md"), "w") as f:
+                f.write("my notes\n")
+            ok, msg = self.backup(tmp, clone)
+            self.assertTrue(ok, msg)
+            self.assertIn("README.md was not written by claude-tracker", msg)
+            with open(os.path.join(clone, "README.md")) as f:
+                self.assertEqual(f.read(), "my notes\n")
+
+    @unittest.skipUnless(os.name == "nt" and any(os.path.isfile(p) for p in tracker.EDGE), "needs Microsoft Edge")
+    def test_real_edge_screenshot(self):
+        page, h = tracker.phone_html(self.groups())
+        with tempfile.TemporaryDirectory() as tmp:
+            out = os.path.join(tmp, "p.png")
+            self.assertEqual(tracker.phone_png(page, h, out), "")
+            with open(out, "rb") as f:
+                head = f.read(24)
+            self.assertEqual(head[:8], b"\x89PNG\r\n\x1a\n")
+            self.assertEqual(int.from_bytes(head[16:20], "big"), 2 * tracker.PHONE_W)  # twice the pixels
 
 
 class Backup(unittest.TestCase):
