@@ -261,8 +261,10 @@ python tracker.py open-app             # open the taskbar app's window (Notifica
   [docs/diff-provider.md](docs/diff-provider.md) works.
   On Windows the page watches each diff until its viewer closes: if the repo changed meanwhile (git-pushdiff
   then exits 3), a red box at the top of the page shows its warning until you dismiss it.
-- **Light / System / Dark** picks the colour theme. **System** (the default) follows the Windows light or dark
-  setting; the choice is remembered by the browser.
+- **Light / System / Dark** (in the header, after the checkboxes) picks the colour theme. **System** (the
+  default) follows the browser's light/dark mode, which by default is the Windows setting; Light or Dark is saved
+  in this browser only. Opening or closing a row slides its details, with no animation when Windows animation
+  effects are off.
 - **Back up now** and the last backup time appear once a backup is set up (below).
 - The page is served to `127.0.0.1` only. Its buttons send a token that changes each time the server starts,
   so a page left open reloads itself once it sees the restarted server (within 30 s, or 1 s after **Stop

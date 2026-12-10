@@ -2,16 +2,15 @@
 
 ## v1.7.0 (2026-12-10)
 
-Tested on Windows 11 and WSL (Ubuntu 24.04, test suite).
+Tested on Windows 11; test suite also run in WSL (Ubuntu 24.04).
 
-- Page: a Light / System / Dark switch in the header, beside the done / headless / WSL boxes. System follows
-  the Windows setting (the default, as before); the choice is remembered in the browser and applied before the
-  page first draws. Checkboxes and scrollbars now follow the theme too.
-- Page: the expand arrow is a drawn chevron that turns smoothly around its centre, and a row's details slide
-  open and closed at the same speed (no animation when the system asks for reduced motion).
-- Release review fixes: closed rows' details leave the layout again, so redrawing a long list stays fast; a
-  rebuild during a row's slide no longer counts as the list moving under the pointer (which could swallow the
-  next click); and the switch sits where it cannot make the header change width as the backup time changes.
+- Page: a Light / System / Dark switch in the header, beside the done / headless checkboxes (and WSL, when set
+  up). System, the default and how the page behaved until now, follows the browser's light/dark mode, which by
+  default is the Windows setting. Light or Dark is saved in this browser only (clearing site data resets it to
+  System) and applied before the page first draws. Checkboxes and scrollbars now follow the theme too.
+- Page: the expand arrow is a drawn chevron that turns smoothly, and a row's details slide open and closed at
+  the same speed (no animation when Windows Settings > Accessibility > Visual effects > Animation effects is off).
+  Redrawing a long list stays as fast as before, and a click right after a row opens or closes is not dropped.
 
 ## v1.6.1 (2026-12-10)
 
