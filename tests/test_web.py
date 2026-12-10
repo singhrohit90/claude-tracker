@@ -270,6 +270,12 @@ class Web(unittest.TestCase):
             finally:
                 os.unlink(f.name)
 
+    def test_page_artifact_links_have_a_copy_button(self):
+        page = self.get("/")
+        self.assertIn("d.append(n,copyLink(x.url),", page)                # beside each artifact link
+        self.assertIn('b.onclick=()=>copy(url,"a browser or a chat")', page)
+        self.assertIn('b.title="Copy link"', page)
+
     def test_page_theme_switch(self):
         page = self.get("/")
         head = page[:page.index("<style>")]
