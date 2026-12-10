@@ -467,9 +467,9 @@ needs to rebuild its lists. To keep a daily copy in a private Git repo of your o
    to `tracker.log`, and the page shows the last backup (red if it failed) and a **Back up now** button.
 
 **Phone view.** Each backup also writes `README.md` and `phone-view.png` into the backup repo, so opening the
-repo in the GitHub app (or on github.com) on your phone shows your sessions: a dark screenshot of the page's
-default view (Running, Parked, Ended without /park or /close; no buttons or filters), then the same rows as
-tables you can search and copy a resume command from. Times are absolute; the latest commit's time says when it
+repo in the GitHub app (or on github.com) on your phone shows your Running and Parked sessions: a dark screenshot
+in the page's style (no buttons or filters), then the same rows as tables you can search and copy a resume
+command from. Ended, done and old rows are left out of the phone view; the data files above still hold them. Times are absolute; the latest commit's time says when it
 was written. The screenshot is made by Microsoft Edge running hidden (about 20 s), only when its content changed;
 without Edge, or if it fails, the tables are still written and the result line says `(phone view image skipped:
 ...)`. A `README.md` you wrote yourself in that repo is left alone (the phone view is then skipped). The phone

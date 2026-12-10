@@ -2018,8 +2018,7 @@ PHONE_IMAGE = True  # tests turn the screenshot off
 EDGE = (r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe",
         r"C:\Program Files\Microsoft\Edge\Application\msedge.exe")
 PHONE_W, PHONE_TOP, PHONE_HEAD, PHONE_ROW, PHONE_MAX = 430, 52, 36, 50, 4000  # CSS px; rows have a fixed height
-PHONE_GROUPS = (("running", "Running"), ("parked", "Parked"), ("notparked", "Ended without /park or /close"),
-                ("legacy", "Old Notion rows"), ("batch", "Skill batch sessions (v4.x)"))  # as tracker_page.html
+PHONE_GROUPS = (("running", "Running"), ("parked", "Parked"))  # only these (owner, 2026-12-10); headings as the page
 PHONE_CSS = """*{box-sizing:border-box;margin:0}body{background:#0f1218;color:#e6e9ef;width:430px;
 font:14px/1.3 "Segoe UI",system-ui,sans-serif}h1{height:52px;padding:14px 14px 0;font-size:20px}
 h2{height:36px;padding:13px 14px 0;font-size:11px;letter-spacing:.06em;text-transform:uppercase;color:#98a2b3}
@@ -2035,24 +2034,19 @@ def _phone_at(v):
     return v.astimezone().strftime("%Y-%m-%d %H:%M") if isinstance(v, dt.datetime) else ""
 
 
-def phone_groups(rows, legacy):
-    """The page's default view (done, headless and hidden rows left out) as [(heading, items)], empty groups
-    dropped, sorted as tracker_web.snapshot() sorts them; ties broken by id, so the same data gives the same text."""
+def phone_groups(rows):
+    """Running and Parked sessions only (headless and hidden rows left out; ended, done and old rows stay in the
+    data backup but not in the phone view) as [(heading, items)], empty groups dropped, newest first as the page
+    sorts them; ties broken by id, so the same data gives the same text."""
     g = {k: [] for k, _ in PHONE_GROUPS}
     for r in rows:
-        if r.get("hidden") or r.get("entrypoint") not in ("", "cli") or r["state"] == "done":
+        k = r["state"]
+        if r.get("hidden") or r.get("entrypoint") not in ("", "cli") or k not in g:
             continue
-        k = r["state"] if r["state"] in ("running", "parked") else "notparked"
-        at = {"running": r["start"], "parked": r["intent_at"]}.get(k, r["end"]) or r["start"]
         g[k].append({"name": r["name"] or r["id"], "host": "WSL" if r.get("host") == "wsl" else "Windows",
-                     "state": {"exited": "ended", "crashed": "ended"}.get(r["state"], r["state"]), "dot": k,
-                     "at": at, "next": (r.get("handoff") or {}).get("next") or "", "resume": resume_cmd(r),
-                     "id": r["id"]})
-    for l in legacy:
-        g["batch" if is_batch(l) else "legacy"].append(
-            {"name": l.get("name") or "", "host": "Windows", "state": "old Notion row", "dot": "legacy", "at": None,
-             "next": "", "resume": legacy_resume(l), "id": l.get("session_id") or l.get("name") or ""})
-    for k in ("running", "parked", "notparked"):
+                     "state": k, "dot": k, "at": (r["start"] if k == "running" else r["intent_at"]) or r["start"],
+                     "next": (r.get("handoff") or {}).get("next") or "", "resume": resume_cmd(r), "id": r["id"]})
+    for k in g:
         # by the moment, not the text: Windows and WSL events can carry different UTC offsets
         g[k].sort(key=lambda i: (i["at"].timestamp() if isinstance(i["at"], dt.datetime) else 0, i["id"]),
                   reverse=True)
@@ -2158,8 +2152,7 @@ def write_phone_view(d):
         old = ""
     if old and PHONE_MARK not in old:
         return [], " (phone view skipped: the backup repo's README.md was not written by claude-tracker)"
-    rows, legacy, _ = collect(show_all=True)
-    groups = phone_groups(rows, legacy)
+    groups = phone_groups(collect(show_all=True)[0])
     page, height = phone_html(groups)
     digest = hashlib.sha256(page.encode("utf-8")).hexdigest()
     m = re.search(r"<!-- phone-view ([0-9a-f]{64}) -->", old)

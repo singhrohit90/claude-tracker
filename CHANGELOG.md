@@ -2,8 +2,9 @@
 
 ## Unreleased
 
-- Backup: each backup also writes a phone view into the backup repo (`README.md` with a dark screenshot of the
-  page, `phone-view.png`, and the same rows as tables), so the GitHub app on a phone shows your sessions (#34).
+- Backup: each backup also writes a phone view into the backup repo (`README.md` with a dark screenshot,
+  `phone-view.png`, and the same rows as tables), so the GitHub app on a phone shows your Running and Parked
+  sessions (#34). Ended, done and old rows stay in the data backup only.
 - Page: artifacts published with the claude-artifacts MCP tools (`publish_files`, `publish_version`,
   `edit_version`) now show on the session's row, as those from the built-in tool did; a page deleted with
   `delete_artifact` drops off again. Before, a session that published only that way showed none.
