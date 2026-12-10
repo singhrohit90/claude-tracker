@@ -1505,6 +1505,29 @@ class Artifacts(unittest.TestCase):
         self.add(publish(U1, "<b>ok</b>", 9))
         self.assertEqual(self.titles(), ["<b>ok</b>"])
 
+    def mcp(self, tool_json, m, link=True):
+        """A result line of the claude-artifacts MCP server: JSON in the first text block, the link in mcpMeta
+        only for a publish or edit."""
+        meta = {"_meta": {"io.modelcontextprotocol/serverInfo": {"name": "artifacts"}}}
+        if link:
+            meta.update(url=tool_json.get("url"), title=tool_json.get("title"))
+        return json.dumps({"type": "user", "timestamp": f"2026-11-29T11:{m:02d}:00.000Z", "mcpMeta": meta,
+                           "toolUseResult": [{"type": "text", "text": json.dumps(tool_json)},
+                                             {"type": "text", "text": "Once this session's watch connects..."}]}) + "\n"
+
+    def test_mcp_publish_counts_a_read_does_not_and_a_delete_removes(self):
+        pub = lambda url, title, v, slug: {"slug": slug, "title": title, "url": url, "version": v, "history": [v]}
+        self.add(self.mcp(pub(U1, "task list", "1-a", "s1"), 1)                              # publish_files
+                 + self.mcp(pub(U1, "task list v2", "2-b", "s1") | {"appliedOver": "1-a"}, 2)  # edit_version
+                 + self.mcp(pub(U2, "demo", "1-c", "s2"), 3)
+                 + self.mcp({"slug": "s9", "title": "someone's", "url": "https://claude.ai/artifact/CCC",
+                             "version": "9", "owned_by_user": False}, 4, link=False))         # read_artifact
+        a = tracker.artifacts_of([(self.f, None)])
+        self.assertEqual([(x["title"], x["version"]) for x in a], [("demo", "1-c"), ("task list v2", "2-b")])
+        self.assertEqual(set(a[0]), {"url", "title", "version", "at"})
+        self.add(self.mcp({"deleted": True, "slug": "s2"}, 5, link=False))                 # delete_artifact
+        self.assertEqual(self.titles(), ["task list v2"])
+
     def test_partial_last_line_is_read_once_complete(self):
         line = publish(U1, "one", 1)
         self.add(line[:40])

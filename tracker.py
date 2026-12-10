@@ -1559,18 +1559,39 @@ def _read_artifacts(file):
             if not line.endswith(b"\n"):
                 break  # still being written; read it next time
             done += len(line)
-            if b'"toolUseResult"' not in line or b'"artifact_id"' not in line:
+            if b'"toolUseResult"' not in line or not (b'"artifact_id"' in line or b'"mcpMeta"' in line):
                 continue
             try:
                 o = json.loads(line)
             except ValueError:
                 continue
             r = o.get("toolUseResult") if isinstance(o, dict) else None
+            slug = None
+            if isinstance(r, list):
+                # the claude-artifacts MCP server (publish_files, publish_version, edit_version): its JSON is the
+                # first text block. Only a publish puts the page's link in mcpMeta (read_artifact does not); a
+                # delete answers {"deleted": true, "slug": ...} and removes that page again.
+                try:
+                    r = json.loads(r[0].get("text") or "") if r and isinstance(r[0], dict) else None
+                except (ValueError, TypeError):
+                    continue
+                if not isinstance(r, dict):
+                    continue
+                slug = r.get("slug") if isinstance(r.get("slug"), str) else None
+                if r.get("deleted") is True:
+                    found = [a for a in found if not slug or a.get("slug") != slug]
+                    continue
+                meta = o.get("mcpMeta")
+                if not (isinstance(meta, dict) and meta.get("url") == r.get("url")):
+                    continue
             url = r.get("url") if isinstance(r, dict) else None
             if not isinstance(url, str) or not _ARTIFACT_URL.fullmatch(url) or not r.get("version"):
                 continue
-            found.append({"url": url, "title": str(r.get("title") or "(no title)"), "version": str(r["version"]),
-                          "at": str(o.get("timestamp") or "")})
+            a = {"url": url, "title": str(r.get("title") or "(no title)"), "version": str(r["version"]),
+                 "at": str(o.get("timestamp") or "")}
+            if slug:
+                a["slug"] = slug
+            found.append(a)
         n = min(done, TAIL_BYTES)
         f.seek(done - n)
         tail = f.read(n)
@@ -1607,7 +1628,7 @@ def artifacts_of(sources):
                 if t and t >= until:
                     continue
                 if a["url"] not in out or a["at"] >= out[a["url"]]["at"]:
-                    out[a["url"]] = a
+                    out[a["url"]] = {k: a[k] for k in ("url", "title", "version", "at")}
     return sorted(out.values(), key=lambda a: a["at"], reverse=True)
 
 
