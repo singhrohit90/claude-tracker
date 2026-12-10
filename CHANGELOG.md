@@ -4,6 +4,8 @@
 
 - Page: the expand arrow is a drawn chevron that turns smoothly around its centre, and a row's details slide
   open and closed at the same speed (no animation when the system asks for reduced motion).
+- Page: a Light / System / Dark switch in the header. System follows the Windows setting (the default, as
+  before); the choice is remembered in the browser and applied before the page first draws.
 
 ## v1.6.1 (2026-12-10)
 

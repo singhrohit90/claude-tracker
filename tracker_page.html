@@ -2,11 +2,20 @@
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Claude sessions</title>
 <link rel="manifest" href="/manifest.webmanifest"><link rel="icon" href="/icon-192.png"><meta name="theme-color" content="#3b5bdb">
+<script>/* theme chosen with the Light / System / Dark switch; set before the first paint so the page does not flash */
+try{const t=localStorage.getItem("theme");if(t==="light"||t==="dark")document.documentElement.dataset.theme=t}catch(e){}</script>
 <style>
+:root{color-scheme:light dark}:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
 :root{--ease:cubic-bezier(.2,.8,.2,1);--bg:#f6f7f9;--card:#fff;--ink:#1d2330;--muted:#667085;--line:#e4e7ec;--hover:#eef1f6;--accent:#3b5bdb;
 --run:#12b76a;--park:#f79009;--gone:#98a2b3;--warn:#d92d20;--work:#079455;--sweep:#6ce9a6;--mono:ui-monospace,Consolas,monospace}
-@media (prefers-color-scheme:dark){:root{--bg:#0f1218;--card:#171b23;--ink:#e6e9ef;--muted:#98a2b3;
+@media (prefers-color-scheme:dark){:root:not([data-theme=light]){--bg:#0f1218;--card:#171b23;--ink:#e6e9ef;--muted:#98a2b3;
 --line:#262c38;--hover:#1e2430;--accent:#7c95ff;--work:#12b76a;--sweep:#c4fadf}}
+:root[data-theme=dark]{--bg:#0f1218;--card:#171b23;--ink:#e6e9ef;--muted:#98a2b3;
+--line:#262c38;--hover:#1e2430;--accent:#7c95ff;--work:#12b76a;--sweep:#c4fadf}
+.seg{display:inline-flex;border:1px solid var(--line);border-radius:7px;overflow:hidden;background:var(--card)}
+.seg button{all:unset;cursor:pointer;padding:3px 9px;font-size:12px;color:var(--muted);transition:background .15s,color .15s}
+.seg button+button{border-left:1px solid var(--line)}.seg button:hover{color:var(--ink)}
+.seg button[aria-pressed=true]{background:var(--hover);color:var(--ink)}.seg button:focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
 *{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);
 font:14px/1.45 system-ui,-apple-system,"Segoe UI",sans-serif}
 header{position:sticky;top:0;z-index:2;background:var(--bg);border-bottom:1px solid var(--line);
@@ -101,6 +110,7 @@ padding:8px 14px;border-radius:8px;opacity:0;transition:opacity .2s;pointer-even
   <label class="small" title="Automated runs (claude -p), and session IDs left behind by /clear"><input type="checkbox" id="headless"> headless</label>
   <label class="small" id="wslbox" hidden title="Show Claude sessions running in WSL. Reading them starts WSL if it has stopped, and keeps it running while this page is open."><input type="checkbox" id="wsl"> WSL</label>
   </div><div>
+  <span class="seg" id="theme" role="group" aria-label="Theme"><button data-t="light" title="Light theme">Light</button><button data-t="system" title="Follow the Windows light or dark setting">System</button><button data-t="dark" title="Dark theme">Dark</button></span>
   <span class="small" id="bkinfo"></span>
   <button class="btn" id="backup" title="Copy the session files to your private backup repo now (README, Back up). The scheduled task does this every day at 13:00." hidden>Back up now</button>
   <button class="btn" id="stop" title="Restart the local page server (loads new code after git pull or a checkout), or stop it">Server ▾</button>
@@ -594,6 +604,10 @@ async function askTest(test,again){const my=++askSeq,res=$("#askres");if(test)re
 $("#asktest").onclick=()=>askTest(true);
 $("#asktext").onkeydown=e=>{if(e.key==="Enter"&&(e.ctrlKey||e.metaKey)){e.preventDefault();askTest(true)}};
 $("#q").oninput=redraw;$("#done").onchange=redraw;$("#headless").onchange=()=>load();
+function setTheme(t,save){const h=document.documentElement;if(t==="light"||t==="dark")h.dataset.theme=t;else{t="system";delete h.dataset.theme}
+ if(save)try{t==="system"?localStorage.removeItem("theme"):localStorage.setItem("theme",t)}catch(e){}
+ for(const b of document.querySelectorAll("#theme button"))b.setAttribute("aria-pressed",String(b.dataset.t===t))}
+setTheme(document.documentElement.dataset.theme,false);for(const b of document.querySelectorAll("#theme button"))b.onclick=()=>setTheme(b.dataset.t,true);
 try{$("#wsl").checked=localStorage.getItem("wsl")!=="0"}catch(e){$("#wsl").checked=true}
 $("#wsl").onchange=()=>{try{localStorage.setItem("wsl",$("#wsl").checked?"1":"0")}catch(e){}load();poll()};restoreState();load();poll();setInterval(()=>load(true),30000);
 document.addEventListener("visibilitychange",()=>{pressAt=0;if(document.hidden)closeMenu();else{load(true);poll()}});
