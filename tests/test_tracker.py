@@ -428,24 +428,22 @@ class PhoneView(unittest.TestCase):
                 _row("e1", "exited", end=T0 + dt.timedelta(hours=3)), _row("c1", "crashed"),
                 _row("d1", "done"), _row("h1", "running", entrypoint="sdk-cli"), _row("x1", "running", hidden=True),
                 _row("w1", "running", host="wsl", name="<b>wsl</b>")]
-        legacy = [{"name": "old one", "cwd": "C:\\o", "session_id": "s9"}, {"name": "v4.1 batch", "cwd": ""}]
-        return tracker.phone_groups(rows, legacy)
+        return tracker.phone_groups(rows)
 
-    def test_groups_follow_the_page_default_view(self):
+    def test_only_running_and_parked(self):
         g = dict(self.groups())
-        self.assertEqual([h for h, _ in self.groups()], ["Running", "Parked", "Ended without /park or /close",
-                                                         "Old Notion rows", "Skill batch sessions (v4.x)"])
-        self.assertEqual([i["id"] for i in g["Running"]], ["w1", "r1"])         # done, headless, hidden left out
+        self.assertEqual([h for h, _ in self.groups()], ["Running", "Parked"])  # no ended, done or old rows
+        self.assertEqual([i["id"] for i in g["Running"]], ["w1", "r1"])         # headless and hidden left out
         self.assertEqual([i["id"] for i in g["Parked"]], ["p2", "p1"])          # newest first
-        self.assertEqual({i["state"] for i in g["Ended without /park or /close"]}, {"ended"})
         self.assertEqual(g["Running"][0]["host"], "WSL")
-        self.assertEqual(g["Old Notion rows"][0]["resume"], 'cd "C:\\o"; claude --resume "s9"')
+        self.assertEqual(g["Parked"][0]["resume"], 'cd "C:\\p"; claude --resume "p2"')
+        self.assertEqual(tracker.phone_groups([_row("e1", "exited")]), [])
 
     def test_rows_sort_by_moment_across_utc_offsets(self):
         utc = dt.timezone.utc
         win = _row("win", "running", start=dt.datetime(2026, 12, 10, 9, 30, tzinfo=T0.tzinfo))  # 01:30 UTC
         wsl = _row("wsl", "running", host="wsl", start=dt.datetime(2026, 12, 10, 2, 0, tzinfo=utc))  # later
-        self.assertEqual([i["id"] for i in tracker.phone_groups([win, wsl], [])[0][1]], ["wsl", "win"])
+        self.assertEqual([i["id"] for i in tracker.phone_groups([win, wsl])[0][1]], ["wsl", "win"])
 
     def test_markdown_has_tables_no_times_of_the_run_and_is_stable(self):
         md = tracker.phone_markdown(self.groups(), "a" * 64, image=True)
@@ -465,7 +463,7 @@ class PhoneView(unittest.TestCase):
         self.assertIn("&lt;b&gt;wsl&lt;/b&gt;", page)
         for tag in ("<button", "<input", "<script", "<label"):
             self.assertNotIn(tag, page)
-        self.assertEqual(h, tracker.PHONE_TOP + 5 * tracker.PHONE_HEAD + 8 * tracker.PHONE_ROW + 12)
+        self.assertEqual(h, tracker.PHONE_TOP + 2 * tracker.PHONE_HEAD + 4 * tracker.PHONE_ROW + 12)
         many = [("Parked", [{"name": f"s{n}", "host": "Windows", "state": "parked", "dot": "parked", "at": T0,
                              "next": "", "resume": "", "id": f"s{n}"} for n in range(200)])]
         page, h = tracker.phone_html(many)
