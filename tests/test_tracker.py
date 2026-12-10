@@ -1526,6 +1526,29 @@ class Artifacts(unittest.TestCase):
         self.add(self.mcp({"deleted": True, "slug": "s2"}, 5, link=False))                 # delete_artifact
         self.assertEqual(self.titles(), ["task list v2"])
 
+    def test_deeply_nested_tool_output_does_not_break_the_page(self):
+        deep = "[" * 5000 + "]" * 5000
+        self.add(json.dumps({"type": "user", "mcpMeta": {"url": U1}, "toolUseResult": [{"type": "text", "text": deep}]})
+                 + "\n" + '{"toolUseResult": 1, "mcpMeta": ' + deep + "}\n" + publish(U1, "ok", 3))
+        self.assertEqual(self.titles(), ["ok"])                       # no RecursionError out of artifacts_of
+
+    def test_structured_content_form_and_create_from_type(self):
+        sc = {"slug": "s3", "title": "from a type", "url": U2, "version": "1-x"}
+        line = json.dumps({"type": "user", "timestamp": "2026-11-29T12:00:00.000Z",
+                           "mcpMeta": {"url": U2, "structuredContent": sc}, "toolUseResult": json.dumps(sc)}) + "\n"
+        self.add(line)
+        self.assertEqual(self.titles(), ["from a type"])
+
+    def test_a_delete_reaches_other_transcripts_and_built_in_publishes(self):
+        other = os.path.join(self.dir.name, "projects", "C--p", "earlier.jsonl")
+        with open(other, "w", encoding="utf-8") as f:                        # the ID before /clear
+            f.write(publish(U1, "built-in page", 1, artifact_id="aaaa-1111")
+                    + self.mcp({"slug": "s2", "title": "mcp page", "url": U2, "version": "1"}, 2))
+        self.add(self.mcp({"deleted": True, "slug": "aaaa-1111"}, 3, link=False)
+                 + self.mcp({"deleted": True, "slug": "s2"}, 4, link=False))
+        self.assertEqual(tracker.artifacts_of([(self.f, None), (other, None)]), [])
+        self.assertEqual([a["title"] for a in tracker.artifacts_of([(other, None)])], ["mcp page", "built-in page"])
+
     def test_partial_last_line_is_read_once_complete(self):
         line = publish(U1, "one", 1)
         self.add(line[:40])

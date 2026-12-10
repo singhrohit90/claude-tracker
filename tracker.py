@@ -1563,28 +1563,37 @@ def _read_artifacts(file):
                 continue
             try:
                 o = json.loads(line)
-            except ValueError:
+            except (ValueError, RecursionError):  # RecursionError: deeply nested text in some tool's result
                 continue
             r = o.get("toolUseResult") if isinstance(o, dict) else None
-            slug = None
-            if isinstance(r, list):
-                # the claude-artifacts MCP server (publish_files, publish_version, edit_version): its JSON is the
-                # first text block. Only a publish puts the page's link in mcpMeta (read_artifact does not); a
-                # delete answers {"deleted": true, "slug": ...} and removes that page again.
+            meta = o.get("mcpMeta") if isinstance(o, dict) else None
+            if isinstance(r, dict) and "artifact_id" in r:  # Claude's own artifact tool; artifact_id is the slug
+                slug = r["artifact_id"] if isinstance(r["artifact_id"], str) else None
+            elif isinstance(meta, dict):
+                # The claude-artifacts MCP server: its JSON is the first text block (as seen in real transcripts),
+                # or mcpMeta.structuredContent for a tool that returns one. Only a publish (publish_files,
+                # publish_version, edit_version, create_from_type) puts the page's link in mcpMeta.url; a
+                # read_artifact does not. A delete answers {"deleted": true, "slug": ...}: kept as a marker, and
+                # artifacts_of drops that slug from every source (also a page an earlier ID or the built-in tool
+                # published).
+                sc = meta.get("structuredContent")
                 try:
-                    r = json.loads(r[0].get("text") or "") if r and isinstance(r[0], dict) else None
-                except (ValueError, TypeError):
+                    r = sc if isinstance(sc, dict) else json.loads(r[0].get("text") or "") \
+                        if isinstance(r, list) and r and isinstance(r[0], dict) else None
+                except (ValueError, TypeError, RecursionError):
                     continue
                 if not isinstance(r, dict):
                     continue
                 slug = r.get("slug") if isinstance(r.get("slug"), str) else None
                 if r.get("deleted") is True:
-                    found = [a for a in found if not slug or a.get("slug") != slug]
+                    if slug:
+                        found.append({"deleted": slug})
                     continue
-                meta = o.get("mcpMeta")
-                if not (isinstance(meta, dict) and meta.get("url") == r.get("url")):
+                if meta.get("url") != r.get("url"):
                     continue
-            url = r.get("url") if isinstance(r, dict) else None
+            else:
+                continue
+            url = r.get("url")
             if not isinstance(url, str) or not _ARTIFACT_URL.fullmatch(url) or not r.get("version"):
                 continue
             a = {"url": url, "title": str(r.get("title") or "(no title)"), "version": str(r["version"]),
@@ -1610,8 +1619,9 @@ def artifact_sources(s, r):
 
 
 def artifacts_of(sources):
-    """Artifacts published in these (transcript, until) sources, newest first, one per link."""
-    out = {}
+    """Artifacts published in these (transcript, until) sources, newest first, one per link, without the pages
+    deleted in any of them."""
+    out, read, gone = {}, [], set()
     with _artifacts_lock:
         for f, until in sources:
             if not f:
@@ -1623,7 +1633,12 @@ def artifacts_of(sources):
                 continue
             except OSError:  # locked for a moment: show what was read before
                 found = _artifacts[f][3] if f in _artifacts else []
+            read.append((found, until))
+            gone.update(a["deleted"] for a in found if "deleted" in a)
+        for found, until in read:
             for a in found:
+                if "deleted" in a or a.get("slug") in gone:
+                    continue
                 t = parse_time(a["at"]) if until else None
                 if t and t >= until:
                     continue
