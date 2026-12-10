@@ -278,6 +278,19 @@ class Web(unittest.TestCase):
         self.assertIn(":root:not([data-theme=light])", page)            # Light overrides a dark system
         for t in ("light", "system", "dark"):
             self.assertIn(f'data-t="{t}"', page)
+        # v1.7.0 review: the switch sits in row 2 (done/headless/WSL), not beside the changing backup text
+        row2 = page[page.index('id="headless"'):page.index('id="bkinfo"')]
+        self.assertIn('id="theme"', row2)
+        self.assertIn("</div><div>", row2[row2.index('id="theme"'):])
+
+    def test_page_row_details_slide_cheaply(self):
+        page = self.get("/")
+        # closed details leave layout except while sliding, so a rebuild of many rows stays fast
+        self.assertIn(".row:not(.open):not(.slide) .detail{display:none}", page)
+        self.assertIn('r.classList.add("slide");if(on)void r.offsetHeight;', page)
+        # a row mid-slide is snapped to its end before show() compares positions, so it is not a "move"
+        show = page[page.index("function show(){"):page.index("const before=onScreen()")]
+        self.assertIn('querySelectorAll("#main .row.slide"))r.classList.add("snap")', show)
 
     def test_api_groups(self):
         d = json.loads(self.get("/api/sessions"))

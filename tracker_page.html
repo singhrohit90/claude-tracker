@@ -75,7 +75,10 @@ button.diff,button.stopdiff{padding:1px 7px;font-size:11px;flex:none}button.diff
 .links{display:flex;flex-direction:column;gap:2px}.links a{color:var(--accent)}.links span{color:var(--muted);font-size:12px}
 .when{font-size:12px;color:var(--muted);white-space:nowrap}.pend{font-size:12px;color:var(--muted);text-align:right}
 .cost{font-size:12px;color:var(--muted);text-align:right;font-variant-numeric:tabular-nums}h2 .total{color:var(--muted);font-weight:400}
-/* Details slide open at the arrow's speed (grid 0fr -> 1fr); hidden when closed so Tab and Ctrl+F skip them. */
+/* Details slide open at the arrow's speed (grid 0fr -> 1fr); hidden when closed so Tab and Ctrl+F skip them.
+   Closed rows' details leave layout (display:none) except while .slide is on, so a rebuild stays cheap;
+   .snap ends a running slide at once (show() measures final positions). */
+.row:not(.open):not(.slide) .detail{display:none}.row.snap .detail,.row.snap .detin{transition:none!important}
 .detail{display:grid;grid-template-rows:0fr;opacity:0;visibility:hidden;transition:grid-template-rows .22s var(--ease),opacity .18s,visibility 0s .22s}
 .row.open .detail{grid-template-rows:1fr;opacity:1;visibility:visible;transition-delay:0s}
 .detin{min-height:0;overflow:hidden;display:flex;padding:0 16px 0 62px;gap:8px;flex-direction:column;transition:padding .22s var(--ease)}
@@ -109,8 +112,8 @@ padding:8px 14px;border-radius:8px;opacity:0;transition:opacity .2s;pointer-even
   <label class="small" title="Sessions closed with /close or dismissed"><input type="checkbox" id="done"> done</label>
   <label class="small" title="Automated runs (claude -p), and session IDs left behind by /clear"><input type="checkbox" id="headless"> headless</label>
   <label class="small" id="wslbox" hidden title="Show Claude sessions running in WSL. Reading them starts WSL if it has stopped, and keeps it running while this page is open."><input type="checkbox" id="wsl"> WSL</label>
-  </div><div>
   <span class="seg" id="theme" role="group" aria-label="Theme"><button data-t="light" title="Light theme">Light</button><button data-t="system" title="Follow the Windows light or dark setting">System</button><button data-t="dark" title="Dark theme">Dark</button></span>
+  </div><div>
   <span class="small" id="bkinfo"></span>
   <button class="btn" id="backup" title="Copy the session files to your private backup repo now (README, Back up). The scheduled task does this every day at 13:00." hidden>Back up now</button>
   <button class="btn" id="stop" title="Restart the local page server (loads new code after git pull or a checkout), or stop it">Server ▾</button>
@@ -399,7 +402,8 @@ function onScreen(){const out=[];let n=0;for(const r of document.querySelectorAl
  if(b.top>-40&&b.top<innerHeight)out.push(id+"@"+Math.round(b.left)+","+Math.round(b.top))}return out.join("|")}
 let needMove=false;   // rows moved under a pointer that was on them: its next click waits for a move
 addEventListener("pointermove",e=>{if(moved(e))needMove=false},{capture:true,passive:true});
-function show(){const before=onScreen(),wasOver=over();if(pending){apply(pending);pending=null}render();
+function show(){for(const r of document.querySelectorAll("#main .row.slide"))r.classList.add("snap");  // a row mid-slide is not a move
+ const before=onScreen(),wasOver=over();for(const r of document.querySelectorAll("#main .row.snap"))r.classList.remove("snap");if(pending){apply(pending);pending=null}render();
  if(onScreen()!==before){movedAt=Date.now();if(wasOver)needMove=true}pill()}
 // Redraw for the user's own action (search, filters, expand): newer held data shows first, so nothing in place goes back.
 function redraw(){if(pending){apply(pending);pending=null}render();pill()}
@@ -430,7 +434,9 @@ function row(i){const r=el("div","row "+(i.state||"legacy")+(open.has(key(i))?" 
  {const c=el("span","cost",usd(i.cost));c.title="Claude Code's cost estimate for this session at list price, as the status line shows it (saved by the status line; blank where it never ran)";l.append(c)}
  const arts=(i.artifacts||[]).filter(a=>a.url.startsWith("https://claude.ai/"));
  l.append(el("span","art",arts.length?arts.length+(arts.length>1?" artifacts":" artifact"):""));
- const flip=()=>{const k=key(i);open.has(k)?open.delete(k):open.add(k);r.classList.toggle("open",open.has(k))};
+ const flip=()=>{const k=key(i);open.has(k)?open.delete(k):open.add(k);const on=open.has(k);
+  r.classList.add("slide");if(on)void r.offsetHeight;   // lay the details out at 0 height first, so opening slides
+  r.classList.toggle("open",on);clearTimeout(r.slideT);r.slideT=setTimeout(()=>r.classList.remove("slide"),300)};
  // Drag selects text without expanding; a double-click selects a word and undoes its first click.
  l.onclick=e=>{if(!selecting()&&i.id)look(i.id);if(e.detail===2){if(l.flipped)flip();l.flipped=false}
   else if(e.detail<2){l.flipped=!selecting();if(l.flipped)flip()}};r.append(l);
