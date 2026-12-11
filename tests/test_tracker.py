@@ -439,6 +439,26 @@ class PhoneView(unittest.TestCase):
         self.assertEqual(g["Parked"][0]["resume"], 'cd "C:\\p"; claude --resume "p2"')
         self.assertEqual(tracker.phone_groups([_row("e1", "exited")]), [])
 
+    def test_comments_show_as_a_count_never_their_text(self):
+        rows = [_row("r1", "running", prev=["r0"]), _row("p1", "parked")]
+        g = tracker.phone_groups(rows, comments={"r1": 1, "r0": 2})      # r0: the ID r1 had before /clear
+        self.assertEqual([i["comments"] for _, items in g for i in items], [3, 0])
+        md, (page, _) = tracker.phone_markdown(g), tracker.phone_html(g)
+        self.assertIn("| r1 💬 3 |", md)
+        self.assertIn("| p1 |", md)                                         # no bubble without comments
+        self.assertIn('<span class="b">💬 3</span>', page)
+        self.assertEqual(page.count('class="b"'), 1)
+        with tempfile.TemporaryDirectory() as d, unittest.mock.patch.dict(os.environ, {"TRACKER_HOME": d}):
+            with open(os.path.join(d, "tracker-comments.json"), "w", encoding="utf-8") as f:
+                json.dump({"p1": [{"id": "a", "at": "x", "text": "secret plan"}]}, f)
+            g = tracker.phone_groups(rows)                                  # read from the file by default
+            self.assertEqual([i["comments"] for _, items in g for i in items], [0, 1])
+            self.assertNotIn("secret plan", tracker.phone_markdown(g) + tracker.phone_html(g)[0])
+            with open(os.path.join(d, "tracker-comments.json"), "w", encoding="utf-8") as f:
+                f.write("{broken")
+            self.assertEqual(tracker.comment_counts(), {})                  # never breaks the backup
+        self.assertIn("tracker-comments.json", tracker.BACKUP_FILES)        # the notes go to the backup repo
+
     def test_rows_sort_by_moment_across_utc_offsets(self):
         utc = dt.timezone.utc
         win = _row("win", "running", start=dt.datetime(2026, 12, 10, 9, 30, tzinfo=T0.tzinfo))  # 01:30 UTC

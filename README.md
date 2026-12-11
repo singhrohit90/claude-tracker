@@ -235,9 +235,9 @@ python tracker.py open-app             # open the taskbar app's window (Notifica
   the phone view and another browser do not show them. A pin stays when its row leaves the list (Done unticked,
   WSL off) and shows again when the row comes back.
 - **Comments (💬).** Notes of your own on a session, for example what you were testing in it. Expand the row and
-  click **💬 Add comment** (or **💬 Comments (N)**): type in the box and click **Add comment** (or Ctrl+Enter);
+  click **💬 Add comment** (or **💬 Comments (N)**): type in the box and press Enter (Shift+Enter for a new line) or click **Add comment**;
   each comment shows when it was added, with small **edit** and **delete** links: edit changes the text in
-  place (save with Ctrl+Enter, cancel with Esc; the comment then says "edited"), delete asks first and removes
+  place (save with Enter, cancel with Esc; the comment then says "edited"), delete asks first and removes
   it for good. A row with comments shows a
   **💬 N** bubble after its status time; point at it to read the last comment, click it to open the comments.
   The search box also finds words in comments. Up to 2,000 characters each. Comments are kept by the page
@@ -470,7 +470,8 @@ file that does not parse is ignored as a whole, and `python tracker.py selftest`
 ## Back up (optional)
 
 The data files (`session-events.jsonl`, `session-intent.jsonl`, `tracker-legacy.json`) are all the tracker
-needs to rebuild its lists. To keep a daily copy in a private Git repo of your own:
+needs to rebuild its lists; the backup also copies your row comments (`tracker-comments.json`), so it is the
+place to get a deleted or lost comment back (the repo's history). To keep a daily copy in a private Git repo of your own:
 
 1. Create an empty **private** repo, for example on GitHub (do not let it add a README: the phone view below
    writes its own). The backup contains session names and folder paths, so do not make it public. Git must be able to push to it without asking (for example, you pushed to
@@ -489,7 +490,8 @@ needs to rebuild its lists. To keep a daily copy in a private Git repo of your o
 **Phone view.** Each backup also writes `README.md` and `phone-view.png` into the backup repo, so opening the
 repo in the GitHub app (or on github.com) on your phone shows your Running and Parked sessions: a dark screenshot
 in the page's style (no buttons or filters), then the same rows as tables (name, Windows or WSL, state, time,
-next step, resume command) you can search and copy from. Only sessions from Claude Code windows appear (no
+next step, resume command) you can search and copy from. A row with comments shows only how many (**💬 N**), never
+their text. Only sessions from Claude Code windows appear (no
 headless runs, no dismissed rows); ended and done sessions and the old Notion rows (`tracker-legacy.json`) stay in
 the data files only. Times are the laptop's local time, never "x min ago", so a day with no change adds no
 commit: the latest commit's time is when the content last changed.

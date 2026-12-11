@@ -8,7 +8,8 @@
 - Page: comments on session rows (💬). Expand a row and click **Add comment**; each comment has **edit** and
   **delete** links (delete asks first); a row with comments shows a **💬 N** bubble, and the search box finds
   words in them. Kept by the page server in
-  `~/.claude/tracker-comments.json`.
+  `~/.claude/tracker-comments.json`. Enter adds a comment (Shift+Enter for a new line). The backup copies
+  that file; the phone view shows only a **💬 N** count, never the text.
 - Page: an expanded row whose folder holds several repos shows one **Show diff ▾ n** button with the same menu
   as the row's **diff ▾ n**, instead of one button per repo.
 

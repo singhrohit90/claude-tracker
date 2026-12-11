@@ -223,6 +223,9 @@ async function addComment(i,ta){const text=ta.value.trim();if(!text)return toast
 async function saveEdit(i,x,ta){const text=ta.value.trim();if(!text)return toast("Empty: use delete to remove the comment");
  if(text.length>MAX_COMMENT)return toast("Too long: at most "+MAX_COMMENT+" characters ("+text.length+" now)");
  const j=await sendComment(i,{edit:x.id,text});if(!j)return;delete edits[x.id];setComments(i,j.comments)}   // a failed save keeps the text
+// Enter adds or saves a comment; Shift+Enter is a new line. Not while an input method is composing (Enter then
+// picks the characters).
+function sendKey(e){return e.key==="Enter"&&!e.shiftKey&&!e.isComposing&&e.keyCode!==229}
 function lnk(text,title,fn){const b=el("button","lnk",text);b.type="button";b.title=title;b.onclick=e=>{e.stopPropagation();fn()};return b}
 async function delComment(i,x){if(!confirm("Delete this comment?\n\n"+(x.text.length>200?x.text.slice(0,200)+"…":x.text)))return;
  const j=await sendComment(i,{delete:x.id});if(j)setComments(i,j.comments)}
@@ -232,15 +235,15 @@ function cmtPanel(i){const k=key(i),w=el("div","cwrap"+(openCmt.has(k)?" on":"")
   at.title=full(x.at)+(x.edited?"\nedited "+full(x.edited):"");if(x.edited)at.append(el("div","ed","edited"));const ln=el("span","ln");
   if(edits[x.id]!=null){const ta=el("textarea","cmtin");ta.rows=2;ta.maxLength=MAX_COMMENT;ta.value=edits[x.id];
    ta.oninput=()=>{edits[x.id]=ta.value};const cancel=()=>{delete edits[x.id];redraw()};
-   ta.onkeydown=e=>{if(e.key==="Enter"&&(e.ctrlKey||e.metaKey)){e.preventDefault();saveEdit(i,x,ta)}else if(e.key==="Escape")cancel()};
-   ln.append(lnk("save","Save the change (Ctrl+Enter)",()=>saveEdit(i,x,ta))," · ",lnk("cancel","Keep the comment as it was (Esc)",cancel));
+   ta.onkeydown=e=>{if(sendKey(e)){e.preventDefault();saveEdit(i,x,ta)}else if(e.key==="Escape")cancel()};
+   ln.append(lnk("save","Save the change (Enter; Shift+Enter for a new line)",()=>saveEdit(i,x,ta))," · ",lnk("cancel","Keep the comment as it was (Esc)",cancel));
    c.append(at,ta,ln);if(editFocus===x.id){editFocus=null;queueMicrotask(()=>{if(ta.isConnected)ta.focus({preventScroll:true})})}}
   else{ln.append(lnk("edit","Change this comment",()=>{edits[x.id]=x.text;editFocus=x.id;redraw()})," · ",lnk("delete","Delete this comment (asks first)",()=>delComment(i,x)));
    c.append(at,el("div","tx",x.text),ln)}
   p.append(c)}
- const ta=el("textarea","cmtin");ta.rows=2;ta.maxLength=MAX_COMMENT;ta.placeholder="Add a comment (Ctrl+Enter)";ta.value=drafts[k]||"";
+ const ta=el("textarea","cmtin");ta.rows=2;ta.maxLength=MAX_COMMENT;ta.placeholder="Add a comment (Enter to add, Shift+Enter for a new line)";ta.value=drafts[k]||"";
  ta.oninput=()=>{if(ta.value)drafts[k]=ta.value;else delete drafts[k]};
- ta.onkeydown=e=>{if(e.key==="Enter"&&(e.ctrlKey||e.metaKey)){e.preventDefault();addComment(i,ta)}};
+ ta.onkeydown=e=>{if(sendKey(e)){e.preventDefault();addComment(i,ta)}};
  const add=el("button","btn primary","Add comment");add.onclick=()=>addComment(i,ta);const line=el("div","actions");line.append(add);p.append(ta,line);return w}
 function pinChip(n){const box=$("#pins");if(!box.firstChild){const ch=el("label","chip"),c=el("input");c.type="checkbox";
   ch.title="Show only pinned rows (📌). Pin a row with the 📌 before its name";c.onchange=()=>{onlyPinned=c.checked;redraw()};

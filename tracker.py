@@ -2043,17 +2043,30 @@ h2 span{font-weight:400}.r{height:50px;padding:7px 14px 0;border-top:1px solid #
 .n{flex:1;overflow:hidden;text-overflow:ellipsis;font-weight:600}.t{color:#98a2b3;font-size:12px}
 .r p.s{display:block;margin-top:3px;color:#98a2b3;font-size:12px;text-overflow:ellipsis}
 .d{width:8px;height:8px;border-radius:50%;flex:none;background:#98a2b3}.d.running{background:#12b76a}
-.d.parked{background:#f79009}.more{height:50px;padding:16px 14px 0;color:#98a2b3;font-size:12px}"""
+.d.parked{background:#f79009}.b{flex:none;background:#7c95ff;color:#fff;border-radius:999px;padding:0 7px;font-size:11px;font-weight:600}.more{height:50px;padding:16px 14px 0;color:#98a2b3;font-size:12px}"""
 
 
 def _phone_at(v):
     return v.astimezone().strftime("%Y-%m-%d %H:%M") if isinstance(v, dt.datetime) else ""
 
 
-def phone_groups(rows):
+def comment_counts():
+    """{session id: number of comments} from the page's tracker-comments.json ({} when missing or unreadable)."""
+    try:
+        with open(path("tracker-comments.json"), encoding="utf-8") as f:
+            c = json.load(f)
+    except (OSError, ValueError, RecursionError):
+        return {}
+    return {k: len(v) for k, v in c.items() if isinstance(v, list)} if isinstance(c, dict) else {}
+
+
+def phone_groups(rows, comments=None):
     """Running and Parked sessions only (headless and hidden rows left out; ended, done and old rows stay in the
     data backup but not in the phone view) as [(heading, items)], empty groups dropped, newest first as the page
-    sorts them; ties broken by id, so the same data gives the same text."""
+    sorts them; ties broken by id, so the same data gives the same text. comments: {session id: count} (default
+    comment_counts()); the phone view shows only how many comments a row has, never their text."""
+    if comments is None:
+        comments = comment_counts()
     g = {k: [] for k, _ in PHONE_GROUPS}
     for r in rows:
         k = r["state"]
@@ -2061,7 +2074,8 @@ def phone_groups(rows):
             continue
         g[k].append({"name": r["name"] or r["id"], "host": "WSL" if r.get("host") == "wsl" else "Windows",
                      "state": k, "dot": k, "at": (r["start"] if k == "running" else r["intent_at"]) or r["start"],
-                     "next": (r.get("handoff") or {}).get("next") or "", "resume": resume_cmd(r), "id": r["id"]})
+                     "next": (r.get("handoff") or {}).get("next") or "", "resume": resume_cmd(r), "id": r["id"],
+                     "comments": sum(comments.get(i, 0) for i in [r["id"]] + list(r.get("prev") or []))})
     for k in g:
         # by the moment, not the text: Windows and WSL events can carry different UTC offsets
         g[k].sort(key=lambda i: (i["at"].timestamp() if isinstance(i["at"], dt.datetime) else 0, i["id"]),
@@ -2078,6 +2092,10 @@ def _md_code(s):  # one table cell holding a command
     return f"`{s}`" if s else ""
 
 
+def _bubble(i):  # the comment count after a name: " 💬 2", or "" (the text stays out of the phone view)
+    return f" 💬 {i['comments']}" if i.get("comments") else ""
+
+
 def phone_markdown(groups, digest="", image=False):
     """README.md for the backup repo. digest: the hash of the page phone-view.png was made from."""
     out = [PHONE_MARK] + ([f"<!-- phone-view {digest} -->"] if digest else []) + ["", "# Claude sessions", "",
@@ -2087,7 +2105,7 @@ def phone_markdown(groups, digest="", image=False):
     for h, items in groups:
         out += [f"## {h} ({len(items)})", "", "| Name | Host | State | Time | Next step | Resume |",
                 "|---|---|---|---|---|---|"]
-        out += [f"| {_md(i['name'])} | {i['host']} | {i['state']} | {_phone_at(i['at'])} | {_md(i['next'])} | "
+        out += [f"| {_md(i['name'])}{_bubble(i)} | {i['host']} | {i['state']} | {_phone_at(i['at'])} | {_md(i['next'])} | "
                 f"{_md_code(i['resume'])} |" for i in items]
         out.append("")
     if not groups:
@@ -2109,7 +2127,8 @@ def phone_html(groups):
             if y + 2 * PHONE_ROW > PHONE_MAX:  # keep room for the "more" line
                 break
             sub = " · ".join(x for x in (i["host"], i["state"], " ".join(i["next"].split())) if x)
-            parts.append(f'<div class="r"><p><b class="d {i["dot"]}"></b><span class="n">{esc(i["name"])}</span>'
+            bubble = f'<span class="b">{_bubble(i).strip()}</span>' if i.get("comments") else ""
+            parts.append(f'<div class="r"><p><b class="d {i["dot"]}"></b><span class="n">{esc(i["name"])}</span>{bubble}'
                          f'<span class="t">{esc(_phone_at(i["at"]))}</span></p><p class="s">{esc(sub)}</p></div>')
             y += PHONE_ROW
             shown += 1
@@ -2190,7 +2209,7 @@ def write_phone_view(d):
 
 # ---------------------------------------------------------------- backup (optional, README "Back up")
 
-BACKUP_FILES = ("session-events.jsonl", "session-intent.jsonl", "tracker-legacy.json")
+BACKUP_FILES = ("session-events.jsonl", "session-intent.jsonl", "tracker-legacy.json", "tracker-comments.json")
 
 
 def backup_dir():

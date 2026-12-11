@@ -351,6 +351,8 @@ class Web(unittest.TestCase):
         self.assertIn('lnk("delete","Delete this comment (asks first)",()=>delComment(i,x))', page)
         self.assertIn('if(!confirm("Delete this comment?', page)
         self.assertIn('sendComment(i,{edit:x.id,text})', page)
+        self.assertIn('function sendKey(e){return e.key==="Enter"&&!e.shiftKey&&!e.isComposing', page)  # Enter sends
+        self.assertEqual(page.count("if(sendKey(e)){e.preventDefault();"), 2)  # the add box and the edit box
         self.assertIn("openCmt:[...openCmt],drafts,edits,", page)               # an open edit survives a restart
         self.assertIn('.cwrap.on{grid-template-rows:1fr;', page)                # slides like a row's details
         self.assertIn('cp.classList.toggle("on",on)', page)
