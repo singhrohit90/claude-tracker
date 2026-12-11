@@ -63,6 +63,9 @@ gap:10px;align-items:center;padding:8px 12px;cursor:pointer}.line .name,.line .d
 .running .dot{background:var(--run)}.parked .dot{background:var(--park)}.crashed .dot{background:var(--warn)}
 .env{padding-left:44px;display:flex;align-items:center;gap:5px;font-size:12px;color:var(--muted);white-space:nowrap}.logo{display:inline-flex}.env.wsl{color:var(--accent);font-weight:600}
 .name{font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.namec{display:flex;align-items:center;gap:4px;min-width:0}button.pin{all:unset;cursor:pointer;flex:none;width:18px;text-align:center;font-size:12px;line-height:1;opacity:0;filter:grayscale(1);border-radius:4px}
+.line:hover button.pin{opacity:.45}button.pin:hover{opacity:.9!important}button.pin:focus-visible{opacity:1;outline:2px solid var(--accent)}.row.pinned button.pin{opacity:1;filter:none}
+#unpinall[hidden]{display:none}
 .dir{font-family:var(--mono);font-size:12px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .dirc{display:flex;align-items:center;gap:6px;min-width:0}.dirc .dir{flex:1;min-width:0}
 button.diff,button.stopdiff{padding:1px 7px;font-size:11px;flex:none}button.diff.warn{border-color:var(--warn);color:var(--warn);font-weight:600}
@@ -106,7 +109,7 @@ padding:8px 14px;border-radius:8px;opacity:0;transition:opacity .2s;pointer-even
 </style></head><body>
 <header>
   <h1>Claude sessions</h1>
-  <div class="filters"><div class="counts" id="counts"></div><div class="counts" id="envs"></div><div class="counts" id="areas"></div><div class="counts" id="waits"></div></div>
+  <div class="filters"><div class="counts" id="counts"></div><div class="counts" id="envs"></div><div class="counts" id="areas"></div><div class="counts" id="waits"></div><div class="counts" id="pins"></div></div>
   <div class="tools"><div>
   <button class="btn" id="expand">Expand all</button>
   <button class="btn" id="collapse">Collapse all</button>
@@ -147,12 +150,12 @@ function reloadFor(run){if(!run||run===RUN)return false;const b=$("#banner");
   b.classList.add("show");clearTimeout(reloadTimer);reloadTimer=setTimeout(()=>reloadFor(run),2000);return false}
  try{sessionStorage.setItem("reloadedFor",run);sessionStorage.setItem("pageState",JSON.stringify({q:$("#q").value,
   done:$("#done").checked,headless:$("#headless").checked,only:[...only],onlyArea:[...onlyArea],onlyEnv:[...onlyEnv],
-  open:[...open],waiting:onlyWaiting,y:scrollY,ask:$("#askpanel").hidden?null:$("#asktext").value}))}catch(e){}
+  open:[...open],waiting:onlyWaiting,pinned:onlyPinned,y:scrollY,ask:$("#askpanel").hidden?null:$("#asktext").value}))}catch(e){}
  location.reload();return true}
 function restoreState(){let s=null;try{s=JSON.parse(sessionStorage.getItem("pageState")||"null");
  sessionStorage.removeItem("pageState")}catch(e){}if(!s)return;$("#q").value=s.q||"";$("#done").checked=!!s.done;
  $("#headless").checked=!!s.headless;for(const[set,v]of[[only,s.only],[onlyArea,s.onlyArea],[onlyEnv,s.onlyEnv],[open,s.open]])
-  for(const k of v||[])set.add(k);onlyWaiting=!!s.waiting;
+  for(const k of v||[])set.add(k);onlyWaiting=!!s.waiting;onlyPinned=!!s.pinned;
  if(typeof s.ask==="string"){$("#askpanel").hidden=false;$("#asktext").value=s.ask;askTest(false)}   // the ❓ patterns panel was open
  restoredY=s.y||0}
 let restoredY=0;
@@ -182,6 +185,20 @@ let data=null, stopped=false; let retry=0;const only=new Set(), onlyArea=new Set
  const open=new Set();
 let shut=new Set();try{shut=new Set(JSON.parse(localStorage.getItem("shut")||"[]"))}catch(e){}  // collapsed groups
 function saveShut(){try{localStorage.setItem("shut",JSON.stringify([...shut]))}catch(e){}}
+// Pinned rows (📌): kept in this browser (localStorage "pins", row keys, newest last), shown first in their own
+// group. A pin of a row that is not listed now (Done unticked, WSL off, dismissed) is kept until Unpin all.
+let pins=[],onlyPinned=false;function readPins(v){try{const a=JSON.parse(v||"[]");pins=Array.isArray(a)?a.filter(k=>typeof k==="string"):[]}catch(e){pins=[]}}
+try{readPins(localStorage.getItem("pins"))}catch(e){}
+function savePins(){if(pins.length>300)pins=pins.slice(-300);try{localStorage.setItem("pins",JSON.stringify(pins))}catch(e){}}
+function isPinned(i){return pins.includes(key(i))}
+function setPin(i,on){const k=key(i);pins=pins.filter(x=>x!==k);if(on)pins.push(k);savePins();redraw();toast((on?"Pinned ":"Unpinned ")+(i.name||"row"))}
+function pinChip(n){const box=$("#pins");if(!box.firstChild){const ch=el("label","chip"),c=el("input");c.type="checkbox";
+  ch.title="Show only pinned rows (📌). Pin a row with the 📌 before its name";c.onchange=()=>{onlyPinned=c.checked;redraw()};
+  ch.append(c,"📌 Pinned",el("b",null,0));const u=el("button","btn","Unpin all");u.id="unpinall";
+  u.title="Unpin every pinned row (pins are kept in this browser only)";
+  u.onclick=()=>{if(!confirm("Unpin all "+pins.length+" pinned rows?"))return;pins=[];onlyPinned=false;savePins();redraw()};box.append(ch,u)}
+ const ch=box.firstChild;ch.querySelector("b").textContent=n;ch.classList.toggle("on",onlyPinned);ch.classList.toggle("zero",!n&&!onlyPinned);
+ ch.querySelector("input").checked=onlyPinned;$("#unpinall").hidden=!pins.length}
 const $=s=>document.querySelector(s);
 // The expand arrow: a drawn chevron, so it turns around its own centre (a text ▶ wobbles).
 function caret(){const c=el("span","caret");c.innerHTML='<svg viewBox="0 0 10 10" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3.5 1.8 6.8 5 3.5 8.2"/></svg>';return c}
@@ -379,7 +396,8 @@ async function poll(){clearTimeout(pollTimer);if(stopped||polling)return;polling
  }catch(e){live={};waitKey="";setNote(" · live status not reachable");patch()}
  polling=false;clearTimeout(pollTimer);if(!stopped)pollTimer=setTimeout(poll,2000)}
 window.addEventListener("storage",e=>{if(e.key==="seen"||e.key==="seenAsk"){try{const v=JSON.parse(e.newValue||"{}")||{};
- if(e.key==="seen")seen=v;else seenAsk=v}catch(x){}patch()}});   // the app window and a tab stay in step
+ if(e.key==="seen")seen=v;else seenAsk=v}catch(x){}patch()}
+ if(e.key==="pins"){readPins(e.newValue);if(data)redraw()}});   // the app window and a tab stay in step
 function selecting(){const x=getSelection();return!x.isCollapsed&&($("#main").contains(x.anchorNode)||$("#diffwarn").contains(x.anchorNode))}
 // New data re-sorts the rows, so a click landing during a rebuild can hit another row (issue #3). What a row says
 // (status text, dot, pending count, live label, diff buttons) always updates in place (takeStatus, takeDiff, patch);
@@ -430,9 +448,12 @@ let waitDue=false;   // "Waiting for me" is ticked and the waiting set changed: 
 setInterval(()=>{if(!data)return;if(onlyWaiting&&waitDue&&!pressing()&&!selecting()&&!document.querySelector(".repomenu")){waitDue=false;show();return}
  if((pending||stale)&&!holding())show();else pill()},1000);
 function rebuild(){if(data&&holding())later();else show()}   // every automatic rebuild goes through here
-function row(i){const r=el("div","row "+(i.state||"legacy")+(open.has(key(i))?" open":""));r.dataset.k=key(i);r.dataset.state=i.state||"legacy";
+function row(i){const r=el("div","row "+(i.state||"legacy")+(open.has(key(i))?" open":"")+(isPinned(i)?" pinned":""));r.dataset.k=key(i);r.dataset.state=i.state||"legacy";
  const l=el("div","line");l.title="Click to expand, drag to select text";
- l.append(caret());l.append(el("span","dot"));l.append(el("span","name",i.name||"(no name)"));const ev=el("span","env "+env(i));{const g=el("span","logo");g.innerHTML=env(i)==="wsl"?UBUNTU:WINLOGO;ev.append(g)}ev.append(env(i)==="wsl"?"WSL":"Windows");l.append(ev);l.append(el("span","sig"));
+ l.append(caret());l.append(el("span","dot"));
+ {const nc=el("span","namec"),p=el("button","pin","📌"),on=isPinned(i);p.type="button";p.title=on?"Unpin: back to its place in the group":"Pin: show first in its group";
+  p.setAttribute("aria-label",on?"Unpin":"Pin");p.setAttribute("aria-pressed",String(on));p.onclick=e=>{e.stopPropagation();setPin(i,!isPinned(i))};
+  nc.append(p,el("span","name",i.name||"(no name)"));l.append(nc)}const ev=el("span","env "+env(i));{const g=el("span","logo");g.innerHTML=env(i)==="wsl"?UBUNTU:WINLOGO;ev.append(g)}ev.append(env(i)==="wsl"?"WSL":"Windows");l.append(ev);l.append(el("span","sig"));
  const d=el("span","dir");if(i.cwd)d.append(folderIcon(i));d.append(i.cwd||"(folder unknown)");
  if(i.cwd){d.classList.add("link");d.title="Open in File Explorer: "+i.cwd;let pend;d.onclick=e=>{e.stopPropagation();clearTimeout(pend);if(e.detail===1)pend=setTimeout(()=>{if(!selecting())openDir(i)},300)}}
  // Show diff sits next to the folder, outside .dir (a click inside .dir opens File Explorer).
@@ -484,11 +505,11 @@ function chips(box,sel,opts){const total=opts.reduce((n,o)=>n+o[2],0);
   lbl.innerHTML=e==="wsl"?UBUNTU:WINLOGO;if(opts.every(o=>o[3]!==e||o[4]))lbl.classList.add("zero");lbl.append(e==="wsl"?"WSL":"Windows");
   for(const o of opts)if(o[3]===e)line.append(chip(o));box.append(all,lbl,line)});
  if(focus!=null){const c=[...box.querySelectorAll("input")].find(c=>c.dataset.k===focus);if(c)c.focus()}}
-function match(i){if(!inArea(i)||(onlyWaiting&&!isWaiting(i)))return false;const q=$("#q").value.trim().toLowerCase();return!q||((i.name||"")+" "+(i.cwd||"")).toLowerCase().includes(q)}
+function match(i){if(!inArea(i)||(onlyWaiting&&!isWaiting(i))||(onlyPinned&&!isPinned(i)))return false;const q=$("#q").value.trim().toLowerCase();return!q||((i.name||"")+" "+(i.cwd||"")).toLowerCase().includes(q)}
 function sets(){const showDone=$("#done").checked;return GROUPS.filter(g=>g[0]!=="done"||showDone).map(g=>{
  const items=g[0]==="legacy"?data.legacy:g[0]==="batch"?data.batch:g[0]!=="running"?data.groups[g[0]].filter(i=>!held(i)):
   [...data.groups.running,...Object.values(data.groups).flat().filter(held).map(i=>({...i,state:"running"}))];
- return[g,g[0]==="running"?[...items].sort((a,b)=>isWaiting(b)-isWaiting(a)):items]})
+ return[g,[...items].sort((a,b)=>isPinned(b)-isPinned(a)||(g[0]==="running"?isWaiting(b)-isWaiting(a):0))]})
  .filter(([g,items])=>(g[0]!=="batch"&&g[0]!=="legacy")||items.length)}
 function render(){if(!data)return;stale=false;const fa=document.activeElement,fr=fa&&fa.closest&&fa.closest("#main .row[data-k]"),
   fk=fr&&fa.matches(":focus-visible")?[fr.dataset.k,[...fr.querySelectorAll("button")].indexOf(fa)]:null;queueMicrotask(()=>{if(!fk)return;
@@ -506,6 +527,7 @@ function render(){if(!data)return;stale=false;const fa=document.activeElement,fr
  // Areas of an environment not chosen stay in place, dimmed (owner's request): the layout does not jump.
  const areas=data.wsl||inGroups.some(i=>env(i)==="wsl")?AREAS:AREAS.filter(a=>a[3]!=="wsl"),offEnv=a=>onlyEnv.size>0&&!onlyEnv.has(a[3]);for(const k of[...onlyArea])if(!areas.some(a=>a[0]===k&&!offEnv(a)))onlyArea.delete(k);
  chips($("#areas"),onlyArea,areas.map(a=>[a[0],a[1],inGroups.filter(i=>area(i)===a[0]&&(!onlyEnv.size||onlyEnv.has(env(i)))).length,a[3],offEnv(a)]));
+ pinChip(inGroups.filter(i=>inArea(i)&&isPinned(i)).length);
  if(AREAS.length===OTHERS.length){const h=el("span","small");h.textContent="Group by project: python tracker.py areas --suggest";
   h.title="Proposes project areas from your past sessions (README, Project areas)";$("#areas").append(h)}
  for(const[g,items]of sets()){if(!inGroup(g[0]))continue;

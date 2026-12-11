@@ -270,6 +270,16 @@ class Web(unittest.TestCase):
             finally:
                 os.unlink(f.name)
 
+    def test_page_rows_can_be_pinned(self):
+        page = self.get("/")
+        self.assertIn('<div class="counts" id="pins"></div>', page)              # 📌 Pinned chip + Unpin all
+        self.assertIn('localStorage.setItem("pins",', page)                       # kept in this browser
+        self.assertIn("p.onclick=e=>{e.stopPropagation();setPin(i,!isPinned(i))}", page)  # no expand on a pin
+        self.assertIn("isPinned(b)-isPinned(a)||(g[0]===\"running\"?isWaiting(b)-isWaiting(a):0)", page)  # first in group
+        self.assertIn("(onlyPinned&&!isPinned(i))", page)                         # the tick shows only pinned rows
+        self.assertIn("pinned:onlyPinned", page)                                  # kept across a server restart
+        self.assertIn('if(e.key==="pins")', page)                                 # app window and tab in step
+
     def test_page_artifact_links_have_a_copy_button(self):
         page = self.get("/")
         self.assertIn("d.append(n,copyLink(x.url),", page)                # beside each artifact link

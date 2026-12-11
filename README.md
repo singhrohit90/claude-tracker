@@ -211,7 +211,7 @@ python tracker.py open-app             # open the taskbar app's window (Notifica
   (v1.1.0 or newer) as your status line: it saves the cost to `~/.claude/session-cost/`, which `install` and
   `wsl-setup` create. Sessions with no status line (headless runs, sessions before this was set up) show none.
 - **Filters** at the top: by group, by Windows / WSL, by project area (see below; one line for Windows areas and
-  one for WSL, and chips with no sessions are dimmed), "✋ Waiting for me" and the **❓ patterns** panel.
+  one for WSL, and chips with no sessions are dimmed), "✋ Waiting for me", the **❓ patterns** panel and "📌 Pinned".
   Ticking the **headless** checkbox also shows `claude -p` runs (Claude Code run by scripts, with no window) and the session IDs a
   session leaves behind when you type `/clear`. Click a group heading to collapse it. A session that just
   ended stays in Running for 4 s with "exiting…", "parking…" or "closing…". The live status (working, ✋, ❓,
@@ -228,6 +228,12 @@ python tracker.py open-app             # open the taskbar app's window (Notifica
   pointer that has not moved since.
   With **Waiting for me** ticked, the list updates as soon as a session starts or stops waiting (unless a button
   is pressed, text is selected or a repo menu is open).
+- **Pin (📌).** Point at a row and click the 📌 before its name to pin it: it then shows first in its own group
+  (Parked, Ended, ...; in Running, before the rows waiting for you), with the 📌 always visible. Click it again to
+  unpin. The **📌 Pinned** chip shows only pinned rows, and **Unpin all** (shown while anything is pinned) clears
+  every pin. Pins are kept in this browser (the app window and a browser tab share them), not on the server, so
+  the phone view and another browser do not show them. A pin stays when its row leaves the list (Done unticked,
+  WSL off) and shows again when the row comes back.
 - **Folder (📂).** Click a row's folder path to open it in File Explorer (brought to the front). WSL folders
   open through `\\wsl.localhost\<distro>`.
 - **diff.** Shows what a repo has committed and not pushed. A row gets a **diff** button when its folder is a
