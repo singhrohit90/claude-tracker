@@ -290,6 +290,145 @@ class Web(unittest.TestCase):
         self.assertEqual(rows["dddd4444"]["prev"], ["cccc3333"])   # the page keeps pins made before /clear (headless pair)
         self.assertEqual(rows["bbbb2222"]["prev"], [])
 
+    # ---- comments on rows (💬)
+
+    def comment(self, body, tok=None):
+        """POST /api/comment: (status, parsed answer). Sent as UTF-8, as the page sends it."""
+        req = urllib.request.Request(self.base + "/api/comment", data=json.dumps(body, ensure_ascii=False).encode(),
+                                     method="POST", headers={"Content-Type": "application/json",
+                                                             "X-Tracker-Token": tok or self.token()})
+        try:
+            with urllib.request.urlopen(req, timeout=5) as r:
+                return r.status, json.loads(r.read())
+        except urllib.error.HTTPError as e:
+            return e.code, json.loads(e.read() or b"{}")
+
+    def row(self, sid):
+        d = json.loads(self.get("/api/sessions?all=1"))
+        return next(i for g in d["groups"].values() for i in g if i["id"] == sid)
+
+    def comments_file(self):
+        return os.path.join(self.dir.name, "tracker-comments.json")
+
+    def tearDown(self):
+        if os.path.exists(self.comments_file()):
+            os.remove(self.comments_file())
+
+    def test_comment_add_shows_on_the_row_and_delete_removes_it(self):
+        st, j = self.comment({"kind": "session", "id": "bbbb2222", "text": "  check the WSL box  "})
+        self.assertEqual((st, j["ok"], j["message"]), (200, True, "comment added"))
+        self.assertEqual([x["text"] for x in j["comments"]], ["check the WSL box"])   # trimmed
+        st, j = self.comment({"kind": "session", "id": "bbbb2222", "text": "second, ü 日本 😀\nline 2"})
+        self.assertEqual(st, 200)
+        got = self.row("bbbb2222")["comments"]
+        self.assertEqual([x["text"] for x in got], ["check the WSL box", "second, ü 日本 😀\nline 2"])  # oldest first
+        self.assertEqual(self.row(TRACKED_ID)["comments"], [])
+        st, j = self.comment({"kind": "session", "id": "bbbb2222", "delete": got[0]["id"]})
+        self.assertEqual((st, j["message"]), (200, "comment deleted"))
+        self.assertEqual([x["text"] for x in self.row("bbbb2222")["comments"]], ["second, ü 日本 😀\nline 2"])
+        st, j = self.comment({"kind": "session", "id": "bbbb2222", "delete": "nope"})
+        self.assertEqual((st, j["message"]), (400, "comment not found"))
+
+    def test_comment_edit_replaces_the_text_and_marks_it_edited(self):
+        st, j = self.comment({"kind": "session", "id": "bbbb2222", "text": "first"})
+        cid = j["comments"][0]["id"]
+        st, j = self.comment({"kind": "session", "id": "bbbb2222", "edit": cid, "text": "first"})
+        self.assertEqual((st, j["message"]), (200, "no change"))
+        self.assertNotIn("edited", j["comments"][0])
+        st, j = self.comment({"kind": "session", "id": "bbbb2222", "edit": cid, "text": " better \n"})
+        self.assertEqual((st, j["message"]), (200, "comment edited"))
+        x = self.row("bbbb2222")["comments"][0]
+        self.assertEqual((x["id"], x["text"]), (cid, "better"))          # same comment, same place
+        self.assertTrue(x["edited"] >= x["at"])
+        for body, why in (({"edit": cid, "text": "  "}, "empty comment"), ({"edit": "nope", "text": "x"}, "comment not found"),
+                          ({"edit": cid, "text": "x" * 2001}, "too long: at most 2000 characters")):
+            self.assertEqual(self.comment(dict(body, kind="session", id="bbbb2222")), (400, {"ok": False, "message": why}))
+        self.assertEqual(self.row("bbbb2222")["comments"][0]["text"], "better")
+
+    def test_page_comment_links_slide_and_diff_menu(self):
+        page = self.get("/")
+        self.assertIn('lnk("edit","Change this comment"', page)                 # small links, not buttons
+        self.assertIn('lnk("delete","Delete this comment (asks first)",()=>delComment(i,x))', page)
+        self.assertIn('if(!confirm("Delete this comment?', page)
+        self.assertIn('sendComment(i,{edit:x.id,text})', page)
+        self.assertIn('function sendKey(e){return e.key==="Enter"&&!e.shiftKey&&!e.isComposing', page)  # Enter sends
+        self.assertEqual(page.count("if(sendKey(e)){e.preventDefault();"), 2)  # the add box and the edit box
+        self.assertIn("openCmt:[...openCmt],drafts,edits,", page)               # an open edit survives a restart
+        self.assertIn('.cwrap.on{grid-template-rows:1fr;', page)                # slides like a row's details
+        self.assertIn('cp.classList.toggle("on",on)', page)
+        self.assertIn('"Show diff ▾ "+rs.length', page)                         # several repos: one menu button
+        self.assertIn('b.onclick=e=>{e.stopPropagation();repoMenu(i,b)};a.append(b)}', page)
+
+    def test_comment_refuses_bad_requests_and_changes_nothing(self):
+        self.assertEqual(self.comment({"kind": "session", "id": "bbbb2222", "text": "x"}, tok="wrong")[0], 403)
+        for body, why in (({"kind": "session", "id": "zzzz", "text": "x"}, "not found"),
+                          ({"kind": "legacy", "id": OLD_ID, "text": "x"}, "comments are for session rows only"),
+                          ({"kind": "session", "id": "bbbb2222", "text": "   "}, "empty comment"),
+                          ({"kind": "session", "id": "bbbb2222", "text": 5}, "empty comment"),
+                          ({"kind": "session", "id": "bbbb2222", "text": "é" * 2001}, "too long: at most 2000 characters")):
+            self.assertEqual(self.comment(body), (400, {"ok": False, "message": why}))
+        self.assertFalse(os.path.exists(self.comments_file()))
+        st, j = self.comment({"kind": "session", "id": "bbbb2222", "text": "é" * 2000})   # 4,000 bytes: fits
+        self.assertEqual(st, 200)
+
+    def test_comment_made_before_clear_stays_on_the_row(self):
+        with open(self.comments_file(), "w", encoding="utf-8") as f:
+            json.dump({"cccc3333": [{"id": "a1", "at": "2026-11-29T10:01:00+08:00", "text": "before /clear"}]}, f)
+        st, j = self.comment({"kind": "session", "id": "dddd4444", "text": "after"})
+        self.assertEqual([x["text"] for x in j["comments"]], ["before /clear", "after"])
+        st, j = self.comment({"kind": "session", "id": "dddd4444", "delete": "a1"})   # deletable from the new row
+        self.assertEqual([x["text"] for x in j["comments"]], ["after"])
+
+    def test_unreadable_comments_file_is_never_overwritten(self):
+        with open(self.comments_file(), "w", encoding="utf-8") as f:
+            f.write("{not json")
+        st, j = self.comment({"kind": "session", "id": "bbbb2222", "text": "x"})
+        self.assertEqual(st, 400)
+        self.assertIn("cannot read tracker-comments.json", j["message"])
+        with open(self.comments_file(), encoding="utf-8") as f:
+            self.assertEqual(f.read(), "{not json")                            # the notes are left for the owner
+        self.assertEqual(self.row("bbbb2222")["comments"], [])                 # and the list still loads
+
+    def test_comment_write_keeps_entries_it_does_not_understand(self):
+        odd = {"x1": [{"id": "a", "text": None}, "loose"], "x2": "note", "bbbb2222": [{"id": "k", "at": "", "text": "kept"}, 7]}
+        with open(self.comments_file(), "w", encoding="utf-8") as f:
+            json.dump(odd, f)
+        st, j = self.comment({"kind": "session", "id": "bbbb2222", "text": "new"})
+        self.assertEqual(st, 200)
+        self.assertEqual([x["text"] for x in j["comments"]], ["kept", "new"])     # the page sees good ones only
+        with open(self.comments_file(), encoding="utf-8") as f:
+            c = json.load(f)
+        self.assertEqual((c["x1"], c["x2"], c["bbbb2222"][:2]), (odd["x1"], "note", odd["bbbb2222"]))  # all kept
+        st, j = self.comment({"kind": "session", "id": "bbbb2222", "delete": "k"})
+        with open(self.comments_file(), encoding="utf-8") as f:
+            self.assertEqual(json.load(f)["bbbb2222"][0], 7)                     # a delete leaves the rest too
+
+    def test_comment_refuses_a_row_entry_that_is_not_a_list(self):
+        with open(self.comments_file(), "w", encoding="utf-8") as f:
+            json.dump({"bbbb2222": "hand-written note"}, f)
+        st, j = self.comment({"kind": "session", "id": "bbbb2222", "text": "x"})
+        self.assertEqual(st, 400)
+        self.assertIn("nothing changed", j["message"])
+        with open(self.comments_file(), encoding="utf-8") as f:
+            self.assertEqual(json.load(f), {"bbbb2222": "hand-written note"})
+
+    def test_page_comment_review_fixes(self):
+        page = self.get("/")
+        self.assertIn('!document.querySelector(".repomenu")&&!document.querySelector("#main textarea.cmtin:focus")){waitDue=false;show()', page)
+        self.assertIn("const d=await r.json();fixComments(d,my);", page)       # an older reply cannot undo a change
+        self.assertIn("function setComments(i,list){cmtFix[key(i)]=[loadSeq,list];", page)
+        self.assertIn("savePageState();setTimeout(()=>location.reload(),1200);return null}", page)   # 403 keeps text
+        self.assertIn("also copies them to your private backup repo", page)
+
+    def test_page_has_comment_bubble_and_panel(self):
+        page = self.get("/")
+        self.assertIn('fetch("/api/comment"', page)
+        self.assertIn('new TextEncoder().encode(body).length>9000', page)        # under the server's 10,000-byte read
+        self.assertIn('!!document.querySelector("#main textarea.cmtin:focus")', page)   # no rebuild while typing
+        self.assertIn("openCmt:[...openCmt],drafts,", page)                     # kept across a server restart
+        self.assertIn('.dirc,.pend,.cost,.art,.env,.cmt{display:none}', page)   # narrow window: no bubble column
+        self.assertIn('cb.dataset.n!==String(cmtCount(n))', page)               # count updates while the list is held
+
     def test_page_artifact_links_have_a_copy_button(self):
         page = self.get("/")
         self.assertIn("d.append(n,copyLink(x.url),", page)                # beside each artifact link
@@ -419,6 +558,47 @@ class Web(unittest.TestCase):
                 urllib.request.urlopen(req, timeout=10)
             self.assertEqual(c.exception.code, 403)
             c.exception.close()
+
+
+class CommentsReplace(unittest.TestCase):
+    """Saving comments while the backup copies the file: Windows refuses the replace until the copy is done."""
+
+    def setUp(self):
+        import tracker_web
+        self.w = tracker_web
+        self.dir = tempfile.TemporaryDirectory()
+        self.tmp, self.dst = (os.path.join(self.dir.name, n) for n in ("c.tmp", "c.json"))
+        with open(self.tmp, "w") as f:
+            f.write("new")
+
+    def tearDown(self):
+        self.dir.cleanup()
+
+    def test_retries_while_the_file_is_busy(self):
+        real, calls = os.replace, []
+
+        def busy_twice(a, b):
+            calls.append(1)
+            if len(calls) < 3:
+                raise PermissionError(13, "in use")
+            real(a, b)
+        with unittest.mock.patch.object(self.w.os, "replace", busy_twice), \
+                unittest.mock.patch.object(self.w.time, "sleep"):
+            self.assertTrue(self.w._replace(self.tmp, self.dst))
+        self.assertEqual(len(calls), 3)
+        with open(self.dst) as f:
+            self.assertEqual(f.read(), "new")
+
+    def test_gives_up_cleanly_and_the_request_says_why(self):
+        with unittest.mock.patch.object(self.w.os, "replace", side_effect=PermissionError(13, "in use")), \
+                unittest.mock.patch.object(self.w.time, "sleep"):
+            self.assertFalse(self.w._replace(self.tmp, self.dst))
+        self.assertFalse(os.path.exists(self.tmp))                              # no .tmp left behind
+        row = {"id": "s1", "prev": [], "owned": [], "name": "s1"}
+        with unittest.mock.patch.dict(os.environ, {"TRACKER_HOME": self.dir.name}), \
+                unittest.mock.patch.object(self.w, "_replace", return_value=False):
+            ok, msg = self.w._change_comments(row, ["s1"], "hi", None)
+        self.assertEqual((ok, msg), (False, "tracker-comments.json is in use (a backup?): nothing changed, try again"))
 
 
 class OpenFolder(unittest.TestCase):
