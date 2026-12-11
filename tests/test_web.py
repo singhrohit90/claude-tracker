@@ -350,7 +350,7 @@ class Web(unittest.TestCase):
         self.assertIn('lnk("edit","Change this comment"', page)                 # small links, not buttons
         self.assertIn('lnk("delete","Delete this comment (asks first)",()=>delComment(i,x))', page)
         self.assertIn('if(!confirm("Delete this comment?', page)
-        self.assertIn('sendComment(i,{edit:x.id,text})', page)
+        self.assertIn('await once(i,ta,{edit:x.id,text},', page)
         self.assertIn('function sendKey(e){return e.key==="Enter"&&!e.shiftKey&&!e.isComposing', page)  # Enter sends
         self.assertEqual(page.count("if(sendKey(e)){e.preventDefault();"), 2)  # the add box and the edit box
         self.assertIn("openCmt:[...openCmt],drafts,edits,", page)               # an open edit survives a restart
@@ -414,11 +414,33 @@ class Web(unittest.TestCase):
 
     def test_page_comment_review_fixes(self):
         page = self.get("/")
-        self.assertIn('!document.querySelector(".repomenu")&&!document.querySelector("#main textarea.cmtin:focus")){waitDue=false;show()', page)
+        self.assertIn('!document.querySelector(".repomenu")&&!typing()){waitDue=false;show()', page)
         self.assertIn("const d=await r.json();fixComments(d,my);", page)       # an older reply cannot undo a change
         self.assertIn("function setComments(i,list){cmtFix[key(i)]=[loadSeq,list];", page)
         self.assertIn("savePageState();setTimeout(()=>location.reload(),1200);return null}", page)   # 403 keeps text
         self.assertIn("also copies them to your private backup repo", page)
+
+    def test_comment_without_a_usable_id_is_hidden_kept_and_bad_ids_refused(self):
+        with open(self.comments_file(), "w", encoding="utf-8") as f:
+            json.dump({"bbbb2222": [{"at": "", "text": "no id"}, {"id": "", "text": "empty id"}, {"id": "ok", "at": "", "text": "fine"}]}, f)
+        self.assertEqual([x["text"] for x in self.row("bbbb2222")["comments"]], ["fine"])   # page cannot edit those
+        for bad in ({"edit": None, "text": "x"}, {"delete": None}, {"edit": "", "text": "x"}, {"delete": 5}):
+            self.assertEqual(self.comment(dict(bad, kind="session", id="bbbb2222")),
+                             (400, {"ok": False, "message": "bad comment id"}))   # never an add by mistake
+        st, j = self.comment({"kind": "session", "id": "bbbb2222", "delete": "ok"})
+        with open(self.comments_file(), encoding="utf-8") as f:
+            self.assertEqual([x["text"] for x in json.load(f)["bbbb2222"]], ["no id", "empty id"])   # kept
+
+    def test_page_release_review_fixes(self):
+        page = self.get("/")
+        self.assertIn("if(sending.has(k))return;sending.add(k);ta.readOnly=true;", page)   # no double add
+        self.assertIn("&&!e.repeat}", page)                                       # a held Enter sends once
+        self.assertIn("x.comments=list;redrawRow(i)}", page)                      # only that row is rebuilt
+        self.assertIn('if(e.key==="pins"){readPins(e.newValue);if(data)rebuild()}', page)   # waits like any rebuild
+        self.assertIn("const was=onScreen();redraw();if(onScreen()!==was){movedAt=Date.now();needMove=true}", page)
+        self.assertIn("function typing(){return!!document.querySelector(\"#main textarea.cmtin:focus\")&&Date.now()-lastMove<STILL}", page)
+        self.assertIn("function holding(){return pressing()||selecting()||typing()||", page)
+        self.assertIn("t.focus({preventScroll:true});try{t.setSelectionRange(ct[2],ct[3])}", page)   # cursor back
 
     def test_page_has_comment_bubble_and_panel(self):
         page = self.get("/")

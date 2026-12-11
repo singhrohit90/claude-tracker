@@ -203,7 +203,9 @@ function savePins(){if(pins.length>300)pins=pins.slice(-300);try{localStorage.se
 // After /clear a row shows a new session ID; a pin made under an earlier one (i.prev) still counts.
 function pinKeys(i){return[key(i),...(i.kind==="session"?(i.prev||[]).map(p=>"session:"+p):[])]}
 function isPinned(i){return pinKeys(i).some(k=>pins.includes(k))}
-function setPin(i,on){const ks=pinKeys(i);pins=pins.filter(x=>!ks.includes(x));if(on)pins.push(key(i));savePins();redraw();toast((on?"Pinned ":"Unpinned ")+(i.name||"row"))}
+function setPin(i,on){const ks=pinKeys(i);pins=pins.filter(x=>!ks.includes(x));if(on)pins.push(key(i));savePins();
+ const was=onScreen();redraw();if(onScreen()!==was){movedAt=Date.now();needMove=true}   // rows moved under the pointer
+ toast((on?"Pinned ":"Unpinned ")+(i.name||"row"))}
 // Comments (💬): notes on a session row, kept by the server in ~/.claude/tracker-comments.json (POST /api/comment).
 // openCmt: rows whose comments panel is shown; drafts: text typed but not added yet, by row key, kept across rebuilds.
 const openCmt=new Set(),drafts={},edits={},MAX_COMMENT=2000;let editFocus=null;   // the comment whose edit box takes focus once
@@ -217,22 +219,32 @@ function fillBubble(c,i){const n=cmtCount(i);c.dataset.n=n;c.replaceChildren();i
 const cmtFix={};
 function fixComments(d,my){for(const k in cmtFix){if(my>cmtFix[k][0]){delete cmtFix[k];continue}
  for(const x of rowsOf(d))if(key(x)===k)x.comments=cmtFix[k][1]}}
-function setComments(i,list){cmtFix[key(i)]=[loadSeq,list];i.comments=list;for(const src of[data,pending])if(src)for(const x of rowsOf(src))if(key(x)===key(i))x.comments=list;redraw()}
+function setComments(i,list){cmtFix[key(i)]=[loadSeq,list];i.comments=list;for(const src of[data,pending])if(src)for(const x of rowsOf(src))if(key(x)===key(i))x.comments=list;redrawRow(i)}
+// One row rebuilt in place (its comments changed, an edit opened or closed): no other row moves, and the cursor in
+// another row's comment box stays. The row's own add box keeps the focus if it had it.
+function redrawRow(i){const old=document.querySelector(`#main .row[data-k="${CSS.escape(key(i))}"]`);if(!old)return;
+ const had=old.contains(document.activeElement),n=row(i);old.replaceWith(n);
+ if(had){const t=n.querySelector(".cmts>textarea");if(t)t.focus({preventScroll:true})}}
 async function sendComment(i,extra){const body=JSON.stringify(Object.assign(rowBody(i),extra));
  if(new TextEncoder().encode(body).length>9000){toast("Too long to send: shorten the comment");return null}
  try{const r=await fetch("/api/comment",{method:"POST",headers:{"Content-Type":"application/json","X-Tracker-Token":TOKEN},body});
   if(r.status===403){toast("Server was restarted: reloading this page, your text is kept; then send it again");
    savePageState();setTimeout(()=>location.reload(),1200);return null}const j=await r.json();
   if(!j.ok){toast(j.message||"failed");return null}toast(j.message);return j}catch(e){toast("Page server not reachable");return null}}
+// sending: rows with a comment request on its way; their boxes are read-only until it answers, so a second Enter
+// or click cannot add the same comment twice and nothing typed meanwhile is lost.
+const sending=new Set();
+async function once(i,ta,extra,done){const k=key(i);if(sending.has(k))return;sending.add(k);ta.readOnly=true;
+ try{const j=await sendComment(i,extra);if(j){done();setComments(i,j.comments)}}finally{sending.delete(k);ta.readOnly=false}}
 async function addComment(i,ta){const text=ta.value.trim();if(!text)return toast("Type a comment first");
  if(text.length>MAX_COMMENT)return toast("Too long: at most "+MAX_COMMENT+" characters ("+text.length+" now)");
- const j=await sendComment(i,{text});if(!j)return;delete drafts[key(i)];setComments(i,j.comments)}   // a failed add keeps the text
+ await once(i,ta,{text},()=>{delete drafts[key(i)]})}   // a failed add keeps the text
 async function saveEdit(i,x,ta){const text=ta.value.trim();if(!text)return toast("Empty: use delete to remove the comment");
  if(text.length>MAX_COMMENT)return toast("Too long: at most "+MAX_COMMENT+" characters ("+text.length+" now)");
- const j=await sendComment(i,{edit:x.id,text});if(!j)return;delete edits[x.id];setComments(i,j.comments)}   // a failed save keeps the text
+ await once(i,ta,{edit:x.id,text},()=>{delete edits[x.id]})}   // a failed save keeps the text
 // Enter adds or saves a comment; Shift+Enter is a new line. Not while an input method is composing (Enter then
 // picks the characters).
-function sendKey(e){return e.key==="Enter"&&!e.shiftKey&&!e.isComposing&&e.keyCode!==229}
+function sendKey(e){return e.key==="Enter"&&!e.shiftKey&&!e.isComposing&&e.keyCode!==229&&!e.repeat}
 function lnk(text,title,fn){const b=el("button","lnk",text);b.type="button";b.title=title;b.onclick=e=>{e.stopPropagation();fn()};return b}
 async function delComment(i,x){if(!confirm("Delete this comment?\n\n"+(x.text.length>200?x.text.slice(0,200)+"…":x.text)))return;
  const j=await sendComment(i,{delete:x.id});if(j)setComments(i,j.comments)}
@@ -240,12 +252,12 @@ async function delComment(i,x){if(!confirm("Delete this comment?\n\n"+(x.text.le
 function cmtPanel(i){const k=key(i),w=el("div","cwrap"+(openCmt.has(k)?" on":"")),p=el("div","cmts");w.append(p);
  for(const x of i.comments||[]){const c=el("div","c"),at=el("span","at",ago(x.at));
   at.title=full(x.at)+(x.edited?"\nedited "+full(x.edited):"");if(x.edited)at.append(el("div","ed","edited"));const ln=el("span","ln");
-  if(edits[x.id]!=null){const ta=el("textarea","cmtin");ta.rows=2;ta.maxLength=MAX_COMMENT;ta.value=edits[x.id];
-   ta.oninput=()=>{edits[x.id]=ta.value};const cancel=()=>{delete edits[x.id];redraw()};
+  if(edits[x.id]!=null){const ta=el("textarea","cmtin");ta.rows=2;ta.maxLength=MAX_COMMENT;ta.value=edits[x.id];ta.dataset.cid=x.id;
+   ta.oninput=()=>{edits[x.id]=ta.value};const cancel=()=>{delete edits[x.id];redrawRow(i)};
    ta.onkeydown=e=>{if(sendKey(e)){e.preventDefault();saveEdit(i,x,ta)}else if(e.key==="Escape")cancel()};
    ln.append(lnk("save","Save the change (Enter; Shift+Enter for a new line)",()=>saveEdit(i,x,ta))," · ",lnk("cancel","Keep the comment as it was (Esc)",cancel));
    c.append(at,ta,ln);if(editFocus===x.id){editFocus=null;queueMicrotask(()=>{if(ta.isConnected)ta.focus({preventScroll:true})})}}
-  else{ln.append(lnk("edit","Change this comment",()=>{edits[x.id]=x.text;editFocus=x.id;redraw()})," · ",lnk("delete","Delete this comment (asks first)",()=>delComment(i,x)));
+  else{ln.append(lnk("edit","Change this comment",()=>{edits[x.id]=x.text;editFocus=x.id;redrawRow(i)})," · ",lnk("delete","Delete this comment (asks first)",()=>delComment(i,x)));
    c.append(at,el("div","tx",x.text),ln)}
   p.append(c)}
  const ta=el("textarea","cmtin");ta.rows=2;ta.maxLength=MAX_COMMENT;ta.placeholder="Add a comment (Enter to add, Shift+Enter for a new line)";ta.value=drafts[k]||"";
@@ -458,7 +470,7 @@ async function poll(){clearTimeout(pollTimer);if(stopped||polling)return;polling
  polling=false;clearTimeout(pollTimer);if(!stopped)pollTimer=setTimeout(poll,2000)}
 window.addEventListener("storage",e=>{if(e.key==="seen"||e.key==="seenAsk"){try{const v=JSON.parse(e.newValue||"{}")||{};
  if(e.key==="seen")seen=v;else seenAsk=v}catch(x){}patch()}
- if(e.key==="pins"){readPins(e.newValue);if(data)redraw()}});   // the app window and a tab stay in step
+ if(e.key==="pins"){readPins(e.newValue);if(data)rebuild()}});   // the app window and a tab stay in step
 function selecting(){const x=getSelection();return!x.isCollapsed&&($("#main").contains(x.anchorNode)||$("#diffwarn").contains(x.anchorNode))}
 // New data re-sorts the rows, so a click landing during a rebuild can hit another row (issue #3). What a row says
 // (status text, dot, pending count, live label, diff buttons) always updates in place (takeStatus, takeDiff, patch);
@@ -479,7 +491,10 @@ addEventListener("blur",()=>{pressAt=0;closeMenu()});
 function pressing(){return pressAt&&Date.now()-pressAt<10000}   // a press with no release (scrollbar) ends after 10 s
 function over(){return!!document.querySelector("#main :is(.row,h2,button):hover,#diffwarn:hover,header:hover")}
 function away(){return document.hidden}
-function holding(){return pressing()||selecting()||!!document.querySelector("#main textarea.cmtin:focus")||!!document.querySelector(".repomenu")||!!document.querySelector("#pill:hover")||
+// typing(): a comment box has the cursor and a key, the pointer or the wheel moved in the last STILL ms; a box
+// merely left focused does not hold the list (a rebuild puts the cursor back, see render()).
+function typing(){return!!document.querySelector("#main textarea.cmtin:focus")&&Date.now()-lastMove<STILL}
+function holding(){return pressing()||selecting()||typing()||!!document.querySelector(".repomenu")||!!document.querySelector("#pill:hover")||
  (!away()&&over()&&Date.now()-lastMove<STILL)}
 function later(){stale=true}
 function apply(d){keepStarted(d);data=d;setAreas(d.areas);$("#wslbox").hidden=!d.wsl;for(const id in leaving)fresh.add(id)}
@@ -506,7 +521,7 @@ function pill(){const p=$("#pill"),n=moves(),re=!n&&pending&&order(pending)!==or
  if(n)p.textContent=n+(n>1?" changes":" change")+" waiting: show";else if(re)p.textContent="list updated: show"}
 $("#pill").onclick=()=>show();
 let waitDue=false;   // "Waiting for me" is ticked and the waiting set changed: show unless pressing, selecting or a menu is open
-setInterval(()=>{if(!data)return;if(onlyWaiting&&waitDue&&!pressing()&&!selecting()&&!document.querySelector(".repomenu")&&!document.querySelector("#main textarea.cmtin:focus")){waitDue=false;show();return}
+setInterval(()=>{if(!data)return;if(onlyWaiting&&waitDue&&!pressing()&&!selecting()&&!document.querySelector(".repomenu")&&!typing()){waitDue=false;show();return}
  if((pending||stale)&&!holding())show();else pill()},1000);
 function rebuild(){if(data&&holding())later();else show()}   // every automatic rebuild goes through here
 function row(i){const r=el("div","row "+(i.state||"legacy")+(open.has(key(i))?" open":"")+(isPinned(i)?" pinned":""));r.dataset.k=key(i);r.dataset.state=i.state||"legacy";
@@ -584,6 +599,11 @@ function sets(){const showDone=$("#done").checked;return GROUPS.filter(g=>g[0]!=
 function render(){if(!data)return;stale=false;const fa=document.activeElement,fr=fa&&fa.closest&&fa.closest("#main .row[data-k]"),
   fk=fr&&fa.matches(":focus-visible")?[fr.dataset.k,[...fr.querySelectorAll("button")].indexOf(fa)]:null;queueMicrotask(()=>{if(!fk)return;
   const r=document.querySelector(`#main .row[data-k="${CSS.escape(fk[0])}"]`),b=r&&r.querySelectorAll("button")[fk[1]];if(b)b.focus({preventScroll:true})});
+ // a comment box that had the cursor gets it back, at the same place (its text is kept in drafts / edits)
+ const ct=fa&&fa.matches&&fa.matches("#main textarea.cmtin")?[fr.dataset.k,fa.dataset.cid||"",fa.selectionStart,fa.selectionEnd]:null;
+ if(ct)queueMicrotask(()=>{const r=document.querySelector(`#main .row[data-k="${CSS.escape(ct[0])}"]`);
+  const t=r&&(ct[1]?r.querySelector(`textarea.cmtin[data-cid="${CSS.escape(ct[1])}"]`):r.querySelector(".cmts>textarea"));
+  if(t){t.focus({preventScroll:true});try{t.setSelectionRange(ct[2],ct[3])}catch(e){}}});
  shownRunning=new Set([...data.groups.running,...Object.values(data.groups).flat().filter(held)].map(i=>i.id));const m=$("#main");m.replaceChildren();diffWarnings();
  const shown=sets();for(const k of[...only])if(!shown.some(([g])=>g[0]===k))only.delete(k);
  // Done is the last chip; while it is off an invisible one keeps its place, so nothing moves when it is ticked.

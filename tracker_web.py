@@ -205,8 +205,13 @@ def read_comments(strict=False):
 
 
 def _clean(c):
-    return {k: [x for x in v if isinstance(x, dict) and isinstance(x.get("text"), str)]
-            for k, v in c.items() if isinstance(k, str) and isinstance(v, list)}
+    return {k: [x for x in v if _usable(x)] for k, v in c.items() if isinstance(k, str) and isinstance(v, list)}
+
+
+def _usable(x):
+    """A comment the page can show, edit and delete: a dict with a string text and a non-empty string id. Others
+    (a hand edit, a later version) stay in the file untouched."""
+    return isinstance(x, dict) and isinstance(x.get("text"), str) and isinstance(x.get("id"), str) and x["id"] != ""
 
 
 def _replace(tmp, dst, tries=10):
@@ -243,6 +248,9 @@ def comment(body):
     if not r:
         return False, "not found"
     ids = [r["id"]] + list(r["owned"])
+    for k in ("edit", "delete"):
+        if k in body and not (isinstance(body[k], str) and body[k]):
+            return False, "bad comment id"
     text, gone, edited = body.get("text"), body.get("delete"), body.get("edit")
     if gone is None and (not isinstance(text, str) or not text.strip()):
         return False, "empty comment"
@@ -260,7 +268,7 @@ def _change_comments(r, ids, text, gone, edited=None):
     if any(i in c and not isinstance(c[i], list) for i in ids):
         t.log(f"web comments: {COMMENTS_FILE} has a non-list entry for {r['name']}; nothing changed")
         return False, f"cannot read this row's entry in {COMMENTS_FILE}, nothing changed (see tracker.log)"
-    mine = lambda i: [x for x in c.get(i, []) if isinstance(x, dict) and isinstance(x.get("text"), str)]
+    mine = lambda i: [x for x in c.get(i, []) if _usable(x)]
     if gone is not None:
         hit = next((i for i in ids for x in mine(i) if x.get("id") == gone), None)
         if hit is None:
