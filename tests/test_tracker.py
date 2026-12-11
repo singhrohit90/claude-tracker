@@ -418,6 +418,29 @@ def _row(sid, state, name=None, **kw):
     return r
 
 
+class BackupLink(unittest.TestCase):
+    """The page's "Last backup" text links to the backup repo's web page."""
+
+    def test_web_url_of_each_address_form_never_keeps_a_login(self):
+        for remote, url in (("https://github.com/o/r.git", "https://github.com/o/r"),
+                            ("git@github.com:o/r.git", "https://github.com/o/r"),
+                            ("ssh://git@github.com/o/r.git", "https://github.com/o/r"),
+                            ("https://user:secret@github.com/o/r", "https://github.com/o/r"),
+                            ("https://host.example:8443/o/r.git/", "https://host.example:8443/o/r"),
+                            ("C:/x/y", ""), ("file:///x", ""), ("", ""), ("javascript:alert(1)", "")):
+            self.assertEqual(tracker.web_url(remote), url, remote)
+
+    def test_backup_url_reads_origin_from_the_clone_config(self):
+        with tempfile.TemporaryDirectory() as d, unittest.mock.patch.dict(os.environ, {"TRACKER_BACKUP": d}):
+            self.assertEqual(tracker.backup_url(), "")                            # no clone: no link
+            os.makedirs(os.path.join(d, ".git"))
+            with open(os.path.join(d, ".git", "config"), "w") as f:
+                f.write('[core]\n\tbare = false\n[remote "upstream"]\n\turl = https://github.com/x/other.git\n'
+                        '[remote "origin"]\n\turl = git@github.com:me/backup.git\n\tfetch = +refs/heads/*\n')
+            self.assertEqual(tracker.backup_url(), "https://github.com/me/backup")   # origin, not another remote
+            self.assertEqual(tracker.last_backup()["url"], "https://github.com/me/backup")
+
+
 class PhoneView(unittest.TestCase):
     """Issue #34: README.md and phone-view.png written into the backup clone for the GitHub phone app."""
 
@@ -628,9 +651,9 @@ class Backup(unittest.TestCase):
             with unittest.mock.patch.dict(os.environ, {"TRACKER_HOME": tmp}):
                 self.assertEqual(tracker.last_backup(), {"ok_at": "2026-12-01T13:00:01+08:00",
                                                          "last_at": "2026-12-02T13:00:02+08:00",
-                                                         "last": "backup failed: push failed", "set": False})
+                                                         "last": "backup failed: push failed", "set": False, "url": ""})
             with unittest.mock.patch.dict(os.environ, {"TRACKER_HOME": os.path.join(tmp, "none")}):
-                self.assertEqual(tracker.last_backup(), {"ok_at": "", "last_at": "", "last": "", "set": False})
+                self.assertEqual(tracker.last_backup(), {"ok_at": "", "last_at": "", "last": "", "set": False, "url": ""})
 
 
 class Cost(unittest.TestCase):

@@ -431,6 +431,12 @@ class Web(unittest.TestCase):
         with open(self.comments_file(), encoding="utf-8") as f:
             self.assertEqual([x["text"] for x in json.load(f)["bbbb2222"]], ["no id", "empty id"])   # kept
 
+    def test_page_backup_text_links_to_the_repo(self):
+        page = self.get("/")
+        self.assertIn('if(/^https:\\/\\//.test(b.url||"")){const a=el("a",null,t);a.href=b.url;a.target="_blank";'
+                      'a.rel="noopener noreferrer";s.append(a)}else s.append(t);', page)
+        self.assertIn("url", json.loads(self.get("/api/sessions"))["backup"])
+
     def test_page_release_review_fixes(self):
         page = self.get("/")
         self.assertIn("if(sending.has(k))return;sending.add(k);ta.readOnly=true;", page)   # no double add

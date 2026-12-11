@@ -487,7 +487,9 @@ deleted or lost after a backup can be got back from the backup repo's history. T
    backup right away. The last line should start with `backup:`; `backup failed: ...` says what to fix.
    With WSL set up, the WSL files go under `wsl/` in the backup.
 3. Check: `Get-ScheduledTask -TaskName claude-tracker-backup` shows `Ready`. Each run adds a `backup: ...` line
-   to `tracker.log`, and the page shows the last backup (red if it failed) and a **Back up now** button.
+   to `tracker.log`, and the page shows the last backup (red if it failed) and a **Back up now** button. Click
+   the "Last backup ..." text to open the backup repo's page (the phone view) in the browser; it is built from the
+   clone's `origin` address, without any login in it.
 
 **Phone view.** Each backup also writes `README.md` and `phone-view.png` into the backup repo, so opening the
 repo in the GitHub app (or on github.com) on your phone shows your Running and Parked sessions: a dark screenshot

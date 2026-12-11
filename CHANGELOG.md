@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- Page: the "Last backup ..." text links to the backup repo's page, built from the backup clone's `origin`
+  address (SSH addresses become their `https://` page; a login in the address is never shown).
+
 ## v1.9.0 (2026-12-12)
 
 Tested on Windows 11; test suite also run in WSL (Ubuntu 24.04).
