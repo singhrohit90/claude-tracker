@@ -285,7 +285,8 @@ python tracker.py open-app             # open the taskbar app's window (Notifica
   [docs/diff-provider.md](docs/diff-provider.md) works.
   On Windows the page watches each diff until its viewer closes: if the repo changed meanwhile (git-pushdiff
   then exits 3), a red box at the top of the page shows its warning until you dismiss it.
-- **Light / System / Dark** (in the bar above the list, after the checkboxes) picks the colour theme. **System** (the
+- **Theme ▾** (in the bar above the list, after the checkboxes) opens a menu to pick the colour theme: Light,
+  System or Dark; the button shows the choice. **System** (the
   default) follows the browser's light/dark mode, which by default is the Windows setting; Light or Dark is saved
   in this browser only. Opening or closing a row slides its details, with no animation when Windows animation
   effects are off.

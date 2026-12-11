@@ -6,6 +6,7 @@
   me, ❓ patterns, 📌 Pinned), State (the groups), Where (Windows / WSL) and Project (areas), with the last backup
   and **Back up now** at its bottom. They work as before (tick boxes, **All**); in a narrow window the sidebar
   sits above the list.
+- Page: the Light / System / Dark switch is now a **Theme ▾** menu, like **Server ▾**; the button shows the choice.
 - Page: the "Last backup ..." text links to the backup repo's page, built from the backup clone's `origin`
   address (SSH addresses become their `https://` page; a login in the address is never shown).
 

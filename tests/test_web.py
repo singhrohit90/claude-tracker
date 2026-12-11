@@ -484,8 +484,12 @@ class Web(unittest.TestCase):
         self.assertIn('localStorage.getItem("theme")', head)          # applied before the first paint
         self.assertIn(":root[data-theme=dark]{", page)                  # Dark forces the dark colours
         self.assertIn(":root:not([data-theme=light])", page)            # Light overrides a dark system
-        for t in ("light", "system", "dark"):
-            self.assertIn(f'data-t="{t}"', page)
+        self.assertIn('const THEMES=[["light","Light",', page)             # a menu like Server, not three buttons
+        self.assertIn('["system","System",', page)
+        self.assertIn('["dark","Dark",', page)
+        self.assertIn('<button class="btn" id="theme" aria-haspopup="menu"', page)
+        self.assertIn('$("#theme").textContent="Theme: "+', page)            # the button names the choice
+        self.assertNotIn('class="seg"', page)
         # v1.7.0 review: the switch sits in row 2 (done/headless/WSL), not beside the changing backup text
         row2 = page[page.index('id="headless"'):page.index('id="stop"')]
         self.assertIn('id="theme"', row2)

@@ -12,10 +12,6 @@ try{const t=localStorage.getItem("theme");if(t==="light"||t==="dark")document.do
 --line:#262c38;--hover:#1e2430;--accent:#7c95ff;--work:#12b76a;--sweep:#c4fadf}}
 :root[data-theme=dark]{--bg:#0f1218;--card:#171b23;--ink:#e6e9ef;--muted:#98a2b3;
 --line:#262c38;--hover:#1e2430;--accent:#7c95ff;--work:#12b76a;--sweep:#c4fadf}
-.seg{display:inline-flex;border:1px solid var(--line);border-radius:7px;overflow:hidden;background:var(--card)}
-.seg button{all:unset;cursor:pointer;padding:3px 9px;font-size:12px;color:var(--muted);transition:background .15s,color .15s}
-.seg button+button{border-left:1px solid var(--line)}.seg button:hover{color:var(--ink)}
-.seg button[aria-pressed=true]{background:var(--hover);color:var(--ink)}.seg button:focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
 *{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);
 font:14px/1.45 system-ui,-apple-system,"Segoe UI",sans-serif}
 header{position:sticky;top:0;z-index:2;background:var(--bg);border-bottom:1px solid var(--line);
@@ -153,7 +149,7 @@ border-right:0;border-bottom:1px solid var(--line);flex-flow:row wrap;gap:8px 24
   <label class="small" title="Sessions closed with /close or dismissed"><input type="checkbox" id="done"> done</label>
   <label class="small" title="Automated runs (claude -p), and session IDs left behind by /clear"><input type="checkbox" id="headless"> headless</label>
   <label class="small" id="wslbox" hidden title="Show Claude sessions running in WSL. Reading them starts WSL if it has stopped, and keeps it running while this page is open."><input type="checkbox" id="wsl"> WSL</label>
-  <span class="seg" id="theme" role="group" aria-label="Theme"><button data-t="light" title="Light theme">Light</button><button data-t="system" title="Follow the Windows light or dark setting">System</button><button data-t="dark" title="Dark theme">Dark</button></span>
+  <button class="btn" id="theme" aria-haspopup="menu" title="Colour theme: Light, System (follows the Windows setting) or Dark">Theme ▾</button>
   <button class="btn" id="stop" title="Restart the local page server (loads new code after git pull or a checkout), or stop it">Server ▾</button>
   </div></div>
 </header>
@@ -756,10 +752,19 @@ async function askTest(test,again){const my=++askSeq,res=$("#askres");if(test)re
 $("#asktest").onclick=()=>askTest(true);
 $("#asktext").onkeydown=e=>{if(e.key==="Enter"&&(e.ctrlKey||e.metaKey)){e.preventDefault();askTest(true)}};
 $("#q").oninput=redraw;$("#done").onchange=redraw;$("#headless").onchange=()=>load();
+// Theme: a menu like Server, with the current choice ticked; the button names it ("Theme: Dark").
+const THEMES=[["light","Light","Light theme"],["system","System","Follow the Windows light or dark setting"],["dark","Dark","Dark theme"]];
+let theme="system";
 function setTheme(t,save){const h=document.documentElement;if(t==="light"||t==="dark")h.dataset.theme=t;else{t="system";delete h.dataset.theme}
  if(save)try{t==="system"?localStorage.removeItem("theme"):localStorage.setItem("theme",t)}catch(e){}
- for(const b of document.querySelectorAll("#theme button"))b.setAttribute("aria-pressed",String(b.dataset.t===t))}
-setTheme(document.documentElement.dataset.theme,false);for(const b of document.querySelectorAll("#theme button"))b.onclick=()=>setTheme(b.dataset.t,true);
+ theme=t;$("#theme").textContent="Theme: "+THEMES.find(x=>x[0]===t)[1]+" ▾"}
+setTheme(document.documentElement.dataset.theme,false);
+$("#theme").onclick=e=>{e.stopPropagation();const open=document.querySelector(".repomenu");closeMenu();if(open&&open.dataset.k==="theme")return;
+ const m=el("div","repomenu"),b=$("#theme");m.dataset.k="theme";m.setAttribute("role","menu");
+ for(const[t,label,tip]of THEMES){const x=el("button","btn",(t===theme?"✓ ":"\u2003")+label);x.dataset.t=t;x.title=tip;x.setAttribute("role","menuitemradio");
+  x.setAttribute("aria-checked",String(t===theme));x.onclick=ev=>{ev.stopPropagation();closeMenu();setTheme(t,true)};m.append(x)}
+ m.onclick=ev=>ev.stopPropagation();document.body.append(m);const r=b.getBoundingClientRect();
+ m.style.top=Math.min(r.bottom+4,innerHeight-m.offsetHeight-8)+"px";m.style.left=Math.max(8,Math.min(r.right-m.offsetWidth,innerWidth-m.offsetWidth-8))+"px"};
 try{$("#wsl").checked=localStorage.getItem("wsl")!=="0"}catch(e){$("#wsl").checked=true}
 $("#wsl").onchange=()=>{try{localStorage.setItem("wsl",$("#wsl").checked?"1":"0")}catch(e){}load();poll()};restoreState();load();poll();setInterval(()=>load(true),30000);
 document.addEventListener("visibilitychange",()=>{pressAt=0;if(document.hidden)closeMenu();else{load(true);poll()}});
