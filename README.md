@@ -218,7 +218,8 @@ python tracker.py open-app             # open the taskbar app's window (Notifica
   new reply) updates every 2 s; the full list every 30 s. What a row says updates in place at the next 30 s refresh: its name (after `/rename`), status text ("running, 5 min ago", "exited just now"), dot
   colour, pending count, live label and diff buttons. Only changes that move rows (a session changing group,
   a new or removed row) wait while you are using the list, so a click never lands on a row that just moved:
-  while a button is pressed, text is selected or a repo menu is open, while the pointer rests on the
+  while a button is pressed, text is selected, a repo menu is open or a comment box has the cursor, while the
+  pointer rests on the
   **N changes waiting: show** button at the bottom, and while the pointer is over the list or the header (a row,
   a heading, the red warnings box, a filter) and you moved it, scrolled or typed in the last 10 s. They show at
   once when the tab is hidden, within a second of the pointer leaving the list and header, after 10 s of a still
@@ -227,14 +228,15 @@ python tracker.py open-app             # open the taskbar app's window (Notifica
   of them moving is dropped with a note to click again, and so is the first click after rows moved under a
   pointer that has not moved since.
   With **Waiting for me** ticked, the list updates as soon as a session starts or stops waiting (unless a button
-  is pressed, text is selected or a repo menu is open).
+  is pressed, text is selected, a repo menu is open or a comment box has the cursor).
 - **Pin (📌).** Point at a row and click the 📌 before its name to pin it: it then shows first in its own group
-  (Parked, Ended, ...; in Running, before the rows waiting for you), with the 📌 always visible. Click it again to
-  unpin. The **📌 Pinned** chip shows only pinned rows, and **Unpin all** (shown while anything is pinned) clears
-  every pin. Pins are kept in this browser (the app window and a browser tab share them), not on the server, so
-  the phone view and another browser do not show them. A pin stays when its row leaves the list (Done unticked,
-  WSL off) and shows again when the row comes back.
-- **Comments (💬).** Notes of your own on a session, for example what you were testing in it. Expand the row and
+  (Parked, Ended without /park or /close, ...; in Running, before the rows waiting for you), with the 📌 always
+  visible. Click it again to unpin. The **📌 Pinned** chip shows only pinned rows, and **Unpin all** (shown while
+  anything is pinned; asks first) clears every pin. Pins are kept in this browser (the taskbar app shares them
+  with tabs of the browser it was installed from), not on the server, so the phone view and another browser do
+  not show them. A pin stays on its row after `/clear`, and when its row leaves the list (Done unticked, WSL off)
+  it shows again when the row comes back.
+- **Comments (💬).** Notes of your own on a session, for example what you were testing in it. Expand the row (click it) and
   click **💬 Add comment** (or **💬 Comments (N)**): type in the box and press Enter (Shift+Enter for a new line) or click **Add comment**;
   each comment shows when it was added, with small **edit** and **delete** links: edit changes the text in
   place (save with Enter, cancel with Esc; the comment then says "edited"), delete asks first and removes
@@ -243,7 +245,7 @@ python tracker.py open-app             # open the taskbar app's window (Notifica
   The search box also finds words in comments. Up to 2,000 characters each. Comments are kept by the page
   server in `~/.claude/tracker-comments.json` (Files), so every browser and the app window show them; they stay
   on the row after `/clear`. Text typed but not added stays in the box when the list refreshes. Not on old
-  Notion rows.
+  rows imported from Notion by an earlier version (`tracker-legacy.json`), which have no session ID.
 - **Folder (📂).** Click a row's folder path to open it in File Explorer (brought to the front). WSL folders
   open through `\\wsl.localhost\<distro>`.
 - **diff.** Shows what a repo has committed and not pushed. A row gets a **diff** button when its folder is a
@@ -470,8 +472,8 @@ file that does not parse is ignored as a whole, and `python tracker.py selftest`
 ## Back up (optional)
 
 The data files (`session-events.jsonl`, `session-intent.jsonl`, `tracker-legacy.json`) are all the tracker
-needs to rebuild its lists; the backup also copies your row comments (`tracker-comments.json`), so it is the
-place to get a deleted or lost comment back (the repo's history). To keep a daily copy in a private Git repo of your own:
+needs to rebuild its lists; the backup also copies your row comments (`tracker-comments.json`), so a comment
+deleted or lost after a backup can be got back from the backup repo's history. To keep a daily copy in a private Git repo of your own:
 
 1. Create an empty **private** repo, for example on GitHub (do not let it add a README: the phone view below
    writes its own). The backup contains session names and folder paths, so do not make it public. Git must be able to push to it without asking (for example, you pushed to
@@ -578,7 +580,7 @@ To use another port than 47321, set it for your user:
    ```
 6. Delete the clone. If you want no trace, also delete these from `$env:USERPROFILE\.claude`:
    `session-events.jsonl`, `session-intent.jsonl`, `tracker-legacy.json`, `tracker.log`, `tracker-config.json`,
-   `tracker-wsl.json`, `diff-warnings.json`, `toast-icon.png`, `restart.log`, `notify-sent.json`, `tracker-backup\` and `settings.json.bak-*`. Do **not** delete `sessions\` or `projects\`:
+   `tracker-comments.json`, `tracker-wsl.json`, `diff-warnings.json`, `toast-icon.png`, `restart.log`, `notify-sent.json`, `tracker-backup\` and `settings.json.bak-*`. Do **not** delete `sessions\` or `projects\`:
    they are Claude Code's own (your session history).
 
 Check: `tracker.py hook` no longer appears in `settings.json`, and a new session says `/park` is unknown.
@@ -594,7 +596,7 @@ Check: `tracker.py hook` no longer appears in `settings.json`, and a new session
 | `~/.claude/session-intent.jsonl` | Park and done marks (`/park`, `/close`, dismiss) |
 | `~/.claude/tracker-legacy.json` | Old rows with no session ID (from an earlier version; most installs have none) |
 | `~/.claude/tracker.log` | Hook errors, backup results, page actions (`web diff:`, `web dismiss:` ...), config problems |
-| `~/.claude/tracker-comments.json` | Your comments on session rows (💬 on the page), by session ID |
+| `~/.claude/tracker-comments.json` | Windows only: your comments on session rows (💬 on the page, Windows and WSL rows), by session ID; written by the page server |
 | `~/.claude/diff-warnings.json` | Windows only: warnings from diff runs (the repo changed while the viewer was open), until dismissed on the page |
 | `~/.claude/toast-icon.png` | Windows only: the notifications' icon, written by the page server |
 | `~/.claude/restart.log` | Errors of the server that **Restart server** started (empty when it started fine) |
@@ -682,7 +684,8 @@ opening a browser.
     take a second, and PowerShell several);
   - the page server binds `127.0.0.1`, checks the Host header and a per-run token on every POST, and takes only
     a row's ID from the page (the server looks up the folder itself; for diff also a repo name, checked
-    against the repos it finds in that folder; for a comment also its text, stored as text and never run);
+    against the repos it finds in that folder; for a comment also its text, and for an edit or delete the comment's ID; the text is stored as text and
+    never run);
   - child processes start with `CREATE_NO_WINDOW`, never detached; a notification starts one Windows
     PowerShell (`notify.ps1`, run as `-EncodedCommand`, text in environment variables only), and only when a session is blocked;
     **Restart server** starts one `tracker.py serve --no-browser` the same way, after the old server has closed its port;
