@@ -210,8 +210,13 @@ python tracker.py open-app             # open the taskbar app's window (Notifica
   shows the sum of its parts. It needs the [status-line](https://github.com/singhrohit90/status-line) script
   (v1.1.0 or newer) as your status line: it saves the cost to `~/.claude/session-cost/`, which `install` and
   `wsl-setup` create. Sessions with no status line (headless runs, sessions before this was set up) show none.
-- **Filters** at the top: by group, by Windows / WSL, by project area (see below; one line for Windows areas and
-  one for WSL, and chips with no sessions are dimmed), "✋ Waiting for me", the **❓ patterns** panel and "📌 Pinned".
+- **Filters** in the sidebar on the left (above the list in a window narrower than about 1030 pixels): under
+  **Views** "✋ Waiting for me", the **❓ patterns** panel and "📌 Pinned"; under **State** the groups; under
+  **Where** Windows / WSL (shown once WSL is set up or has sessions); under **Project** the project areas (see
+  below; Windows areas, then WSL areas, and filters with no sessions are dimmed). Each filter is a tick box, and
+  several can be ticked; **All** clears the others. The last backup and **Back up now** are at the bottom of the
+  sidebar. The search box, Expand / Collapse all, the done / headless / WSL boxes, the theme and **Server ▾**
+  stay in the bar above the list.
   Ticking the **headless** checkbox also shows `claude -p` runs (Claude Code run by scripts, with no window) and the session IDs a
   session leaves behind when you type `/clear`. Click a group heading to collapse it. A session that just
   ended stays in Running for 4 s with "exiting…", "parking…" or "closing…". The live status (working, ✋, ❓,
@@ -220,11 +225,11 @@ python tracker.py open-app             # open the taskbar app's window (Notifica
   a new or removed row) wait while you are using the list, so a click never lands on a row that just moved:
   while a button is pressed, text is selected, a repo menu is open or a comment box has the cursor, while the
   pointer rests on the
-  **N changes waiting: show** button at the bottom, and while the pointer is over the list or the header (a row,
-  a heading, the red warnings box, a filter) and you moved it, scrolled or typed in the last 10 s. They show at
-  once when the tab is hidden, within a second of the pointer leaving the list and header, after 10 s of a still
+  **N changes waiting: show** button at the bottom, and while the pointer is over the list, the bar above it or
+  the sidebar (a row, a heading, the red warnings box, a filter) and you moved it, scrolled or typed in the last 10 s. They show at
+  once when the tab is hidden, within a second of the pointer leaving the list, bar and sidebar, after 10 s of a still
   pointer, or when you click that button (it reads "list updated: show" when only the order changed). Searching,
-  a filter or Expand/Collapse all also shows them. A click on the list, header or warnings within half a second
+  a filter or Expand/Collapse all also shows them. A click on the list, bar, sidebar or warnings within half a second
   of them moving is dropped with a note to click again, and so is the first click after rows moved under a
   pointer that has not moved since.
   With **Waiting for me** ticked, the list updates as soon as a session starts or stops waiting (unless a button
@@ -280,7 +285,7 @@ python tracker.py open-app             # open the taskbar app's window (Notifica
   [docs/diff-provider.md](docs/diff-provider.md) works.
   On Windows the page watches each diff until its viewer closes: if the repo changed meanwhile (git-pushdiff
   then exits 3), a red box at the top of the page shows its warning until you dismiss it.
-- **Light / System / Dark** (in the header, after the checkboxes) picks the colour theme. **System** (the
+- **Light / System / Dark** (in the bar above the list, after the checkboxes) picks the colour theme. **System** (the
   default) follows the browser's light/dark mode, which by default is the Windows setting; Light or Dark is saved
   in this browser only. Opening or closing a row slides its details, with no animation when Windows animation
   effects are off.
@@ -383,7 +388,7 @@ Notes:
 
 ## Project areas (optional)
 
-The filters at the top of the page are the same for everyone: group, Windows / WSL, "✋ Waiting for me" and
+The filters in the sidebar are the same for everyone: group, Windows / WSL, "✋ Waiting for me" and
 **❓ patterns**.
 Your own settings go in one file, `$env:USERPROFILE\.claude\tracker-config.json`, which is not in the repo:
 

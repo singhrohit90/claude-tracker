@@ -19,9 +19,24 @@ try{const t=localStorage.getItem("theme");if(t==="light"||t==="dark")document.do
 *{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);
 font:14px/1.45 system-ui,-apple-system,"Segoe UI",sans-serif}
 header{position:sticky;top:0;z-index:2;background:var(--bg);border-bottom:1px solid var(--line);
-padding:12px max(24px,calc((100% - 1552px)/2));display:flex;gap:12px;align-items:flex-start;flex-wrap:wrap}
+padding:12px 24px;display:flex;gap:12px;align-items:flex-start;flex-wrap:wrap}
+/* Filters in a sidebar on the left: sticky, scrolls on its own when taller than the window; the page itself
+   stays the one scroller (saved scroll position, moved-rows guard). Under 1030px it sits above the list. */
+#shell{display:flex;align-items:flex-start}#body{flex:1;min-width:0}
+#side{flex:none;width:244px;position:sticky;top:0;height:100vh;overflow-y:auto;box-sizing:border-box;padding:16px 10px 12px;
+background:var(--card);border-right:1px solid var(--line);display:flex;flex-direction:column;gap:16px}
+#side h1{padding:0 8px;margin:0}#side .sec h2{margin:0 0 4px;padding:0 8px;font-size:11px;font-weight:600;letter-spacing:.06em;
+text-transform:uppercase;color:var(--muted)}#side .sec:has(>.counts:empty){display:none}
+#side .counts{flex-direction:column;flex-wrap:nowrap;gap:1px}
+#side .chip{display:flex;align-items:center;gap:0;border:0;border-radius:7px;padding:5px 8px;background:none;text-align:left;min-height:30px}
+#side .chip:hover{background:var(--hover)}#side .chip b{margin-left:auto;padding-left:8px;text-align:right;color:var(--muted);font-weight:500}
+#side .chip.on{background:var(--hover);color:var(--ink);font-weight:600;box-shadow:inset 3px 0 0 var(--accent)}#side .chip.on b{color:var(--ink)}
+#side .chip:focus-within{outline:2px solid var(--accent);outline-offset:-2px}#side .chip input{flex:none}
+#side .areagrid{display:flex;flex-direction:column;gap:1px}#side .areagrid .envlbl{padding:8px 8px 2px;font-weight:600}
+#side .counts>.small{padding:4px 8px;white-space:normal}#side #unpinall{align-self:flex-start;margin:2px 8px}
+#side .foot2{margin-top:auto;padding:10px 8px 0;border-top:1px solid var(--line);display:flex;flex-direction:column;gap:6px;align-items:flex-start}
 html{scrollbar-gutter:stable}
-h1{font-size:18px;margin:0 6px 0 0}.counts{display:flex;gap:6px;flex-wrap:wrap}
+h1{font-size:18px;margin:0}.counts{display:flex;gap:6px;flex-wrap:wrap}
 .filters{flex:1 1 500px;min-width:0;display:flex;flex-direction:column;gap:6px}
 .chip{border:1px solid var(--line);border-radius:999px;padding:3px 8px;background:var(--card);cursor:pointer;
 color:var(--ink);font:inherit}.chip b{display:inline-block;min-width:3ch;margin-left:4px;font-variant-numeric:tabular-nums}.chip input{margin:0 6px 0 0;vertical-align:-1px;accent-color:var(--accent)}.chip.on{border-color:var(--accent);color:var(--accent)}
@@ -39,7 +54,7 @@ button.primary{background:var(--accent);border-color:var(--accent);color:#fff}
 #bkinfo .fail{color:var(--warn)}#bkinfo a{color:inherit;text-decoration:none}#bkinfo a:hover{text-decoration:underline}@keyframes blink{to{visibility:hidden}}
 @media (prefers-reduced-motion:reduce){#bkinfo.stale{animation:none;text-decoration:underline wavy}}
 #banner{display:none;background:var(--warn);color:#fff;padding:8px 24px;font-size:13px}#banner.show{display:block}
-main{padding:4px 24px 48px;max-width:1600px;margin:0 auto}
+main{padding:4px 24px 48px;max-width:1600px}
 section h2{font-size:12px;text-transform:uppercase;letter-spacing:.06em;color:var(--muted);margin:20px 0 6px}
 section h2 button{all:unset;cursor:pointer;display:inline-flex;gap:8px;align-items:center;padding:2px 6px 2px 0;border-radius:4px}
 section h2 button:hover{color:var(--ink)}section h2 button:focus-visible{outline:2px solid var(--accent)}
@@ -113,12 +128,23 @@ border-radius:6px;padding:6px;resize:vertical}#askres b{display:block;margin-top
 overflow-wrap:anywhere;font-family:var(--mono);font-size:12px;max-height:240px;overflow:auto}
 #toast{position:fixed;bottom:18px;left:50%;transform:translateX(-50%);background:var(--ink);color:var(--bg);
 padding:8px 14px;border-radius:8px;opacity:0;transition:opacity .2s;pointer-events:none}#toast.show{opacity:1}
-@media (max-width:1020px){.line{grid-template-columns:16px 14px minmax(140px,1fr) 104px 120px 150px 40px 75px 60px 75px}.dirc{display:none}}
+@media (max-width:1264px){.line{grid-template-columns:16px 14px minmax(140px,1fr) 118px 120px 150px 40px 75px 60px 75px}.dirc{display:none}}
+@media (max-width:1030px){#shell{display:block}#side{position:static;width:auto;height:auto;overflow:visible;
+border-right:0;border-bottom:1px solid var(--line);flex-flow:row wrap;gap:8px 24px}#side .sec{min-width:200px}#side .foot2{margin-top:0;border-top:0;padding-top:0}}
 @media (max-width:800px){.line{grid-template-columns:16px 14px 1fr 110px 110px}.dirc,.pend,.cost,.art,.env,.cmt{display:none}}
 </style></head><body>
-<header>
+<div id="shell">
+<nav id="side" aria-label="Filters">
   <h1>Claude sessions</h1>
-  <div class="filters"><div class="counts" id="counts"></div><div class="counts" id="envs"></div><div class="counts" id="areas"></div><div class="counts" id="waits"></div><div class="counts" id="pins"></div></div>
+  <div class="sec"><h2>Views</h2><div class="counts" id="waits"></div><div class="counts" id="pins"></div></div>
+  <div class="sec"><h2>State</h2><div class="counts" id="counts"></div></div>
+  <div class="sec"><h2>Where</h2><div class="counts" id="envs"></div></div>
+  <div class="sec"><h2>Project</h2><div class="counts" id="areas"></div></div>
+  <div class="foot2"><span class="small" id="bkinfo"></span>
+  <button class="btn" id="backup" title="Copy the session files to your private backup repo now (README, Back up). The scheduled task does this every day at 13:00." hidden>Back up now</button></div>
+</nav>
+<div id="body">
+<header>
   <div class="tools"><div>
   <button class="btn" id="expand">Expand all</button>
   <button class="btn" id="collapse">Collapse all</button>
@@ -128,9 +154,6 @@ padding:8px 14px;border-radius:8px;opacity:0;transition:opacity .2s;pointer-even
   <label class="small" title="Automated runs (claude -p), and session IDs left behind by /clear"><input type="checkbox" id="headless"> headless</label>
   <label class="small" id="wslbox" hidden title="Show Claude sessions running in WSL. Reading them starts WSL if it has stopped, and keeps it running while this page is open."><input type="checkbox" id="wsl"> WSL</label>
   <span class="seg" id="theme" role="group" aria-label="Theme"><button data-t="light" title="Light theme">Light</button><button data-t="system" title="Follow the Windows light or dark setting">System</button><button data-t="dark" title="Dark theme">Dark</button></span>
-  </div><div>
-  <span class="small" id="bkinfo"></span>
-  <button class="btn" id="backup" title="Copy the session files to your private backup repo now (README, Back up). The scheduled task does this every day at 13:00." hidden>Back up now</button>
   <button class="btn" id="stop" title="Restart the local page server (loads new code after git pull or a checkout), or stop it">Server ▾</button>
   </div></div>
 </header>
@@ -142,6 +165,7 @@ padding:8px 14px;border-radius:8px;opacity:0;transition:opacity .2s;pointer-even
 <div id="banner"></div>
 <div id="diffwarn"></div>
 <main id="main"></main>
+</div></div>
 <div id="toast"></div><button id="pill" class="btn" hidden title="Rows are kept in place while you point at the list; click to show the newer list now"></button>
 <script>
 const TOKEN="__TOKEN__", RUN="__RUN__";
@@ -489,7 +513,7 @@ for(const ev of["pointermove","wheel","keydown"])addEventListener(ev,e=>{if(move
 addEventListener("scroll",()=>{lastMove=Date.now()},{capture:true,passive:true});
 addEventListener("blur",()=>{pressAt=0;closeMenu()});
 function pressing(){return pressAt&&Date.now()-pressAt<10000}   // a press with no release (scrollbar) ends after 10 s
-function over(){return!!document.querySelector("#main :is(.row,h2,button):hover,#diffwarn:hover,header:hover")}
+function over(){return!!document.querySelector("#main :is(.row,h2,button):hover,#diffwarn:hover,header:hover,#side:hover")}
 function away(){return document.hidden}
 // typing(): a comment box has the cursor and a key, the pointer or the wheel moved in the last STILL ms; a box
 // merely left focused does not hold the list (a rebuild puts the cursor back, see render()).
@@ -499,7 +523,7 @@ function holding(){return pressing()||selecting()||typing()||!!document.querySel
 function later(){stale=true}
 function apply(d){keepStarted(d);data=d;setAreas(d.areas);$("#wslbox").hidden=!d.wsl;for(const id in leaving)fresh.add(id)}
 // Rows on screen, as [key, top] pairs: compared before and after a rebuild to see whether anything moved.
-function onScreen(){const out=[];let n=0;for(const r of document.querySelectorAll("#main .row[data-k],#diffwarn .dw h3,header :is(label,button)")){
+function onScreen(){const out=[];let n=0;for(const r of document.querySelectorAll("#main .row[data-k],#diffwarn .dw h3,header :is(label,button),#side :is(label,button)")){
  const b=r.getBoundingClientRect(),id=r.dataset.k||(r.tagName==="H3"?r.textContent:"h"+n++);   // header items by place: their counts change
  if(b.top>-40&&b.top<innerHeight)out.push(id+"@"+Math.round(b.left)+","+Math.round(b.top))}return out.join("|")}
 let needMove=false;   // rows moved under a pointer that was on them: its next click waits for a move
@@ -510,7 +534,7 @@ function show(){for(const r of document.querySelectorAll("#main .row.slide"))r.c
 // Redraw for the user's own action (search, filters, expand): newer held data shows first, so nothing in place goes back.
 function redraw(){if(pending){apply(pending);pending=null}render();pill()}
 // Clicks right after rows moved under the pointer may have been aimed at another row.
-document.addEventListener("click",e=>{const t=e.target;if(!($("#main").contains(t)||$("#diffwarn").contains(t)||$("header").contains(t)))return;
+document.addEventListener("click",e=>{const t=e.target;if(!($("#main").contains(t)||$("#diffwarn").contains(t)||$("header").contains(t)||$("#side").contains(t)))return;
  if(Date.now()-movedAt<GUARD||needMove){needMove=false;e.preventDefault();e.stopPropagation();
   toast("The list just changed under the pointer: nothing was clicked. Click again")}},true);
 // The pill: how many shown rows would move (to another group, in or out of the list) if the held data showed now.
@@ -641,7 +665,7 @@ function showBackup(){const b=data&&data.backup||{},s=$("#bkinfo");$("#backup").
  // the text links to the backup repo's page (phone view); only an https address the server built is used
  if(/^https:\/\//.test(b.url||"")){const a=el("a",null,t);a.href=b.url;a.target="_blank";a.rel="noopener noreferrer";s.append(a)}else s.append(t);
  if(bad)s.append(el("span","fail"," · last attempt failed"));
- s.title=(b.ok_at?"Last good backup: "+full(b.ok_at)+"\n":"")+(b.last?"Last attempt: "+full(b.last_at)+"\n"+b.last:"")+(b.url?"\nClick to open "+b.url:"")}
+ s.title=((b.ok_at?"Last good backup: "+full(b.ok_at)+"\n":"")+(b.last?"Last attempt: "+full(b.last_at)+"\n"+b.last:"")+(b.url?"\nClick to open "+b.url:"")).trim()}
 $("#backup").onclick=async()=>{const btn=$("#backup");btn.disabled=true;btn.textContent="Backing up…";
  try{const r=await fetch("/api/backup",{method:"POST",headers:{"X-Tracker-Token":TOKEN}});
   const j=await r.json().catch(()=>({}));toast(r.status===403?"Not backed up. Server was restarted: reload this page first":j.message||("error "+r.status))}
