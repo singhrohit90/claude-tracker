@@ -5,9 +5,12 @@
 - Page: pin a row with the 📌 before its name to show it first in its group; a "📌 Pinned" chip shows only
   pinned rows and "Unpin all" clears them. Pins are kept in the browser, not on the server (#40).
   A pin stays on its row after `/clear` (the row takes a new session ID).
-- Page: comments on session rows (💬). Expand a row and click **Add comment**; a row with comments shows a
-  **💬 N** bubble, and the search box finds words in them. Kept by the page server in
+- Page: comments on session rows (💬). Expand a row and click **Add comment**; each comment has **edit** and
+  **delete** links (delete asks first); a row with comments shows a **💬 N** bubble, and the search box finds
+  words in them. Kept by the page server in
   `~/.claude/tracker-comments.json`.
+- Page: an expanded row whose folder holds several repos shows one **Show diff ▾ n** button with the same menu
+  as the row's **diff ▾ n**, instead of one button per repo.
 
 ## v1.8.0 (2026-12-10)
 

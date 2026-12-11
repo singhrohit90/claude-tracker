@@ -329,6 +329,34 @@ class Web(unittest.TestCase):
         st, j = self.comment({"kind": "session", "id": "bbbb2222", "delete": "nope"})
         self.assertEqual((st, j["message"]), (400, "comment not found"))
 
+    def test_comment_edit_replaces_the_text_and_marks_it_edited(self):
+        st, j = self.comment({"kind": "session", "id": "bbbb2222", "text": "first"})
+        cid = j["comments"][0]["id"]
+        st, j = self.comment({"kind": "session", "id": "bbbb2222", "edit": cid, "text": "first"})
+        self.assertEqual((st, j["message"]), (200, "no change"))
+        self.assertNotIn("edited", j["comments"][0])
+        st, j = self.comment({"kind": "session", "id": "bbbb2222", "edit": cid, "text": " better \n"})
+        self.assertEqual((st, j["message"]), (200, "comment edited"))
+        x = self.row("bbbb2222")["comments"][0]
+        self.assertEqual((x["id"], x["text"]), (cid, "better"))          # same comment, same place
+        self.assertTrue(x["edited"] >= x["at"])
+        for body, why in (({"edit": cid, "text": "  "}, "empty comment"), ({"edit": "nope", "text": "x"}, "comment not found"),
+                          ({"edit": cid, "text": "x" * 2001}, "too long: at most 2000 characters")):
+            self.assertEqual(self.comment(dict(body, kind="session", id="bbbb2222")), (400, {"ok": False, "message": why}))
+        self.assertEqual(self.row("bbbb2222")["comments"][0]["text"], "better")
+
+    def test_page_comment_links_slide_and_diff_menu(self):
+        page = self.get("/")
+        self.assertIn('lnk("edit","Change this comment"', page)                 # small links, not buttons
+        self.assertIn('lnk("delete","Delete this comment (asks first)",()=>delComment(i,x))', page)
+        self.assertIn('if(!confirm("Delete this comment?', page)
+        self.assertIn('sendComment(i,{edit:x.id,text})', page)
+        self.assertIn("openCmt:[...openCmt],drafts,edits,", page)               # an open edit survives a restart
+        self.assertIn('.cwrap.on{grid-template-rows:1fr;', page)                # slides like a row's details
+        self.assertIn('cp.classList.toggle("on",on)', page)
+        self.assertIn('"Show diff ▾ "+rs.length', page)                         # several repos: one menu button
+        self.assertIn('b.onclick=e=>{e.stopPropagation();repoMenu(i,b)};a.append(b)}', page)
+
     def test_comment_refuses_bad_requests_and_changes_nothing(self):
         self.assertEqual(self.comment({"kind": "session", "id": "bbbb2222", "text": "x"}, tok="wrong")[0], 403)
         for body, why in (({"kind": "session", "id": "zzzz", "text": "x"}, "not found"),

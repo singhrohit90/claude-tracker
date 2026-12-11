@@ -236,7 +236,9 @@ python tracker.py open-app             # open the taskbar app's window (Notifica
   WSL off) and shows again when the row comes back.
 - **Comments (💬).** Notes of your own on a session, for example what you were testing in it. Expand the row and
   click **💬 Add comment** (or **💬 Comments (N)**): type in the box and click **Add comment** (or Ctrl+Enter);
-  each comment shows when it was added and has a **Delete** button (it asks first). A row with comments shows a
+  each comment shows when it was added, with small **edit** and **delete** links: edit changes the text in
+  place (save with Ctrl+Enter, cancel with Esc; the comment then says "edited"), delete asks first and removes
+  it for good. A row with comments shows a
   **💬 N** bubble after its status time; point at it to read the last comment, click it to open the comments.
   The search box also finds words in comments. Up to 2,000 characters each. Comments are kept by the page
   server in `~/.claude/tracker-comments.json` (Files), so every browser and the app window show them; they stay
@@ -245,7 +247,8 @@ python tracker.py open-app             # open the taskbar app's window (Notifica
 - **Folder (📂).** Click a row's folder path to open it in File Explorer (brought to the front). WSL folders
   open through `\\wsl.localhost\<distro>`.
 - **diff.** Shows what a repo has committed and not pushed. A row gets a **diff** button when its folder is a
-  git repo (or inside one). A folder holding several repos gets one **diff ▾ n** button with a menu of them.
+  git repo (or inside one). A folder holding several repos gets one **diff ▾ n** button with a menu of them (an expanded row shows
+  the same menu as **Show diff ▾ n**).
   A folder with no repo gets none. Windows repos open as a side-by-side diff in VS Code or IntelliJ; WSL repos
   open a new Windows Terminal tab (`q` quits the diff, `exit` closes the tab). The server first runs
   the diff command with `--plan` (30 s limit) and starts the diff only when something is ahead; otherwise the

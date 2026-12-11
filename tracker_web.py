@@ -207,8 +207,9 @@ def comments_of(c, ids):
 
 
 def comment(body):
-    """POST /api/comment {kind: "session", id, text} adds a comment to that session's row; {kind, id, delete: <comment
-    id>} removes one. Only rows the tracker lists (the page sends the row, as for diff); returns the row's comments."""
+    """POST /api/comment {kind: "session", id, text} adds a comment to that session's row; {kind, id, edit: <comment
+    id>, text} replaces one's text (and stamps "edited"); {kind, id, delete: <comment id>} removes one for good (the
+    page asks first). Only rows the tracker lists (the page sends the row, as for diff); returns the row's comments."""
     if body.get("kind") != "session" or not isinstance(body.get("id"), str):
         return False, "comments are for session rows only"
     rows, _, _ = t.collect(show_all=True, wsl=body.get("wsl") is not False)
@@ -216,16 +217,16 @@ def comment(body):
     if not r:
         return False, "not found"
     ids = [r["id"]] + list(r["prev"])
-    text, gone = body.get("text"), body.get("delete")
+    text, gone, edited = body.get("text"), body.get("delete"), body.get("edit")
     if gone is None and (not isinstance(text, str) or not text.strip()):
         return False, "empty comment"
     if gone is None and len(text) > MAX_COMMENT:
         return False, f"too long: at most {MAX_COMMENT} characters"
     with _comments_change:
-        return _change_comments(r, ids, text, gone)
+        return _change_comments(r, ids, text, gone, edited)
 
 
-def _change_comments(r, ids, text, gone):
+def _change_comments(r, ids, text, gone, edited=None):
     try:
         c = read_comments(strict=True)
     except ValueError:
@@ -238,6 +239,14 @@ def _change_comments(r, ids, text, gone):
         if not c[hit]:
             del c[hit]
         msg = "comment deleted"
+    elif edited is not None:
+        x = next((x for i in ids for x in c.get(i, []) if x.get("id") == edited), None)
+        if x is None:
+            return False, "comment not found"
+        if x["text"] == text.strip():
+            return True, {"message": "no change", "comments": comments_of(c, ids)}
+        x["text"], x["edited"] = text.strip(), t.stamp()
+        msg = "comment edited"
     else:
         c.setdefault(r["id"], []).append({"id": secrets.token_hex(4), "at": t.stamp(), "text": text.strip()})
         msg = "comment added"
