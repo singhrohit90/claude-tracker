@@ -81,6 +81,7 @@ def snapshot(show_all=False, wsl=True):
                 "handoff": h.get("file", ""), "resume": t.resume_cmd(r),
                 "artifacts": t.artifacts_of(t.artifact_sources(by_id, r)),
                 "headless": r["entrypoint"] not in ("", "cli"), "host": r["host"], "cost": r.get("cost"),
+                "prev": list(r["prev"]),   # IDs it had before /clear: pins (and comments) made under them still count
                 "repos": repos(r["cwd"], r["host"]),
                 "diff": runs_of(r["cwd"] if r["host"] != "wsl" else None, repos(r["cwd"], r["host"]), warns)}
         key = {"running": "running", "parked": "parked", "done": "done"}.get(r["state"], "notparked")
