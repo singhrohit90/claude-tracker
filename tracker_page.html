@@ -36,7 +36,7 @@ padding:4px 10px;cursor:pointer;font:inherit;font-size:12px}button.btn:hover{bor
 button.primary{background:var(--accent);border-color:var(--accent);color:#fff}
 #bkinfo{font-size:12px;font-weight:600}#bkinfo.fresh{color:var(--run)}#bkinfo.aging{color:var(--park)}
 #bkinfo.old,#bkinfo.stale{color:var(--warn)}#bkinfo.stale{animation:blink 1s steps(2,start) infinite}
-#bkinfo .fail{color:var(--warn)}@keyframes blink{to{visibility:hidden}}
+#bkinfo .fail{color:var(--warn)}#bkinfo a{color:inherit;text-decoration:none}#bkinfo a:hover{text-decoration:underline}@keyframes blink{to{visibility:hidden}}
 @media (prefers-reduced-motion:reduce){#bkinfo.stale{animation:none;text-decoration:underline wavy}}
 #banner{display:none;background:var(--warn);color:#fff;padding:8px 24px;font-size:13px}#banner.show{display:block}
 main{padding:4px 24px 48px;max-width:1600px;margin:0 auto}
@@ -637,9 +637,11 @@ function render(){if(!data)return;stale=false;const fa=document.activeElement,fr
 function showBackup(){const b=data&&data.backup||{},s=$("#bkinfo");$("#backup").hidden=s.hidden=!b.set;if(!b.set)return;
  const bad=b.last&&b.last.startsWith("backup failed"),h=b.ok_at?(Date.now()-new Date(b.ok_at))/3600000:Infinity;
  s.className=h<12?"fresh":h<24?"aging":h<48?"old":"stale";
- s.textContent=b.ok_at?"Last backup "+ago(b.ok_at):"No backup yet";
+ const t=b.ok_at?"Last backup "+ago(b.ok_at):"No backup yet";s.replaceChildren();
+ // the text links to the backup repo's page (phone view); only an https address the server built is used
+ if(/^https:\/\//.test(b.url||"")){const a=el("a",null,t);a.href=b.url;a.target="_blank";a.rel="noopener noreferrer";s.append(a)}else s.append(t);
  if(bad)s.append(el("span","fail"," · last attempt failed"));
- s.title=(b.ok_at?"Last good backup: "+full(b.ok_at)+"\n":"")+(b.last?"Last attempt: "+full(b.last_at)+"\n"+b.last:"")}
+ s.title=(b.ok_at?"Last good backup: "+full(b.ok_at)+"\n":"")+(b.last?"Last attempt: "+full(b.last_at)+"\n"+b.last:"")+(b.url?"\nClick to open "+b.url:"")}
 $("#backup").onclick=async()=>{const btn=$("#backup");btn.disabled=true;btn.textContent="Backing up…";
  try{const r=await fetch("/api/backup",{method:"POST",headers:{"X-Tracker-Token":TOKEN}});
   const j=await r.json().catch(()=>({}));toast(r.status===403?"Not backed up. Server was restarted: reload this page first":j.message||("error "+r.status))}

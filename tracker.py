@@ -2280,10 +2280,33 @@ def run_backup():
     return True, "backup: " + done + note
 
 
+def web_url(remote):
+    """The web page of a git remote address, for a link: https://host/owner/repo from an https or ssh address
+    (any login in it dropped, ".git" removed); "" for anything else (a local path, a file:// address)."""
+    r = (remote or "").strip()
+    m = re.match(r"^(?:ssh://)?[\w.-]+@([\w.-]+)[:/](?:\d+/)?([\w.-]+/[\w.-]+?)(?:\.git)?/?$", r)
+    if not m:
+        m = re.match(r"^https?://(?:[^@/]*@)?([\w.-]+(?::\d+)?)/([\w./-]+?)(?:\.git)?/?$", r)
+    return f"https://{m.group(1)}/{m.group(2)}" if m else ""
+
+
+def backup_url():
+    """The backup repo's web page, from origin in the clone's .git/config (read as a file: no git process on
+    every page refresh), or ""."""
+    try:
+        with open(os.path.join(backup_dir(), ".git", "config"), encoding="utf-8", errors="replace") as f:
+            text = f.read()
+    except OSError:
+        return ""
+    m = re.search(r'\[remote "origin"\][^\[]*?^\s*url\s*=\s*(\S+)', text, re.M)
+    return web_url(m.group(1)) if m else ""
+
+
 def last_backup():
-    """From tracker.log: the time of the last good backup and the last attempt, for the page.
-    {"ok_at": iso or "", "last_at": iso or "", "last": message or ""}"""
-    out = {"ok_at": "", "last_at": "", "last": "", "set": os.path.isdir(os.path.join(backup_dir(), ".git"))}
+    """From tracker.log: the time of the last good backup and the last attempt, for the page, and the backup
+    repo's web page. {"ok_at": iso or "", "last_at": iso or "", "last": message or "", "set": bool, "url": str}"""
+    out = {"ok_at": "", "last_at": "", "last": "", "set": os.path.isdir(os.path.join(backup_dir(), ".git")),
+           "url": backup_url()}
     try:
         with open(path("tracker.log"), encoding="utf-8", errors="replace") as f:
             lines = f.read().splitlines()
