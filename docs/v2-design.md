@@ -5,7 +5,7 @@ separate repo, built last (section 9).
 
 ## 1. Why
 
-The owner runs more Claude Code sessions on a second laptop (this one slows down after a few sessions), and later
+The owner runs more Claude Code sessions on a second laptop, the **office laptop** (the **current laptop** slows down after a few sessions), and later
 also a personal laptop. Each laptop runs both a work and a personal Claude profile. Today the tracker sees one
 machine (plus its WSL), and one Claude folder. v2 must show every session from every machine and profile on one
 page, without a cloud if needed.
@@ -52,7 +52,7 @@ page, without a cloud if needed.
     every hub. The README's "no network" promise becomes "no network unless you configure a hub". The owner
     accepts that work session names and paths go to hubs.
 
-## 4. Data and limits (measured 2026-12-11 on this laptop)
+## 4. Data and limits (measured 2026-12-11 on the current laptop)
 
 - 15 days of use: 240 KB of event and intent files, so about 6 MB a year per machine.
 - A hub keeps one snapshot per machine (tens of KB) plus heartbeats: under 10 MB a year.
@@ -62,13 +62,13 @@ page, without a cloud if needed.
   Fix in v2: keep only the latest image (orphan branch for the image, force-pushed), and lay out the backup per
   machine: `machines/<id>/`.
 
-## 5. Must be tried before building (owner, on the new laptop)
+## 5. Must be tried before building (owner; the **current laptop** is the one in use today, the **office laptop** is the second laptop, which will run the hub)
 
 All commands are PowerShell. Write the result of each trial (pass, or the error text) as a comment on the v2
 issue; the build session reads it there. T1 blocks build step 1; T2 and T3 only decide whether the local hub is
 enough (section 9 covers the rest), so they do not block steps 1-2.
 
-**T1. Two Claude profiles in separate folders (about 15 min, new laptop).**
+**T1. Two Claude profiles in separate folders (about 15 min, office laptop).**
 1. Install Claude Code and sign in to your **personal** account as usual (`claude`, then `/login`). This uses the
    default folder `$env:USERPROFILE\.claude`. Exit with `/exit`.
 2. In a **new** PowerShell window, point this window at a second folder and sign in to the **work** account:
@@ -93,7 +93,7 @@ enough (section 9 covers the rest), so they do not block steps 1-2.
 The IP changes between networks, so the hub must be reached by name. Today's tracker listens on `127.0.0.1`
 only, so this trial checks the name and the route now; the port itself is checked again after build step 3.
 1. On the office laptop, find its name: `$env:COMPUTERNAME`.
-2. On this laptop, on **office LAN** (cable), run:
+2. On the current laptop, on **office LAN** (cable), run:
    ```powershell
    Test-NetConnection <office-laptop-name>
    ```
@@ -124,7 +124,10 @@ pass is `TcpTestSucceeded : True`.
 2. **Snapshot and push** (8, 9, 11): a push thread in the page server next to the notifier; per-hub token; hash
    gate; heartbeat; Sync now; exclude areas. Standard library only (`urllib`).
 3. **Hub mode** (7, 9, 10): `POST /api/push` with a per-machine token, latest snapshot per machine kept in a file
-   under the hub's `~/.claude`; merged view at `/all`; check connection.
+   under the hub's `~/.claude`; merged view at `/all`; check connection. This changes two design rules in README
+   "Develop" (the server binds `127.0.0.1` and checks the Host header): only a machine configured as a hub listens
+   on the network, and only for `/api/push` and the read-only merged view; every action endpoint (open folder,
+   diff, stop, restart, backup) stays reachable from `127.0.0.1` only. Update those README rules in the same PR.
 4. **Install covers the hub**: `install-hub.ps1` adds the firewall rule (needs admin) and prints the token for each
    machine; uninstall removes the rule.
 5. **Time zone display** (5): zone picker, sender's time.
@@ -135,7 +138,7 @@ as v2.0.0 through `/release-ready`.
 
 ## 7. Open questions for the owner
 
-1. Is the office laptop on at all times (needed for it to be the main hub)?
+1. Is the office laptop on at all times (needed for it to be the main hub)? If not answered: assume yes.
 2. Tokens: one token per machine (revocable one by one, recommended) or one shared token?
 3. Should the hub keep history (snapshots over time) or only the latest per machine (recommended for now)?
 
