@@ -234,6 +234,14 @@ python tracker.py open-app             # open the taskbar app's window (Notifica
   every pin. Pins are kept in this browser (the app window and a browser tab share them), not on the server, so
   the phone view and another browser do not show them. A pin stays when its row leaves the list (Done unticked,
   WSL off) and shows again when the row comes back.
+- **Comments (💬).** Notes of your own on a session, for example what you were testing in it. Expand the row and
+  click **💬 Add comment** (or **💬 Comments (N)**): type in the box and click **Add comment** (or Ctrl+Enter);
+  each comment shows when it was added and has a **Delete** button (it asks first). A row with comments shows a
+  **💬 N** bubble after its status time; point at it to read the last comment, click it to open the comments.
+  The search box also finds words in comments. Up to 2,000 characters each. Comments are kept by the page
+  server in `~/.claude/tracker-comments.json` (Files), so every browser and the app window show them; they stay
+  on the row after `/clear`. Text typed but not added stays in the box when the list refreshes. Not on old
+  Notion rows.
 - **Folder (📂).** Click a row's folder path to open it in File Explorer (brought to the front). WSL folders
   open through `\\wsl.localhost\<distro>`.
 - **diff.** Shows what a repo has committed and not pushed. A row gets a **diff** button when its folder is a
@@ -581,6 +589,7 @@ Check: `tracker.py hook` no longer appears in `settings.json`, and a new session
 | `~/.claude/session-intent.jsonl` | Park and done marks (`/park`, `/close`, dismiss) |
 | `~/.claude/tracker-legacy.json` | Old rows with no session ID (from an earlier version; most installs have none) |
 | `~/.claude/tracker.log` | Hook errors, backup results, page actions (`web diff:`, `web dismiss:` ...), config problems |
+| `~/.claude/tracker-comments.json` | Your comments on session rows (💬 on the page), by session ID |
 | `~/.claude/diff-warnings.json` | Windows only: warnings from diff runs (the repo changed while the viewer was open), until dismissed on the page |
 | `~/.claude/toast-icon.png` | Windows only: the notifications' icon, written by the page server |
 | `~/.claude/restart.log` | Errors of the server that **Restart server** started (empty when it started fine) |
@@ -668,7 +677,7 @@ opening a browser.
     take a second, and PowerShell several);
   - the page server binds `127.0.0.1`, checks the Host header and a per-run token on every POST, and takes only
     a row's ID from the page (the server looks up the folder itself; for diff also a repo name, checked
-    against the repos it finds in that folder);
+    against the repos it finds in that folder; for a comment also its text, stored as text and never run);
   - child processes start with `CREATE_NO_WINDOW`, never detached; a notification starts one Windows
     PowerShell (`notify.ps1`, run as `-EncodedCommand`, text in environment variables only), and only when a session is blocked;
     **Restart server** starts one `tracker.py serve --no-browser` the same way, after the old server has closed its port;

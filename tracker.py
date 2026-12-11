@@ -24,6 +24,7 @@ Data (all in ~/.claude, override the folder with env TRACKER_HOME):
   session-intent.jsonl   park/done lines, written by `mark` (/park, /close) and dismiss
   tracker-legacy.json    old Notion rows with no session ID, shown until parked or dismissed
   tracker.log            hook errors
+  tracker-comments.json  comments on session rows, written by the page (POST /api/comment)
   tracker-config.json    your settings (optional): "areas" (page filters), "ignore" (folders never tracked),
                          "diff" (the diff button's command), "notify" (false: no Windows notifications),
                          "notify_after" (seconds before a notification) and
