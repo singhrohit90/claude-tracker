@@ -4,7 +4,7 @@
 
 - Page: pin a row with the 📌 before its name to show it first in its group; a "📌 Pinned" chip shows only
   pinned rows and "Unpin all" clears them. Pins are kept in the browser, not on the server (#40).
-
+  A pin stays on its row after `/clear` (the row takes a new session ID).
 
 ## v1.8.0 (2026-12-10)
 

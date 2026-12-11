@@ -190,8 +190,10 @@ function saveShut(){try{localStorage.setItem("shut",JSON.stringify([...shut]))}c
 let pins=[],onlyPinned=false;function readPins(v){try{const a=JSON.parse(v||"[]");pins=Array.isArray(a)?a.filter(k=>typeof k==="string"):[]}catch(e){pins=[]}}
 try{readPins(localStorage.getItem("pins"))}catch(e){}
 function savePins(){if(pins.length>300)pins=pins.slice(-300);try{localStorage.setItem("pins",JSON.stringify(pins))}catch(e){}}
-function isPinned(i){return pins.includes(key(i))}
-function setPin(i,on){const k=key(i);pins=pins.filter(x=>x!==k);if(on)pins.push(k);savePins();redraw();toast((on?"Pinned ":"Unpinned ")+(i.name||"row"))}
+// After /clear a row shows a new session ID; a pin made under an earlier one (i.prev) still counts.
+function pinKeys(i){return[key(i),...(i.kind==="session"?(i.prev||[]).map(p=>"session:"+p):[])]}
+function isPinned(i){return pinKeys(i).some(k=>pins.includes(k))}
+function setPin(i,on){const ks=pinKeys(i);pins=pins.filter(x=>!ks.includes(x));if(on)pins.push(key(i));savePins();redraw();toast((on?"Pinned ":"Unpinned ")+(i.name||"row"))}
 function pinChip(n){const box=$("#pins");if(!box.firstChild){const ch=el("label","chip"),c=el("input");c.type="checkbox";
   ch.title="Show only pinned rows (📌). Pin a row with the 📌 before its name";c.onchange=()=>{onlyPinned=c.checked;redraw()};
   ch.append(c,"📌 Pinned",el("b",null,0));const u=el("button","btn","Unpin all");u.id="unpinall";

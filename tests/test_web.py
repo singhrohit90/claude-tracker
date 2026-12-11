@@ -35,6 +35,9 @@ class Web(unittest.TestCase):
         d = cls.dir.name
         with open(os.path.join(d, "session-events.jsonl"), "w") as f:
             f.write(json.dumps(start("bbbb2222", 0, cwd=d)) + "\n" + json.dumps(end("bbbb2222", 5)) + "\n")
+            for e in (start("cccc3333", 0, pid=7, cwd=d, entry="sdk-cli"), end("cccc3333", 5, reason="clear", pid=7),   # /clear
+                      start("dddd4444", 5, pid=7, source="clear", cwd=d, entry="sdk-cli"), end("dddd4444", 9, pid=7)):
+                f.write(json.dumps(e) + "\n")
         os.makedirs(os.path.join(d, "projects", "p"))
         for sid, n in ((OLD_ID, 1), (TRACKED_ID, 2)):
             with open(os.path.join(d, "projects", "p", sid + ".jsonl"), "w") as f:
@@ -279,6 +282,13 @@ class Web(unittest.TestCase):
         self.assertIn("(onlyPinned&&!isPinned(i))", page)                         # the tick shows only pinned rows
         self.assertIn("pinned:onlyPinned", page)                                  # kept across a server restart
         self.assertIn('if(e.key==="pins")', page)                                 # app window and tab in step
+        self.assertIn('(i.prev||[]).map(p=>"session:"+p)', page)                  # a pin survives /clear
+
+    def test_rows_list_their_ids_before_clear(self):
+        d = json.loads(self.get("/api/sessions?all=1"))
+        rows = {i["id"]: i for g in d["groups"].values() for i in g}
+        self.assertEqual(rows["dddd4444"]["prev"], ["cccc3333"])   # the page keeps pins made before /clear (headless pair)
+        self.assertEqual(rows["bbbb2222"]["prev"], [])
 
     def test_page_artifact_links_have_a_copy_button(self):
         page = self.get("/")
