@@ -1,6 +1,8 @@
 # Changelog
 
-## Unreleased
+## v1.9.0 (2026-12-12)
+
+Tested on Windows 11; test suite also run in WSL (Ubuntu 24.04).
 
 - Page: pin a row with the 📌 before its name to show it first in its group; a "📌 Pinned" chip shows only
   pinned rows and "Unpin all" clears them. Pins are kept in the browser, not on the server (#40).
