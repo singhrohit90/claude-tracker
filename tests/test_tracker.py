@@ -440,8 +440,9 @@ class PhoneView(unittest.TestCase):
         self.assertEqual(tracker.phone_groups([_row("e1", "exited")]), [])
 
     def test_comments_show_as_a_count_never_their_text(self):
-        rows = [_row("r1", "running", prev=["r0"]), _row("p1", "parked")]
-        g = tracker.phone_groups(rows, comments={"r1": 1, "r0": 2})      # r0: the ID r1 had before /clear
+        rows = [_row("r1", "running", prev=["r0", "rx"], owned=["r0"]), _row("p1", "parked")]
+        g = tracker.phone_groups(rows, comments={"r1": 1, "r0": 2, "rx": 5})   # r0: an ID r1 had before /clear;
+        # rx: one resumed later as a row of its own, whose comments count there only
         self.assertEqual([i["comments"] for _, items in g for i in items], [3, 0])
         md, (page, _) = tracker.phone_markdown(g), tracker.phone_html(g)
         self.assertIn("| r1 💬 3 |", md)
@@ -668,6 +669,8 @@ class Cost(unittest.TestCase):
                     json.dump({"cost_usd": v}, f)
             rows = {r["id"]: r for r in tracker.collect(show_all=True, wsl=False)[0]}
             self.assertEqual((rows["a"]["cost"], rows["b"]["cost"]), (4.0, 0.5))
+            # comments and pins follow the same rule: a's stay on a's own row, not also on b's
+            self.assertEqual((rows["a"]["owned"], rows["b"]["prev"], rows["b"]["owned"]), ([], ["a"], []))
 
     def test_an_id_cleared_twice_is_counted_once_on_the_newest_row(self):
         ev = [start("a", 0), end("a", 5, reason="clear"), start("b", 5, source="clear"), end("b", 9),

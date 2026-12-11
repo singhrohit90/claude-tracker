@@ -82,8 +82,10 @@ def snapshot(show_all=False, wsl=True):
                 "handoff": h.get("file", ""), "resume": t.resume_cmd(r),
                 "artifacts": t.artifacts_of(t.artifact_sources(by_id, r)),
                 "headless": r["entrypoint"] not in ("", "cli"), "host": r["host"], "cost": r.get("cost"),
-                "prev": list(r["prev"]),   # IDs it had before /clear: pins (and comments) made under them still count
-                "comments": comments_of(notes, [r["id"]] + list(r["prev"])),
+                # IDs it had before /clear that count on this row (not one resumed as a row of its own): pins
+                # and comments made under them still show here
+                "prev": list(r["owned"]),
+                "comments": comments_of(notes, [r["id"]] + list(r["owned"])),
                 "repos": repos(r["cwd"], r["host"]),
                 "diff": runs_of(r["cwd"] if r["host"] != "wsl" else None, repos(r["cwd"], r["host"]), warns)}
         key = {"running": "running", "parked": "parked", "done": "done"}.get(r["state"], "notparked")
@@ -182,8 +184,10 @@ _comments_change = threading.Lock()        # one add or delete at a time: read, 
 
 
 def read_comments(strict=False):
-    """The comments file as a dict ({} when there is none). An unreadable or malformed file is logged and read as
-    {} for the list, or raises ValueError with strict (a write must never replace notes it could not read)."""
+    """The comments file as a dict ({} when there is none), with only well-formed comments. An unreadable or
+    malformed file is logged and read as {} for the list, or raises ValueError with strict (a write must never
+    replace notes it could not read). strict returns the file as it is, entries this version does not understand
+    included, so a write keeps them."""
     with _comments_lock:
         try:
             with open(t.path(COMMENTS_FILE), encoding="utf-8") as f:
@@ -197,8 +201,30 @@ def read_comments(strict=False):
             if strict:
                 raise ValueError(str(e)) from None
             return {}
+    return c if strict else _clean(c)
+
+
+def _clean(c):
     return {k: [x for x in v if isinstance(x, dict) and isinstance(x.get("text"), str)]
             for k, v in c.items() if isinstance(k, str) and isinstance(v, list)}
+
+
+def _replace(tmp, dst, tries=10):
+    """os.replace, retried for about 2 s: on Windows it fails while another program (the backup copying the file)
+    has it open. False when it never succeeded (tmp removed)."""
+    for n in range(tries):
+        try:
+            os.replace(tmp, dst)
+            return True
+        except PermissionError:
+            if n == tries - 1:
+                break
+            time.sleep(0.2)
+    try:
+        os.remove(tmp)
+    except OSError:
+        pass
+    return False
 
 
 def comments_of(c, ids):
@@ -216,7 +242,7 @@ def comment(body):
     r = next((r for r in rows if r["id"] == body["id"]), None)
     if not r:
         return False, "not found"
-    ids = [r["id"]] + list(r["prev"])
+    ids = [r["id"]] + list(r["owned"])
     text, gone, edited = body.get("text"), body.get("delete"), body.get("edit")
     if gone is None and (not isinstance(text, str) or not text.strip()):
         return False, "empty comment"
@@ -231,20 +257,24 @@ def _change_comments(r, ids, text, gone, edited=None):
         c = read_comments(strict=True)
     except ValueError:
         return False, f"cannot read {COMMENTS_FILE}, nothing changed (see tracker.log)"
+    if any(i in c and not isinstance(c[i], list) for i in ids):
+        t.log(f"web comments: {COMMENTS_FILE} has a non-list entry for {r['name']}; nothing changed")
+        return False, f"cannot read this row's entry in {COMMENTS_FILE}, nothing changed (see tracker.log)"
+    mine = lambda i: [x for x in c.get(i, []) if isinstance(x, dict) and isinstance(x.get("text"), str)]
     if gone is not None:
-        hit = next((i for i in ids for x in c.get(i, []) if x.get("id") == gone), None)
+        hit = next((i for i in ids for x in mine(i) if x.get("id") == gone), None)
         if hit is None:
             return False, "comment not found"
-        c[hit] = [x for x in c[hit] if x.get("id") != gone]
+        c[hit] = [x for x in c[hit] if not (isinstance(x, dict) and x.get("id") == gone)]
         if not c[hit]:
             del c[hit]
         msg = "comment deleted"
     elif edited is not None:
-        x = next((x for i in ids for x in c.get(i, []) if x.get("id") == edited), None)
+        x = next((x for i in ids for x in mine(i) if x.get("id") == edited), None)
         if x is None:
             return False, "comment not found"
         if x["text"] == text.strip():
-            return True, {"message": "no change", "comments": comments_of(c, ids)}
+            return True, {"message": "no change", "comments": comments_of(_clean(c), ids)}
         x["text"], x["edited"] = text.strip(), t.stamp()
         msg = "comment edited"
     else:
@@ -254,9 +284,11 @@ def _change_comments(r, ids, text, gone, edited=None):
         tmp = t.path(COMMENTS_FILE + ".tmp")
         with open(tmp, "w", encoding="utf-8") as f:
             json.dump(c, f, ensure_ascii=False, indent=1)
-        os.replace(tmp, t.path(COMMENTS_FILE))
+        if not _replace(tmp, t.path(COMMENTS_FILE)):
+            t.log(f"web comments: {COMMENTS_FILE} stayed busy; {msg.split()[1]} on {r['name']} not saved")
+            return False, f"{COMMENTS_FILE} is in use (a backup?): nothing changed, try again"
     t.log(f"web comments: {msg} on {r['name']}")
-    return True, {"message": msg, "comments": comments_of(c, ids)}
+    return True, {"message": msg, "comments": comments_of(_clean(c), ids)}
 
 
 def row_of(body):

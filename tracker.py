@@ -1757,7 +1757,9 @@ def collect(show_all=False, wsl=True):
         # The session plus the ids it continued after /clear, each counted on one row only: an id left by /clear
         # (hidden) is added here and gets no cost of its own; one resumed later has its own row and is not added.
         own = costs["wsl" if r["host"] == "wsl" else ""]
-        ids = [] if r["hidden"] else [r["id"]] + [i for i in r["prev"] if i not in s or owner.get(i) == r["id"]]
+        # "owned": the earlier ids whose comments (and pins on the page) this row shows, by the same rule
+        r["owned"] = [i for i in r["prev"] if i not in s or owner.get(i) == r["id"]]
+        ids = [] if r["hidden"] else [r["id"]] + r["owned"]
         parts = [own[i] for i in ids if i in own]
         r["cost"] = round(sum(parts), 4) if parts else None
         if r["host"] == "wsl":
@@ -2075,7 +2077,7 @@ def phone_groups(rows, comments=None):
         g[k].append({"name": r["name"] or r["id"], "host": "WSL" if r.get("host") == "wsl" else "Windows",
                      "state": k, "dot": k, "at": (r["start"] if k == "running" else r["intent_at"]) or r["start"],
                      "next": (r.get("handoff") or {}).get("next") or "", "resume": resume_cmd(r), "id": r["id"],
-                     "comments": sum(comments.get(i, 0) for i in [r["id"]] + list(r.get("prev") or []))})
+                     "comments": sum(comments.get(i, 0) for i in [r["id"]] + list(r.get("owned") or []))})
     for k in g:
         # by the moment, not the text: Windows and WSL events can carry different UTC offsets
         g[k].sort(key=lambda i: (i["at"].timestamp() if isinstance(i["at"], dt.datetime) else 0, i["id"]),

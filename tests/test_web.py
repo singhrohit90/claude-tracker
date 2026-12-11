@@ -389,6 +389,37 @@ class Web(unittest.TestCase):
             self.assertEqual(f.read(), "{not json")                            # the notes are left for the owner
         self.assertEqual(self.row("bbbb2222")["comments"], [])                 # and the list still loads
 
+    def test_comment_write_keeps_entries_it_does_not_understand(self):
+        odd = {"x1": [{"id": "a", "text": None}, "loose"], "x2": "note", "bbbb2222": [{"id": "k", "at": "", "text": "kept"}, 7]}
+        with open(self.comments_file(), "w", encoding="utf-8") as f:
+            json.dump(odd, f)
+        st, j = self.comment({"kind": "session", "id": "bbbb2222", "text": "new"})
+        self.assertEqual(st, 200)
+        self.assertEqual([x["text"] for x in j["comments"]], ["kept", "new"])     # the page sees good ones only
+        with open(self.comments_file(), encoding="utf-8") as f:
+            c = json.load(f)
+        self.assertEqual((c["x1"], c["x2"], c["bbbb2222"][:2]), (odd["x1"], "note", odd["bbbb2222"]))  # all kept
+        st, j = self.comment({"kind": "session", "id": "bbbb2222", "delete": "k"})
+        with open(self.comments_file(), encoding="utf-8") as f:
+            self.assertEqual(json.load(f)["bbbb2222"][0], 7)                     # a delete leaves the rest too
+
+    def test_comment_refuses_a_row_entry_that_is_not_a_list(self):
+        with open(self.comments_file(), "w", encoding="utf-8") as f:
+            json.dump({"bbbb2222": "hand-written note"}, f)
+        st, j = self.comment({"kind": "session", "id": "bbbb2222", "text": "x"})
+        self.assertEqual(st, 400)
+        self.assertIn("nothing changed", j["message"])
+        with open(self.comments_file(), encoding="utf-8") as f:
+            self.assertEqual(json.load(f), {"bbbb2222": "hand-written note"})
+
+    def test_page_comment_review_fixes(self):
+        page = self.get("/")
+        self.assertIn('!document.querySelector(".repomenu")&&!document.querySelector("#main textarea.cmtin:focus")){waitDue=false;show()', page)
+        self.assertIn("const d=await r.json();fixComments(d,my);", page)       # an older reply cannot undo a change
+        self.assertIn("function setComments(i,list){cmtFix[key(i)]=[loadSeq,list];", page)
+        self.assertIn("savePageState();setTimeout(()=>location.reload(),1200);return null}", page)   # 403 keeps text
+        self.assertIn("also copies them to your private backup repo", page)
+
     def test_page_has_comment_bubble_and_panel(self):
         page = self.get("/")
         self.assertIn('fetch("/api/comment"', page)
@@ -527,6 +558,47 @@ class Web(unittest.TestCase):
                 urllib.request.urlopen(req, timeout=10)
             self.assertEqual(c.exception.code, 403)
             c.exception.close()
+
+
+class CommentsReplace(unittest.TestCase):
+    """Saving comments while the backup copies the file: Windows refuses the replace until the copy is done."""
+
+    def setUp(self):
+        import tracker_web
+        self.w = tracker_web
+        self.dir = tempfile.TemporaryDirectory()
+        self.tmp, self.dst = (os.path.join(self.dir.name, n) for n in ("c.tmp", "c.json"))
+        with open(self.tmp, "w") as f:
+            f.write("new")
+
+    def tearDown(self):
+        self.dir.cleanup()
+
+    def test_retries_while_the_file_is_busy(self):
+        real, calls = os.replace, []
+
+        def busy_twice(a, b):
+            calls.append(1)
+            if len(calls) < 3:
+                raise PermissionError(13, "in use")
+            real(a, b)
+        with unittest.mock.patch.object(self.w.os, "replace", busy_twice), \
+                unittest.mock.patch.object(self.w.time, "sleep"):
+            self.assertTrue(self.w._replace(self.tmp, self.dst))
+        self.assertEqual(len(calls), 3)
+        with open(self.dst) as f:
+            self.assertEqual(f.read(), "new")
+
+    def test_gives_up_cleanly_and_the_request_says_why(self):
+        with unittest.mock.patch.object(self.w.os, "replace", side_effect=PermissionError(13, "in use")), \
+                unittest.mock.patch.object(self.w.time, "sleep"):
+            self.assertFalse(self.w._replace(self.tmp, self.dst))
+        self.assertFalse(os.path.exists(self.tmp))                              # no .tmp left behind
+        row = {"id": "s1", "prev": [], "owned": [], "name": "s1"}
+        with unittest.mock.patch.dict(os.environ, {"TRACKER_HOME": self.dir.name}), \
+                unittest.mock.patch.object(self.w, "_replace", return_value=False):
+            ok, msg = self.w._change_comments(row, ["s1"], "hi", None)
+        self.assertEqual((ok, msg), (False, "tracker-comments.json is in use (a backup?): nothing changed, try again"))
 
 
 class OpenFolder(unittest.TestCase):
