@@ -502,6 +502,29 @@ class Web(unittest.TestCase):
         self.assertIn('id="settings"', row2)
         self.assertNotIn('id="bkinfo"', row2)                           # the backup text is in the sidebar
 
+    def test_page_columns_hide_and_time(self):
+        page = self.get("/")
+        # column names use the row cells' classes, so the narrow-window rules hide a name with its column
+        self.assertIn('["namec","Session"],["env","Where"],["sig","State"],["dirc","Project"],["when","Last active"]', page)
+        self.assertIn('["pend","Tasks"],["cost","Cost"],["art","Artifacts"]', page)
+        self.assertIn("else{box.append(colHead());list.forEach(i=>box.append(row(i)))}", page)
+        self.assertNotIn('class="row', page[page.index("function colHead"):page.index("function colHead") + 600])
+        # ⧉ copies the resume command, before the folder; artifacts as ↗ n
+        self.assertIn('b.className="rcp"', page)
+        self.assertIn('"↗ "+arts.length', page)
+        # hidden rows: kept like pins, left out of every list (so counts, totals, Expand all) unless shown
+        self.assertIn('localStorage.setItem("hidden"', page)
+        self.assertIn("[...items].filter(i=>showHidden||!isHidden(i))", page)
+        self.assertIn('<div class="counts" id="hids"></div>', page)
+        self.assertIn('u.id="unhideall"', page)
+        # Last active: ago / clock / both, from the same status() the live patch uses
+        self.assertIn('case"parked":return"parked "+when(i.marked)', page)
+        self.assertIn('const TIMEFMTS=[["ago",', page)
+        self.assertIn('m.append(el("div","hd","Last active"))', page)
+        # one Expand / Collapse button
+        self.assertNotIn('id="collapse"', page)
+        self.assertIn('$("#expand").textContent=data&&allOpen()?"Collapse all":"Expand all"', page)
+
     def test_page_search_shortcut(self):
         page = self.get("/")
         self.assertIn('e.key==="/"&&!e.ctrlKey&&!e.metaKey&&!e.altKey&&!typing', page)   # not while typing

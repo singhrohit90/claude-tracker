@@ -10,6 +10,12 @@
   server and Stop server).
 - Page: press **/** or **Ctrl+E** to jump to the search box, **Esc** to clear it.
 - Page: the last backup and **Back up now** stay in view at the bottom of the sidebar.
+- Page: column names above each group (Session, Where, State, Project, Last active, Tasks, Cost, Artifacts);
+  ⧉ before the folder copies the resume command; Artifacts shows ↗ and a count.
+- Page: hide a row with 🙈 (kept in this browser); **🙈 Hidden** in the sidebar shows hidden rows, **Unhide all**
+  clears them.
+- Page: Last active can show how long ago, the clock time, or both (click the column name, or Settings).
+- Page: **Expand all** and **Collapse all** are one button.
 - Page: the "Last backup ..." text links to the backup repo's page, built from the backup clone's `origin`
   address (SSH addresses become their `https://` page; a login in the address is never shown).
 

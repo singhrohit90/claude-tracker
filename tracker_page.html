@@ -99,7 +99,7 @@ button.diff,button.stopdiff{padding:1px 7px;font-size:11px;flex:none}button.diff
 .cp{all:unset;cursor:pointer;display:inline-grid;place-items:center;width:18px;height:18px;margin-left:4px;vertical-align:-4px;
 border-radius:4px;color:var(--muted)}.cp:hover{color:var(--accent);background:var(--hover)}.cp:focus-visible{outline:2px solid var(--accent)}
 .cp svg{width:13px;height:13px;display:block}
-.when{font-size:12px;color:var(--muted);white-space:nowrap}.pend{font-size:12px;color:var(--muted);text-align:right}
+.when{font-size:12px;color:var(--muted);white-space:pre-line;line-height:1.35}.line.colhead{cursor:default;padding-top:6px;padding-bottom:6px}.colhead>span{font-size:11px;font-weight:600;color:var(--muted);text-transform:uppercase;letter-spacing:.04em;white-space:nowrap;font-style:normal}.colhead>.when{cursor:pointer}.colhead>.when:hover{color:var(--accent)}button.rcp{all:unset;cursor:pointer;flex:none;width:16px;height:16px;color:var(--muted);border-radius:4px;display:inline-flex}button.rcp:hover{color:var(--accent)}button.rcp svg{width:14px;height:14px;margin:1px}button.hidebtn{all:unset;cursor:pointer;flex:none;font-size:12px;line-height:1;opacity:0;border-radius:4px;padding:0 2px}.line:hover button.hidebtn,button.hidebtn:focus-visible{opacity:.7}.row.hid .line{opacity:.55}.pend{font-size:12px;color:var(--muted);text-align:right}
 .cost{font-size:12px;color:var(--muted);text-align:right;font-variant-numeric:tabular-nums}h2 .total{color:var(--muted);font-weight:400}
 /* Details slide open at the arrow's speed (grid 0fr -> 1fr); hidden when closed so Tab and Ctrl+F skip them.
    Closed rows' details leave layout (display:none) except while .slide is on, so a rebuild stays cheap;
@@ -132,7 +132,7 @@ border-right:0;border-bottom:1px solid var(--line);flex-flow:row wrap;gap:8px 24
 <div id="shell">
 <nav id="side" aria-label="Filters">
   <h1>Claude sessions</h1>
-  <div class="sec"><h2>Views</h2><div class="counts" id="waits"></div><div class="counts" id="pins"></div></div>
+  <div class="sec"><h2>Views</h2><div class="counts" id="waits"></div><div class="counts" id="pins"></div><div class="counts" id="hids"></div></div>
   <div class="sec"><h2>State</h2><div class="counts" id="counts"></div></div>
   <div class="sec"><h2>Where</h2><div class="counts" id="envs"></div></div>
   <div class="sec"><h2>Project</h2><div class="counts" id="areas"></div></div>
@@ -142,8 +142,7 @@ border-right:0;border-bottom:1px solid var(--line);flex-flow:row wrap;gap:8px 24
 <div id="body">
 <header>
   <div class="tools"><div>
-  <button class="btn" id="expand">Expand all</button>
-  <button class="btn" id="collapse">Collapse all</button>
+  <button class="btn" id="expand" title="Open or close every shown row">Expand all</button>
   <input type="search" id="q" placeholder="Filter by name, folder or comment  ( / )" title="Press / or Ctrl+E to jump here, Esc to clear">
   </div><div>
   <label class="small" title="Sessions closed with /close or dismissed"><input type="checkbox" id="done"> done</label>
@@ -225,6 +224,22 @@ function isPinned(i){return pinKeys(i).some(k=>pins.includes(k))}
 function setPin(i,on){const ks=pinKeys(i);pins=pins.filter(x=>!ks.includes(x));if(on)pins.push(key(i));savePins();
  const was=onScreen();redraw();if(onScreen()!==was){movedAt=Date.now();needMove=true}   // rows moved under the pointer
  toast((on?"Pinned ":"Unpinned ")+(i.name||"row"))}
+// Hidden rows (🙈, owner's request 2026-12-12): kept in this browser (localStorage "hidden", row keys like pins).
+// A hidden row leaves the list, the counts, the totals and Expand all until "🙈 Hidden" is ticked (not saved:
+// a reload hides them again). It only hides on this screen; the data is still served to the page.
+let hidden=[],showHidden=false;try{const a=JSON.parse(localStorage.getItem("hidden")||"[]");hidden=Array.isArray(a)?a.filter(k=>typeof k==="string"):[]}catch(e){}
+function saveHidden(){if(hidden.length>300)hidden=hidden.slice(-300);try{localStorage.setItem("hidden",JSON.stringify(hidden))}catch(e){}}
+function isHidden(i){return pinKeys(i).some(k=>hidden.includes(k))}
+function setHidden(i,on){const ks=pinKeys(i);hidden=hidden.filter(x=>!ks.includes(x));if(on)hidden.push(key(i));saveHidden();
+ const was=onScreen();redraw();if(onScreen()!==was){movedAt=Date.now();needMove=true}
+ toast(on?"Hidden: "+(i.name||"row")+(showHidden?"":". Tick 🙈 Hidden to see it again"):"Shown again: "+(i.name||"row"))}
+function hidChip(n){const box=$("#hids");if(!box.firstChild){const ch=el("label","chip"),c=el("input");c.type="checkbox";
+  ch.title="Show the rows you hid (🙈), greyed. Hide a row with the 🙈 after its name, or Hide in its details";c.onchange=()=>{showHidden=c.checked;redraw()};
+  ch.append(c,"🙈 Hidden",el("b",null,0));const u=el("button","btn","Unhide all");u.id="unhideall";
+  u.title="Show every hidden row again (the list of hidden rows is kept in this browser only)";
+  u.onclick=()=>{if(!confirm("Show all "+hidden.length+" hidden rows again?"))return;hidden=[];showHidden=false;saveHidden();redraw()};box.append(ch,u)}
+ const ch=box.firstChild;ch.querySelector("b").textContent=n;ch.classList.toggle("on",showHidden);ch.classList.toggle("zero",!n&&!showHidden);
+ ch.querySelector("input").checked=showHidden;$("#unhideall").hidden=!hidden.length}
 // Comments (💬): notes on a session row, kept by the server in ~/.claude/tracker-comments.json (POST /api/comment).
 // openCmt: rows whose comments panel is shown; drafts: text typed but not added yet, by row key, kept across rebuilds.
 const openCmt=new Set(),drafts={},edits={},MAX_COMMENT=2000;let editFocus=null;   // the comment whose edit box takes focus once
@@ -298,6 +313,14 @@ function ago(iso){if(!iso)return"";const d=new Date(iso),s=(Date.now()-d)/1000;
  if(s<90)return"just now";if(s<3600)return Math.round(s/60)+" min ago";if(s<86400)return Math.round(s/3600)+" h ago";
  return d.toLocaleDateString(undefined,{day:"numeric",month:"short"})+" "+d.toLocaleTimeString([],{hour:"2-digit",minute:"2-digit"})}
 function full(iso){return iso?new Date(iso).toLocaleString():""}
+// Last active can show "2 h ago", the clock time, or both (Settings; localStorage "timefmt"). Clock time helps when
+// the age is hard to place; past a day, ago() already shows the date and time.
+const TIMEFMTS=[["ago","2 h ago","How long ago"],["clock","Clock time","Date and time"],["both","Both","How long ago, and the date and time under it"]];
+let timeFmt="ago";try{const f=localStorage.getItem("timefmt");if(TIMEFMTS.some(x=>x[0]===f))timeFmt=f}catch(e){}
+function clock(iso){const d=new Date(iso);return d.toLocaleDateString(undefined,{day:"numeric",month:"short"})+" "+d.toLocaleTimeString([],{hour:"2-digit",minute:"2-digit"})}
+function when(iso){if(!iso)return"";const a=ago(iso);if(Date.now()-new Date(iso)>=86400000)return a;
+ return timeFmt==="clock"?clock(iso):timeFmt==="both"?a+"\n"+clock(iso):a}
+function setTimeFmt(f){timeFmt=f;try{f==="ago"?localStorage.removeItem("timefmt"):localStorage.setItem("timefmt",f)}catch(e){}redraw()}
 let toastT;function toast(m){const t=$("#toast");t.textContent=m;t.classList.add("show");clearTimeout(toastT);toastT=setTimeout(()=>t.classList.remove("show"),Math.max(1800,Math.min(12000,m.length*70)))}
 async function copy(text,where){try{await navigator.clipboard.writeText(text)}catch(e){const a=el("textarea");a.value=text;
  document.body.append(a);a.select();document.execCommand("copy");a.remove()}toast("Copied - paste it in "+(where||"PowerShell"))}
@@ -421,9 +444,9 @@ function diffWarnings(){const box=$("#diffwarn");box.replaceChildren();
    if(r.status===403)return toast("Server was restarted: reload this page first");const j=await r.json();toast(j.message||"done")}
    catch(e){toast("Page server not reachable")}load()};
   d.append(b);box.append(d)}}
-function status(i){if(i.kind==="legacy")return"old Notion row";switch(i.state){case"running":return"running, "+ago(i.start);
- case"parked":return"parked "+ago(i.marked);case"done":return"done "+ago(i.marked);
- case"exited":return"exited "+ago(i.end);default:return"no exit (crash/reboot)"}}
+function status(i){if(i.kind==="legacy")return"old Notion row";switch(i.state){case"running":return"running, "+when(i.start);
+ case"parked":return"parked "+when(i.marked);case"done":return"done "+when(i.marked);
+ case"exited":return"exited "+when(i.end);default:return"no exit (crash/reboot)"}}
 function key(i){return i.kind+":"+(i.id||i.name)}
 function kv(box,k,v,mono){if(!v&&v!==0)return;box.append(el("div","k",k));box.append(el("div","v"+(mono?" mono":""),v))}
 // ---- live status (polled every 2 s; patches the rows in place, never rebuilds the list) ----
@@ -548,24 +571,27 @@ let waitDue=false;   // "Waiting for me" is ticked and the waiting set changed: 
 setInterval(()=>{if(!data)return;if(onlyWaiting&&waitDue&&!pressing()&&!selecting()&&!document.querySelector(".repomenu")&&!typing()){waitDue=false;show();return}
  if((pending||stale)&&!holding())show();else pill()},1000);
 function rebuild(){if(data&&holding())later();else show()}   // every automatic rebuild goes through here
-function row(i){const r=el("div","row "+(i.state||"legacy")+(open.has(key(i))?" open":"")+(isPinned(i)?" pinned":""));r.dataset.k=key(i);r.dataset.state=i.state||"legacy";
+function row(i){const r=el("div","row "+(i.state||"legacy")+(open.has(key(i))?" open":"")+(isPinned(i)?" pinned":"")+(isHidden(i)?" hid":""));r.dataset.k=key(i);r.dataset.state=i.state||"legacy";
  const l=el("div","line");l.title="Click to expand, drag to select text";
  l.append(caret());l.append(el("span","dot"));
  {const nc=el("span","namec"),p=el("button","pin","📌"),on=isPinned(i);p.type="button";p.title=on?"Unpin: back to its place in the group":"Pin: show first in its group";
   p.setAttribute("aria-label",on?"Unpin":"Pin");p.setAttribute("aria-pressed",String(on));p.onclick=e=>{e.stopPropagation();setPin(i,!isPinned(i))};
-  nc.append(p,el("span","name",i.name||"(no name)"));l.append(nc)}const ev=el("span","env "+env(i));{const g=el("span","logo");g.innerHTML=env(i)==="wsl"?UBUNTU:WINLOGO;ev.append(g)}ev.append(env(i)==="wsl"?"WSL":"Windows");l.append(ev);l.append(el("span","sig"));
+  nc.append(p,el("span","name",i.name||"(no name)"));
+  const h=el("button","hidebtn",isHidden(i)?"👁":"🙈"),hon=isHidden(i);h.type="button";h.title=hon?"Show this row again":"Hide this row (only on this screen)";
+  h.setAttribute("aria-label",hon?"Unhide":"Hide");h.onclick=e=>{e.stopPropagation();setHidden(i,!isHidden(i))};nc.append(h);l.append(nc)}const ev=el("span","env "+env(i));{const g=el("span","logo");g.innerHTML=env(i)==="wsl"?UBUNTU:WINLOGO;ev.append(g)}ev.append(env(i)==="wsl"?"WSL":"Windows");l.append(ev);l.append(el("span","sig"));
  const d=el("span","dir");if(i.cwd)d.append(folderIcon(i));d.append(i.cwd||"(folder unknown)");
  if(i.cwd){d.classList.add("link");d.title="Open in File Explorer: "+i.cwd;let pend;d.onclick=e=>{e.stopPropagation();clearTimeout(pend);if(e.detail===1)pend=setTimeout(()=>{if(!selecting())openDir(i)},300)}}
  // Show diff sits next to the folder, outside .dir (a click inside .dir opens File Explorer).
- const dc=el("span","dirc");dc.append(d);
+ const dc=el("span","dirc");if(i.resume){const b=copyLink(i.resume);b.className="rcp";b.title="Copy resume command: "+i.resume;
+  b.setAttribute("aria-label","Copy resume command");b.onclick=e=>{e.stopPropagation();copy(i.resume)};dc.append(b)}dc.append(d);
  dc.append(...rowDiff(i));l.append(dc);
  l.append(el("span","when",status(i)));{const c=el("span","cmt");if(i.kind==="session")fillBubble(c,i);l.append(c)}l.append(el("span","pend",i.pending!=null?i.pending+" pending":""));
  {const c=el("span","cost",usd(i.cost));c.title="Claude Code's cost estimate for this session at list price, as the status line shows it (saved by the status line; blank where it never ran)";l.append(c)}
  const arts=(i.artifacts||[]).filter(a=>a.url.startsWith("https://claude.ai/"));
- l.append(el("span","art",arts.length?arts.length+(arts.length>1?" artifacts":" artifact"):""));
+ {const a=el("span","art",arts.length?"↗ "+arts.length:"");if(arts.length)a.title=arts.length+(arts.length>1?" artifacts":" artifact")+" (open the row for the links)";l.append(a)}
  const flip=()=>{const k=key(i);open.has(k)?open.delete(k):open.add(k);const on=open.has(k);
   r.classList.add("slide");if(on)void r.offsetHeight;   // lay the details out at 0 height first, so opening slides
-  r.classList.toggle("open",on);clearTimeout(r.slideT);r.slideT=setTimeout(()=>r.classList.remove("slide"),300)};
+  r.classList.toggle("open",on);expLabel();clearTimeout(r.slideT);r.slideT=setTimeout(()=>r.classList.remove("slide"),300)};
  // Drag selects text without expanding; a double-click selects a word and undoes its first click.
  l.onclick=e=>{if(!selecting()&&i.id)look(i.id);if(e.detail===2){if(l.flipped)flip();l.flipped=false}
   else if(e.detail<2){l.flipped=!selecting();if(l.flipped)flip()}};r.append(l);
@@ -588,6 +614,8 @@ function row(i){const r=el("div","row "+(i.state||"legacy")+(open.has(key(i))?" 
    b.classList.toggle("warn",warn);b.textContent=(warn?"⚠ ":"")+"Show diff ▾ "+rs.length+(busy?"…":"")};b.upd();
   b.title="Show diff: "+rs.length+" repos in this folder ("+rs.join(", ")+")";b.onclick=e=>{e.stopPropagation();repoMenu(i,b)};a.append(b)}
   else for(const repo of rs){const b=diffBtn(i,repo,"Show diff");b.classList.remove("diff");a.append(b)}}
+ {const b=el("button","btn",isHidden(i)?"👁 Unhide":"🙈 Hide");b.title=isHidden(i)?"Show this row again":"Hide this row from the list on this screen (🙈 Hidden shows it)";
+  b.onclick=()=>setHidden(i,!isHidden(i));a.append(b)}
  if(i.state!=="running"&&i.state!=="done"){const b=el("button","btn","Dismiss");
   b.onclick=()=>dismiss(i.kind==="legacy"?{kind:"legacy",name:i.name,id:i.id}:{kind:"session",id:i.id},i.name);a.append(b)}
  let cp=null;if(i.kind==="session"&&i.id){const n=cmtCount(i),k=key(i);cp=cmtPanel(i);
@@ -618,7 +646,7 @@ function match(i){if(!inArea(i)||(onlyWaiting&&!isWaiting(i))||(onlyPinned&&!isP
 function sets(){const showDone=$("#done").checked;return GROUPS.filter(g=>g[0]!=="done"||showDone).map(g=>{
  const items=g[0]==="legacy"?data.legacy:g[0]==="batch"?data.batch:g[0]!=="running"?data.groups[g[0]].filter(i=>!held(i)):
   [...data.groups.running,...Object.values(data.groups).flat().filter(held).map(i=>({...i,state:"running"}))];
- return[g,[...items].sort((a,b)=>isPinned(b)-isPinned(a)||(g[0]==="running"?isWaiting(b)-isWaiting(a):0))]})
+ return[g,[...items].filter(i=>showHidden||!isHidden(i)).sort((a,b)=>isPinned(b)-isPinned(a)||(g[0]==="running"?isWaiting(b)-isWaiting(a):0))]})
  .filter(([g,items])=>(g[0]!=="batch"&&g[0]!=="legacy")||items.length)}
 function render(){if(!data)return;stale=false;const fa=document.activeElement,fr=fa&&fa.closest&&fa.closest("#main .row[data-k]"),
   fk=fr&&fa.matches(":focus-visible")?[fr.dataset.k,[...fr.querySelectorAll("button")].indexOf(fa)]:null;queueMicrotask(()=>{if(!fk)return;
@@ -641,7 +669,7 @@ function render(){if(!data)return;stale=false;const fa=document.activeElement,fr
  // Areas of an environment not chosen stay in place, dimmed (owner's request): the layout does not jump.
  const areas=data.wsl||inGroups.some(i=>env(i)==="wsl")?AREAS:AREAS.filter(a=>a[3]!=="wsl"),offEnv=a=>onlyEnv.size>0&&!onlyEnv.has(a[3]);for(const k of[...onlyArea])if(!areas.some(a=>a[0]===k&&!offEnv(a)))onlyArea.delete(k);
  chips($("#areas"),onlyArea,areas.map(a=>[a[0],a[1],inGroups.filter(i=>area(i)===a[0]&&(!onlyEnv.size||onlyEnv.has(env(i)))).length,a[3],offEnv(a)]));
- pinChip(inGroups.filter(i=>inArea(i)&&isPinned(i)).length);
+ pinChip(inGroups.filter(i=>inArea(i)&&isPinned(i)).length);hidChip(data?rowsOf(data).filter(isHidden).length:0);
  if(AREAS.length===OTHERS.length){const h=el("span","small");h.textContent="Group by project: python tracker.py areas --suggest";
   h.title="Proposes project areas from your past sessions (README, Project areas)";$("#areas").append(h)}
  for(const[g,items]of sets()){if(!inGroup(g[0]))continue;
@@ -650,13 +678,19 @@ function render(){if(!data)return;stale=false;const fa=document.activeElement,fr
   const fold=()=>{s.classList.toggle("shut",shut.has(g[0]));hb.setAttribute("aria-expanded",!shut.has(g[0]))};
   hb.onclick=()=>{shut.has(g[0])?shut.delete(g[0]):shut.add(g[0]);saveShut();fold()};fold();h.append(hb);s.append(h);
   const box=el("div","list");if(!list.length)box.append(el("div","empty",items.length?"No match for the filter.":"None."));
-  else list.forEach(i=>box.append(row(i)));s.append(box);
+  else{box.append(colHead());list.forEach(i=>box.append(row(i)))}s.append(box);
   if(g[0]==="batch"&&items.length&&list.length===items.length){const b=el("button","btn","Dismiss all batch rows");b.style.marginTop="8px";
    b.onclick=()=>dismiss({kind:"batch"},"all "+items.length+" batch rows");s.append(b)}
   m.append(s)}
  m.append(el("div","foot","Updated "+new Date(data.generated).toLocaleTimeString()+" · refreshes every 30 s"+
   (data.bad_lines?" · "+data.bad_lines+" unreadable lines skipped":"")+(data.last_error?" · last hook error: "+data.last_error:"")));
- const n=el("span",null,liveNote);n.id="livenote";m.lastChild.append(n);showBackup();patch();totals()}
+ const n=el("span",null,liveNote);n.id="livenote";m.lastChild.append(n);showBackup();patch();totals();expLabel()}
+// Column names above each group's rows: the same grid and cell classes, so the narrow-window rules hide a name
+// with its column. A click on Last active steps through ago / clock time / both.
+function colHead(){const l=el("div","line colhead");l.setAttribute("aria-hidden","true");
+ for(const[c,t]of[["",""],["",""],["namec","Session"],["env","Where"],["sig","State"],["dirc","Project"],["when","Last active"],["cmt",""],["pend","Tasks"],["cost","Cost"],["art","Artifacts"]]){
+  const x=el("span",c||null,t);if(c==="when"){x.title="Click: "+TIMEFMTS.map(f=>f[1]).join(" / ");
+   x.onclick=()=>setTimeFmt(TIMEFMTS[(TIMEFMTS.findIndex(f=>f[0]===timeFmt)+1)%TIMEFMTS.length][0])}l.append(x)}return l}
 // Age of the last good backup: up to 12 h green, 12-24 h amber, 24-48 h red, over 48 h (or none) blinking red.
 function showBackup(){const b=data&&data.backup||{},s=$("#bkinfo");$("#backup").hidden=s.hidden=!b.set;if(!b.set)return;
  const bad=b.last&&b.last.startsWith("backup failed"),h=b.ok_at?(Date.now()-new Date(b.ok_at))/3600000:Infinity;
@@ -671,8 +705,10 @@ $("#backup").onclick=async()=>{const btn=$("#backup");btn.disabled=true;btn.text
   const j=await r.json().catch(()=>({}));toast(r.status===403?"Not backed up. Server was restarted: reload this page first":j.message||("error "+r.status))}
  catch(e){toast("Page server not reachable")}btn.disabled=false;btn.textContent="Back up now";load(true)};
 function allItems(){return sets().flatMap(([g,items])=>inGroup(g[0])?items.filter(match):[])}
-$("#expand").onclick=()=>{shut.clear();saveShut();allItems().forEach(i=>open.add(key(i)));redraw()};
-$("#collapse").onclick=()=>{open.clear();redraw()};
+// One button: Expand all (also unfolds folded groups) while any shown row is closed, else Collapse all.
+function allOpen(){const it=allItems();return it.length>0&&it.every(i=>open.has(key(i)))}
+function expLabel(){$("#expand").textContent=data&&allOpen()?"Collapse all":"Expand all"}
+$("#expand").onclick=()=>{if(allOpen())open.clear();else{shut.clear();saveShut();allItems().forEach(i=>open.add(key(i)))}redraw()};
 // auto: a timed refresh, which must not drop a text selection
 function q(){const p=[];if($("#headless").checked)p.push("all=1");if(!$("#wsl").checked)p.push("wsl=0");return p.length?"?"+p.join("&"):""}
 let loadSeq=0,newestSeq=0;   // replies can overlap: an older one never replaces a newer one
@@ -763,6 +799,9 @@ $("#settings").onclick=e=>{e.stopPropagation();const open=document.querySelector
  const m=el("div","repomenu"),b=$("#settings");m.dataset.k="settings";m.setAttribute("role","menu");m.append(el("div","hd","Theme"));
  for(const[t,label,tip]of THEMES){const x=el("button","btn",(t===theme?"✓ ":"\u2003")+label);x.dataset.t=t;x.title=tip;x.setAttribute("role","menuitemradio");
   x.setAttribute("aria-checked",String(t===theme));x.onclick=ev=>{ev.stopPropagation();closeMenu();setTheme(t,true)};m.append(x)}
+ m.append(el("div","hd","Last active"));
+ for(const[f,label,tip]of TIMEFMTS){const x=el("button","btn",(f===timeFmt?"✓ ":"\u2003")+label);x.dataset.f=f;x.title=tip;x.setAttribute("role","menuitemradio");
+  x.setAttribute("aria-checked",String(f===timeFmt));x.onclick=ev=>{ev.stopPropagation();closeMenu();setTimeFmt(f)};m.append(x)}
  m.append(el("div","hd","Server"));
  for(const[label,fn,tip]of SERVER_ITEMS){const x=el("button","btn","\u2003"+label);x.title=tip;x.setAttribute("role","menuitem");
   x.onclick=ev=>{ev.stopPropagation();closeMenu();fn()};m.append(x)}
