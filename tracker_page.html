@@ -29,7 +29,7 @@ text-transform:uppercase;color:var(--muted)}#side .sec:has(>.counts:empty){displ
 #side .chip.on{background:var(--hover);color:var(--ink);font-weight:600;box-shadow:inset 3px 0 0 var(--accent)}#side .chip.on b{color:var(--ink)}
 #side .chip:focus-within{outline:2px solid var(--accent);outline-offset:-2px}#side .chip input{flex:none}
 #side .areagrid{display:flex;flex-direction:column;gap:1px}#side .areagrid .envlbl{padding:8px 8px 2px;font-weight:600}
-#side .counts>.small{padding:4px 8px;white-space:normal}#side #unpinall{align-self:flex-start;margin:2px 8px}
+#side .counts>.small{padding:4px 8px;white-space:normal}#viewbtns{display:flex;flex-wrap:wrap;gap:6px;padding:6px 8px 0}#viewbtns:empty{display:none}#viewbtns>*{margin:0}#viewbtns #askchip{order:1}#viewbtns #unpinall{order:2}#viewbtns #unhideall{order:3}#side #viewbtns .chip{min-height:0;padding:2px 9px;border:1px solid var(--line);font-size:12px}
 #side .foot2{margin-top:auto;position:sticky;bottom:-12px;background:var(--card);padding:10px 8px 12px;border-top:1px solid var(--line);display:flex;flex-direction:column;gap:6px;align-items:flex-start}
 html{scrollbar-gutter:stable}
 h1{font-size:18px;margin:0}.counts{display:flex;gap:6px;flex-wrap:wrap}
@@ -76,7 +76,7 @@ gap:10px;align-items:center;padding:8px 12px;cursor:pointer}.line .name,.line .d
 .name{font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .namec{display:flex;align-items:center;gap:4px;min-width:0}button.pin{all:unset;cursor:pointer;flex:none;width:18px;text-align:center;font-size:12px;line-height:1;opacity:0;filter:grayscale(1);border-radius:4px}
 .line:hover button.pin{opacity:.45}button.pin:hover{opacity:.9!important}button.pin:focus-visible{opacity:1;outline:2px solid var(--accent)}.row.pinned button.pin{opacity:1;filter:none}
-#unpinall[hidden]{display:none}
+#unpinall[hidden],#unhideall[hidden]{display:none}
 .cmt button{all:unset;cursor:pointer;display:inline-block;background:var(--accent);color:#fff;border-radius:999px;padding:1px 7px;font-size:11px;font-weight:600;line-height:16px;white-space:nowrap}
 .cmt button:focus-visible{outline:2px solid var(--ink)}.cmts{display:flex;flex-direction:column;gap:6px;font-size:13px}.cmts[hidden]{display:none}
 .cmts .c{display:grid;grid-template-columns:110px 1fr auto;gap:12px;align-items:start}.cmts .c .at{color:var(--muted);font-size:12px}
@@ -132,7 +132,7 @@ border-right:0;border-bottom:1px solid var(--line);flex-flow:row wrap;gap:8px 24
 <div id="shell">
 <nav id="side" aria-label="Filters">
   <h1>Claude sessions</h1>
-  <div class="sec"><h2>Views</h2><div class="counts" id="waits"></div><div class="counts" id="pins"></div><div class="counts" id="hids"></div></div>
+  <div class="sec"><h2>Views</h2><div class="counts" id="waits"></div><div class="counts" id="pins"></div><div class="counts" id="hids"></div><div id="viewbtns"></div></div>
   <div class="sec"><h2>State</h2><div class="counts" id="counts"></div></div>
   <div class="sec"><h2>Where</h2><div class="counts" id="envs"></div></div>
   <div class="sec"><h2>Project</h2><div class="counts" id="areas"></div></div>
@@ -238,7 +238,7 @@ function hidChip(n){const box=$("#hids");if(!box.firstChild){const ch=el("label"
   ch.title="Show the rows you hid (🙈), greyed. Hide a row with the 🙈 after its name, or Hide in its details";c.onchange=()=>{showHidden=c.checked;redraw()};
   ch.append(c,"🙈 Hidden",el("b",null,0));const u=el("button","btn","Unhide all");u.id="unhideall";
   u.title="Show every hidden row again (the list of hidden rows is kept in this browser only)";
-  u.onclick=()=>{if(!confirm("Show all "+hidden.length+" hidden rows again?"))return;hidden=[];showHidden=false;saveHidden();redraw()};box.append(ch,u)}
+  u.onclick=()=>{if(!confirm("Show all "+hidden.length+" hidden rows again?"))return;hidden=[];showHidden=false;saveHidden();redraw()};box.append(ch);$("#viewbtns").append(u)}
  const ch=box.firstChild;ch.querySelector("b").textContent=n;ch.classList.toggle("on",showHidden);ch.classList.toggle("zero",!n&&!showHidden);
  ch.querySelector("input").checked=showHidden;$("#unhideall").hidden=!hidden.length}
 // Comments (💬): notes on a session row, kept by the server in ~/.claude/tracker-comments.json (POST /api/comment).
@@ -303,7 +303,7 @@ function pinChip(n){const box=$("#pins");if(!box.firstChild){const ch=el("label"
   ch.title="Show only pinned rows (📌). Pin a row with the 📌 before its name";c.onchange=()=>{onlyPinned=c.checked;redraw()};
   ch.append(c,"📌 Pinned",el("b",null,0));const u=el("button","btn","Unpin all");u.id="unpinall";
   u.title="Unpin every pinned row (pins are kept in this browser only)";
-  u.onclick=()=>{if(!confirm("Unpin all "+pins.length+" pinned rows?"))return;pins=[];onlyPinned=false;savePins();redraw()};box.append(ch,u)}
+  u.onclick=()=>{if(!confirm("Unpin all "+pins.length+" pinned rows?"))return;pins=[];onlyPinned=false;savePins();redraw()};box.append(ch);$("#viewbtns").append(u)}
  const ch=box.firstChild;ch.querySelector("b").textContent=n;ch.classList.toggle("on",onlyPinned);ch.classList.toggle("zero",!n&&!onlyPinned);
  ch.querySelector("input").checked=onlyPinned;$("#unpinall").hidden=!pins.length}
 const $=s=>document.querySelector(s);
@@ -489,7 +489,7 @@ function patch(){document.querySelectorAll(".row[data-sid]").forEach(paint);wait
  const n=waitingCount();document.title=(n?"("+n+") ":"")+"Claude sessions";badge(n)}
 function waitingCount(){return Object.keys(live).filter(needsMe).length}
 function waitChip(){const n=waitingCount(),box=$("#waits");if(!box.firstChild){const ch=el("label","chip"),c=el("input");
-  c.type="checkbox";c.onchange=()=>{onlyWaiting=c.checked;opened.clear();redraw()};ch.append(c,"✋ Waiting for me",el("b",null,0));box.append(ch,askChip())}
+  c.type="checkbox";c.onchange=()=>{onlyWaiting=c.checked;opened.clear();redraw()};ch.append(c,"✋ Waiting for me",el("b",null,0));box.append(ch);$("#viewbtns").append(askChip())}
  const ch=box.firstChild;ch.querySelector("b").textContent=n;ch.classList.toggle("on",onlyWaiting);
  ch.querySelector("input").checked=onlyWaiting}
 function setNote(t){liveNote=t;const f=$("#livenote");if(f)f.textContent=t}

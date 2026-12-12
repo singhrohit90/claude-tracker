@@ -233,7 +233,7 @@ class Web(unittest.TestCase):
 
     def test_page_has_the_patterns_panel(self):
         page = self.get("/")
-        for s in ('id="askpanel" hidden', 'id="asktext"', 'id="asktest"', "/api/asks-test", "box.append(ch,askChip())"):
+        for s in ('id="askpanel" hidden', 'id="asktext"', 'id="asktest"', "/api/asks-test", "box.append(ch);$(\"#viewbtns\").append(askChip())"):
             self.assertIn(s, page)
 
     def test_page_knows_its_server_run(self):
@@ -521,7 +521,7 @@ class Web(unittest.TestCase):
         self.assertIn("list.length===items.length&&!data.batch.some(isHidden)", page)
         self.assertIn('if(e.key==="hidden"){readHidden(e.newValue);if(data)rebuild()}', page)
         self.assertIn('if(e.key==="timefmt"){', page)
-        self.assertIn('<div class="counts" id="hids"></div>', page)
+        self.assertIn('<div class="counts" id="hids"></div><div id="viewbtns"></div>', page)   # buttons under the boxes
         self.assertIn('u.id="unhideall"', page)
         # Last active: ago / clock / both, from the same status() the live patch uses
         self.assertIn('case"parked":return"parked "+when(i.marked)', page)
