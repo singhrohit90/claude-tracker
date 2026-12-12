@@ -1,0 +1,26 @@
+{
+  "mode": "yolo",
+  "granularity": "standard",
+  "parallelization": true,
+  "model_profile": "inherit",
+  "git": { "branching_strategy": "none" },
+  "planning": { "commit_docs": true, "chunked_parallel": true },
+  "workflow": {
+    "research": true,
+    "plan_check": true,
+    "verifier": true,
+    "auto_advance": true,
+    "use_worktrees": true,
+    "_auto_chain_active": false,
+    "tdd_mode": true,
+    "nyquist_validation": false
+  },
+  "planner": { "stall_detection_enabled": true, "stall_threshold_minutes": 10 },
+  "agent_skills": {
+    "gsd-executor": [
+      ".claude/skills/test-driven-development",
+      ".claude/skills/systematic-debugging",
+      ".claude/skills/verification-before-completion"
+    ]
+  }
+}
