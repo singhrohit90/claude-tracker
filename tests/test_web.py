@@ -441,7 +441,12 @@ class Web(unittest.TestCase):
         self.assertNotIn('class="filters"', page)
         self.assertIn("#side{flex:none;width:244px;position:sticky;top:0;height:100vh;overflow-y:auto;", page)
         self.assertIn("#side .sec:has(>.counts:empty){display:none}", page)   # no empty Where heading without WSL
-        self.assertIn("@media (max-width:1030px){#shell{display:block}", page)   # narrow: sidebar above the list
+        self.assertIn("@media (max-width:1235px){#shell{display:block}", page)   # narrow: sidebar above the list
+        # laptop widths: Where and Tasks drop out so the right-hand columns are not cut off (release review)
+        self.assertIn("@media (min-width:1253px) and (max-width:1464px){.line{", page)
+        self.assertIn(".line>.env,.line>.pend{display:none}}", page)
+        self.assertIn("@media (max-width:1252px){.line{", page)
+        self.assertIn("@media (max-width:990px){.line{grid-template-columns:16px 14px 1fr 110px 110px}", page)
         self.assertIn("header :is(label,button),#side :is(label,button)", page)   # moved-rows guard sees the sidebar
         self.assertIn('#diffwarn:hover,header:hover,#side:hover")}', page)   # pointer on a filter holds the list
         self.assertIn('||$("header").contains(t)||$("#side").contains(t)))return;', page)   # and guards its clicks

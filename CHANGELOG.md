@@ -22,6 +22,8 @@ Tested on Windows 11; test suite also run in WSL (Ubuntu 24.04).
 - Page: the "Last backup ..." text links to the backup repo's page, built from the backup clone's `origin`
   address (SSH addresses become their `https://` page; a login in the address is never shown) (#42).
 - README: how to go back to a release's look (`git checkout v1.10.0`, then Restart server).
+- Page: no list column is cut off at laptop widths any more: from about 1253 to 1464 pixels wide Where and Tasks
+  drop out (they still show in a wider window), and the narrower layouts start earlier (release review).
 
 ## v1.9.0 (2026-12-12)
 

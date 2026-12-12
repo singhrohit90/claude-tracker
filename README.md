@@ -191,7 +191,7 @@ python tracker.py open-app             # open the taskbar app's window (Notifica
 | Running | Claude Code is open for that session. Status: working, ✋ waiting for you (a permission prompt), asks you (❓, see below), new reply, idle |
 | Parked | `/park` was typed, then the window was closed. Shows the next step and a resume command |
 | Ended without /park or /close | The window was closed without either (`python tracker.py` calls it NOT PARKED) |
-| Done | `/close` or `/done` was typed, or the row was dismissed. Hidden until the **done** checkbox is ticked |
+| Done | `/close` or `/done` was typed, or the row was dismissed. Not shown until the **done** checkbox is ticked |
 
 - **❓ asks you**: the session is idle and its last reply ends with a question ("Shall I push?"), so it waits for
   your answer as much as a permission prompt does. It is highlighted and counted like ✋, until you click
@@ -210,15 +210,16 @@ python tracker.py open-app             # open the taskbar app's window (Notifica
   shows the sum of its parts. It needs the [status-line](https://github.com/singhrohit90/status-line) script
   (v1.1.0 or newer) as your status line: it saves the cost to `~/.claude/session-cost/`, which `install` and
   `wsl-setup` create. Sessions with no status line (headless runs, sessions before this was set up) show none.
-- **Filters** in the sidebar on the left (above the list in a window narrower than about 1030 pixels): under
+- **Filters** in the sidebar on the left (above the list in a window narrower than about 1236 pixels): under
   **Views** "✋ Waiting for me", "📌 Pinned" and "🙈 Hidden" (the **⋯** after VIEWS opens **❓ patterns**,
   **Unpin all** and **Unhide all**); under **State** the groups; under
   **Where** Windows / WSL (shown once WSL is set up or has sessions); under **Project** the project areas (see
   below; Windows areas, then WSL areas, and filters with no sessions are dimmed). Each filter is a tick box, and
   several can be ticked; **All** clears the others. The last backup and **Back up now** are at the bottom of the
-  sidebar (it stays in view when the sidebar scrolls). The search box, **Expand all** (it reads **Collapse all** while every shown row is open), the done / headless /
-  WSL boxes and **⚙ Settings ▾** stay in the bar above the list. Press **/** (or **Ctrl+E**) to jump to the search
-  box and **Esc** to clear it; in a normal Chrome tab Ctrl+E may go to the address bar instead, so use /.
+  sidebar (it stays in view when the sidebar scrolls). **Expand all** (it reads **Collapse all** while every shown row is open), the search box, the done / headless /
+  WSL boxes and **⚙ Settings ▾** stay in the bar above the list. Press **/** (when not typing in a box) or
+  **Ctrl+E** to jump to the search box; **Esc** there clears it. In a normal Chrome tab Ctrl+E may go to the
+  address bar instead, so use /.
   Ticking the **headless** checkbox also shows `claude -p` runs (Claude Code run by scripts, with no window) and the session IDs a
   session leaves behind when you type `/clear`. Click a group heading to collapse it. A session that just
   ended stays in Running for 4 s with "exiting…", "parking…" or "closing…". The live status (working, ✋, ❓,
@@ -238,18 +239,20 @@ python tracker.py open-app             # open the taskbar app's window (Notifica
   is pressed, text is selected, a repo menu is open or a comment box has the cursor).
 - **Pin (📌).** Point at a row and click the 📌 before its name to pin it: it then shows first in its own group
   (Parked, Ended without /park or /close, ...; in Running, before the rows waiting for you), with the 📌 always
-  visible. Click it again to unpin. The **📌 Pinned** chip shows only pinned rows, and **Unpin all** (in the **⋯** menu after VIEWS, shown while
+  visible. Click it again to unpin. The **📌 Pinned** tick box shows only pinned rows, and **Unpin all** (in the **⋯** menu after VIEWS, shown while
   anything is pinned; asks first) clears every pin. Pins are kept in this browser (the taskbar app shares them
   with tabs of the browser it was installed from), not on the server, so the phone view and another browser do
   not show them. A pin stays on its row after `/clear`, and when its row leaves the list (Done unticked, WSL off)
   it shows again when the row comes back.
-- **Columns.** Each group's rows sit under column names: Session, Where, State, Project, Last active, Tasks, Cost
-  and Artifacts (in a narrow window some columns drop out with their names). In the Project column the ⧉ before
+- **Columns.** Each group's rows sit under column names: Session, Where, State (the live status: working, ✋, ❓, new reply), Project, Last active, Tasks (the
+  **N pending** count), Cost
+  and Artifacts (in a narrower window some columns drop out with their names: below about 1465 pixels Where and Tasks, below
+  about 1253 pixels Project). In the Project column the ⧉ before
   the folder copies the session's resume command (not while it runs) and a click on the folder opens it in File Explorer; **diff**
   follows the folder. **Artifacts** shows ↗ and how many pages the session published; open the row for the links.
   **Last active** shows how long ago (default), the clock time, or both: click the column name, or choose in
   **⚙ Settings ▾ > Last active** (saved in this browser). Past a day it always shows the date and time.
-- **Hide (🙈).** Point at a row and click the 🙈 after its name (or **Hide** in its details) to take it off the
+- **Hide (🙈).** Point at a row and click the 🙈 after its name (or **🙈 Hide** in its details, shown when you click the row) to take it off the
   list: it leaves the counts, the cost totals and **Expand all** too. Tick **🙈 Hidden** in the sidebar to show the
   hidden rows, greyed, with 👁 to unhide one; **Unhide all** (in the **⋯** menu; asks first) shows them all again. Hidden rows are kept
   in this browser, like pins, and the tick is not saved, so a reload hides them again. It only hides them on this
@@ -396,7 +399,7 @@ reading WSL; the hook inside WSL stays until you remove it ([Uninstall](#uninsta
 Notes:
 - A WSL session counts as running when Claude Code's status file is there and that process (its
   `/proc/<pid>/stat` start time) still runs. This is read as a file; nothing is started inside WSL.
-- The **WSL** box at the top of the page (shown once set up) stops the page's refreshes from reading WSL while
+- The **WSL** box in the bar above the list (shown once set up) stops the page's refreshes from reading WSL while
   unticked. While it is ticked, the page keeps WSL running, because reading `\\wsl.localhost` starts a stopped
   distro. Dismiss and Back up now still read WSL once.
 - Resume commands shown for WSL rows are PowerShell commands, for example
@@ -404,8 +407,8 @@ Notes:
 
 ## Project areas (optional)
 
-The filters in the sidebar are the same for everyone: group, Windows / WSL, "✋ Waiting for me" and
-**❓ patterns**.
+The built-in sidebar filters are the same for everyone: Views (✋ Waiting for me, 📌 Pinned, 🙈 Hidden), State
+and Where (Windows / WSL); the Project filters come from your config.
 Your own settings go in one file, `$env:USERPROFILE\.claude\tracker-config.json`, which is not in the repo:
 
 - **areas**: extra filter buttons by where a session's folder is, for example "work" and "personal";
@@ -436,7 +439,7 @@ Your own settings go in one file, `$env:USERPROFILE\.claude\tracker-config.json`
   `no match (last 3 paragraphs: '...' | '...' | '...')`, newest first.
   `python tracker.py asks` prints the patterns in use and the sessions asking now (also ones you clicked on the
   page; with WSL set up it reads WSL too, which starts the distro if it is stopped).
-  On the page, the **❓ patterns** chip (next to "✋ Waiting for me") opens a panel with the same information:
+  On the page, **❓ patterns** in the **⋯** menu after VIEWS opens a panel with the same information:
   the patterns in use, the skipped ones with the reason, and a box to paste a reply and test it, with the same
   result as `asks --test`. The panel only reads; change the patterns in `tracker-config.json`.
 - **ask_paragraphs**: how many of the last paragraphs of a reply are tested, each on its own, newest first: a
@@ -558,7 +561,8 @@ python tracker.py wsl-setup <distro> <linux-user>   # only if you use WSL
 python tracker.py selftest
 ```
 Then restart the page server: choose **⚙ Settings ▾ > Restart server** on the page; the page reloads by itself when
-the new server answers. When updating from a version without that menu, press **Stop server** once and
+the new server answers. From a version before 1.10.0 use **Server ▾ > Restart server**; from one without that
+menu, press **Stop server** once and
 double-click `sessions.cmd` (or use the Start-menu shortcut). Open Claude Code sessions keep the old command text
 until restarted.
 
@@ -576,10 +580,14 @@ cd C:\tools\claude-tracker      # your clone
 git fetch --tags
 git checkout v1.10.0            # Git says "detached HEAD": expected, you are on that release
 python tracker.py install
+python tracker.py wsl-setup <distro> <linux-user>   # only if you use WSL
+python tracker.py selftest
 ```
-Then choose **⚙ Settings ▾ > Restart server** on the page (in a version without that menu, **Server ▾ > Restart
-server**, or **Stop server** and double-click `sessions.cmd`); the page reloads in the old look. Your pins, hidden
-rows, comments and settings are kept: they live in the browser and in `~/.claude`, not in the clone.
+Then restart the server from the page you have open now (it is still the later version): **Restart server** in
+its menu (**⚙ Settings ▾** in 1.10.0). Close any open diff viewer first: Restart server is refused while one is
+open. If you cannot find it, press **Stop server** and double-click `sessions.cmd`. The page reloads in the old
+look. Your pins, hidden rows, comments and settings are kept: they live in the browser and in `~/.claude`, not in
+the clone. A setting added after that release is ignored by it until you return to the latest.
 
 To use another port than 47321, set it for your user:
 `[Environment]::SetEnvironmentVariable('TRACKER_PORT', '47400', 'User')`. Sign out and in again.

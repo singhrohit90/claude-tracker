@@ -17,7 +17,7 @@ font:14px/1.45 system-ui,-apple-system,"Segoe UI",sans-serif}
 header{position:sticky;top:0;z-index:2;background:var(--bg);border-bottom:1px solid var(--line);
 padding:12px 24px;display:flex;gap:12px;align-items:flex-start;flex-wrap:wrap}
 /* Filters in a sidebar on the left: sticky, scrolls on its own when taller than the window; the page itself
-   stays the one scroller (saved scroll position, moved-rows guard). Under 1030px it sits above the list. */
+   stays the one scroller (saved scroll position, moved-rows guard). Under 1236px it sits above the list. */
 #shell{display:flex;align-items:flex-start}#body{flex:1;min-width:0}
 #side{flex:none;width:244px;position:sticky;top:0;height:100vh;overflow-y:auto;box-sizing:border-box;padding:16px 10px 12px;
 background:var(--card);border-right:1px solid var(--line);display:flex;flex-direction:column;gap:16px}
@@ -124,10 +124,14 @@ border-radius:6px;padding:6px;resize:vertical}#askres b{display:block;margin-top
 overflow-wrap:anywhere;font-family:var(--mono);font-size:12px;max-height:240px;overflow:auto}
 #toast{position:fixed;bottom:18px;left:50%;transform:translateX(-50%);background:var(--ink);color:var(--bg);
 padding:8px 14px;border-radius:8px;opacity:0;transition:opacity .2s;pointer-events:none}#toast.show{opacity:1}
-@media (max-width:1264px){.line{grid-template-columns:16px 14px minmax(140px,1fr) 118px 120px 150px 40px 75px 60px 75px}.dirc{display:none}}
-@media (max-width:1030px){#shell{display:block}#side{position:static;width:auto;height:auto;overflow:visible;
+/* With the 244px sidebar beside the list the full grid needs a window of about 1465px (measured in Chrome).
+   1253-1464px (most laptops): Where and Tasks drop out so Project, Cost and Artifacts still fit; below that the
+   narrow grid (no Project), and below 1236px the sidebar goes above the list, giving the grid the full width. */
+@media (min-width:1253px) and (max-width:1464px){.line{grid-template-columns:16px 14px minmax(160px,1.2fr) 130px minmax(160px,2fr) 170px 44px 64px 80px}.line>.env,.line>.pend{display:none}}
+@media (max-width:1252px){.line{grid-template-columns:16px 14px minmax(140px,1fr) 118px 120px 150px 40px 75px 60px 75px}.dirc{display:none}}
+@media (max-width:1235px){#shell{display:block}#side{position:static;width:auto;height:auto;overflow:visible;
 border-right:0;border-bottom:1px solid var(--line);flex-flow:row wrap;gap:8px 24px}#side .sec{min-width:200px}#side .foot2{margin-top:0;border-top:0;padding-top:0;position:static}}
-@media (max-width:800px){.line{grid-template-columns:16px 14px 1fr 110px 110px}.dirc,.pend,.cost,.art,.env,.cmt{display:none}}
+@media (max-width:990px){.line{grid-template-columns:16px 14px 1fr 110px 110px}.dirc,.pend,.cost,.art,.env,.cmt{display:none}}
 </style></head><body>
 <div id="shell">
 <nav id="side" aria-label="Filters">
