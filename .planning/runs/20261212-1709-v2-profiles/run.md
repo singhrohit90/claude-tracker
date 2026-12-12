@@ -13,3 +13,7 @@
 2026-12-12 19:25 stage 4: brief presented (brief.md, 70 lines); stopped waiting for the owner (gate 1)
 2026-12-12 21:41 gate 1: approved (owner: "i follow ur recomendation" = approve, tag, no download). T1 reopen check not answered: parked as an owner item before the merge gate (does not block the code).
 2026-12-12 21:41 gate 1 applied: 01-01 task 3 amended (no CLDR download, Windows zone = UTC); 01-CONTEXT A-03 changed to tag; STATE Parked filled; 01-02 re-plan for the tag dispatched (planner + checker)
+2026-12-12 21:42 stage 5: pushed flow/v2-profiles @ 528256a; planning watch armed for the 01-02 re-plan; heartbeat cron created
+2026-12-12 21:44 parallel check: FAIL (isolation worktree HEAD 8a54348 = main, flow/v2-profiles = 528256a); cause: the session started in the main clone, whose HEAD is main, so baseRef head forks from main. Wave dispatch: manual executor (lead-cut worktrees from flow/v2-profiles).
+2026-12-12 21:57 01-02 re-planned for the tag (6022d15); no frozen string changed; overlap check ok; checker dispatched for 01-01 + 01-02
+2026-12-12 21:58 checker (01-01, 01-02 after gate 1): PASS, 0 blockers; 1 warning fixed (01-03 README zone wording), 01-04 stale comment fixed
