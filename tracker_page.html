@@ -73,8 +73,10 @@ gap:10px;align-items:center;padding:8px 12px;cursor:pointer}.line .name,.line .d
 .dot{width:10px;height:10px;border-radius:50%;background:var(--gone)}
 .running .dot{background:var(--run)}.parked .dot{background:var(--park)}.crashed .dot{background:var(--warn)}
 .env{padding-left:44px;display:flex;align-items:center;gap:5px;font-size:12px;color:var(--muted);white-space:nowrap}.logo{display:inline-flex}.env.wsl{color:var(--accent);font-weight:600}
+.env.two{flex-wrap:wrap;row-gap:0;white-space:normal}.env .prof{flex-basis:100%;min-width:0;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:11px;font-weight:400;color:var(--muted)}
 .name{font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .namec{display:flex;align-items:center;gap:4px;min-width:0}button.pin{all:unset;cursor:pointer;flex:none;width:18px;text-align:center;font-size:12px;line-height:1;opacity:0;filter:grayscale(1);border-radius:4px}
+.nmw{display:flex;flex-direction:column;min-width:0}.ptag{display:none;align-self:flex-start;min-width:0;max-width:100%;box-sizing:border-box;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:11px;line-height:14px;font-weight:400;color:var(--muted);border:1px solid var(--line);border-radius:4px;padding:0 4px}
 .line:hover button.pin{opacity:.45}button.pin:hover{opacity:.9!important}button.pin:focus-visible{opacity:1;outline:2px solid var(--accent)}.row.pinned button.pin{opacity:1;filter:none}
 #unpinall[hidden],#unhideall[hidden]{display:none}
 .cmt button{all:unset;cursor:pointer;display:inline-block;background:var(--accent);color:#fff;border-radius:999px;padding:1px 7px;font-size:11px;font-weight:600;line-height:16px;white-space:nowrap}
@@ -128,6 +130,7 @@ padding:8px 14px;border-radius:8px;opacity:0;transition:opacity .2s;pointer-even
    1253-1464px (most laptops): Where and Tasks drop out so Project, Cost and Artifacts still fit; below that the
    narrow grid (no Project), and below 1236px the sidebar goes above the list, giving the grid the full width. */
 @media (min-width:1253px) and (max-width:1464px){.line{grid-template-columns:16px 14px minmax(160px,1.2fr) 130px minmax(160px,2fr) 170px 44px 64px 80px}.line>.env,.line>.pend{display:none}}
+/* A-03: at these widths the Machine · profile cell is hidden, so the profile shows as a tag under the session name */@media (min-width:1253px) and (max-width:1464px){.ptag{display:block}}
 @media (max-width:1252px){.line{grid-template-columns:16px 14px minmax(140px,1fr) 118px 120px 150px 40px 75px 60px 75px}.dirc{display:none}}
 @media (max-width:1235px){#shell{display:block}#side{position:static;width:auto;height:auto;overflow:visible;
 border-right:0;border-bottom:1px solid var(--line);flex-flow:row wrap;gap:8px 24px}#side .sec{min-width:200px}#side .foot2{margin-top:0;border-top:0;padding-top:0;position:static}}
@@ -139,6 +142,8 @@ border-right:0;border-bottom:1px solid var(--line);flex-flow:row wrap;gap:8px 24
   <div class="sec"><h2>Views<button class="more" id="viewmore" type="button" aria-haspopup="menu" aria-expanded="false" aria-label="More" title="More: ❓ patterns, Unpin all, Unhide all">⋯</button></h2><div class="counts" id="waits"></div><div class="counts" id="pins"></div><div class="counts" id="hids"></div><div id="viewbtns"></div></div>
   <div class="sec"><h2>State</h2><div class="counts" id="counts"></div></div>
   <div class="sec"><h2>Where</h2><div class="counts" id="envs"></div></div>
+  <div class="sec"><h2>Machines</h2><div class="counts" id="machines"></div></div>
+  <div class="sec"><h2>Profiles</h2><div class="counts" id="profiles"></div></div>
   <div class="sec"><h2>Project</h2><div class="counts" id="areas"></div></div>
   <div class="foot2"><span class="small" id="bkinfo"></span>
   <button class="btn" id="backup" title="Copy the session files to your private backup repo now (README, Back up). The scheduled task does this every day at 13:00." hidden>Back up now</button></div>
@@ -183,10 +188,10 @@ function reloadFor(run){if(!run||run===RUN)return false;const b=$("#banner");
  location.reload();return true}
 function savePageState(){try{sessionStorage.setItem("pageState",JSON.stringify({q:$("#q").value,
   done:$("#done").checked,headless:$("#headless").checked,only:[...only],onlyArea:[...onlyArea],onlyEnv:[...onlyEnv],
-  open:[...open],waiting:onlyWaiting,pinned:onlyPinned,openCmt:[...openCmt],drafts,edits,y:scrollY,ask:$("#askpanel").hidden?null:$("#asktext").value}))}catch(e){}}
+  onlyMachine:[...onlyMachine],onlyProfile:[...onlyProfile],open:[...open],waiting:onlyWaiting,pinned:onlyPinned,openCmt:[...openCmt],drafts,edits,y:scrollY,ask:$("#askpanel").hidden?null:$("#asktext").value}))}catch(e){}}
 function restoreState(){let s=null;try{s=JSON.parse(sessionStorage.getItem("pageState")||"null");
  sessionStorage.removeItem("pageState")}catch(e){}if(!s)return;$("#q").value=s.q||"";$("#done").checked=!!s.done;
- $("#headless").checked=!!s.headless;for(const[set,v]of[[only,s.only],[onlyArea,s.onlyArea],[onlyEnv,s.onlyEnv],[open,s.open]])
+ $("#headless").checked=!!s.headless;for(const[set,v]of[[only,s.only],[onlyArea,s.onlyArea],[onlyEnv,s.onlyEnv],[onlyMachine,s.onlyMachine],[onlyProfile,s.onlyProfile],[open,s.open]])
   for(const k of v||[])set.add(k);onlyWaiting=!!s.waiting;onlyPinned=!!s.pinned;for(const k of s.openCmt||[])openCmt.add(k);Object.assign(drafts,s.drafts||{});Object.assign(edits,s.edits||{});
  if(typeof s.ask==="string"){$("#askpanel").hidden=false;$("#asktext").value=s.ask;askTest(false)}   // the ❓ patterns panel was open
  restoredY=s.y||0}
@@ -215,6 +220,28 @@ function area(i){const p=(i.cwd||"").replace(/\\/g,"/").toLowerCase(),e=env(i);
  const a=AREAS.find(a=>a[3]===e&&a[2]&&a[2].test(p));return a?a[0]:e==="wsl"?"wother":"other"}
 let data=null, stopped=false; let retry=0;const only=new Set(), onlyArea=new Set(), onlyEnv=new Set();  // empty = All
  const open=new Set();
+// Profiles (v2, D-12/D-13): the snapshot's "profiles" (config order, shown with two or more) and each item's
+// "profile"; chip keys are "p:" + label, so the WSL rows' "" is "p:" and never All. Labels go in as text only.
+const onlyProfile=new Set(), onlyMachine=new Set();   // empty = All
+function prof(i){return"p:"+(i.profile||"")}
+// Machines: each item's "machine", else this page's (snapshot "machine"); shown with more than one, this one first.
+function mach(i){return"m:"+(i.machine||data&&data.machine||"")}
+function machOpts(d,rows){const ms=machines(d);if(ms.length<2)return[];return ms.map(m=>["m:"+m,m,rows.filter(i=>mach(i)==="m:"+m).length])}
+function profList(d){const out=[];if(d&&Array.isArray(d.profiles))for(const p of d.profiles)if(typeof p==="string"&&p&&!out.includes(p))out.push(p);return out}
+function machines(d){if(!d)return[];const s=new Set();for(const i of rowsOf(d)){const m=i.machine||d.machine||"";if(m)s.add(m)}
+ const rest=[...s].filter(m=>m!==d.machine).sort((a,b)=>a.localeCompare(b,undefined,{sensitivity:"base"}));return d.machine?[d.machine,...rest]:rest}
+function multi(d){return profList(d).length>1||machines(d).length>1}
+// Rows without a profile (WSL rows, A-02; old Notion rows) get a last chip "p:", named WSL when there are WSL rows.
+function profOpts(d,rows){const ps=profList(d);if(ps.length<2)return[];const out=ps.map(p=>["p:"+p,p,rows.filter(i=>prof(i)==="p:"+p).length]);
+ const all=rowsOf(d);if(all.some(i=>!i.profile))out.push(["p:",all.some(i=>env(i)==="wsl")?"WSL":"No profile",rows.filter(i=>prof(i)==="p:").length]);return out}
+function whereText(i){return[machines(data).length>1?i.machine||data.machine||"":"",i.profile||""].filter(Boolean).join(" · ")}
+// The Where cell: today's WIN / WSL tag; with more than one profile or machine (multi) a second line names them.
+function whereCell(i){const ev=el("span","env "+env(i));{const g=el("span","logo");g.innerHTML=env(i)==="wsl"?UBUNTU:WINLOGO;ev.append(g)}ev.append(env(i)==="wsl"?"WSL":"Windows");
+ if(multi(data)){ev.classList.add("two");const t=whereText(i);if(t){ev.append(el("span","prof",t));ev.title=t}}return ev}
+// The session name; with two or more profiles a small tag under it names the row's profile (A-03: the CSS shows it
+// only at 1253-1464px, where the Where cell is hidden). Built only then, so a page without profiles is today's.
+function nameBox(i){const n=el("span","name",i.name||"(no name)");if(profList(data).length<2||typeof i.profile!=="string"||!i.profile)return n;
+ const w=el("span","nmw"),t=el("span","ptag",i.profile);t.title=i.profile;w.append(n,t);return w}
 let shut=new Set();try{shut=new Set(JSON.parse(localStorage.getItem("shut")||"[]"))}catch(e){}  // collapsed groups
 function saveShut(){try{localStorage.setItem("shut",JSON.stringify([...shut]))}catch(e){}}
 // Pinned rows (📌): kept in this browser (localStorage "pins", row keys, newest last), shown first in their own
@@ -337,7 +364,8 @@ function copyLink(url){  // a small copy button beside an artifact link (two ove
 async function dismiss(body,label){if(!confirm("Hide "+label+" from the list?\n(Undo: resume it and /park.)"))return;
  try{const r=await fetch("/api/dismiss",{method:"POST",headers:{"Content-Type":"application/json","X-Tracker-Token":TOKEN},
  body:JSON.stringify(body)});if(r.status===403)return toast("Server was restarted: reload this page first");const j=await r.json();toast(j.message||"done")}catch(e){toast("Page server not reachable")}load()}
-function rowBody(i){return Object.assign(i.kind==="legacy"?{kind:"legacy",name:i.name,id:i.id}:{kind:"session",id:i.id},{wsl:$("#wsl").checked})}
+// profile: the row's label (v2), so the server finds the right row; undefined drops out of the JSON (today's body)
+function rowBody(i){return Object.assign(i.kind==="legacy"?{kind:"legacy",name:i.name,id:i.id}:{kind:"session",id:i.id,profile:i.profile},{wsl:$("#wsl").checked})}
 async function openDir(i){try{const r=await fetch("/api/open",{method:"POST",headers:{"Content-Type":"application/json","X-Tracker-Token":TOKEN},
  body:JSON.stringify(rowBody(i))});
  if(r.status===403)return toast("Server was restarted: reload this page first");const j=await r.json();toast(j.ok?"Opened in File Explorer":j.message||"failed")}
@@ -590,9 +618,9 @@ function row(i){const r=el("div","row "+(i.state||"legacy")+(open.has(key(i))?" 
  l.append(caret());l.append(el("span","dot"));
  {const nc=el("span","namec"),p=el("button","pin","📌"),on=isPinned(i);p.type="button";p.title=on?"Unpin: back to its place in the group":"Pin: show first in its group";
   p.setAttribute("aria-label",on?"Unpin":"Pin");p.setAttribute("aria-pressed",String(on));p.onclick=e=>{e.stopPropagation();setPin(i,!isPinned(i))};
-  nc.append(p,el("span","name",i.name||"(no name)"));
+  nc.append(p,nameBox(i));
   const h=el("button","hidebtn",isHidden(i)?"👁":"🙈"),hon=isHidden(i);h.type="button";h.title=hon?"Show this row again":"Hide this row (only on this screen)";
-  h.setAttribute("aria-label",hon?"Unhide":"Hide");h.onclick=e=>{e.stopPropagation();setHidden(i,!isHidden(i))};nc.append(h);l.append(nc)}const ev=el("span","env "+env(i));{const g=el("span","logo");g.innerHTML=env(i)==="wsl"?UBUNTU:WINLOGO;ev.append(g)}ev.append(env(i)==="wsl"?"WSL":"Windows");l.append(ev);l.append(el("span","sig"));
+  h.setAttribute("aria-label",hon?"Unhide":"Hide");h.onclick=e=>{e.stopPropagation();setHidden(i,!isHidden(i))};nc.append(h);l.append(nc)}l.append(whereCell(i));l.append(el("span","sig"));
  const d=el("span","dir");if(i.cwd)d.append(folderIcon(i));d.append(i.cwd||"(folder unknown)");
  if(i.cwd){d.classList.add("link");d.title="Open in File Explorer: "+i.cwd;let pend;d.onclick=e=>{e.stopPropagation();clearTimeout(pend);if(e.detail===1)pend=setTimeout(()=>{if(!selecting())openDir(i)},300)}}
  // Show diff sits next to the folder, outside .dir (a click inside .dir opens File Explorer).
@@ -631,14 +659,14 @@ function row(i){const r=el("div","row "+(i.state||"legacy")+(open.has(key(i))?" 
  {const b=el("button","btn",isHidden(i)?"👁 Unhide":"🙈 Hide");b.title=isHidden(i)?"Show this row again":"Hide this row from the list on this screen (🙈 Hidden shows it)";
   b.onclick=()=>setHidden(i,!isHidden(i));a.append(b)}
  if(i.state!=="running"&&i.state!=="done"){const b=el("button","btn","Dismiss");
-  b.onclick=()=>dismiss(i.kind==="legacy"?{kind:"legacy",name:i.name,id:i.id}:{kind:"session",id:i.id},i.name);a.append(b)}
+  b.onclick=()=>dismiss(i.kind==="legacy"?{kind:"legacy",name:i.name,id:i.id}:{kind:"session",id:i.id,profile:i.profile},i.name);a.append(b)}
  let cp=null;if(i.kind==="session"&&i.id){const n=cmtCount(i),k=key(i);cp=cmtPanel(i);
   const b=el("button","btn",(openCmt.has(k)?"Hide comments":"💬 "+(n?"Comments ("+n+")":"Add comment")));
   b.title="Notes on this session, kept in ~/.claude/tracker-comments.json; the backup (if set up) also copies them to your private backup repo";
   b.onclick=()=>{openCmt.has(k)?openCmt.delete(k):openCmt.add(k);const on=openCmt.has(k);cp.classList.toggle("on",on);
    b.textContent=on?"Hide comments":"💬 "+(n?"Comments ("+n+")":"Add comment");if(on)cp.querySelector(".cmts>textarea").focus({preventScroll:true})};a.append(b)}
  det.append(a);if(cp)det.append(cp);{const w=el("div","detail");w.append(det);r.append(w)}if(i.kind==="session"){r.dataset.sid=i.id;paint(r)}return r}
-function inArea(i){return(!onlyEnv.size||onlyEnv.has(env(i)))&&(!onlyArea.size||onlyArea.has(area(i)))}
+function inArea(i){return(!onlyEnv.size||onlyEnv.has(env(i)))&&(!onlyArea.size||onlyArea.has(area(i)))&&(!onlyProfile.size||onlyProfile.has(prof(i)))&&(!onlyMachine.size||onlyMachine.has(mach(i)))}
 function inGroup(g){return!only.size||only.has(g)}
 // One row of checkbox filters. "All" clears the others; the others can be combined.
 // opts: [key,label,count(,env,off)]; off: shown dimmed and cannot be ticked. With options of more than one env (the area row), one line per env, labelled,
@@ -671,6 +699,9 @@ function render(){if(!data)return;stale=false;const fa=document.activeElement,fr
   const t=r&&(ct[1]?r.querySelector(`textarea.cmtin[data-cid="${CSS.escape(ct[1])}"]`):r.querySelector(".cmts>textarea"));
   if(t){t.focus({preventScroll:true});try{t.setSelectionRange(ct[2],ct[3])}catch(e){}}});
  shownRunning=new Set([...data.groups.running,...Object.values(data.groups).flat().filter(held)].map(i=>i.id));const m=$("#main");m.replaceChildren();diffWarnings();
+ // a profile or machine tick the snapshot no longer offers (config changed, restored page state) goes before the
+ // State counts are built, so they match the list on this render
+ for(const[set,opts]of[[onlyProfile,profOpts(data,[])],[onlyMachine,machOpts(data,[])]]){const ok=new Set(opts.map(o=>o[0]));for(const k of[...set])if(!ok.has(k))set.delete(k)}
  const shown=sets();for(const k of[...only])if(!shown.some(([g])=>g[0]===k))only.delete(k);
  // Done is the last chip; while it is off an invisible one keeps its place, so nothing moves when it is ticked.
  const last=shown.filter(([g])=>g[0]==="done");
@@ -680,6 +711,8 @@ function render(){if(!data)return;stale=false;const fa=document.activeElement,fr
  const inGroups=shown.flatMap(([g,items])=>inGroup(g[0])?items:[]);
  if(data.wsl||inGroups.some(i=>env(i)==="wsl"))chips($("#envs"),onlyEnv,ENVS.map(e=>[e[0],e[1],inGroups.filter(i=>env(i)===e[0]).length]));
  else{onlyEnv.clear();$("#envs").replaceChildren()}
+ {const mo=machOpts(data,inGroups);if(mo.length)chips($("#machines"),onlyMachine,mo);else{onlyMachine.clear();$("#machines").replaceChildren()}}
+ {const po=profOpts(data,inGroups);if(po.length)chips($("#profiles"),onlyProfile,po);else{onlyProfile.clear();$("#profiles").replaceChildren()}}
  // Areas of an environment not chosen stay in place, dimmed (owner's request): the layout does not jump.
  const areas=data.wsl||inGroups.some(i=>env(i)==="wsl")?AREAS:AREAS.filter(a=>a[3]!=="wsl"),offEnv=a=>onlyEnv.size>0&&!onlyEnv.has(a[3]);for(const k of[...onlyArea])if(!areas.some(a=>a[0]===k&&!offEnv(a)))onlyArea.delete(k);
  chips($("#areas"),onlyArea,areas.map(a=>[a[0],a[1],inGroups.filter(i=>area(i)===a[0]&&(!onlyEnv.size||onlyEnv.has(env(i)))).length,a[3],offEnv(a)]));
@@ -704,7 +737,9 @@ function render(){if(!data)return;stale=false;const fa=document.activeElement,fr
 function colHead(){const l=el("div","line colhead");l.setAttribute("aria-hidden","true");
  for(const[c,t]of[["",""],["",""],["namec","Session"],["env","Where"],["sig","State"],["dirc","Project"],["when","Last active"],["cmt",""],["pend","Tasks"],["cost","Cost"],["art","Artifacts"]]){
   const x=el("span",c||null,t);if(c==="when"){x.title="Click: "+TIMEFMTS.map(f=>f[1]).join(" / ");
-   x.onclick=()=>setTimeFmt(TIMEFMTS[(TIMEFMTS.findIndex(f=>f[0]===timeFmt)+1)%TIMEFMTS.length][0])}l.append(x)}return l}
+   x.onclick=()=>setTimeFmt(TIMEFMTS[(TIMEFMTS.findIndex(f=>f[0]===timeFmt)+1)%TIMEFMTS.length][0])}l.append(x)}
+ // more than one profile or machine: the Where column names them (set here, so the column list above stays as is)
+ if(multi(data)){const x=l.querySelector(".env");x.textContent="Machine · profile";x.classList.add("two")}return l}
 // Age of the last good backup: up to 12 h green, 12-24 h amber, 24-48 h red, over 48 h (or none) blinking red.
 function showBackup(){const b=data&&data.backup||{},s=$("#bkinfo");$("#backup").hidden=s.hidden=!b.set;if(!b.set)return;
  const bad=b.last&&b.last.startsWith("backup failed"),h=b.ok_at?(Date.now()-new Date(b.ok_at))/3600000:Infinity;

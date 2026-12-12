@@ -5,7 +5,9 @@ binds 127.0.0.1, rejects other Host headers, and POSTs need the per-run token in
 Reads the same files as `tracker.py list`, plus the sessions' transcripts for the links of artifacts they
 published (and, after `tracker.py wsl-setup`, the same files of one WSL user through \\wsl.localhost,
 unless the page's WSL box is unticked); the only writes are the Dismiss buttons, the row comments (POST /api/comment, tracker-comments.json), diff-warnings.json (warnings from watched Windows diff runs,
-until dismissed) and Back up now (POST /api/backup), which runs
+until dismissed), tracker-machine.json (this machine's id, label and time zone: created once at start, after the
+port is bound, in the default Claude folder when it does not exist, never rewritten) and Back up now (POST
+/api/backup), which runs
 `tracker.py backup`: git commits and pushes to the private backup repo. Clicking a folder (POST /api/open) opens
 that session's own folder in File Explorer (os.startfile); Show diff (POST /api/diff) runs the diff command (docs/diff-provider.md; default `git pushdiff`) in that
 session's own folder, or in a child repo of it that the server itself found: for a Windows session it opens the
@@ -87,8 +89,11 @@ def snapshot(show_all=False, wsl=True):
                 "prev": list(r["owned"]),
                 "comments": comments_of(notes, [r["id"]] + list(r["owned"])),
                 "repos": repos(r["cwd"], r["host"]),
-                "diff": runs_of(r["cwd"] if r["host"] != "wsl" else None, repos(r["cwd"], r["host"]), warns)}
-        key = {"running": "running", "parked": "parked", "done": "done"}.get(r["state"], "notparked")
+                "diff": runs_of(r["cwd"] if r["host"] != "wsl" else None, repos(r["cwd"], r["host"]), warns),
+                # this machine's label and the row's profile label ("" with one source and for WSL rows); the
+                # row's folder (source_dir) never leaves the server
+                "machine": r.get("machine", ""), "profile": r.get("profile", "")}
+        key ={"running": "running", "parked": "parked", "done": "done"}.get(r["state"], "notparked")
         groups[key].append(item)
     for k in groups:
         field = {"running": "start", "parked": "marked", "done": "marked"}.get(k, "end")
@@ -100,10 +105,13 @@ def snapshot(show_all=False, wsl=True):
             "diff": runs_of(l.get("cwd") if isinstance(l.get("cwd"), str) else None,
                             repos(l.get("cwd") if isinstance(l.get("cwd"), str) else None, "windows"), warns)}
            for l in legacy]
+    sources, _ = t.profiles()
     return {"generated": t.stamp(), "run": RUN, "groups": groups, "legacy": [o for o in old if not o["batch"]],
             "batch": [o for o in old if o["batch"]], "bad_lines": bad, "last_error": t.last_error(),
             "backup": t.last_backup(), "wsl": t.wsl_config() is not None, "areas": areas(),
-            "diff_warnings": warns}
+            "diff_warnings": warns, "machine": t.machine_label(),   # reads the machine file, never creates it
+            # the profile labels in config order, only when two or more folders are read
+            "profiles": [s["label"] for s in sources] if len(sources) > 1 else []}
 
 
 _areas_seen = {}
@@ -114,7 +122,7 @@ def areas():
     {"areas": [{"name": "pma", "env": "windows" | "wsl", "folders": ["C:/work/pma", "~/github"]}, ...]}.
     A session belongs to the first area with a folder that is its folder or a parent of it; "~/" is any user's
     home folder. Without the file the page groups only by Windows / WSL ("Others")."""
-    p = t.path("tracker-config.json")
+    p = t.shared_path("tracker-config.json")
     try:
         with open(p, encoding="utf-8-sig") as f:
             raw = json.load(f).get("areas")
@@ -139,15 +147,29 @@ def areas():
     return out
 
 
+def _find_row(rows, body):
+    """The first row with the body's id and, when the body names a profile (a str), that profile label; None when
+    there is none. A body without "profile" (or null) matches on the id alone, in profiles() order. The profile is
+    only compared, never used to pick a folder or build a path."""
+    want = body.get("profile")
+    if want is not None and not isinstance(want, str):
+        return None
+    return next((r for r in rows if r["id"] == body.get("id")
+                 and (want is None or r.get("profile", "") == want)), None)
+
+
 def dismiss(body):
     kind = body.get("kind")
     if kind == "session":
         rows, _, _ = t.collect(show_all=True)
-        r = next((r for r in rows if r["id"] == body.get("id")), None)
+        r = _find_row(rows, body)
         if not r or r["state"] == "running":
             return False, "not found or still running"
-        t.append_json(t.path("session-intent.jsonl"), {"at": t.stamp(), "session_id": r["id"], "intent": "done",
-                                                       "name": r["name"], "cwd": r["cwd"], "by": "dismiss"})
+        # into the folder the row was read from (its own profile; WSL rows: the folder WSL is read with), taken
+        # from the server's own row, never from the request
+        t.append_json(os.path.join(r.get("source_dir") or t.home(), "session-intent.jsonl"),
+                      {"at": t.stamp(), "session_id": r["id"], "intent": "done", "name": r["name"], "cwd": r["cwd"],
+                       "by": "dismiss"})
         return True, f"dismissed {r['name']}"
     try:
         rows = t.legacy_rows(strict=True)
@@ -190,7 +212,7 @@ def read_comments(strict=False):
     included, so a write keeps them."""
     with _comments_lock:
         try:
-            with open(t.path(COMMENTS_FILE), encoding="utf-8") as f:
+            with open(t.shared_path(COMMENTS_FILE), encoding="utf-8") as f:
                 c = json.load(f)
             if not isinstance(c, dict):
                 raise ValueError("not a JSON object")
@@ -244,7 +266,7 @@ def comment(body):
     if body.get("kind") != "session" or not isinstance(body.get("id"), str):
         return False, "comments are for session rows only"
     rows, _, _ = t.collect(show_all=True, wsl=body.get("wsl") is not False)
-    r = next((r for r in rows if r["id"] == body["id"]), None)
+    r = _find_row(rows, body)   # comments stay keyed by the bare id in the default folder's file
     if not r:
         return False, "not found"
     ids = [r["id"]] + list(r["owned"])
@@ -289,10 +311,10 @@ def _change_comments(r, ids, text, gone, edited=None):
         c.setdefault(r["id"], []).append({"id": secrets.token_hex(4), "at": t.stamp(), "text": text.strip()})
         msg = "comment added"
     with _comments_lock:
-        tmp = t.path(COMMENTS_FILE + ".tmp")
+        tmp = t.shared_path(COMMENTS_FILE + ".tmp")
         with open(tmp, "w", encoding="utf-8") as f:
             json.dump(c, f, ensure_ascii=False, indent=1)
-        if not _replace(tmp, t.path(COMMENTS_FILE)):
+        if not _replace(tmp, t.shared_path(COMMENTS_FILE)):
             t.log(f"web comments: {COMMENTS_FILE} stayed busy; {msg.split()[1]} on {r['name']} not saved")
             return False, f"{COMMENTS_FILE} is in use (a backup?): nothing changed, try again"
     t.log(f"web comments: {msg} on {r['name']}")
@@ -305,7 +327,7 @@ def row_of(body):
     "windows". WSL is read only when the page's WSL box is ticked (body "wsl"), as for the list itself."""
     rows, legacy, _ = t.collect(show_all=True, wsl=body.get("wsl") is not False)
     if body.get("kind") == "session":
-        r = next((r for r in rows if r["id"] == body.get("id")), None)
+        r = _find_row(rows, body)   # id, and the profile when the page sends one
         return (r["cwd"], r["host"]) if r else (None, "")
     if body.get("kind") == "legacy":
         cwd = next((l.get("cwd") for l in legacy if l.get("name") == body.get("name")
@@ -1877,6 +1899,14 @@ def _serve(args):
             if attempt == 4:
                 raise
             time.sleep(1)
+    # only the server that owns the port creates the machine file (O_EXCL; an existing one is never rewritten)
+    try:
+        if t.ensure_machine() is None:
+            why = t.read_machine()[1]
+            if why:   # an unusable file; when it could not be created, ensure_machine has logged why
+                t.log(f"page server: {why} (left as it is; see `tracker.py selftest`)")
+    except Exception as e:
+        t.log(f"page server: cannot create {t.MACHINE_FILE}: {e!r}")
     sweep_temp()
     say(f"Claude sessions page: {url}  (runs until log-off, Settings > Stop server on the page, or Ctrl+C;"
         " Settings > Restart server restarts it)")

@@ -4,6 +4,21 @@
 
 - Page: the Project section, when split into Windows and WSL, is left-aligned like the other sidebar sections
   (it was centred).
+- Profiles: a `"profiles"` list in `tracker-config.json` names several Claude Code config folders (for example
+  personal and work). The list, the page, notifications and "asks you" read every profile folder, and rows carry
+  their profile label. Without `"profiles"` nothing changes. With profiles, the shared settings and data
+  (`tracker-config.json`, `tracker-wsl.json`, old Notion rows, comments) are always read from `~/.claude`, also
+  from a work session, and "last hook error" shows the newest error of any profile, after its label.
+- Page: Machines and Profiles sections in the sidebar and the profile label in the Where column
+  (Machine · profile), shown only with more than one profile. Dismiss writes into the row's own folder.
+- A work row's resume command starts with `$env:CLAUDE_CONFIG_DIR = "<folder>"; `, on the page and on the
+  `/park` card of that profile.
+- `tracker-machine.json` holds this machine's id, label and time zone. It is created once by the page server,
+  `install` or `python tracker.py machine`, never backed up, and its id never changes;
+  `python tracker.py machine --label` / `--timezone` change the label and the time zone.
+- `install` sets up every profile folder; `install --profile <label>` sets up one. The new
+  `python tracker.py uninstall` removes the hook and the session commands again and keeps your data. `selftest`
+  checks each profile and prints one line about the machine file.
 
 ## v1.10.0 (2026-12-12)
 
