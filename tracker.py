@@ -1,14 +1,17 @@
 """Local Claude Code session tracker (README.md).
 
 Commands:
-  python tracker.py install         set this Windows machine up: hooks and the session commands
+  python tracker.py install [--profile <label>]   set this Windows machine up: hooks and the session commands
+                                    (also into every profile folder in "profiles", or only the one named)
+  python tracker.py uninstall       remove the hook and the session commands again
   python tracker.py                 list running, parked and not-parked sessions
   python tracker.py list [--all] [--json]
   python tracker.py hook            SessionStart / SessionEnd hook (JSON on stdin)
   python tracker.py dismiss <name or session id prefix>
   python tracker.py lineage <session id>   IDs this session had before /clear
   python tracker.py selftest
-  python tracker.py serve           browser page on http://127.0.0.1:47321 (tracker_web.py)
+  python tracker.py machine [--label L] [--timezone Z]   this machine's id, label and time zone
+  python tracker.py serve          browser page on http://127.0.0.1:47321 (tracker_web.py)
   python tracker.py open            open that page in the browser (when the server is running)
   python tracker.py open-app        open the installed app "Claude sessions" (else like open); run by a
                                     notification click through the claude-tracker: URL scheme
@@ -27,8 +30,11 @@ Data (all in ~/.claude, override the folder with env TRACKER_HOME):
   tracker-comments.json  comments on session rows, written by the page (POST /api/comment)
   tracker-config.json    your settings (optional): "areas" (page filters), "ignore" (folders never tracked),
                          "diff" (the diff button's command), "notify" (false: no Windows notifications),
-                         "notify_after" (seconds before a notification) and
-                         "ask_patterns" (when a reply counts as asking you)
+                         "notify_after" (seconds before a notification),
+                         "ask_patterns" (when a reply counts as asking you) and
+                         "profiles" (several Claude config folders, README "Profiles")
+  tracker-machine.json   this machine's id, label and time zone; created by serve, install or machine;
+                         never backed up
   tracker-wsl.json       {"distro": ..., "user": ...}, written by wsl-setup: also read that WSL user's ~/.claude
                          through \\wsl.localhost (event, intent and status files, /proc/<pid>/stat for liveness)
   sessions/<pid>.json    Claude Code's own live status per open session (read only; the .key files are never opened)
@@ -76,6 +82,249 @@ def claude_dir():
     """Claude Code's own folder (settings.json, commands/): CLAUDE_CONFIG_DIR, else ~/.claude. Unlike home(),
     TRACKER_HOME does not move it."""
     return os.environ.get("CLAUDE_CONFIG_DIR") or os.path.join(os.path.expanduser("~"), ".claude")
+
+
+def default_home():
+    """The default profile folder, where tracker-config.json ("profiles") and tracker-machine.json live: TRACKER_HOME
+    (tests), else ~/.claude. Never CLAUDE_CONFIG_DIR. With profiles, every shared settings and data file
+    (shared_path()) is read here too, so a CLI, page server or hook run inside a work session finds the same ones."""
+    return os.environ.get("TRACKER_HOME") or os.path.join(os.path.expanduser("~"), ".claude")
+
+
+def shared_home():
+    """The folder of the tracker's shared settings and data (tracker-config.json, tracker-wsl.json,
+    tracker-legacy.json, tracker-comments.json): home(), as before, unless "profiles" is configured and home() is
+    another folder (a run inside a work session): then default_home(). Session files, session-cost/, projects/,
+    sessions/ and tracker.log stay per profile (path())."""
+    h = home()
+    if norm(h) == norm(default_home()):
+        return h
+    return default_home() if configured_profiles() else h
+
+
+def shared_path(name):
+    return os.path.join(shared_home(), name)
+
+
+# ---------------------------------------------------------------- profiles (several Claude folders) and machine file
+
+LABEL_MAX = 24   # characters (code points), not bytes
+_CONTROL = re.compile("[\x00-\x1f\x7f-\x9f]")
+
+
+def valid_label(s):
+    """A profile or machine label: text of 1 to LABEL_MAX characters after strip(), no control characters."""
+    return isinstance(s, str) and 0 < len(s.strip()) <= LABEL_MAX and not _CONTROL.search(s)
+
+
+def profiles(cfg=None):
+    """The Claude folders to read: ([{"dir", "label", "home"}, ...], problems). Never raises. Without a usable
+    "profiles" list in the default folder's tracker-config.json, one source: home() with label "" (today)."""
+    if cfg is None:
+        cfg = read_config(os.path.join(default_home(), "tracker-config.json"))
+    if not isinstance(cfg, dict):
+        cfg = {}
+    fallback = [{"dir": home(), "label": "", "home": True}]
+    raw = cfg.get("profiles")
+    if raw is None or raw == []:
+        return fallback, []
+    if not isinstance(raw, list):
+        return fallback, ['"profiles" must be a list; ignored']
+    out, problems, labels, dirs = [], [], set(), set()
+    for n, p in enumerate(raw, 1):
+        why = _profile_problem(p, labels, dirs)
+        if why:
+            problems.append(f"profile {n}: {why}")
+            continue
+        d = os.path.abspath(os.path.expanduser(p["dir"]))
+        labels.add(p["label"].strip().casefold())
+        dirs.add(norm(d))
+        out.append({"dir": d, "label": p["label"].strip(), "home": norm(d) == norm(default_home())})
+    return (out or fallback), problems
+
+
+def configured_profiles():
+    """profiles() when "profiles" names at least one usable folder, else [] (today's single folder)."""
+    sources, _ = profiles()
+    return sources if sources[0]["label"] else []
+
+
+def _profile_problem(p, labels, dirs):
+    if not isinstance(p, dict):
+        return "not an object"
+    d, label = p.get("dir"), p.get("label")
+    if not isinstance(d, str) or not d.strip():
+        return '"dir" must be a folder name'
+    if _CONTROL.search(d) or '"' in d:
+        return '"dir" has a control character or a double quote'
+    if any(c in os.path.expanduser(d) for c in "$`"):   # they expand in the resume command's "..." (PowerShell)
+        return '"dir" has a $ or a backtick'
+    if not os.path.isabs(os.path.expanduser(d)):
+        return f'"dir" must be a full path: {d}'
+    if not valid_label(label):
+        return f'"label" must be 1 to {LABEL_MAX} characters without control characters'
+    if label.strip().casefold() in labels:
+        return f'label "{label.strip()}" is used twice'
+    if norm(os.path.abspath(os.path.expanduser(d))) in dirs:
+        return f"folder {d} is listed twice"
+    return ""
+
+
+MACHINE_FILE = "tracker-machine.json"
+
+
+def machine_path():
+    return os.path.join(default_home(), MACHINE_FILE)
+
+
+def default_label():
+    """This machine's name, as a label: the computer name, else "this machine"."""
+    import platform
+    name = ""
+    try:
+        name = platform.node()
+    except Exception:
+        pass
+    name = (name or os.environ.get("COMPUTERNAME") or "").strip()
+    name = _CONTROL.sub("", name)[:LABEL_MAX].strip()
+    return name or "this machine"
+
+
+def read_machine():
+    """(info, problem): the machine file's content when it is a dict with an id; (None, "") when there is no file;
+    (None, why) when it cannot be used. Never writes."""
+    p = machine_path()
+    if not os.path.exists(p):
+        return None, ""
+    try:
+        with open(p, encoding="utf-8-sig") as f:
+            info = json.load(f)
+    except (OSError, ValueError) as e:
+        return None, f"{MACHINE_FILE} cannot be read: {e}"
+    if not isinstance(info, dict):
+        return None, f"{MACHINE_FILE} is not a JSON object"
+    if not isinstance(info.get("id"), str) or not info["id"]:
+        return None, f'{MACHINE_FILE} has no "id"'
+    return info, ""
+
+
+def machine_label():
+    """The machine file's label when it is usable, else default_label(). Never creates the file."""
+    info, _ = read_machine()
+    if info and valid_label(info.get("label")):
+        return info["label"].strip()
+    return default_label()
+
+
+def ensure_machine():
+    """Create tracker-machine.json once (id, label, time zone) and return its content, or None when it cannot be
+    created or read. An existing file is never rewritten, readable or not (its id stays). Called only by install,
+    the machine command and the page server, never by a read path such as collect(), list or backup.
+    The content is written to a temp file first and then linked to the final name, which fails when that name
+    exists; so a second process never sees an empty or half-written file while the first one creates it."""
+    import uuid
+    p = machine_path()
+    folder = os.path.dirname(p)
+    try:
+        os.makedirs(folder, exist_ok=True)
+    except OSError as e:
+        log(f"machine file: cannot create {folder}: {e}")
+        return None
+    if os.path.exists(p):
+        return read_machine()[0]
+    info = {"id": uuid.uuid4().hex, "label": default_label(), "timezone": system_timezone()}
+    tmp = os.path.join(folder, f".tracker-machine-{os.getpid()}-{uuid.uuid4().hex}.tmp")
+    try:
+        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o644)
+    except OSError as e:
+        log(f"machine file: cannot create {p}: {e}")
+        return None
+    try:
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as f:
+                json.dump(info, f, indent=1, ensure_ascii=False)
+        except OSError as e:
+            log(f"machine file: cannot write {p}: {e}")
+            return None
+        try:
+            os.link(tmp, p)   # atomic, and never replaces an existing file
+        except FileExistsError:
+            return read_machine()[0]
+        except OSError:
+            return _create_machine_in_place(p, info)   # a file system without hard links
+    finally:
+        try:
+            os.remove(tmp)
+        except OSError:
+            pass
+    return info
+
+
+def _create_machine_in_place(p, info):
+    """The old way, for a folder where os.link fails: create with O_EXCL, then write. Another process can see the
+    file empty or half-written for a moment, so a failed read of it is retried for up to about 1 s."""
+    try:
+        fd = os.open(p, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o644)
+    except FileExistsError:
+        for _ in range(20):
+            got, why = read_machine()
+            if got is not None or not why:
+                return got
+            time.sleep(0.05)
+        return read_machine()[0]
+    except OSError as e:
+        log(f"machine file: cannot create {p}: {e}")
+        return None
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            json.dump(info, f, indent=1, ensure_ascii=False)
+    except OSError as e:
+        log(f"machine file: cannot write {p}: {e}")
+        return None
+    return info
+
+
+_TZ_NAME = re.compile(r"[A-Za-z_]+(/[A-Za-z0-9_+-]+){1,2}")
+
+
+def valid_timezone(z):
+    """True for "UTC" or an IANA zone name such as Asia/Singapore; checked against the zone list when this Python
+    has one (zoneinfo; none on Windows without tzdata, which is never imported)."""
+    if z == "UTC":
+        return True
+    if not isinstance(z, str) or not _TZ_NAME.fullmatch(z):
+        return False
+    try:
+        import zoneinfo
+        known = zoneinfo.available_timezones()
+    except Exception:   # ImportError on Python 3.8, or unreadable zone data
+        known = set()
+    return not known or z in known
+
+
+def system_timezone():
+    """This system's IANA zone name, "UTC" when it cannot be found. Windows: always "UTC" (no Windows-to-IANA table
+    is shipped; set the zone with `tracker.py machine --timezone <name>`)."""
+    if sys.platform == "win32":
+        return "UTC"
+    try:
+        return _posix_timezone() or "UTC"
+    except Exception:
+        return "UTC"
+
+
+def _posix_timezone(root="/"):
+    """The zone from TZ, <root>/etc/timezone or the <root>/etc/localtime link: the first valid one, else ""."""
+    tries = [os.environ.get("TZ", "").lstrip(":")]
+    try:
+        with open(os.path.join(root, "etc", "timezone"), encoding="utf-8", errors="replace") as f:
+            tries.append(f.readline().strip())
+    except OSError:
+        pass
+    link = os.path.realpath(os.path.join(root, "etc", "localtime")).replace("\\", "/")
+    if "zoneinfo/" in link:
+        tries.append(link.split("zoneinfo/", 1)[1])
+    return next((z for z in tries if z and valid_timezone(z)), "")
 
 
 def now_local():
@@ -166,7 +415,7 @@ def read_jsonl(file):
 def read_config(file=None):
     """The user's settings, {} when the file is missing or unreadable (the page and selftest report why)."""
     try:
-        with open(file or path("tracker-config.json"), encoding="utf-8-sig") as f:
+        with open(file or shared_path("tracker-config.json"), encoding="utf-8-sig") as f:
             cfg = json.load(f)
         return cfg if isinstance(cfg, dict) else {}
     except (OSError, ValueError):
@@ -298,7 +547,7 @@ def wsl_config():
     """tracker-wsl.json (written by wsl-setup): {"distro": ..., "user": ...}, and "root" in tests only.
     None when there is none, so nothing reads WSL by default."""
     try:
-        with open(path("tracker-wsl.json"), encoding="utf-8") as f:
+        with open(shared_path("tracker-wsl.json"), encoding="utf-8") as f:
             c = json.load(f)
     except (OSError, ValueError):
         return None
@@ -438,12 +687,43 @@ def add_hooks(settings, cmd):
     return added, ""
 
 
+def _setup_folders(label=None):
+    """The Claude folders install, uninstall and selftest work on: (folders, problems, refusal). With no "profiles"
+    configured one folder, claude_dir() (TRACKER_HOME does not move the setup), with label ""; otherwise the
+    configured profiles in config order, or only the one whose label matches `label` (letter case ignored).
+    refusal is a message for exit 2 (an unknown label, or a label with no profiles); the label is never a path."""
+    sources, problems = profiles()
+    configured = [s for s in sources if s["label"]]
+    if not configured:
+        if label is not None:
+            return [], problems, (f'install --profile needs "profiles" in '
+                                  f'{os.path.join(default_home(), "tracker-config.json")} (README, Profiles)')
+        return [{"dir": claude_dir(), "label": "", "home": True}], problems, ""
+    if label is None:
+        return configured, problems, ""
+    want = label.strip().casefold()
+    hit = [s for s in configured if s["label"].casefold() == want]
+    if not hit:
+        return [], problems, (f'unknown profile "{label.strip()}"; configured: '
+                              + ", ".join(s["label"] for s in configured))
+    return hit, problems, ""
+
+
+def _hook_command(repo):
+    py = sys.executable.replace("\\", "/")
+    if os.path.basename(py).lower().startswith("pythonw"):
+        py = py[: -len(os.path.basename(py))] + "python.exe"
+    q = (lambda s: f'"{s}"' if any(c.isspace() for c in s) else s)
+    return f"{q(py)} -I -S {repo}/tracker.py hook"
+
+
 def cmd_install(args):
-    """install: set this Windows machine up: the start/end hook in ~/.claude/settings.json and the session
-    commands (/park, /close, /done, /can-close, /handoff, /sessions) in ~/.claude/commands, filled in with this
-    clone's path. Run it again after moving the clone or pulling a new version."""
-    if args:
-        print("usage: python tracker.py install")
+    """install [--profile <label>]: set this Windows machine up: the start/end hook in settings.json and the session
+    commands (/park, /close, /done, /can-close, /handoff, /sessions) in commands/, filled in with this clone's path,
+    in ~/.claude, or in every profile folder of "profiles" (or the one named). Also creates tracker-machine.json.
+    Run it again after moving the clone or pulling a new version."""
+    if not (args == [] or (len(args) == 2 and args[0] == "--profile" and args[1].strip())):
+        print("usage: python tracker.py install [--profile <label>]")
         return 2
     if os.name != "nt":
         print("install sets up Windows. For WSL run, in Windows PowerShell: python tracker.py wsl-setup <distro> <user>")
@@ -453,24 +733,204 @@ def cmd_install(args):
         print(f"The clone is in a folder with a space ({repo}). Clone it to a path without spaces, "
               "for example C:/tools/claude-tracker, and run install from there.")
         return 1
-    py = sys.executable.replace("\\", "/")
-    if os.path.basename(py).lower().startswith("pythonw"):
-        py = py[: -len(os.path.basename(py))] + "python.exe"
-    q = (lambda s: f'"{s}"' if any(c.isspace() for c in s) else s)
-    cd = claude_dir()
-    settings = os.path.join(cd, "settings.json")
-    added, err = add_hooks(settings, f"{q(py)} -I -S {repo}/tracker.py hook")
-    if err:
-        print(err)
+    folders, problems, refusal = _setup_folders(args[1] if args else None)
+    if refusal:
+        print(refusal)
+        return 2
+    failed = bool(problems)
+    for p in problems:
+        print(f"tracker-config.json: {p}")
+    hook = _hook_command(repo)
+    with_profiles = bool(folders[0]["label"])
+    for src in folders:
+        cd, pre = src["dir"], (f"profile {src['label']}: " if with_profiles else "")
+        if with_profiles and not os.path.isdir(cd):
+            print(f"{pre}folder {cd} does not exist; skipped (start Claude Code once with CLAUDE_CONFIG_DIR set to "
+                  "it, then run install again)")
+            failed = True
+            continue
+        settings = os.path.join(cd, "settings.json")
+        added, err = add_hooks(settings, hook)
+        if err:
+            print(pre + err)
+            failed = True
+            continue
+        os.makedirs(os.path.join(cd, COST_DIR), exist_ok=True)  # the status line saves session costs here if it exists
+        rules = os.path.join(cd, "tracker", "session-rules.md").replace("\\", "/")
+        resume = RESUME_WIN if src["home"] else config_dir_prefix(cd) + RESUME_WIN
+        written = install_commands(cd, f"python {repo}/tracker.py", rules, resume, COMMANDS)
+        print(pre + (f"Wrote {', '.join(written)} to {os.path.join(cd, 'commands')} and {os.path.join(cd, 'tracker')}. "
+                     if written else "Session commands already up to date. ")
+              + (f"Set the hook for {', '.join(added)} in {settings} (backup next to it). " if added
+                 else "The hook was already there. ")
+              + ("" if with_profiles else
+                 "New Claude Code sessions are tracked from now on; restart open ones to include them."))
+    info = ensure_machine()
+    if info is None:
+        print(f"Cannot read {machine_path()}: run python tracker.py selftest")
+    else:
+        print(f'Machine "{info.get("label")}", time zone {info.get("timezone")} ({machine_path()}); '
+              "change them with python tracker.py machine")
+    if with_profiles:
+        print("New Claude Code sessions are tracked from now on; restart open ones to include them.")
+    return 1 if failed else 0
+
+
+def _drop_tracker_hooks(s):
+    """Remove every SessionStart / SessionEnd hook running some `tracker.py hook` from settings dict s, and the
+    groups and event lists this empties. Returns the number removed."""
+    removed = 0
+    hooks = s.get("hooks")
+    for ev in ("SessionStart", "SessionEnd"):
+        groups = hooks.get(ev) if isinstance(hooks, dict) else None
+        if not isinstance(groups, list):
+            continue
+        keep = []
+        for g in groups:
+            hs = g.get("hooks") if isinstance(g, dict) else None
+            if not isinstance(hs, list):
+                keep.append(g)
+                continue
+            left = [h for h in hs if not (isinstance(h, dict)
+                                          and str(h.get("command", "")).rstrip().endswith("tracker.py hook"))]
+            removed += len(hs) - len(left)
+            if left or not hs:
+                g["hooks"] = left
+                keep.append(g)
+        if len(keep) != len(groups) or removed:
+            if keep:
+                hooks[ev] = keep
+            elif groups:
+                del hooks[ev]
+    return removed
+
+
+def cmd_uninstall(args):
+    """uninstall: remove what install wrote (the tracker.py hook entries in settings.json, the session commands and
+    tracker/session-rules.md when they still hold the install mark) from ~/.claude or every profile folder. Keeps
+    the data files, session-cost, tracker-config.json, tracker-machine.json and every *.bak-* backup."""
+    if args:
+        print("usage: python tracker.py uninstall")
+        return 2
+    if os.name != "nt":
+        print("uninstall removes the Windows setup; in WSL remove the hook and the commands by hand (README, Uninstall).")
         return 1
-    os.makedirs(os.path.join(cd, COST_DIR), exist_ok=True)  # the status line saves session costs here if it exists
-    rules = os.path.join(cd, "tracker", "session-rules.md").replace("\\", "/")
-    written = install_commands(cd, f"python {repo}/tracker.py", rules, RESUME_WIN, COMMANDS)
-    print((f"Wrote {', '.join(written)} to {os.path.join(cd, 'commands')} and {os.path.join(cd, 'tracker')}. "
-           if written else "Session commands already up to date. ")
-          + (f"Set the hook for {', '.join(added)} in {settings} (backup next to it). " if added
-             else "The hook was already there. ")
-          + "New Claude Code sessions are tracked from now on; restart open ones to include them.")
+    folders, problems, _ = _setup_folders()
+    failed = bool(problems)
+    for p in problems:
+        print(f"tracker-config.json: {p}")
+    with_profiles = bool(folders[0]["label"])
+    for src in folders:
+        cd, pre = src["dir"], (f"profile {src['label']}: " if with_profiles else "")
+        if not os.path.isdir(cd):
+            print(f"{pre}folder {cd} does not exist; nothing to remove")
+            continue
+        settings = os.path.join(cd, "settings.json")
+        s, removed = None, 0
+        if os.path.exists(settings):
+            try:
+                with open(settings, encoding="utf-8-sig") as f:
+                    s = json.load(f)
+                why = ""
+                if not isinstance(s, dict):
+                    why = "not a JSON object"
+                elif not isinstance(s.get("hooks", {}), dict):
+                    why = '"hooks" is not an object'
+                elif any(not isinstance(s.get("hooks", {}).get(ev, []), list) for ev in ("SessionStart", "SessionEnd")):
+                    why = "a hook event is not a list"
+            except (OSError, ValueError) as e:
+                why = str(e)
+            if why:
+                print(f"{pre}Cannot read {settings} ({why}); nothing changed in {cd}. Fix that file first.")
+                failed = True
+                continue
+            removed = _drop_tracker_hooks(s)
+            if removed:
+                shutil.copyfile(settings, settings + ".bak-" + now_local().strftime("%Y%m%d-%H%M%S"))
+                with open(settings + ".tmp", "w", encoding="utf-8", newline="\n") as f:
+                    json.dump(s, f, indent=2)
+                    f.write("\n")
+                os.replace(settings + ".tmp", settings)
+        print(f"{pre}removed the tracker hook from {settings}" if removed
+              else f"{pre}no tracker hook in {settings}")
+        gone = 0
+        cmds = [os.path.join(cd, "commands", n) for n in COMMANDS]
+        for f in cmds + [os.path.join(cd, "tracker", "session-rules.md")]:
+            lines = _read_lines(f)
+            if lines is not None and MARK in lines:
+                os.remove(f)
+                gone += f in cmds
+        try:
+            os.rmdir(os.path.join(cd, "tracker"))   # only when empty
+        except OSError:
+            pass
+        print(f"{pre}removed {gone} session command files from {os.path.join(cd, 'commands')}")
+    print("Kept your data files, session-cost, tracker-machine.json and *.bak-* backups (README, Uninstall).")
+    return 1 if failed else 0
+
+
+MACHINE_USAGE = "usage: python tracker.py machine [--label <name>] [--timezone <Area/City>]"
+
+
+def cmd_machine(args):
+    """machine [--label L] [--timezone Z]: show this machine's id, label and time zone (tracker-machine.json in the
+    default folder, created here once if missing), or change the label and the time zone. The id never changes."""
+    want = {}
+    i = 0
+    while i < len(args):
+        flag = args[i]
+        if flag not in ("--label", "--timezone") or flag in want or i + 1 >= len(args):
+            print(MACHINE_USAGE)
+            return 2
+        want[flag] = args[i + 1]
+        i += 2
+    if "--label" in want:
+        if not valid_label(want["--label"]):
+            print(f"The label must be 1 to {LABEL_MAX} characters, with no control characters.")
+            return 2
+        want["--label"] = want["--label"].strip()
+    if "--timezone" in want and not valid_timezone(want["--timezone"]):
+        print("The time zone must be an IANA name such as Asia/Singapore or UTC.")
+        return 2
+    p = machine_path()
+    info = ensure_machine()
+    why = ""
+    for _ in range(5):   # another process may have created the file a moment ago and not finished writing it
+        if info is not None:
+            break
+        time.sleep(0.05)
+        info, why = read_machine()
+    if info is None:
+        print(f"Cannot read {p} ({why or 'cannot be created'}). Fix it, or delete it: python tracker.py machine "
+              "then creates a new file, which gives this machine a new id.")
+        return 1
+    new = dict(info)
+    if "--label" in want:
+        new["label"] = want["--label"]
+    if "--timezone" in want:
+        new["timezone"] = want["--timezone"]
+    if new != info:
+        tmp = p + ".tmp"
+        try:
+            with open(tmp, "w", encoding="utf-8", newline="\n") as f:
+                json.dump(new, f, ensure_ascii=False, indent=1)
+                f.write("\n")
+            os.replace(tmp, p)
+        except OSError as e:
+            try:
+                os.remove(tmp)
+            except OSError:
+                pass
+            print(f"Cannot write {p}: {e}")
+            return 1
+        info = new
+    show = (lambda k: "" if info.get(k) is None else str(info.get(k)))
+    print(f"id: {show('id')}")
+    print(f"label: {show('label')}")
+    print(f"time zone: {show('timezone')}")
+    print(f"file: {p}")
+    if not want:
+        print('Change them with: python tracker.py machine --label "<name>" --timezone <Area/City>')
     return 0
 
 
@@ -480,7 +940,7 @@ def cmd_wsl_setup(args):
     tracker.py changes. wsl-setup off: stop reading WSL."""
     if args == ["off"]:
         try:
-            os.remove(path("tracker-wsl.json"))
+            os.remove(shared_path("tracker-wsl.json"))
         except FileNotFoundError:
             pass
         print("WSL sessions are no longer read. The hook in WSL stays; remove it from its settings.json if wanted.")
@@ -508,7 +968,7 @@ def cmd_wsl_setup(args):
     if err:
         print(err)
         return 1
-    with open(path("tracker-wsl.json"), "w", encoding="utf-8") as f:
+    with open(shared_path("tracker-wsl.json"), "w", encoding="utf-8") as f:
         json.dump(cfg, f)
     cost_note = wsl_cost_dir(distro, user, home_w)
     resume = f'wsl -d {distro} -u {user} --cd "<folder>" -- bash -lic "claude --resume <session id>"   (PowerShell)'
@@ -599,7 +1059,7 @@ def cmd_areas(args):
     if cfg_w:
         w, _ = read_jsonl(os.path.join(cfg_w["home"], "session-events.jsonl"))
         events += [dict(e, host="wsl") for e in w]
-    file = path("tracker-config.json")
+    file = shared_path("tracker-config.json")
     cfg = read_config(file)
     existed = os.path.exists(file)
     if existed and not cfg and args[1:] == ["--write"]:
@@ -1165,16 +1625,19 @@ def from_ms(v):
         return None
 
 
-def live_sessions(alive=claude_alive, wsl=None):
+def live_sessions(alive=claude_alive, wsl=None, dirs=None):
     """Claude Code's status files of sessions whose process is running: {session id: entry}.
-    wsl: wsl_config(), to read that WSL user's status files too."""
+    wsl: wsl_config(), to read that WSL user's status files too. dirs: the profile folders to read (default
+    [home()]); each entry's "dir" is the folder its file was in."""
     global _last_good
     out, good = {}, {}
     ignore = ignore_patterns()
-    files = [(f, "") for f in glob.glob(os.path.join(glob.escape(path("sessions")), "*.json"))]
+    files = [(f, "", d) for d in ([home()] if dirs is None else dirs)
+             for f in glob.glob(os.path.join(glob.escape(os.path.join(d, "sessions")), "*.json"))]
     if wsl:
-        files += [(f, "wsl") for f in glob.glob(os.path.join(glob.escape(os.path.join(wsl["home"], "sessions")), "*.json"))]
-    for f, host in files:
+        files += [(f, "wsl", wsl["home"])
+                  for f in glob.glob(os.path.join(glob.escape(os.path.join(wsl["home"], "sessions")), "*.json"))]
+    for f, host, folder in files:
         try:
             with open(f, encoding="utf-8") as fh:
                 d = good[f] = json.load(fh)
@@ -1198,7 +1661,7 @@ def live_sessions(alive=claude_alive, wsl=None):
                     "derived": d.get("nameSource") == "derived",
                     "entrypoint": str(d.get("entrypoint") or "cli") if kind == "interactive" else str(kind),
                     "waiting_for": str(d.get("waitingFor") or "") if st == "waiting" else "",
-                    "since": from_ms(d.get("statusUpdatedAt")), "host": host}
+                    "since": from_ms(d.get("statusUpdatedAt")), "host": host, "dir": folder}
     _last_good = _last_good_by[bool(wsl)] = good
     return out
 
@@ -1206,6 +1669,11 @@ def live_sessions(alive=claude_alive, wsl=None):
 def merge_live(s, live):
     """A session with a live status file is running, whatever the event lines say."""
     global _alias
+    _alias = _merge_live(s, live)
+
+
+def _merge_live(s, live):
+    """merge_live without setting _alias: returns the /clear aliases it found."""
     alias = {}
     for sid, e in live.items():
         r = s.get(sid)
@@ -1230,14 +1698,29 @@ def merge_live(s, live):
             if not r["start"] or (r["end"] and r["end"] >= r["start"]):
                 r["start"] = e["started"]
             r["state"], r["pid"] = "running", e["pid"]
-    _alias = alias
+    return alias
+
+
+def _profile_dirs():
+    """The folders of the configured profiles, or None when none are configured (then every live call keeps
+    today's arguments)."""
+    sources, _ = profiles()
+    if len(sources) == 1 and not sources[0]["label"]:
+        return None
+    return [src["dir"] for src in sources]
+
+
+def _live_sessions(alive, wsl):
+    """One live_sessions() call over every profile folder; dirs= only when profiles are configured."""
+    dirs = _profile_dirs()
+    return live_sessions(alive, wsl) if dirs is None else live_sessions(alive, wsl, dirs=dirs)
 
 
 def live_status(alive=claude_alive, wsl=True):
     """What the page polls every 2 s: no event files, no HANDOFF; of transcripts only the end of an idle session's,
     and only when it changed (mark_asks). wsl=False: leave WSL alone (reading it starts WSL when it is stopped)."""
     cfg = wsl_config() if wsl else None
-    live = [e for e in live_sessions(alive, cfg).values() if e["entrypoint"] == "cli"]
+    live = [e for e in _live_sessions(alive, cfg).values() if e["entrypoint"] == "cli"]
     mark_asks(live, cfg)
     known = [e for e in live if e["status"]]
     return {"available": bool(known) or not live, "unknown": len(live) - len(known),
@@ -1254,7 +1737,7 @@ def needs_you(alive=claude_alive, wsl=None):
     "episode" tells two questions of one session apart: the question itself, as the status file can be rewritten
     while idle (a /rename); a permission prompt has none, for the same reason. wsl: wsl_config() to include that WSL user, else None."""
     out = {}
-    live = [e for e in live_sessions(alive, wsl).values() if e["entrypoint"] == "cli"]
+    live = [e for e in _live_sessions(alive, wsl).values() if e["entrypoint"] == "cli"]
     mark_asks(live, wsl)
     for e in live:
         if e["status"] == "waiting":
@@ -1410,8 +1893,9 @@ def last_reply(file):
     return ""
 
 
-def _ask_transcript(sid, host, wsl):
-    base = os.path.join(wsl["home"], "projects") if host else path("projects")
+def _ask_transcript(sid, host, wsl, folder=None):
+    """folder: the profile folder of a Windows session (default home())."""
+    base = os.path.join(wsl["home"], "projects") if host else os.path.join(folder or home(), "projects")
     f, when = _ask_files.get((host, sid), ("", None))
     if when is None or (f and not os.path.isfile(f)) or (not f and time.monotonic() - when > ASK_FIND_AGAIN):
         hits = glob.glob(os.path.join(glob.escape(base), "*", glob.escape(sid) + ".jsonl")) \
@@ -1461,7 +1945,7 @@ def _mark_asks(entries, wsl, cfg):
         sid = _alias.get(e["id"], e["id"])
         keep.add((e.get("host") or "", sid))
         try:
-            f = _ask_transcript(sid, e.get("host") or "", wsl)
+            f = _ask_transcript(sid, e.get("host") or "", wsl, e.get("dir"))
             para = reply_end(f) if f else ""
         except OSError:
             continue   # locked or gone for a moment: not asking this time
@@ -1500,7 +1984,9 @@ def cmd_asks(args):
         print(f"tested: the last {n} paragraphs of each reply (ask_paragraphs)")
     wsl = wsl_config()
     collect(wsl=bool(wsl))   # sets the /clear aliases, so a cleared session's new transcript is read
-    live = [e for e in live_sessions(wsl=wsl).values() if e["entrypoint"] == "cli"]
+    dirs = _profile_dirs()
+    live = live_sessions(wsl=wsl) if dirs is None else live_sessions(wsl=wsl, dirs=dirs)
+    live = [e for e in live.values() if e["entrypoint"] == "cli"]
     mark_asks(live, wsl)
     asking = [e for e in live if e["asks"]]
     for e in asking:
@@ -1535,7 +2021,7 @@ def transcript_of(sid, known):
     f, when_found = _found.get(sid, ("", None))
     if when_found is None or (f and not os.path.isfile(f)) or \
             (not f and time.monotonic() - when_found > FIND_AGAIN_SECONDS):
-        hits = [h for p in [path("projects")] + _wsl_projects
+        hits = [h for p in [path("projects")] + _profile_projects + _wsl_projects
                 for h in glob.glob(os.path.join(glob.escape(p), "*", sid + ".jsonl"))]
         f = hits[0] if hits else ""
         _found[sid] = (f, time.monotonic())
@@ -1654,7 +2140,7 @@ def legacy_rows(strict=False):
     """The old Notion rows. strict (before writing the file back): raise when it exists but cannot be
     read, so a failed read is never saved as an empty list."""
     try:
-        with open(path("tracker-legacy.json"), encoding="utf-8") as f:
+        with open(shared_path("tracker-legacy.json"), encoding="utf-8") as f:
             rows = json.load(f)
         if not isinstance(rows, list):
             raise ValueError("not a list")
@@ -1710,11 +2196,55 @@ def session_costs(folder, ids):
 _SID = re.compile(r"^[A-Za-z0-9-]{1,100}$")
 
 
+_profile_projects = []  # the projects folders of configured profiles other than home() (set by collect)
+
+
 def collect(show_all=False, wsl=True):
-    global _wsl_projects
-    events, bad_e = read_jsonl(path("session-events.jsonl"))
-    intents, bad_i = read_jsonl(path("session-intent.jsonl"))
+    """(rows, legacy rows, unreadable lines) of every profile folder (profiles()), source by source in config order.
+    Each row also gets "machine", "profile" ("" with one source and for WSL rows) and "source_dir" (the folder
+    whose files it came from; WSL rows: the folder WSL is folded with)."""
+    global _wsl_projects, _profile_projects, _alias
+    sources, _ = profiles()
     cfg = wsl_config() if wsl else None
+    _wsl_projects = [os.path.join(cfg["home"], "projects")] if cfg else []
+    if len(sources) == 1 and not sources[0]["label"]:   # no profiles configured: today's call
+        live = live_sessions(wsl=cfg)
+    else:
+        live = live_sessions(wsl=cfg, dirs=[src["dir"] for src in sources])   # once over every folder
+    _profile_projects = [os.path.join(src["dir"], "projects") for src in sources if norm(src["dir"]) != norm(home())]
+    fold_src = next((src for src in sources if src["home"]), sources[0])   # WSL is read together with this one
+    label = machine_label()
+    old = legacy_rows()
+    ignore = ignore_patterns()
+    rows, folded, aliases, bad = [], [], {}, 0
+    for src in sources:
+        w = cfg if src is fold_src else None
+        mine = live if len(sources) == 1 else {k: e for k, e in live.items()
+                                               if (e["host"] == "wsl" and w) or (not e["host"] and e["dir"] == src["dir"])}
+        s, got, b, alias = _collect_source(src["dir"], w, mine, old, show_all, ignore)
+        folded.append(s)
+        aliases.update(alias)
+        bad += b
+        for r in got:
+            r["machine"] = label
+            r["profile"] = src["label"] if len(sources) > 1 and r["host"] != "wsl" else ""
+            r["source_dir"] = src["dir"]
+        rows += got
+    _alias = aliases
+    # an old Notion row is replaced as soon as the tracker has seen the same session (name + folder)
+    marked = {(norm(r["cwd"]), base_name(n)) for s in folded for r in s.values() for n in r["names"] + [r["name"]]}
+    legacy = [l for l in old
+              if not l.get("dismissed") and not any(legacy_id(l) in s for s in folded)
+              and not ignored(l.get("cwd"), ignore)
+              and (norm(l.get("cwd")), base_name(l.get("name"))) not in marked]
+    return rows, legacy, bad
+
+
+def _collect_source(folder, cfg, live, old, show_all, ignore):
+    """One profile folder's (sessions by id, rows, unreadable lines, /clear aliases); cfg: wsl_config() when WSL is
+    read together with this folder, else None."""
+    events, bad_e = read_jsonl(os.path.join(folder, "session-events.jsonl"))
+    intents, bad_i = read_jsonl(os.path.join(folder, "session-intent.jsonl"))
     if cfg:
         w_events, b1 = read_jsonl(os.path.join(cfg["home"], "session-events.jsonl"))
         w_intents, b2 = read_jsonl(os.path.join(cfg["home"], "session-intent.jsonl"))
@@ -1723,10 +2253,8 @@ def collect(show_all=False, wsl=True):
             if isinstance(e.get("transcript"), str):
                 e["transcript"] = wsl_path(cfg, e["transcript"])
         events, intents, bad_e, bad_i = events + w_events, intents + w_intents, bad_e + b1, bad_i + b2
-    _wsl_projects = [os.path.join(cfg["home"], "projects")] if cfg else []
     s = fold(events, intents)
-    merge_live(s, live_sessions(wsl=cfg))
-    old = legacy_rows()
+    alias = _merge_live(s, live)
     for l in old:  # a legacy row for a known session only supplies a missing folder
         r = s.get(legacy_id(l))
         if r and not r["cwd"]:
@@ -1742,10 +2270,9 @@ def collect(show_all=False, wsl=True):
     want = {"": set(), "wsl": set()}
     for r in s.values():
         want["wsl" if r["host"] == "wsl" else ""].update([r["id"]] + r["prev"])
-    costs = {"": session_costs(path(COST_DIR), want[""]),
+    costs = {"": session_costs(os.path.join(folder, COST_DIR), want[""]),
              "wsl": session_costs(os.path.join(cfg["home"], COST_DIR), want["wsl"]) if cfg else {}}
     rows = []
-    ignore = ignore_patterns()
     for r in s.values():
         if r["hidden"] and not show_all:
             continue
@@ -1768,12 +2295,7 @@ def collect(show_all=False, wsl=True):
             local = wsl_path(cfg, r["cwd"]) if r["host"] == "wsl" and cfg else r["cwd"]
             r["handoff"] = handoff_for(local, [r["id"]] + r["prev"])
         rows.append(r)
-    # an old Notion row is replaced as soon as the tracker has seen the same session (name + folder)
-    marked = {(norm(r["cwd"]), base_name(n)) for r in s.values() for n in r["names"] + [r["name"]]}
-    legacy = [l for l in old
-              if not l.get("dismissed") and legacy_id(l) not in s and not ignored(l.get("cwd"), ignore)
-              and (norm(l.get("cwd")), base_name(l.get("name"))) not in marked]
-    return rows, legacy, bad_e + bad_i
+    return s, rows, bad_e + bad_i, alias
 
 
 _BATCH = re.compile(r"^v\d+\.\d+")
@@ -1789,10 +2311,16 @@ def legacy_resume(l):
 
 
 def save_legacy(rows):
-    tmp = path("tracker-legacy.json.tmp")
+    tmp = shared_path("tracker-legacy.json.tmp")
     with open(tmp, "w", encoding="utf-8") as f:
         json.dump(rows, f, indent=1, ensure_ascii=False)
-    os.replace(tmp, path("tracker-legacy.json"))
+    os.replace(tmp, shared_path("tracker-legacy.json"))
+
+
+def config_dir_prefix(d):
+    """PowerShell that makes claude use the profile folder d (profiles() rejects a folder with a double quote, a $ or
+    a backtick, which would end or expand inside the "...")."""
+    return '$env:CLAUDE_CONFIG_DIR = "' + d + '"; '
 
 
 def resume_cmd(r):
@@ -1800,9 +2328,15 @@ def resume_cmd(r):
     if r.get("host") == "wsl" and w:  # claude is on PATH only in a login shell there
         cd = f' --cd "{r["cwd"]}"' if r["cwd"] else ""
         return f'wsl -d {w["distro"]} -u {w["user"]}{cd} -- bash -lic "claude --resume {r["id"]}"'
+    # a row of a profile folder other than the default one resumes with that folder as Claude's config folder.
+    # Without profiles, home() (CLAUDE_CONFIG_DIR) is the one folder and gets none, as before; with profiles it is
+    # decided against default_home() only, so a run from a work shell prints the same command as any other.
+    src = r.get("source_dir")
+    skip = src and (norm(src) == norm(default_home()) or (norm(src) == norm(home()) and not configured_profiles()))
+    pre = config_dir_prefix(src) if src and r.get("host") != "wsl" and not skip else ""
     if r["cwd"]:
-        return f'cd "{r["cwd"]}"; claude --resume "{r["id"]}"'
-    return f'claude --resume "{r["id"]}"'
+        return pre + f'cd "{r["cwd"]}"; claude --resume "{r["id"]}"'
+    return pre + f'claude --resume "{r["id"]}"'
 
 
 def when(t):
@@ -1874,12 +2408,27 @@ def cmd_list(args):
 
 
 def last_error():
-    try:
-        with open(path("tracker.log"), encoding="utf-8", errors="replace") as f:
-            lines = [l for l in f.read().splitlines() if "hook error" in l]
-        return lines[-1] if lines else ""
-    except OSError:
-        return ""
+    """The newest "hook error" line of tracker.log. With profiles, each profile's hook logs into its own folder:
+    every profile folder's log (and home()'s) is read, and the newest line is prefixed with its profile label."""
+    folders = [(home(), "")]
+    for src in configured_profiles():
+        if norm(src["dir"]) == norm(home()):
+            folders[0] = (home(), src["label"])
+        else:
+            folders.append((src["dir"], src["label"]))
+    best, best_t = "", None
+    for d, label in folders:
+        try:
+            with open(os.path.join(d, "tracker.log"), encoding="utf-8", errors="replace") as f:
+                lines = [l for l in f.read().splitlines() if "hook error" in l]
+        except OSError:
+            continue
+        if not lines:
+            continue
+        t = parse_time(lines[-1].split(" ", 1)[0])
+        if not best or (t and (best_t is None or t > best_t)):
+            best, best_t = (label + ": " if label else "") + lines[-1], t
+    return best
 
 
 # ---------------------------------------------------------------- dismiss, lineage, selftest
@@ -1916,8 +2465,10 @@ def cmd_dismiss(args):
         return 1
     if hits:
         r = hits[0]
-        append_json(path("session-intent.jsonl"), {"at": stamp(), "session_id": r["id"], "intent": "done",
-                                                   "name": r["name"], "cwd": r["cwd"], "by": "dismiss"})
+        # into the folder the row was read from (its own profile; WSL rows: the folder WSL is read with)
+        append_json(os.path.join(r.get("source_dir") or home(), "session-intent.jsonl"),
+                    {"at": stamp(), "session_id": r["id"], "intent": "done", "name": r["name"], "cwd": r["cwd"],
+                     "by": "dismiss"})
         print(f"Dismissed {r['name']} (marked done). Undo: resume it and /park.")
     else:
         try:
@@ -1964,27 +2515,50 @@ def cmd_selftest():
         check(True, "data folder writable", "")
     except OSError as e:
         check(False, "", f"data folder not writable: {e}")
-    try:
-        with open(os.path.join(claude_dir(), "settings.json"), encoding="utf-8-sig") as f:
-            hooks = json.load(f).get("hooks", {})
-    except (OSError, ValueError):
-        hooks = {}
     mine = _repo().replace("\\", "/") + "/tracker.py"
-    for ev in ("SessionStart", "SessionEnd"):
-        cmds = [str(h.get("command", "")) for g in hooks.get(ev, []) if isinstance(g, dict)
-                for h in g.get("hooks") or [] if isinstance(h, dict)]
-        cmds = [c for c in cmds if os.path.normcase(c.rstrip()).endswith(os.path.normcase(mine + " hook"))]
-        exe = cmds[0].split('"')[1] if cmds and cmds[0].startswith('"') else (cmds[0].split()[0] if cmds else "")
-        has = bool(cmds) and os.path.isfile(exe)
-        check(has, f"{ev} hook installed for this clone",
-              f"{ev} hook missing, pointing elsewhere, or its python is gone: run python tracker.py install")
-    names = COMMANDS if os.name == "nt" else WSL_COMMANDS
-    stale = [n for n in names if os.path.normcase(mine)
-             not in os.path.normcase("\n".join(_read_lines(os.path.join(claude_dir(), "commands", n)) or []))]
-    check(not stale and os.path.isfile(os.path.join(claude_dir(), "tracker", "session-rules.md")),
-          "session commands installed for this clone",
-          f"session commands missing or pointing elsewhere ({', '.join(stale) or 'session-rules.md'}): "
-          "run python tracker.py install")
+
+    def setup_checks(folder, prefix, hint):
+        """The hook and the session commands in one Claude folder."""
+        try:
+            with open(os.path.join(folder, "settings.json"), encoding="utf-8-sig") as f:
+                hooks = json.load(f).get("hooks", {})
+            hooks = hooks if isinstance(hooks, dict) else {}
+        except (OSError, ValueError, AttributeError):
+            hooks = {}
+        for ev in ("SessionStart", "SessionEnd"):
+            groups = hooks.get(ev, [])
+            cmds = [str(h.get("command", "")) for g in (groups if isinstance(groups, list) else [])
+                    if isinstance(g, dict) for h in g.get("hooks") or [] if isinstance(h, dict)]
+            cmds = [c for c in cmds if os.path.normcase(c.rstrip()).endswith(os.path.normcase(mine + " hook"))]
+            exe = cmds[0].split('"')[1] if cmds and cmds[0].startswith('"') else (cmds[0].split()[0] if cmds else "")
+            has = bool(cmds) and os.path.isfile(exe)
+            check(has, f"{prefix}{ev} hook installed for this clone",
+                  f"{prefix}{ev} hook missing, pointing elsewhere, or its python is gone: {hint}")
+        names = COMMANDS if os.name == "nt" else WSL_COMMANDS
+        stale = [n for n in names if os.path.normcase(mine)
+                 not in os.path.normcase("\n".join(_read_lines(os.path.join(folder, "commands", n)) or []))]
+        check(not stale and os.path.isfile(os.path.join(folder, "tracker", "session-rules.md")),
+              f"{prefix}session commands installed for this clone",
+              f"{prefix}session commands missing or pointing elsewhere ({', '.join(stale) or 'session-rules.md'}): "
+              + hint)
+
+    folders, problems, _ = _setup_folders()
+    for p in problems:
+        check(False, "", "tracker-config.json: " + p)
+    if not folders[0]["label"]:
+        setup_checks(claude_dir(), "", "run python tracker.py install")
+    else:
+        if not any(s["home"] for s in folders):
+            print(f'INFO  the default folder {default_home()} is not in "profiles": its sessions are not shown')
+        for s in folders:
+            d, pre = s["dir"], f"profile {s['label']}: "
+            if not os.path.isdir(d):
+                check(False, "", f"{pre}folder {d} does not exist")
+                continue
+            ev_n, bad_ev = read_jsonl(os.path.join(d, "session-events.jsonl"))
+            in_n, bad_in = read_jsonl(os.path.join(d, "session-intent.jsonl"))
+            print(f"INFO  {pre}{d}, {len(ev_n)} event lines, {len(in_n)} intent lines, {bad_ev + bad_in} unreadable")
+            setup_checks(d, pre, f'run python tracker.py install --profile "{s["label"]}"')
     for v in ("CLAUDE_CODE_SESSION_ID", "CLAUDE_PID"):
         if v in os.environ:
             print(f"OK    {v} is set")
@@ -1993,7 +2567,20 @@ def cmd_selftest():
     events, bad_e = read_jsonl(path("session-events.jsonl"))
     intents, bad_i = read_jsonl(path("session-intent.jsonl"))
     print(f"INFO  {len(events)} event lines, {len(intents)} intent lines, {bad_e + bad_i} unreadable")
-    cfile = path("tracker-config.json")
+    info, why = read_machine()   # never creates the file
+    mp = machine_path()
+    if info is None and not why:
+        print(f'INFO  no machine file yet ({mp}); rows show "{machine_label()}" until the page server, install or '
+              "python tracker.py machine creates it")
+    elif info is None:
+        check(False, "", f"machine file {mp} is unreadable ({why}): fix it, or delete it and run "
+              "python tracker.py machine (this machine then gets a new id)")
+    else:
+        label, zone = info.get("label"), info.get("timezone")
+        check(valid_label(label) and valid_timezone(zone), f'machine "{label}", time zone {zone}',
+              f"machine file {mp}: label or time zone not valid: run python tracker.py machine "
+              '--label "<name>" --timezone <Area/City>')
+    cfile = shared_path("tracker-config.json")
     if os.path.exists(cfile):
         try:
             with open(cfile, encoding="utf-8-sig") as f:
@@ -2055,7 +2642,7 @@ def _phone_at(v):
 def comment_counts():
     """{session id: number of comments} from the page's tracker-comments.json ({} when missing or unreadable)."""
     try:
-        with open(path("tracker-comments.json"), encoding="utf-8") as f:
+        with open(shared_path("tracker-comments.json"), encoding="utf-8") as f:
             c = json.load(f)
     except (OSError, ValueError, RecursionError):
         return {}
@@ -2239,9 +2826,10 @@ def run_backup():
                               creationflags=0x08000000 if os.name == "nt" else 0)  # CREATE_NO_WINDOW
 
     try:
-        files = [f for f in BACKUP_FILES if os.path.isfile(path(f))]
+        src_of = lambda f: shared_path(f) if f in ("tracker-legacy.json", "tracker-comments.json") else path(f)
+        files = [f for f in BACKUP_FILES if os.path.isfile(src_of(f))]
         for f in files:
-            shutil.copyfile(path(f), os.path.join(d, f))
+            shutil.copyfile(src_of(f), os.path.join(d, f))
         note, cfg = "", wsl_config()
         if cfg:  # skipped, not failed, when WSL cannot be reached
             try:
@@ -2348,6 +2936,10 @@ def main(argv):
         return cmd_wsl_setup(args)
     if cmd == "install":
         return cmd_install(args)
+    if cmd == "machine":
+        return cmd_machine(args)
+    if cmd == "uninstall":
+        return cmd_uninstall(args)
     if cmd == "areas":
         return cmd_areas(args)
     if cmd == "status":

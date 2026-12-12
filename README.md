@@ -82,6 +82,7 @@ About 10 minutes.
      command file of yours with the same name (no such line) is kept as `<name>.bak-<time>`.
 
    The hook only appends one line to `session-events.jsonl` and exits: no network, no other process.
+   With `"profiles"` set ([Profiles](#profiles-optional)), install writes the same into every profile folder.
 
 4. **Check it works.**
    ```powershell
@@ -182,6 +183,9 @@ python tracker.py areas --suggest      # propose project areas for the page (Pro
 python tracker.py asks                 # sessions whose last reply asks you something (--test "<text>" to try a pattern)
 python tracker.py open                 # open the page if the server runs
 python tracker.py open-app             # open the taskbar app's window (Notifications and the taskbar app), else like open
+python tracker.py machine              # this machine's id, label and time zone (This machine)
+python tracker.py machine --label "office laptop" --timezone Asia/Singapore   # change the label and time zone
+python tracker.py uninstall            # remove the hook and the session commands (Uninstall)
 ```
 
 ## The page
@@ -405,6 +409,67 @@ Notes:
 - Resume commands shown for WSL rows are PowerShell commands, for example
   `wsl -d <distro> -u <linux-user> --cd "/home/<linux-user>/project" -- bash -lic "claude --resume <id>"`.
 
+## Profiles (optional)
+
+A profile is a Claude Code config folder that you use by setting `CLAUDE_CONFIG_DIR`, for example a work login
+in `$env:USERPROFILE\.claude-work` next to your personal `$env:USERPROFILE\.claude`. To track several, list them
+in `~/.claude/tracker-config.json` (always the default folder, also when `CLAUDE_CONFIG_DIR` is set):
+
+```json
+"profiles": [{"dir": "~/.claude", "label": "personal"}, {"dir": "~/.claude-work", "label": "work"}]
+```
+
+- No `"profiles"`, or `[]`, keeps the single folder as before.
+- Each entry needs an absolute or `~` folder and a label of 1 to 24 characters. Labels must differ (letter case
+  ignored), and folders too. A folder name with `"`, `$` or a backtick is not allowed (it would break the
+  PowerShell resume command). An invalid entry is skipped, and `selftest` reports it.
+- The list is complete: leave `~/.claude` out and its sessions are not shown (`selftest` says so).
+- WSL stays one source; its rows have no profile label.
+- The shared files stay in the default folder `~/.claude`: `tracker-config.json` (with `"ignore"` and `"areas"`),
+  `tracker-wsl.json`, `tracker-legacy.json` and `tracker-comments.json`. The list, the page server and the hook
+  read them there also when they run inside a work session (`CLAUDE_CONFIG_DIR` set). Each profile folder keeps
+  its own session files, `session-cost`, transcripts and `tracker.log`.
+- Each profile's hook logs its errors in that profile's own `tracker.log`; the "last hook error" under the list and
+  on the page is the newest of them, after its profile label (`work: <time> hook error: ...`).
+
+Then run `python tracker.py install` (every profile; a profile folder must already exist, so start Claude Code
+once with `CLAUDE_CONFIG_DIR` set to it first) or `python tracker.py install --profile work` (only that one).
+A work row's resume command, on the page and on its `/park` card, starts with
+`$env:CLAUDE_CONFIG_DIR = "<folder>"; `. `python tracker.py uninstall` removes the setup from every profile.
+
+On the page, the Machines and Profiles sections of the sidebar and the profile label under the Windows / WSL tag
+in the Where column appear only with more than one profile (that column is hidden from about 1253 to 1464 pixels
+wide, as Where is today). Dismiss writes into the row's own folder; comments and pins work as before.
+
+### This machine
+
+`~/.claude/tracker-machine.json` holds this machine's id, label and time zone. The page server, `install` or
+`python tracker.py machine` create it; the id never changes. The label starts as the computer name, and the time
+zone as `"UTC"` on Windows (the system zone on Linux). `python tracker.py machine --label "office laptop"` and
+`--timezone Asia/Singapore` change them. Backup never copies this file. Deleting it gives this machine a new id.
+
+### Check a work profile
+
+Do this once with a real work session, after setting up `"profiles"`:
+
+1. `python tracker.py install`, then `python tracker.py selftest`: no `FAIL`, and the `profile work:` lines say the
+   hook and the commands are installed.
+2. In a new PowerShell window:
+   ```powershell
+   $env:CLAUDE_CONFIG_DIR = "$env:USERPROFILE\.claude-work"
+   mkdir $env:TEMP\work-test; cd $env:TEMP\work-test; claude -n work-test
+   ```
+   Accept the folder-trust question.
+3. In the first window, `python tracker.py` lists work-test under RUNNING. On the page, the sidebar's Profiles
+   section shows work (tick it to see only work rows); in a window wider than about 1465 pixels the row also shows
+   work under its Windows tag (that column is hidden from about 1253 to 1464 pixels). And
+   `Get-Content "$env:USERPROFILE\.claude-work\session-events.jsonl" -Tail 1` shows its start line.
+4. In the work session, `/park`: no permission prompt for tracker.py, and the card's Resume line starts with
+   `$env:CLAUDE_CONFIG_DIR`. `/exit`, and the row moves to Parked; `python tracker.py dismiss work-test` removes it.
+5. If work-test shows under RUNNING but step 3 finds no start line, the work profile's organisation-managed
+   settings did not run your hooks: the session is listed only while it runs (from Claude Code's own status file)
+   and its end is not recorded. Keep the selftest output and that result before relying on profile tracking.
+
 ## Project areas (optional)
 
 The built-in sidebar filters are the same for everyone: Views (✋ Waiting for me, 📌 Pinned, 🙈 Hidden), State
@@ -556,7 +621,7 @@ Then `python tracker.py list --all` shows your parked and done sessions again.
 ```powershell
 cd C:\tools\claude-tracker      # your clone
 git pull
-python tracker.py install       # refreshes the commands and the hook
+python tracker.py install       # refreshes the commands and the hook (in every profile folder, if any)
 python tracker.py wsl-setup <distro> <linux-user>   # only if you use WSL
 python tracker.py selftest
 ```
@@ -595,14 +660,18 @@ To use another port than 47321, set it for your user:
 ## Uninstall
 
 1. Choose **⚙ Settings ▾ > Stop server** on the page.
-2. In `$env:USERPROFILE\.claude\settings.json`, under `"hooks"`, in `SessionStart` and `SessionEnd`, delete
-   each entry whose `command` ends with `tracker.py hook`, for example
+2. Run `python tracker.py uninstall`. It removes the `tracker.py hook` entries from `settings.json` (dated backup
+   first) and the files `install` wrote, from `$env:USERPROFILE\.claude` or every profile folder, and keeps your
+   other hooks, your own command files, `*.bak-*` backups, `session-cost` and the data files. When it names a
+   `settings.json` it cannot read, fix that file and run it again, or do step 3 by hand.
+3. By hand instead of step 2: in `$env:USERPROFILE\.claude\settings.json`, under `"hooks"`, in `SessionStart` and
+   `SessionEnd`, delete each entry whose `command` ends with `tracker.py hook`, for example
    `{"hooks": [{"type": "command", "command": "<python.exe> -I -S <clone>/tracker.py hook", "timeout": 10}]}`.
    Check the file is still valid: `Get-Content $env:USERPROFILE\.claude\settings.json | ConvertFrom-Json`.
-3. Delete `park.md`, `close.md`, `done.md`, `can-close.md`, `handoff.md` and `sessions.md` from
-   `$env:USERPROFILE\.claude\commands\` (rename back any `<name>.bak-<time>` of yours), and the folders
-   `$env:USERPROFILE\.claude\tracker\` and `$env:USERPROFILE\.claude\session-cost\` (the status line stops
-   saving costs once that folder is gone).
+   Then delete `park.md`, `close.md`, `done.md`, `can-close.md`, `handoff.md` and `sessions.md` from
+   `$env:USERPROFILE\.claude\commands\` (rename back any `<name>.bak-<time>` of yours), and the folder
+   `$env:USERPROFILE\.claude\tracker\`. Delete `$env:USERPROFILE\.claude\session-cost\` too if you want (the
+   status line stops saving costs once that folder is gone).
 4. If you use them, remove the shortcuts and the backup task:
    ```powershell
    Remove-Item "$env:APPDATA\Microsoft\Windows\Start Menu\Programs\claude-session-tracker.lnk", "$env:APPDATA\Microsoft\Windows\Start Menu\Programs\Startup\claude-session-tracker.lnk"
@@ -616,21 +685,24 @@ To use another port than 47321, set it for your user:
    Remove-Item -Recurse "HKCU:\Software\Classes\claude-tracker" -ErrorAction SilentlyContinue
    ```
 5. WSL, if set up: run `python tracker.py wsl-setup off`. Inside WSL, delete the `tracker.py hook` entries from
-   `~/.claude/settings.json` as in step 2, then (bash):
+   `~/.claude/settings.json` as in step 3, then (bash):
    ```bash
    rm ~/.claude/commands/{park,close,done,can-close,handoff}.md; rm -r ~/.claude/tracker ~/.claude/session-cost
    ```
 6. Delete the clone. If you want no trace, also delete these from `$env:USERPROFILE\.claude`:
    `session-events.jsonl`, `session-intent.jsonl`, `tracker-legacy.json`, `tracker.log`, `tracker-config.json`,
-   `tracker-comments.json`, `tracker-wsl.json`, `diff-warnings.json`, `toast-icon.png`, `restart.log`, `notify-sent.json`, `tracker-backup\` and `settings.json.bak-*`. Do **not** delete `sessions\` or `projects\`:
-   they are Claude Code's own (your session history).
+   `tracker-comments.json`, `tracker-wsl.json`, `tracker-machine.json`, `diff-warnings.json`, `toast-icon.png`, `restart.log`, `notify-sent.json`, `tracker-backup\` and `settings.json.bak-*`. With profiles, the same data
+   files (`session-events.jsonl`, `session-intent.jsonl`, `session-cost\`) also exist in each profile folder.
+   Do **not** delete `sessions\` or `projects\`: they are Claude Code's own (your session history).
 
 Check: `tracker.py hook` no longer appears in `settings.json`, and a new session says `/park` is unknown.
 
 ## Files
 
 `~/.claude` means `$env:USERPROFILE\.claude` on Windows and `/home/<linux-user>/.claude` in WSL. Paths without
-`~/.claude` are in the clone.
+`~/.claude` are in the clone. With [profiles](#profiles-optional), each profile folder holds its own
+`session-events.jsonl`, `session-intent.jsonl`, `session-cost/`, `settings.json` and `commands/`, while
+`tracker-config.json` and `tracker-machine.json` stay in `~/.claude`.
 
 | Path | What |
 |---|---|
@@ -644,7 +716,8 @@ Check: `tracker.py hook` no longer appears in `settings.json`, and a new session
 | `~/.claude/restart.log` | Errors of the server that **Restart server** started (empty when it started fine) |
 | `~/.claude/notify-sent.json` | The notifications' state (what was shown, what is waiting), handed to the next run during a restart, then removed |
 | `~/.claude/session-cost/<id>.json` | Each session's cost, saved by the status-line script (created empty by `install` / `wsl-setup`) |
-| `~/.claude/tracker-config.json` | Your settings: `areas`, `ignore`, `diff`, `notify`, `notify_after`, `ask_patterns`, `ask_paragraphs` (all optional) |
+| `~/.claude/tracker-config.json` | Your settings: `areas`, `ignore`, `diff`, `notify`, `notify_after`, `ask_patterns`, `ask_paragraphs`, `profiles` (all optional) |
+| `~/.claude/tracker-machine.json` | This machine's id, label and time zone ([This machine](#this-machine)); created by the page server, `install` or `python tracker.py machine`; never backed up |
 | `~/.claude/tracker-wsl.json` | Windows only: which WSL distro and user to read (written by `wsl-setup`) |
 | `~/.claude/tracker/session-rules.md` | The rules the session commands follow (written by `install` / `wsl-setup`) |
 | `~/.claude/tracker-backup/` | Windows only: clone of your private backup repo (optional); also holds the phone view (`README.md`, `phone-view.png`) |
