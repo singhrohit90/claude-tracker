@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- Page: the Project section, when split into Windows and WSL, is left-aligned like the other sidebar sections
+  (it was centred).
+
 ## v1.10.0 (2026-12-12)
 
 Tested on Windows 11; test suite also run in WSL (Ubuntu 24.04).
