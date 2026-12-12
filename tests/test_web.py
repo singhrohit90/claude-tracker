@@ -233,7 +233,7 @@ class Web(unittest.TestCase):
 
     def test_page_has_the_patterns_panel(self):
         page = self.get("/")
-        for s in ('id="askpanel" hidden', 'id="asktext"', 'id="asktest"', "/api/asks-test", "box.append(ch,askChip())"):
+        for s in ('id="askpanel" hidden', 'id="asktext"', 'id="asktest"', "/api/asks-test", "box.append(ch);$(\"#viewbtns\").append(askChip())"):
             self.assertIn(s, page)
 
     def test_page_knows_its_server_run(self):
@@ -501,6 +501,38 @@ class Web(unittest.TestCase):
         row2 = page[page.index('id="headless"'):page.index("</header>")]
         self.assertIn('id="settings"', row2)
         self.assertNotIn('id="bkinfo"', row2)                           # the backup text is in the sidebar
+
+    def test_page_columns_hide_and_time(self):
+        page = self.get("/")
+        # column names use the row cells' classes, so the narrow-window rules hide a name with its column
+        self.assertIn('["namec","Session"],["env","Where"],["sig","State"],["dirc","Project"],["when","Last active"]', page)
+        self.assertIn('["pend","Tasks"],["cost","Cost"],["art","Artifacts"]', page)
+        self.assertIn("else{box.append(colHead());list.forEach(i=>box.append(row(i)))}", page)
+        self.assertNotIn('class="row', page[page.index("function colHead"):page.index("function colHead") + 600])
+        # ⧉ copies the resume command, before the folder; artifacts as ↗ n
+        self.assertIn('b.className="rcp"', page)
+        self.assertIn('"↗ "+arts.length', page)
+        # hidden rows: kept like pins, left out of every list (so counts, totals, Expand all) unless shown
+        self.assertIn('localStorage.setItem("hidden"', page)
+        self.assertIn("[...items].filter(i=>showHidden||!isHidden(i)||onlyWaiting&&isWaiting(i))", page)
+        # review fixes: no ⧉ on a running session; batch Dismiss all not while a batch row is hidden;
+        # the hidden list and the time format stay in step between the app window and a tab
+        self.assertIn('if(i.resume&&i.state!=="running"){', page)
+        self.assertIn("list.length===items.length&&!data.batch.some(isHidden)", page)
+        self.assertIn('if(e.key==="hidden"){readHidden(e.newValue);if(data)rebuild()}', page)
+        self.assertIn('if(e.key==="timefmt"){', page)
+        self.assertIn('<div class="counts" id="hids"></div><div id="viewbtns"></div>', page)   # buttons after the boxes
+        self.assertIn('<h2>Views<button class="more" id="viewmore"', page)                    # ... in the Views ⋯ menu
+        self.assertIn("#viewbtns{display:none;position:fixed;", page)
+        self.assertIn("#viewbtns.show{display:flex}", page)
+        self.assertIn('u.id="unhideall"', page)
+        # Last active: ago / clock / both, from the same status() the live patch uses
+        self.assertIn('case"parked":return"parked "+when(i.marked)', page)
+        self.assertIn('const TIMEFMTS=[["ago",', page)
+        self.assertIn('m.append(el("div","hd","Last active"))', page)
+        # one Expand / Collapse button
+        self.assertNotIn('id="collapse"', page)
+        self.assertIn('$("#expand").textContent=data&&allOpen()?"Collapse all":"Expand all"', page)
 
     def test_page_search_shortcut(self):
         page = self.get("/")
