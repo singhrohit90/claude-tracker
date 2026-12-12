@@ -87,8 +87,11 @@ backup layout (phases 2-6).
 - A-01 (Q1): rows from a non-default profile get a resume command prefixed with
   `$env:CLAUDE_CONFIG_DIR = "<dir>"; `; default-folder rows unchanged.
 - A-02 (Q2): WSL rows get `profile` = "" (one WSL profile); the Where tag already says WSL.
-- A-03 (Q3, reduces PAGE-02 visibility): the Machine · profile cell stays hidden at 1253-1464 px, as Where is today
-  (that CSS rule is frozen by a test); the profile shows in that range only through the sidebar filter.
+- A-03 (Q3), changed at gate 1 (owner, 2026-12-12: "tag"): at 1253-1464 px the Machine · profile cell stays hidden
+  (that CSS rule is frozen by a test), and when the snapshot has 2+ profiles each row shows its profile as a small
+  tag under the session name in that range; with 0-1 profiles nothing new shows.
+- Gate 1 (owner, 2026-12-12: "no download"): no CLDR Windows-zone table; on Windows the machine file's zone starts
+  as "UTC" and is set with `python tracker.py machine --timezone <IANA>`.
 - A-04 (Q4): with no profiles nothing moves; with profiles, `"profiles"` is read from the default folder's
   `tracker-config.json`; every other shared file stays where it is today.
 - A-05 (Q5, narrows D-08): rows are kept apart per profile in `fold()`; page keys, pins, comments and live status

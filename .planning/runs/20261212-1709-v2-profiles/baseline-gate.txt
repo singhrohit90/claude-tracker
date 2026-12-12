@@ -1,0 +1,24 @@
+........................................................s...................................................................................................................backup: committed README.md, session-events.jsonl, pushed
+backup: nothing changed, pushed
+backup: committed session-intent.jsonl, pushed
+backup failed: no clone at C:\Users\rohising\AppData\Local\Temp\tmpk7bl4xk6\x; set it up with: git clone <your private repo URL> "C:\Users\rohising\AppData\Local\Temp\tmpk7bl4xk6\x" (README, Back up)
+.......................C:\Rohit_C\claude_project\claude-tracker\.claude\worktrees\v2-flow\tests\test_web.py:1773: ResourceWarning: unclosed file <_io.TextIOWrapper name='C:\\Users\\rohising\\AppData\\Local\\Temp\\tmp4jkoscad\\tracker.log' mode='r' encoding='cp1252'>
+  text = open(log).read() if os.path.exists(log) else ""
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+....C:\Rohit_C\claude_project\claude-tracker\.claude\worktrees\v2-flow\tests\test_web.py:1763: ResourceWarning: unclosed file <_io.TextIOWrapper name='C:\\Users\\rohising\\AppData\\Local\\Temp\\tmp3jsp0llm\\tracker.log' mode='r' encoding='cp1252'>
+  self.assertIn("cannot keep the notification state", open(os.path.join(self.d, "tracker.log")).read())
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+................................C:\Rohit_C\claude_project\claude-tracker\.claude\worktrees\v2-flow\tests\test_web.py:1412: ResourceWarning: unclosed file <_io.TextIOWrapper name='C:\\Rohit_C\\claude_project\\claude-tracker\\.claude\\worktrees\\v2-flow\\tracker_web.py' mode='r' encoding='utf-8'>
+  self.assertIn('"/api/diff-stop": stop_diff', open(self.w.__file__, encoding="utf-8").read())
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+..........................................................................
+----------------------------------------------------------------------
+Ran 305 tests in 202.067s
+
+OK (skipped=1)
+The sessions page is not running. Start it by double-clicking C:\Rohit_C\claude_project\claude-tracker\.claude\worktrees\v2-flow\sessions.cmd (or the claude-session-tracker shortcut in the Start menu).
+Already running: http://127.0.0.1:47321/
+Already running: http://127.0.0.1:47321/ (opened in the None)
+Claude sessions page: http://127.0.0.1:47321/  (runs until log-off, Settings > Stop server on the page, or Ctrl+C; Settings > Restart server restarts it)
+Claude sessions page: http://127.0.0.1:47321/  (runs until log-off, Settings > Stop server on the page, or Ctrl+C; Settings > Restart server restarts it)
+Opened in the None.
