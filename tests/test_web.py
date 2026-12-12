@@ -447,6 +447,8 @@ class Web(unittest.TestCase):
         self.assertIn(".line>.env,.line>.pend{display:none}}", page)
         self.assertIn("@media (max-width:1252px){.line{", page)
         self.assertIn("@media (max-width:990px){.line{grid-template-columns:16px 14px 1fr 110px 110px}", page)
+        # Project split by Windows / WSL: left-aligned like the other sections (.counts centres by default)
+        self.assertIn("#side .areagrid{display:flex;flex-direction:column;gap:1px;align-items:stretch}", page)
         self.assertIn("header :is(label,button),#side :is(label,button)", page)   # moved-rows guard sees the sidebar
         self.assertIn('#diffwarn:hover,header:hover,#side:hover")}', page)   # pointer on a filter holds the list
         self.assertIn('||$("header").contains(t)||$("#side").contains(t)))return;', page)   # and guards its clicks
