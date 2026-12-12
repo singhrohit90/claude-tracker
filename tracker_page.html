@@ -335,7 +335,7 @@ function repoMenu(i,b){const open=document.querySelector(".repomenu");closeMenu(
  m.style.top=Math.min(r.bottom+4,innerHeight-m.offsetHeight-8)+"px";m.style.left=Math.max(8,Math.min(r.left,innerWidth-m.offsetWidth-8))+"px"}
 document.addEventListener("click",closeMenu);document.addEventListener("keydown",e=>{if(e.key==="Escape")closeMenu()});
 // Search shortcut: "/" when not typing in a box, or Ctrl+E (a normal Chrome tab may keep Ctrl+E for its address bar).
-document.addEventListener("keydown",e=>{const t=e.target,typing=t&&(t.isContentEditable||/^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName));
+document.addEventListener("keydown",e=>{const t=e.target,typing=t&&t.matches&&t.matches("textarea,select,[contenteditable],input:not([type=checkbox]):not([type=radio]):not([type=button])");   // a ticked filter keeps focus: / still works
  const slash=e.key==="/"&&!e.ctrlKey&&!e.metaKey&&!e.altKey&&!typing,ctrlE=(e.ctrlKey||e.metaKey)&&!e.altKey&&!e.shiftKey&&e.key.toLowerCase()==="e";
  if(slash||ctrlE){e.preventDefault();$("#q").focus();$("#q").select()}
  else if(e.key==="Escape"&&t===$("#q")&&$("#q").value){$("#q").value="";$("#q").dispatchEvent(new Event("input"))}});

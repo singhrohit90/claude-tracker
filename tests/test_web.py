@@ -505,6 +505,7 @@ class Web(unittest.TestCase):
     def test_page_search_shortcut(self):
         page = self.get("/")
         self.assertIn('e.key==="/"&&!e.ctrlKey&&!e.metaKey&&!e.altKey&&!typing', page)   # not while typing
+        self.assertIn('input:not([type=checkbox]):not([type=radio])', page)   # a focused filter box is not typing
         self.assertIn('e.key.toLowerCase()==="e"', page)                                 # Ctrl+E too
         self.assertIn('$("#q").focus();$("#q").select()', page)
 
