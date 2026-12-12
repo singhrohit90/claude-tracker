@@ -1,3 +1,18 @@
+---
+gsd_state_version: "1.0"
+milestone: v2.0.0
+current_phase: 1
+current_phase_name: Machine file and profiles
+status: unknown
+last_updated: "2026-12-12T11:22:59.696Z"
+state_head: c950d5d76433ec6ec08011f8adbf9c0fcc074da1
+progress:
+  total_phases: 6
+  completed_phases: 0
+  total_plans: 4
+  completed_plans: 0
+---
+
 # State
 
 ## Project Reference
@@ -9,7 +24,7 @@ See: .planning/PROJECT.md (updated 2026-12-12)
 
 ## Current Position
 
-Phase: 1 of 6 (planning)
+Phase: 1 (Machine file and profiles) — READY TO EXECUTE
 Run: 20261212-1709-v2-profiles, branch flow/v2-profiles (base v2)
 
 ## Parked
