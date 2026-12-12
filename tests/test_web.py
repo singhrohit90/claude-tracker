@@ -484,16 +484,29 @@ class Web(unittest.TestCase):
         self.assertIn('localStorage.getItem("theme")', head)          # applied before the first paint
         self.assertIn(":root[data-theme=dark]{", page)                  # Dark forces the dark colours
         self.assertIn(":root:not([data-theme=light])", page)            # Light overrides a dark system
-        self.assertIn('const THEMES=[["light","Light",', page)             # a menu like Server, not three buttons
+        self.assertIn('const THEMES=[["light","Light",', page)             # menu items, not three buttons
         self.assertIn('["system","System",', page)
         self.assertIn('["dark","Dark",', page)
-        self.assertIn('<button class="btn" id="theme" aria-haspopup="menu"', page)
-        self.assertIn('$("#theme").textContent="Theme: "+', page)            # the button names the choice
         self.assertNotIn('class="seg"', page)
-        # v1.7.0 review: the switch sits in row 2 (done/headless/WSL), not beside the changing backup text
-        row2 = page[page.index('id="headless"'):page.index('id="stop"')]
-        self.assertIn('id="theme"', row2)
+        # one Settings menu holds Theme and the Server items; no separate Theme or Server button
+        self.assertIn('<button class="btn" id="settings" aria-haspopup="menu"', page)
+        self.assertNotIn('id="theme"', page)
+        self.assertNotIn('id="stop"', page)
+        self.assertIn('m.append(el("div","hd","Theme"))', page)
+        self.assertIn('m.append(el("div","hd","Server"))', page)
+        self.assertIn('for(const[label,fn,tip]of SERVER_ITEMS)', page)
+        self.assertIn('["Restart server",restartServer,', page)
+        self.assertIn('["Stop server",stopServer,', page)
+        # v1.7.0 review: the menu sits in row 2 (done/headless/WSL), not beside the changing backup text
+        row2 = page[page.index('id="headless"'):page.index("</header>")]
+        self.assertIn('id="settings"', row2)
         self.assertNotIn('id="bkinfo"', row2)                           # the backup text is in the sidebar
+
+    def test_page_search_shortcut(self):
+        page = self.get("/")
+        self.assertIn('e.key==="/"&&!e.ctrlKey&&!e.metaKey&&!e.altKey&&!typing', page)   # not while typing
+        self.assertIn('e.key.toLowerCase()==="e"', page)                                 # Ctrl+E too
+        self.assertIn('$("#q").focus();$("#q").select()', page)
 
     def test_page_row_details_slide_cheaply(self):
         page = self.get("/")

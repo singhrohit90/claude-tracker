@@ -30,7 +30,7 @@ text-transform:uppercase;color:var(--muted)}#side .sec:has(>.counts:empty){displ
 #side .chip:focus-within{outline:2px solid var(--accent);outline-offset:-2px}#side .chip input{flex:none}
 #side .areagrid{display:flex;flex-direction:column;gap:1px}#side .areagrid .envlbl{padding:8px 8px 2px;font-weight:600}
 #side .counts>.small{padding:4px 8px;white-space:normal}#side #unpinall{align-self:flex-start;margin:2px 8px}
-#side .foot2{margin-top:auto;padding:10px 8px 0;border-top:1px solid var(--line);display:flex;flex-direction:column;gap:6px;align-items:flex-start}
+#side .foot2{margin-top:auto;position:sticky;bottom:-12px;background:var(--card);padding:10px 8px 12px;border-top:1px solid var(--line);display:flex;flex-direction:column;gap:6px;align-items:flex-start}
 html{scrollbar-gutter:stable}
 h1{font-size:18px;margin:0}.counts{display:flex;gap:6px;flex-wrap:wrap}
 .filters{flex:1 1 500px;min-width:0;display:flex;flex-direction:column;gap:6px}
@@ -126,7 +126,7 @@ overflow-wrap:anywhere;font-family:var(--mono);font-size:12px;max-height:240px;o
 padding:8px 14px;border-radius:8px;opacity:0;transition:opacity .2s;pointer-events:none}#toast.show{opacity:1}
 @media (max-width:1264px){.line{grid-template-columns:16px 14px minmax(140px,1fr) 118px 120px 150px 40px 75px 60px 75px}.dirc{display:none}}
 @media (max-width:1030px){#shell{display:block}#side{position:static;width:auto;height:auto;overflow:visible;
-border-right:0;border-bottom:1px solid var(--line);flex-flow:row wrap;gap:8px 24px}#side .sec{min-width:200px}#side .foot2{margin-top:0;border-top:0;padding-top:0}}
+border-right:0;border-bottom:1px solid var(--line);flex-flow:row wrap;gap:8px 24px}#side .sec{min-width:200px}#side .foot2{margin-top:0;border-top:0;padding-top:0;position:static}}
 @media (max-width:800px){.line{grid-template-columns:16px 14px 1fr 110px 110px}.dirc,.pend,.cost,.art,.env,.cmt{display:none}}
 </style></head><body>
 <div id="shell">
@@ -144,13 +144,12 @@ border-right:0;border-bottom:1px solid var(--line);flex-flow:row wrap;gap:8px 24
   <div class="tools"><div>
   <button class="btn" id="expand">Expand all</button>
   <button class="btn" id="collapse">Collapse all</button>
-  <input type="search" id="q" placeholder="Filter by name, folder or comment">
+  <input type="search" id="q" placeholder="Filter by name, folder or comment  ( / )" title="Press / or Ctrl+E to jump here, Esc to clear">
   </div><div>
   <label class="small" title="Sessions closed with /close or dismissed"><input type="checkbox" id="done"> done</label>
   <label class="small" title="Automated runs (claude -p), and session IDs left behind by /clear"><input type="checkbox" id="headless"> headless</label>
   <label class="small" id="wslbox" hidden title="Show Claude sessions running in WSL. Reading them starts WSL if it has stopped, and keeps it running while this page is open."><input type="checkbox" id="wsl"> WSL</label>
-  <button class="btn" id="theme" aria-haspopup="menu" title="Colour theme: Light, System (follows the Windows setting) or Dark">Theme ▾</button>
-  <button class="btn" id="stop" title="Restart the local page server (loads new code after git pull or a checkout), or stop it">Server ▾</button>
+  <button class="btn" id="settings" aria-haspopup="menu" title="Colour theme, and Restart or Stop the local page server">⚙ Settings ▾</button>
   </div></div>
 </header>
 <div id="askpanel" hidden><div class="hd">A reply counts as ❓ asks you when its last paragraph (the text after the last blank line; with <code>ask_paragraphs</code> set, any of the last N paragraphs) matches one of these <code>ask_patterns</code> from tracker-config.json (README, "Project areas"). Read-only: change them in that file; each test reads the file as it is now.</div>
@@ -335,6 +334,11 @@ function repoMenu(i,b){const open=document.querySelector(".repomenu");closeMenu(
  m.onclick=e=>e.stopPropagation();document.body.append(m);const r=b.getBoundingClientRect();
  m.style.top=Math.min(r.bottom+4,innerHeight-m.offsetHeight-8)+"px";m.style.left=Math.max(8,Math.min(r.left,innerWidth-m.offsetWidth-8))+"px"}
 document.addEventListener("click",closeMenu);document.addEventListener("keydown",e=>{if(e.key==="Escape")closeMenu()});
+// Search shortcut: "/" when not typing in a box, or Ctrl+E (a normal Chrome tab may keep Ctrl+E for its address bar).
+document.addEventListener("keydown",e=>{const t=e.target,typing=t&&(t.isContentEditable||/^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName));
+ const slash=e.key==="/"&&!e.ctrlKey&&!e.metaKey&&!e.altKey&&!typing,ctrlE=(e.ctrlKey||e.metaKey)&&!e.altKey&&!e.shiftKey&&e.key.toLowerCase()==="e";
+ if(slash||ctrlE){e.preventDefault();$("#q").focus();$("#q").select()}
+ else if(e.key==="Escape"&&t===$("#q")&&$("#q").value){$("#q").value="";$("#q").dispatchEvent(new Event("input"))}});
 addEventListener("scroll",closeMenu,true);
 function diffState(i,repo){const d=i.diff||{};return (d.warnings||[]).includes(repo)?"warn":(d.running||[]).includes(repo)?"open":""}
 // short (the row's single button): just "diff", the repo's name only in the tooltip, so a long subfolder name
@@ -684,7 +688,7 @@ async function load(auto){if(stopped)return;const my=++loadSeq;try{const r=await
   const b=$("#banner");b.title=String(e&&e.message||e);
   b.textContent="Page server not reachable ("+(e instanceof TypeError?"no connection":"error "+(e&&e.message||e))+") - showing the last list. Start it with the claude-session-tracker shortcut (Start menu); this page reconnects by itself.";
   b.classList.add("show");clearTimeout(retry);retry=setTimeout(()=>load(true),5000)}}
-// Server ▾ (issue #25): Restart server, or Stop server. Built like repoMenu: a click elsewhere, scroll or blur closes it.
+// Server items of the Settings menu (issue #25): Restart server, or Stop server.
 const STOPPED="Server stopped. Start it again with the claude-session-tracker shortcut (Start menu); this page reloads by itself when it is back.";
 // After a stop or a restart: halt load()/poll(), show the banner, and ask /ping every second until another run
 // answers; load() then reloads the page. A restart that is not back within 20 s shows the stopped text.
@@ -700,13 +704,8 @@ async function serverPost(path,verb){try{const r=await fetch(path,{method:"POST"
 async function stopServer(){if(!confirm("Stop the sessions page server?\nStart it again with sessions.cmd in the clone (or the claude-session-tracker Start-menu shortcut)."))return;
  if(await serverPost("/api/stop","stopped"))waitForNewRun(STOPPED,0)}
 async function restartServer(){if(await serverPost("/api/restart","restarted"))waitForNewRun("Restarting the server… this page reloads when it is back.",20000)}
-$("#stop").onclick=e=>{e.stopPropagation();const open=document.querySelector(".repomenu");closeMenu();if(open&&open.dataset.k==="server")return;
- const m=el("div","repomenu"),b=$("#stop");m.dataset.k="server";
- for(const[label,fn,tip]of[["Restart server",restartServer,"Stop the server and start it again from this clone's current code; this page reloads"],
-   ["Stop server",stopServer,"Stop the server. Start it again with sessions.cmd in the clone (or the claude-session-tracker Start-menu shortcut)"]]){
-  const x=el("button","btn",label);x.title=tip;x.onclick=ev=>{ev.stopPropagation();closeMenu();fn()};m.append(x)}
- m.onclick=ev=>ev.stopPropagation();document.body.append(m);const r=b.getBoundingClientRect();
- m.style.top=Math.min(r.bottom+4,innerHeight-m.offsetHeight-8)+"px";m.style.left=Math.max(8,Math.min(r.right-m.offsetWidth,innerWidth-m.offsetWidth-8))+"px"};
+const SERVER_ITEMS=[["Restart server",restartServer,"Stop the server and start it again from this clone's current code; this page reloads"],
+   ["Stop server",stopServer,"Stop the server. Start it again with sessions.cmd in the clone (or the claude-session-tracker Start-menu shortcut)"]];
 // ❓ patterns panel (issue #19): the ask_patterns in use, the skipped ones, and a box to test a reply. It only
 // reads: nothing here writes settings. Opening it posts an empty text, which returns the lists without a result.
 function askChip(){const b=el("button","chip","❓ patterns");b.id="askchip";
@@ -752,17 +751,21 @@ async function askTest(test,again){const my=++askSeq,res=$("#askres");if(test)re
 $("#asktest").onclick=()=>askTest(true);
 $("#asktext").onkeydown=e=>{if(e.key==="Enter"&&(e.ctrlKey||e.metaKey)){e.preventDefault();askTest(true)}};
 $("#q").oninput=redraw;$("#done").onchange=redraw;$("#headless").onchange=()=>load();
-// Theme: a menu like Server, with the current choice ticked; the button names it ("Theme: Dark").
+// ⚙ Settings: one menu with the colour theme (current choice ticked) and the Server items (issue #25). Built like
+// repoMenu: a click elsewhere, scroll or blur closes it.
 const THEMES=[["light","Light","Light theme"],["system","System","Follow the Windows light or dark setting"],["dark","Dark","Dark theme"]];
 let theme="system";
 function setTheme(t,save){const h=document.documentElement;if(t==="light"||t==="dark")h.dataset.theme=t;else{t="system";delete h.dataset.theme}
  if(save)try{t==="system"?localStorage.removeItem("theme"):localStorage.setItem("theme",t)}catch(e){}
- theme=t;$("#theme").textContent="Theme: "+THEMES.find(x=>x[0]===t)[1]+" ▾"}
+ theme=t}
 setTheme(document.documentElement.dataset.theme,false);
-$("#theme").onclick=e=>{e.stopPropagation();const open=document.querySelector(".repomenu");closeMenu();if(open&&open.dataset.k==="theme")return;
- const m=el("div","repomenu"),b=$("#theme");m.dataset.k="theme";m.setAttribute("role","menu");
+$("#settings").onclick=e=>{e.stopPropagation();const open=document.querySelector(".repomenu");closeMenu();if(open&&open.dataset.k==="settings")return;
+ const m=el("div","repomenu"),b=$("#settings");m.dataset.k="settings";m.setAttribute("role","menu");m.append(el("div","hd","Theme"));
  for(const[t,label,tip]of THEMES){const x=el("button","btn",(t===theme?"✓ ":"\u2003")+label);x.dataset.t=t;x.title=tip;x.setAttribute("role","menuitemradio");
   x.setAttribute("aria-checked",String(t===theme));x.onclick=ev=>{ev.stopPropagation();closeMenu();setTheme(t,true)};m.append(x)}
+ m.append(el("div","hd","Server"));
+ for(const[label,fn,tip]of SERVER_ITEMS){const x=el("button","btn","\u2003"+label);x.title=tip;x.setAttribute("role","menuitem");
+  x.onclick=ev=>{ev.stopPropagation();closeMenu();fn()};m.append(x)}
  m.onclick=ev=>ev.stopPropagation();document.body.append(m);const r=b.getBoundingClientRect();
  m.style.top=Math.min(r.bottom+4,innerHeight-m.offsetHeight-8)+"px";m.style.left=Math.max(8,Math.min(r.right-m.offsetWidth,innerWidth-m.offsetWidth-8))+"px"};
 try{$("#wsl").checked=localStorage.getItem("wsl")!=="0"}catch(e){$("#wsl").checked=true}
