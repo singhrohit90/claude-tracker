@@ -1,24 +1,27 @@
 # Changelog
 
-## Unreleased
+## v1.10.0 (2026-12-12)
 
-- Page: the filters moved from the top of the page into a sidebar on the left, in sections Views (✋ Waiting for
-  me, ❓ patterns, 📌 Pinned), State (the groups), Where (Windows / WSL) and Project (areas), with the last backup
-  and **Back up now** at its bottom. They work as before (tick boxes, **All**); in a narrow window the sidebar
-  sits above the list.
-- Page: the Light / System / Dark switch and **Server ▾** are now one **⚙ Settings ▾** menu (Theme, then Restart
-  server and Stop server).
-- Page: press **/** or **Ctrl+E** to jump to the search box, **Esc** to clear it.
-- Page: the last backup and **Back up now** stay in view at the bottom of the sidebar.
-- Page: column names above each group (Session, Where, State, Project, Last active, Tasks, Cost, Artifacts);
-  ⧉ before the folder copies the resume command; Artifacts shows ↗ and a count.
-- Page: hide a row with 🙈 (kept in this browser); **🙈 Hidden** in the sidebar shows hidden rows, **Unhide all**
-  clears them.
-- Page: Last active can show how long ago, the clock time, or both (click the column name, or Settings).
-- Page: **Expand all** and **Collapse all** are one button.
-- Page: ❓ patterns, Unpin all and Unhide all are in a **⋯** menu after VIEWS.
+Tested on Windows 11; test suite also run in WSL (Ubuntu 24.04).
+
+- Page: the filters moved from the top of the page into a sidebar on the left (#43): Views (✋ Waiting for me,
+  📌 Pinned, 🙈 Hidden), State (the groups), Where (Windows / WSL) and Project (areas). They work as before (tick
+  boxes, **All**); in a window narrower than about 1030 pixels the sidebar sits above the list. The **⋯** after
+  VIEWS opens ❓ patterns, Unpin all and Unhide all (#44). The last backup and **Back up now** stay in view at the
+  bottom of the sidebar.
+- Page: one **⚙ Settings ▾** menu replaces the Light / System / Dark switch and **Server ▾**: Theme, Last active,
+  Restart server and Stop server (#43, #44).
+- Page: press **/** or **Ctrl+E** to jump to the search box, **Esc** to clear it (#43).
+- Page: column names above each group's rows: Session, Where, State, Project, Last active, Tasks, Cost, Artifacts
+  (#44). In the Project column ⧉ before the folder copies the resume command (not while the session runs);
+  Artifacts shows ↗ and a count.
+- Page: hide a row with 🙈 after its name, or **Hide** in its details (#44). Hidden rows are kept in this browser
+  and leave the list, counts and totals; tick **🙈 Hidden** to see them, greyed. It only hides them on this screen.
+- Page: Last active can show how long ago, the clock time, or both: click the column name, or Settings (#44).
+- Page: **Expand all** and **Collapse all** are one button (#44).
 - Page: the "Last backup ..." text links to the backup repo's page, built from the backup clone's `origin`
-  address (SSH addresses become their `https://` page; a login in the address is never shown).
+  address (SSH addresses become their `https://` page; a login in the address is never shown) (#42).
+- README: how to go back to a release's look (`git checkout v1.10.0`, then Restart server).
 
 ## v1.9.0 (2026-12-12)
 

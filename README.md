@@ -568,7 +568,18 @@ until restarted.
 
 **Pin a version or go back:** every release has a tag (`v1.0.0`, ...; see [CHANGELOG.md](CHANGELOG.md)).
 `git fetch --tags` then `git checkout v1.0.0` instead of `git pull`, followed by the same install steps;
-`git checkout main` and `git pull` return to the latest.
+`git checkout main` and `git pull` return to the latest. For example, to get the page as v1.10.0 shows it (sidebar,
+column names, ⚙ Settings) back after a later version changed the look:
+
+```powershell
+cd C:\tools\claude-tracker      # your clone
+git fetch --tags
+git checkout v1.10.0            # Git says "detached HEAD": expected, you are on that release
+python tracker.py install
+```
+Then choose **⚙ Settings ▾ > Restart server** on the page (in a version without that menu, **Server ▾ > Restart
+server**, or **Stop server** and double-click `sessions.cmd`); the page reloads in the old look. Your pins, hidden
+rows, comments and settings are kept: they live in the browser and in `~/.claude`, not in the clone.
 
 To use another port than 47321, set it for your user:
 `[Environment]::SetEnvironmentVariable('TRACKER_PORT', '47400', 'User')`. Sign out and in again.
