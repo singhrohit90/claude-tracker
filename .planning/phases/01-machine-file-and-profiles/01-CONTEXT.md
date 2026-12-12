@@ -68,6 +68,38 @@ backup layout (phases 2-6).
 - D-18: The owner's live hooks run `tracker.py` from the main clone; all work happens in the worktree
   `.claude/worktrees/v2-flow` (branch `flow/v2-profiles`); nothing merges into `main` before v2.0.0.
 
+### Binding rules from research (01-RESEARCH.md)
+- D-19: `tests/test_tracker.py` and `tests/test_web.py` are never edited in this phase; each plan adds its own new
+  test file under `tests/` (named `test_*.py`), so the frozen assertions there prove COMP-01.
+- D-20: The live path is profile-aware, not only `collect()`: `live_sessions`, `live_status`, `needs_you`,
+  `_ask_transcript` / `transcript_of` read every profile folder, so work-profile rows get live State, "asks you"
+  and notifications. `live_sessions()` is called once over all profile folders (it rebuilds `_last_good_by`;
+  `merge_live()` replaces `_alias`), never once per profile.
+- D-21: `tracker-machine.json` is created only by the page server start (`tracker_web._serve`, after the port is
+  bound), `install` and `machine` (exclusive create, `O_EXCL`). `collect`, the hook, `mark` and `selftest` never
+  create it. When the file does not exist yet, rows get `machine` = the default label (the computer name) without
+  writing the file.
+- D-22: `home()` and `claude_dir()` keep their current behaviour (pinned by tests); the machine file and the
+  profile list use a new default-folder lookup: `TRACKER_HOME`, else `os.path.expanduser("~")/.claude`, never
+  `CLAUDE_CONFIG_DIR`.
+
+### Assumed for planning (owner confirms at the approval brief; research Open Questions 1-8)
+- A-01 (Q1): rows from a non-default profile get a resume command prefixed with
+  `$env:CLAUDE_CONFIG_DIR = "<dir>"; `; default-folder rows unchanged.
+- A-02 (Q2): WSL rows get `profile` = "" (one WSL profile); the Where tag already says WSL.
+- A-03 (Q3, reduces PAGE-02 visibility): the Machine · profile cell stays hidden at 1253-1464 px, as Where is today
+  (that CSS rule is frozen by a test); the profile shows in that range only through the sidebar filter.
+- A-04 (Q4): with no profiles nothing moves; with profiles, `"profiles"` is read from the default folder's
+  `tracker-config.json`; every other shared file stays where it is today.
+- A-05 (Q5, narrows D-08): rows are kept apart per profile in `fold()`; page keys, pins, comments and live status
+  stay keyed by the bare session id (UUIDs; a collision needs one session resumed under two folders). A test
+  proves two profiles with different ids never mix.
+- A-06 (Q6): backup layout is phase 6; work-profile rows may appear in the backup phone view meanwhile.
+- A-07 (Q7): "settable once" means set at setup, not re-read on each run; `machine --timezone` may change it any
+  time; the id never changes.
+- A-08 (Q8): the profile list is authoritative; if it leaves out the default folder, selftest prints an INFO line
+  that its sessions are not shown.
+
 ### Claude's Discretion
 - Internal structure of profile config parsing and source iteration in `tracker.py`.
 - How the machine label default is obtained (e.g. `platform.node()` / `COMPUTERNAME`) and how the system IANA time
