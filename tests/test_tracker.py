@@ -418,6 +418,29 @@ def _row(sid, state, name=None, **kw):
     return r
 
 
+class BackupLink(unittest.TestCase):
+    """The page's "Last backup" text links to the backup repo's web page."""
+
+    def test_web_url_of_each_address_form_never_keeps_a_login(self):
+        for remote, url in (("https://github.com/o/r.git", "https://github.com/o/r"),
+                            ("git@github.com:o/r.git", "https://github.com/o/r"),
+                            ("ssh://git@github.com/o/r.git", "https://github.com/o/r"),
+                            ("https://user:secret@github.com/o/r", "https://github.com/o/r"),
+                            ("https://host.example:8443/o/r.git/", "https://host.example:8443/o/r"),
+                            ("C:/x/y", ""), ("file:///x", ""), ("", ""), ("javascript:alert(1)", "")):
+            self.assertEqual(tracker.web_url(remote), url, remote)
+
+    def test_backup_url_reads_origin_from_the_clone_config(self):
+        with tempfile.TemporaryDirectory() as d, unittest.mock.patch.dict(os.environ, {"TRACKER_BACKUP": d}):
+            self.assertEqual(tracker.backup_url(), "")                            # no clone: no link
+            os.makedirs(os.path.join(d, ".git"))
+            with open(os.path.join(d, ".git", "config"), "w") as f:
+                f.write('[core]\n\tbare = false\n[remote "upstream"]\n\turl = https://github.com/x/other.git\n'
+                        '[remote "origin"]\n\turl = git@github.com:me/backup.git\n\tfetch = +refs/heads/*\n')
+            self.assertEqual(tracker.backup_url(), "https://github.com/me/backup")   # origin, not another remote
+            self.assertEqual(tracker.last_backup()["url"], "https://github.com/me/backup")
+
+
 class PhoneView(unittest.TestCase):
     """Issue #34: README.md and phone-view.png written into the backup clone for the GitHub phone app."""
 
@@ -438,6 +461,27 @@ class PhoneView(unittest.TestCase):
         self.assertEqual(g["Running"][0]["host"], "WSL")
         self.assertEqual(g["Parked"][0]["resume"], 'cd "C:\\p"; claude --resume "p2"')
         self.assertEqual(tracker.phone_groups([_row("e1", "exited")]), [])
+
+    def test_comments_show_as_a_count_never_their_text(self):
+        rows = [_row("r1", "running", prev=["r0", "rx"], owned=["r0"]), _row("p1", "parked")]
+        g = tracker.phone_groups(rows, comments={"r1": 1, "r0": 2, "rx": 5})   # r0: an ID r1 had before /clear;
+        # rx: one resumed later as a row of its own, whose comments count there only
+        self.assertEqual([i["comments"] for _, items in g for i in items], [3, 0])
+        md, (page, _) = tracker.phone_markdown(g), tracker.phone_html(g)
+        self.assertIn("| r1 💬 3 |", md)
+        self.assertIn("| p1 |", md)                                         # no bubble without comments
+        self.assertIn('<span class="b">💬 3</span>', page)
+        self.assertEqual(page.count('class="b"'), 1)
+        with tempfile.TemporaryDirectory() as d, unittest.mock.patch.dict(os.environ, {"TRACKER_HOME": d}):
+            with open(os.path.join(d, "tracker-comments.json"), "w", encoding="utf-8") as f:
+                json.dump({"p1": [{"id": "a", "at": "x", "text": "secret plan"}]}, f)
+            g = tracker.phone_groups(rows)                                  # read from the file by default
+            self.assertEqual([i["comments"] for _, items in g for i in items], [0, 1])
+            self.assertNotIn("secret plan", tracker.phone_markdown(g) + tracker.phone_html(g)[0])
+            with open(os.path.join(d, "tracker-comments.json"), "w", encoding="utf-8") as f:
+                f.write("{broken")
+            self.assertEqual(tracker.comment_counts(), {})                  # never breaks the backup
+        self.assertIn("tracker-comments.json", tracker.BACKUP_FILES)        # the notes go to the backup repo
 
     def test_rows_sort_by_moment_across_utc_offsets(self):
         utc = dt.timezone.utc
@@ -607,9 +651,9 @@ class Backup(unittest.TestCase):
             with unittest.mock.patch.dict(os.environ, {"TRACKER_HOME": tmp}):
                 self.assertEqual(tracker.last_backup(), {"ok_at": "2026-12-01T13:00:01+08:00",
                                                          "last_at": "2026-12-02T13:00:02+08:00",
-                                                         "last": "backup failed: push failed", "set": False})
+                                                         "last": "backup failed: push failed", "set": False, "url": ""})
             with unittest.mock.patch.dict(os.environ, {"TRACKER_HOME": os.path.join(tmp, "none")}):
-                self.assertEqual(tracker.last_backup(), {"ok_at": "", "last_at": "", "last": "", "set": False})
+                self.assertEqual(tracker.last_backup(), {"ok_at": "", "last_at": "", "last": "", "set": False, "url": ""})
 
 
 class Cost(unittest.TestCase):
@@ -648,6 +692,8 @@ class Cost(unittest.TestCase):
                     json.dump({"cost_usd": v}, f)
             rows = {r["id"]: r for r in tracker.collect(show_all=True, wsl=False)[0]}
             self.assertEqual((rows["a"]["cost"], rows["b"]["cost"]), (4.0, 0.5))
+            # comments and pins follow the same rule: a's stay on a's own row, not also on b's
+            self.assertEqual((rows["a"]["owned"], rows["b"]["prev"], rows["b"]["owned"]), ([], ["a"], []))
 
     def test_an_id_cleared_twice_is_counted_once_on_the_newest_row(self):
         ev = [start("a", 0), end("a", 5, reason="clear"), start("b", 5, source="clear"), end("b", 9),

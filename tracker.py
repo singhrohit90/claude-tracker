@@ -24,6 +24,7 @@ Data (all in ~/.claude, override the folder with env TRACKER_HOME):
   session-intent.jsonl   park/done lines, written by `mark` (/park, /close) and dismiss
   tracker-legacy.json    old Notion rows with no session ID, shown until parked or dismissed
   tracker.log            hook errors
+  tracker-comments.json  comments on session rows, written by the page (POST /api/comment)
   tracker-config.json    your settings (optional): "areas" (page filters), "ignore" (folders never tracked),
                          "diff" (the diff button's command), "notify" (false: no Windows notifications),
                          "notify_after" (seconds before a notification) and
@@ -1756,7 +1757,9 @@ def collect(show_all=False, wsl=True):
         # The session plus the ids it continued after /clear, each counted on one row only: an id left by /clear
         # (hidden) is added here and gets no cost of its own; one resumed later has its own row and is not added.
         own = costs["wsl" if r["host"] == "wsl" else ""]
-        ids = [] if r["hidden"] else [r["id"]] + [i for i in r["prev"] if i not in s or owner.get(i) == r["id"]]
+        # "owned": the earlier ids whose comments (and pins on the page) this row shows, by the same rule
+        r["owned"] = [i for i in r["prev"] if i not in s or owner.get(i) == r["id"]]
+        ids = [] if r["hidden"] else [r["id"]] + r["owned"]
         parts = [own[i] for i in ids if i in own]
         r["cost"] = round(sum(parts), 4) if parts else None
         if r["host"] == "wsl":
@@ -2042,17 +2045,30 @@ h2 span{font-weight:400}.r{height:50px;padding:7px 14px 0;border-top:1px solid #
 .n{flex:1;overflow:hidden;text-overflow:ellipsis;font-weight:600}.t{color:#98a2b3;font-size:12px}
 .r p.s{display:block;margin-top:3px;color:#98a2b3;font-size:12px;text-overflow:ellipsis}
 .d{width:8px;height:8px;border-radius:50%;flex:none;background:#98a2b3}.d.running{background:#12b76a}
-.d.parked{background:#f79009}.more{height:50px;padding:16px 14px 0;color:#98a2b3;font-size:12px}"""
+.d.parked{background:#f79009}.b{flex:none;background:#7c95ff;color:#fff;border-radius:999px;padding:0 7px;font-size:11px;font-weight:600}.more{height:50px;padding:16px 14px 0;color:#98a2b3;font-size:12px}"""
 
 
 def _phone_at(v):
     return v.astimezone().strftime("%Y-%m-%d %H:%M") if isinstance(v, dt.datetime) else ""
 
 
-def phone_groups(rows):
+def comment_counts():
+    """{session id: number of comments} from the page's tracker-comments.json ({} when missing or unreadable)."""
+    try:
+        with open(path("tracker-comments.json"), encoding="utf-8") as f:
+            c = json.load(f)
+    except (OSError, ValueError, RecursionError):
+        return {}
+    return {k: len(v) for k, v in c.items() if isinstance(v, list)} if isinstance(c, dict) else {}
+
+
+def phone_groups(rows, comments=None):
     """Running and Parked sessions only (headless and hidden rows left out; ended, done and old rows stay in the
     data backup but not in the phone view) as [(heading, items)], empty groups dropped, newest first as the page
-    sorts them; ties broken by id, so the same data gives the same text."""
+    sorts them; ties broken by id, so the same data gives the same text. comments: {session id: count} (default
+    comment_counts()); the phone view shows only how many comments a row has, never their text."""
+    if comments is None:
+        comments = comment_counts()
     g = {k: [] for k, _ in PHONE_GROUPS}
     for r in rows:
         k = r["state"]
@@ -2060,7 +2076,8 @@ def phone_groups(rows):
             continue
         g[k].append({"name": r["name"] or r["id"], "host": "WSL" if r.get("host") == "wsl" else "Windows",
                      "state": k, "dot": k, "at": (r["start"] if k == "running" else r["intent_at"]) or r["start"],
-                     "next": (r.get("handoff") or {}).get("next") or "", "resume": resume_cmd(r), "id": r["id"]})
+                     "next": (r.get("handoff") or {}).get("next") or "", "resume": resume_cmd(r), "id": r["id"],
+                     "comments": sum(comments.get(i, 0) for i in [r["id"]] + list(r.get("owned") or []))})
     for k in g:
         # by the moment, not the text: Windows and WSL events can carry different UTC offsets
         g[k].sort(key=lambda i: (i["at"].timestamp() if isinstance(i["at"], dt.datetime) else 0, i["id"]),
@@ -2077,6 +2094,10 @@ def _md_code(s):  # one table cell holding a command
     return f"`{s}`" if s else ""
 
 
+def _bubble(i):  # the comment count after a name: " 💬 2", or "" (the text stays out of the phone view)
+    return f" 💬 {i['comments']}" if i.get("comments") else ""
+
+
 def phone_markdown(groups, digest="", image=False):
     """README.md for the backup repo. digest: the hash of the page phone-view.png was made from."""
     out = [PHONE_MARK] + ([f"<!-- phone-view {digest} -->"] if digest else []) + ["", "# Claude sessions", "",
@@ -2086,7 +2107,7 @@ def phone_markdown(groups, digest="", image=False):
     for h, items in groups:
         out += [f"## {h} ({len(items)})", "", "| Name | Host | State | Time | Next step | Resume |",
                 "|---|---|---|---|---|---|"]
-        out += [f"| {_md(i['name'])} | {i['host']} | {i['state']} | {_phone_at(i['at'])} | {_md(i['next'])} | "
+        out += [f"| {_md(i['name'])}{_bubble(i)} | {i['host']} | {i['state']} | {_phone_at(i['at'])} | {_md(i['next'])} | "
                 f"{_md_code(i['resume'])} |" for i in items]
         out.append("")
     if not groups:
@@ -2108,7 +2129,8 @@ def phone_html(groups):
             if y + 2 * PHONE_ROW > PHONE_MAX:  # keep room for the "more" line
                 break
             sub = " · ".join(x for x in (i["host"], i["state"], " ".join(i["next"].split())) if x)
-            parts.append(f'<div class="r"><p><b class="d {i["dot"]}"></b><span class="n">{esc(i["name"])}</span>'
+            bubble = f'<span class="b">{_bubble(i).strip()}</span>' if i.get("comments") else ""
+            parts.append(f'<div class="r"><p><b class="d {i["dot"]}"></b><span class="n">{esc(i["name"])}</span>{bubble}'
                          f'<span class="t">{esc(_phone_at(i["at"]))}</span></p><p class="s">{esc(sub)}</p></div>')
             y += PHONE_ROW
             shown += 1
@@ -2189,7 +2211,7 @@ def write_phone_view(d):
 
 # ---------------------------------------------------------------- backup (optional, README "Back up")
 
-BACKUP_FILES = ("session-events.jsonl", "session-intent.jsonl", "tracker-legacy.json")
+BACKUP_FILES = ("session-events.jsonl", "session-intent.jsonl", "tracker-legacy.json", "tracker-comments.json")
 
 
 def backup_dir():
@@ -2258,10 +2280,33 @@ def run_backup():
     return True, "backup: " + done + note
 
 
+def web_url(remote):
+    """The web page of a git remote address, for a link: https://host/owner/repo from an https or ssh address
+    (any login in it dropped, ".git" removed); "" for anything else (a local path, a file:// address)."""
+    r = (remote or "").strip()
+    m = re.match(r"^(?:ssh://)?[\w.-]+@([\w.-]+)[:/](?:\d+/)?([\w.-]+/[\w.-]+?)(?:\.git)?/?$", r)
+    if not m:
+        m = re.match(r"^https?://(?:[^@/]*@)?([\w.-]+(?::\d+)?)/([\w./-]+?)(?:\.git)?/?$", r)
+    return f"https://{m.group(1)}/{m.group(2)}" if m else ""
+
+
+def backup_url():
+    """The backup repo's web page, from origin in the clone's .git/config (read as a file: no git process on
+    every page refresh), or ""."""
+    try:
+        with open(os.path.join(backup_dir(), ".git", "config"), encoding="utf-8", errors="replace") as f:
+            text = f.read()
+    except OSError:
+        return ""
+    m = re.search(r'\[remote "origin"\][^\[]*?^\s*url\s*=\s*(\S+)', text, re.M)
+    return web_url(m.group(1)) if m else ""
+
+
 def last_backup():
-    """From tracker.log: the time of the last good backup and the last attempt, for the page.
-    {"ok_at": iso or "", "last_at": iso or "", "last": message or ""}"""
-    out = {"ok_at": "", "last_at": "", "last": "", "set": os.path.isdir(os.path.join(backup_dir(), ".git"))}
+    """From tracker.log: the time of the last good backup and the last attempt, for the page, and the backup
+    repo's web page. {"ok_at": iso or "", "last_at": iso or "", "last": message or "", "set": bool, "url": str}"""
+    out = {"ok_at": "", "last_at": "", "last": "", "set": os.path.isdir(os.path.join(backup_dir(), ".git")),
+           "url": backup_url()}
     try:
         with open(path("tracker.log"), encoding="utf-8", errors="replace") as f:
             lines = f.read().splitlines()

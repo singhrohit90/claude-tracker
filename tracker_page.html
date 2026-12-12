@@ -12,16 +12,27 @@ try{const t=localStorage.getItem("theme");if(t==="light"||t==="dark")document.do
 --line:#262c38;--hover:#1e2430;--accent:#7c95ff;--work:#12b76a;--sweep:#c4fadf}}
 :root[data-theme=dark]{--bg:#0f1218;--card:#171b23;--ink:#e6e9ef;--muted:#98a2b3;
 --line:#262c38;--hover:#1e2430;--accent:#7c95ff;--work:#12b76a;--sweep:#c4fadf}
-.seg{display:inline-flex;border:1px solid var(--line);border-radius:7px;overflow:hidden;background:var(--card)}
-.seg button{all:unset;cursor:pointer;padding:3px 9px;font-size:12px;color:var(--muted);transition:background .15s,color .15s}
-.seg button+button{border-left:1px solid var(--line)}.seg button:hover{color:var(--ink)}
-.seg button[aria-pressed=true]{background:var(--hover);color:var(--ink)}.seg button:focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
 *{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);
 font:14px/1.45 system-ui,-apple-system,"Segoe UI",sans-serif}
 header{position:sticky;top:0;z-index:2;background:var(--bg);border-bottom:1px solid var(--line);
-padding:12px max(24px,calc((100% - 1552px)/2));display:flex;gap:12px;align-items:flex-start;flex-wrap:wrap}
+padding:12px 24px;display:flex;gap:12px;align-items:flex-start;flex-wrap:wrap}
+/* Filters in a sidebar on the left: sticky, scrolls on its own when taller than the window; the page itself
+   stays the one scroller (saved scroll position, moved-rows guard). Under 1236px it sits above the list. */
+#shell{display:flex;align-items:flex-start}#body{flex:1;min-width:0}
+#side{flex:none;width:244px;position:sticky;top:0;height:100vh;overflow-y:auto;box-sizing:border-box;padding:16px 10px 12px;
+background:var(--card);border-right:1px solid var(--line);display:flex;flex-direction:column;gap:16px}
+#side h1{padding:0 8px;margin:0}#side .sec h2{margin:0 0 4px;padding:0 8px;font-size:11px;font-weight:600;letter-spacing:.06em;
+text-transform:uppercase;color:var(--muted)}#side .sec:has(>.counts:empty){display:none}
+#side .counts{flex-direction:column;flex-wrap:nowrap;gap:1px}
+#side .chip{display:flex;align-items:center;gap:0;border:0;border-radius:7px;padding:5px 8px;background:none;text-align:left;min-height:30px}
+#side .chip:hover{background:var(--hover)}#side .chip b{margin-left:auto;padding-left:8px;text-align:right;color:var(--muted);font-weight:500}
+#side .chip.on{background:var(--hover);color:var(--ink);font-weight:600;box-shadow:inset 3px 0 0 var(--accent)}#side .chip.on b{color:var(--ink)}
+#side .chip:focus-within{outline:2px solid var(--accent);outline-offset:-2px}#side .chip input{flex:none}
+#side .areagrid{display:flex;flex-direction:column;gap:1px;align-items:stretch}#side .areagrid>.counts{align-items:stretch}#side .areagrid .envlbl{padding:8px 8px 2px;font-weight:600}
+#side .counts>.small{padding:4px 8px;white-space:normal}#side .sec h2{display:flex;align-items:center}#viewmore{all:unset;cursor:pointer;margin-left:auto;padding:0 6px;border-radius:5px;font-size:15px;line-height:18px;letter-spacing:0;color:var(--muted)}#viewmore:hover,#viewmore[aria-expanded=true]{background:var(--hover);color:var(--ink)}#viewmore:focus-visible{outline:2px solid var(--accent)}#viewbtns{display:none;position:fixed;z-index:50;flex-direction:column;align-items:stretch;gap:4px;min-width:150px;padding:6px;background:var(--card);border:1px solid var(--line);border-radius:8px;box-shadow:0 6px 24px #0004}#viewbtns.show{display:flex}#viewbtns>*{margin:0}#viewbtns #askchip{order:1}#viewbtns #unpinall{order:2}#viewbtns #unhideall{order:3}#side #viewbtns .chip{min-height:0;padding:2px 9px;border:1px solid var(--line);font-size:12px}
+#side .foot2{margin-top:auto;position:sticky;bottom:-12px;background:var(--card);padding:10px 8px 12px;border-top:1px solid var(--line);display:flex;flex-direction:column;gap:6px;align-items:flex-start}
 html{scrollbar-gutter:stable}
-h1{font-size:18px;margin:0 6px 0 0}.counts{display:flex;gap:6px;flex-wrap:wrap}
+h1{font-size:18px;margin:0}.counts{display:flex;gap:6px;flex-wrap:wrap}
 .filters{flex:1 1 500px;min-width:0;display:flex;flex-direction:column;gap:6px}
 .chip{border:1px solid var(--line);border-radius:999px;padding:3px 8px;background:var(--card);cursor:pointer;
 color:var(--ink);font:inherit}.chip b{display:inline-block;min-width:3ch;margin-left:4px;font-variant-numeric:tabular-nums}.chip input{margin:0 6px 0 0;vertical-align:-1px;accent-color:var(--accent)}.chip.on{border-color:var(--accent);color:var(--accent)}
@@ -36,17 +47,17 @@ padding:4px 10px;cursor:pointer;font:inherit;font-size:12px}button.btn:hover{bor
 button.primary{background:var(--accent);border-color:var(--accent);color:#fff}
 #bkinfo{font-size:12px;font-weight:600}#bkinfo.fresh{color:var(--run)}#bkinfo.aging{color:var(--park)}
 #bkinfo.old,#bkinfo.stale{color:var(--warn)}#bkinfo.stale{animation:blink 1s steps(2,start) infinite}
-#bkinfo .fail{color:var(--warn)}@keyframes blink{to{visibility:hidden}}
+#bkinfo .fail{color:var(--warn)}#bkinfo a{color:inherit;text-decoration:none}#bkinfo a:hover{text-decoration:underline}@keyframes blink{to{visibility:hidden}}
 @media (prefers-reduced-motion:reduce){#bkinfo.stale{animation:none;text-decoration:underline wavy}}
 #banner{display:none;background:var(--warn);color:#fff;padding:8px 24px;font-size:13px}#banner.show{display:block}
-main{padding:4px 24px 48px;max-width:1600px;margin:0 auto}
+main{padding:4px 24px 48px;max-width:1600px}
 section h2{font-size:12px;text-transform:uppercase;letter-spacing:.06em;color:var(--muted);margin:20px 0 6px}
 section h2 button{all:unset;cursor:pointer;display:inline-flex;gap:8px;align-items:center;padding:2px 6px 2px 0;border-radius:4px}
 section h2 button:hover{color:var(--ink)}section h2 button:focus-visible{outline:2px solid var(--accent)}
 section h2 .caret{transform:rotate(90deg)}section.shut h2 .caret{transform:none}section.shut>:not(h2){display:none}
 .list{background:var(--card);border:1px solid var(--line);border-radius:10px;overflow:hidden}
 .row{border-top:1px solid var(--line)}.row:first-child{border-top:0}
-.line{display:grid;grid-template-columns:16px 14px minmax(160px,1.2fr) 112px 130px minmax(160px,2fr) 170px 80px 64px 80px;
+.line{display:grid;grid-template-columns:16px 14px minmax(160px,1.2fr) 112px 130px minmax(160px,2fr) 170px 44px 80px 64px 80px;
 gap:10px;align-items:center;padding:8px 12px;cursor:pointer}.line .name,.line .dir{cursor:text}.caret,.dot{user-select:none}
 .sig{font-size:12px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .sig.waiting{color:var(--park);font-weight:600}.sig.fresh{color:var(--accent);font-weight:600}
@@ -63,9 +74,21 @@ gap:10px;align-items:center;padding:8px 12px;cursor:pointer}.line .name,.line .d
 .running .dot{background:var(--run)}.parked .dot{background:var(--park)}.crashed .dot{background:var(--warn)}
 .env{padding-left:44px;display:flex;align-items:center;gap:5px;font-size:12px;color:var(--muted);white-space:nowrap}.logo{display:inline-flex}.env.wsl{color:var(--accent);font-weight:600}
 .name{font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.namec{display:flex;align-items:center;gap:4px;min-width:0}button.pin{all:unset;cursor:pointer;flex:none;width:18px;text-align:center;font-size:12px;line-height:1;opacity:0;filter:grayscale(1);border-radius:4px}
+.line:hover button.pin{opacity:.45}button.pin:hover{opacity:.9!important}button.pin:focus-visible{opacity:1;outline:2px solid var(--accent)}.row.pinned button.pin{opacity:1;filter:none}
+#unpinall[hidden],#unhideall[hidden]{display:none}
+.cmt button{all:unset;cursor:pointer;display:inline-block;background:var(--accent);color:#fff;border-radius:999px;padding:1px 7px;font-size:11px;font-weight:600;line-height:16px;white-space:nowrap}
+.cmt button:focus-visible{outline:2px solid var(--ink)}.cmts{display:flex;flex-direction:column;gap:6px;font-size:13px}.cmts[hidden]{display:none}
+.cmts .c{display:grid;grid-template-columns:110px 1fr auto;gap:12px;align-items:start}.cmts .c .at{color:var(--muted);font-size:12px}
+.cmts .c .tx{white-space:pre-wrap;overflow-wrap:anywhere}.cmts .c .ln{white-space:nowrap;color:var(--muted);font-size:12px}
+.cmts .c .ed{color:var(--muted);font-size:11px}button.lnk{all:unset;cursor:pointer;color:var(--accent);font-size:12px}
+button.lnk:hover{text-decoration:underline}button.lnk:focus-visible{outline:2px solid var(--accent);border-radius:2px}
+.cwrap{display:grid;grid-template-rows:0fr;opacity:0;visibility:hidden;transition:grid-template-rows .22s var(--ease),opacity .18s,visibility 0s .22s}
+.cwrap.on{grid-template-rows:1fr;opacity:1;visibility:visible;transition-delay:0s}.cwrap>.cmts{min-height:0;overflow:hidden;padding:2px}textarea.cmtin{display:block;width:100%;box-sizing:border-box;font:inherit;font-size:13px;line-height:1.4;
+background:var(--bg);color:var(--ink);border:1px solid var(--line);border-radius:6px;padding:6px;resize:vertical}
 .dir{font-family:var(--mono);font-size:12px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .dirc{display:flex;align-items:center;gap:6px;min-width:0}.dirc .dir{flex:1;min-width:0}
-button.diff,button.stopdiff{padding:1px 7px;font-size:11px;flex:none}button.diff.warn{border-color:var(--warn);color:var(--warn);font-weight:600}
+button.diff,button.stopdiff{padding:1px 7px;font-size:11px;flex:none}button.diff.warn,button.btn.warn{border-color:var(--warn);color:var(--warn);font-weight:600}
 #diffwarn{margin:0 24px}.dw{border:2px solid var(--warn);border-radius:8px;padding:8px 12px;margin-top:10px}
 .dw h3{margin:0 0 4px;font-size:14px;color:var(--warn)}.dw pre{margin:4px 0;white-space:pre-wrap;font-family:var(--mono);font-size:12px}
 .repomenu{position:fixed;z-index:50;background:var(--card,#1c2128);border:1px solid var(--line,#444);border-radius:8px;padding:4px;box-shadow:0 6px 24px #0008;display:flex;flex-direction:column;min-width:160px}
@@ -76,7 +99,7 @@ button.diff,button.stopdiff{padding:1px 7px;font-size:11px;flex:none}button.diff
 .cp{all:unset;cursor:pointer;display:inline-grid;place-items:center;width:18px;height:18px;margin-left:4px;vertical-align:-4px;
 border-radius:4px;color:var(--muted)}.cp:hover{color:var(--accent);background:var(--hover)}.cp:focus-visible{outline:2px solid var(--accent)}
 .cp svg{width:13px;height:13px;display:block}
-.when{font-size:12px;color:var(--muted);white-space:nowrap}.pend{font-size:12px;color:var(--muted);text-align:right}
+.when{font-size:12px;color:var(--muted);white-space:pre-line;line-height:1.35}.line.colhead{cursor:default;padding-top:6px;padding-bottom:6px}.colhead>span{font-size:11px;font-weight:600;color:var(--muted);text-transform:uppercase;letter-spacing:.04em;white-space:nowrap;font-style:normal}.colhead>.when{cursor:pointer}.colhead>.when:hover{color:var(--accent)}button.rcp{all:unset;cursor:pointer;flex:none;width:16px;height:16px;color:var(--muted);border-radius:4px;display:inline-flex}button.rcp:hover{color:var(--accent)}button.rcp svg{width:14px;height:14px;margin:1px}button.hidebtn{all:unset;cursor:pointer;flex:none;font-size:12px;line-height:1;opacity:0;border-radius:4px;padding:0 2px}.line:hover button.hidebtn,button.hidebtn:focus-visible{opacity:.7}.row.hid .line{opacity:.55}.pend{font-size:12px;color:var(--muted);text-align:right}
 .cost{font-size:12px;color:var(--muted);text-align:right;font-variant-numeric:tabular-nums}h2 .total{color:var(--muted);font-weight:400}
 /* Details slide open at the arrow's speed (grid 0fr -> 1fr); hidden when closed so Tab and Ctrl+F skip them.
    Closed rows' details leave layout (display:none) except while .slide is on, so a rebuild stays cheap;
@@ -86,7 +109,7 @@ border-radius:4px;color:var(--muted)}.cp:hover{color:var(--accent);background:va
 .row.open .detail{grid-template-rows:1fr;opacity:1;visibility:visible;transition-delay:0s}
 .detin{min-height:0;overflow:hidden;display:flex;padding:0 16px 0 62px;gap:8px;flex-direction:column;transition:padding .22s var(--ease)}
 .row.open .detin{padding:4px 16px 14px 62px}
-@media (prefers-reduced-motion:reduce){.caret,.detail,.detin{transition:none}}
+@media (prefers-reduced-motion:reduce){.caret,.detail,.detin,.cwrap{transition:none}}
 .kv{display:grid;grid-template-columns:110px 1fr;gap:4px 12px;font-size:13px}
 .kv .k{color:var(--muted)}.kv .v{overflow-wrap:anywhere}.mono{font-family:var(--mono);font-size:12px}
 .actions{display:flex;gap:8px;flex-wrap:wrap;margin-top:4px}
@@ -101,25 +124,35 @@ border-radius:6px;padding:6px;resize:vertical}#askres b{display:block;margin-top
 overflow-wrap:anywhere;font-family:var(--mono);font-size:12px;max-height:240px;overflow:auto}
 #toast{position:fixed;bottom:18px;left:50%;transform:translateX(-50%);background:var(--ink);color:var(--bg);
 padding:8px 14px;border-radius:8px;opacity:0;transition:opacity .2s;pointer-events:none}#toast.show{opacity:1}
-@media (max-width:1020px){.line{grid-template-columns:16px 14px minmax(140px,1fr) 104px 120px 150px 75px 60px 75px}.dirc{display:none}}
-@media (max-width:800px){.line{grid-template-columns:16px 14px 1fr 110px 110px}.dirc,.pend,.cost,.art,.env{display:none}}
+/* With the 244px sidebar beside the list the full grid needs a window of about 1465px (measured in Chrome).
+   1253-1464px (most laptops): Where and Tasks drop out so Project, Cost and Artifacts still fit; below that the
+   narrow grid (no Project), and below 1236px the sidebar goes above the list, giving the grid the full width. */
+@media (min-width:1253px) and (max-width:1464px){.line{grid-template-columns:16px 14px minmax(160px,1.2fr) 130px minmax(160px,2fr) 170px 44px 64px 80px}.line>.env,.line>.pend{display:none}}
+@media (max-width:1252px){.line{grid-template-columns:16px 14px minmax(140px,1fr) 118px 120px 150px 40px 75px 60px 75px}.dirc{display:none}}
+@media (max-width:1235px){#shell{display:block}#side{position:static;width:auto;height:auto;overflow:visible;
+border-right:0;border-bottom:1px solid var(--line);flex-flow:row wrap;gap:8px 24px}#side .sec{min-width:200px}#side .foot2{margin-top:0;border-top:0;padding-top:0;position:static}}
+@media (max-width:990px){.line{grid-template-columns:16px 14px 1fr 110px 110px}.dirc,.pend,.cost,.art,.env,.cmt{display:none}}
 </style></head><body>
-<header>
+<div id="shell">
+<nav id="side" aria-label="Filters">
   <h1>Claude sessions</h1>
-  <div class="filters"><div class="counts" id="counts"></div><div class="counts" id="envs"></div><div class="counts" id="areas"></div><div class="counts" id="waits"></div></div>
+  <div class="sec"><h2>Views<button class="more" id="viewmore" type="button" aria-haspopup="menu" aria-expanded="false" aria-label="More" title="More: ❓ patterns, Unpin all, Unhide all">⋯</button></h2><div class="counts" id="waits"></div><div class="counts" id="pins"></div><div class="counts" id="hids"></div><div id="viewbtns"></div></div>
+  <div class="sec"><h2>State</h2><div class="counts" id="counts"></div></div>
+  <div class="sec"><h2>Where</h2><div class="counts" id="envs"></div></div>
+  <div class="sec"><h2>Project</h2><div class="counts" id="areas"></div></div>
+  <div class="foot2"><span class="small" id="bkinfo"></span>
+  <button class="btn" id="backup" title="Copy the session files to your private backup repo now (README, Back up). The scheduled task does this every day at 13:00." hidden>Back up now</button></div>
+</nav>
+<div id="body">
+<header>
   <div class="tools"><div>
-  <button class="btn" id="expand">Expand all</button>
-  <button class="btn" id="collapse">Collapse all</button>
-  <input type="search" id="q" placeholder="Filter by name or folder">
+  <button class="btn" id="expand" title="Open or close every shown row">Expand all</button>
+  <input type="search" id="q" placeholder="Filter by name, folder or comment  ( / )" title="Press / or Ctrl+E to jump here, Esc to clear">
   </div><div>
   <label class="small" title="Sessions closed with /close or dismissed"><input type="checkbox" id="done"> done</label>
   <label class="small" title="Automated runs (claude -p), and session IDs left behind by /clear"><input type="checkbox" id="headless"> headless</label>
   <label class="small" id="wslbox" hidden title="Show Claude sessions running in WSL. Reading them starts WSL if it has stopped, and keeps it running while this page is open."><input type="checkbox" id="wsl"> WSL</label>
-  <span class="seg" id="theme" role="group" aria-label="Theme"><button data-t="light" title="Light theme">Light</button><button data-t="system" title="Follow the Windows light or dark setting">System</button><button data-t="dark" title="Dark theme">Dark</button></span>
-  </div><div>
-  <span class="small" id="bkinfo"></span>
-  <button class="btn" id="backup" title="Copy the session files to your private backup repo now (README, Back up). The scheduled task does this every day at 13:00." hidden>Back up now</button>
-  <button class="btn" id="stop" title="Restart the local page server (loads new code after git pull or a checkout), or stop it">Server ▾</button>
+  <button class="btn" id="settings" aria-haspopup="menu" title="Colour theme, and Restart or Stop the local page server">⚙ Settings ▾</button>
   </div></div>
 </header>
 <div id="askpanel" hidden><div class="hd">A reply counts as ❓ asks you when its last paragraph (the text after the last blank line; with <code>ask_paragraphs</code> set, any of the last N paragraphs) matches one of these <code>ask_patterns</code> from tracker-config.json (README, "Project areas"). Read-only: change them in that file; each test reads the file as it is now.</div>
@@ -130,6 +163,7 @@ padding:8px 14px;border-radius:8px;opacity:0;transition:opacity .2s;pointer-even
 <div id="banner"></div>
 <div id="diffwarn"></div>
 <main id="main"></main>
+</div></div>
 <div id="toast"></div><button id="pill" class="btn" hidden title="Rows are kept in place while you point at the list; click to show the newer list now"></button>
 <script>
 const TOKEN="__TOKEN__", RUN="__RUN__";
@@ -143,16 +177,17 @@ function reloadFor(run){if(!run||run===RUN)return false;const b=$("#banner");
  try{if(sessionStorage.getItem("reloadedFor")===run){b.textContent="Server was restarted: reload this page (F5).";
   b.classList.add("show");return false}}catch(e){}
  if(reloadWait[0]!==run)reloadWait=[run,Date.now()];const focusWait=Date.now()-reloadWait[1]<10000;   // focus waits 10 s at most
- if(holding()||focusWait&&(document.activeElement===$("#q")||document.activeElement===$("#asktext"))){b.textContent="Server was restarted: this page reloads when you let go.";
+ if(holding()||focusWait&&(document.activeElement===$("#q")||document.activeElement===$("#asktext")||!!document.querySelector("#main textarea.cmtin:focus"))){b.textContent="Server was restarted: this page reloads when you let go.";
   b.classList.add("show");clearTimeout(reloadTimer);reloadTimer=setTimeout(()=>reloadFor(run),2000);return false}
- try{sessionStorage.setItem("reloadedFor",run);sessionStorage.setItem("pageState",JSON.stringify({q:$("#q").value,
-  done:$("#done").checked,headless:$("#headless").checked,only:[...only],onlyArea:[...onlyArea],onlyEnv:[...onlyEnv],
-  open:[...open],waiting:onlyWaiting,y:scrollY,ask:$("#askpanel").hidden?null:$("#asktext").value}))}catch(e){}
+ try{sessionStorage.setItem("reloadedFor",run)}catch(e){}savePageState();
  location.reload();return true}
+function savePageState(){try{sessionStorage.setItem("pageState",JSON.stringify({q:$("#q").value,
+  done:$("#done").checked,headless:$("#headless").checked,only:[...only],onlyArea:[...onlyArea],onlyEnv:[...onlyEnv],
+  open:[...open],waiting:onlyWaiting,pinned:onlyPinned,openCmt:[...openCmt],drafts,edits,y:scrollY,ask:$("#askpanel").hidden?null:$("#asktext").value}))}catch(e){}}
 function restoreState(){let s=null;try{s=JSON.parse(sessionStorage.getItem("pageState")||"null");
  sessionStorage.removeItem("pageState")}catch(e){}if(!s)return;$("#q").value=s.q||"";$("#done").checked=!!s.done;
  $("#headless").checked=!!s.headless;for(const[set,v]of[[only,s.only],[onlyArea,s.onlyArea],[onlyEnv,s.onlyEnv],[open,s.open]])
-  for(const k of v||[])set.add(k);onlyWaiting=!!s.waiting;
+  for(const k of v||[])set.add(k);onlyWaiting=!!s.waiting;onlyPinned=!!s.pinned;for(const k of s.openCmt||[])openCmt.add(k);Object.assign(drafts,s.drafts||{});Object.assign(edits,s.edits||{});
  if(typeof s.ask==="string"){$("#askpanel").hidden=false;$("#asktext").value=s.ask;askTest(false)}   // the ❓ patterns panel was open
  restoredY=s.y||0}
 let restoredY=0;
@@ -182,6 +217,99 @@ let data=null, stopped=false; let retry=0;const only=new Set(), onlyArea=new Set
  const open=new Set();
 let shut=new Set();try{shut=new Set(JSON.parse(localStorage.getItem("shut")||"[]"))}catch(e){}  // collapsed groups
 function saveShut(){try{localStorage.setItem("shut",JSON.stringify([...shut]))}catch(e){}}
+// Pinned rows (📌): kept in this browser (localStorage "pins", row keys, newest last), shown first in their own
+// group. A pin of a row that is not listed now (Done unticked, WSL off, dismissed) is kept until Unpin all.
+let pins=[],onlyPinned=false;function readPins(v){try{const a=JSON.parse(v||"[]");pins=Array.isArray(a)?a.filter(k=>typeof k==="string"):[]}catch(e){pins=[]}}
+try{readPins(localStorage.getItem("pins"))}catch(e){}
+function savePins(){if(pins.length>300)pins=pins.slice(-300);try{localStorage.setItem("pins",JSON.stringify(pins))}catch(e){}}
+// After /clear a row shows a new session ID; a pin made under an earlier one (i.prev) still counts.
+function pinKeys(i){return[key(i),...(i.kind==="session"?(i.prev||[]).map(p=>"session:"+p):[])]}
+function isPinned(i){return pinKeys(i).some(k=>pins.includes(k))}
+function setPin(i,on){const ks=pinKeys(i);pins=pins.filter(x=>!ks.includes(x));if(on)pins.push(key(i));savePins();
+ const was=onScreen();redraw();if(onScreen()!==was){movedAt=Date.now();needMove=true}   // rows moved under the pointer
+ toast((on?"Pinned ":"Unpinned ")+(i.name||"row"))}
+// Hidden rows (🙈, owner's request 2026-12-12): kept in this browser (localStorage "hidden", row keys like pins).
+// A hidden row leaves the list, the counts, the totals and Expand all until "🙈 Hidden" is ticked (not saved:
+// a reload hides them again). It only hides on this screen; the data is still served to the page.
+let hidden=[],showHidden=false;function readHidden(v){try{const a=JSON.parse(v||"[]");hidden=Array.isArray(a)?a.filter(k=>typeof k==="string"):[]}catch(e){hidden=[]}}
+try{readHidden(localStorage.getItem("hidden"))}catch(e){}
+function saveHidden(){if(hidden.length>300)hidden=hidden.slice(-300);try{localStorage.setItem("hidden",JSON.stringify(hidden))}catch(e){}}
+function isHidden(i){return pinKeys(i).some(k=>hidden.includes(k))}
+function setHidden(i,on){const ks=pinKeys(i);hidden=hidden.filter(x=>!ks.includes(x));if(on)hidden.push(key(i));saveHidden();
+ const was=onScreen();redraw();if(onScreen()!==was){movedAt=Date.now();needMove=true}
+ toast(on?"Hidden: "+(i.name||"row")+(showHidden?"":". Tick 🙈 Hidden to see it again"):"Shown again: "+(i.name||"row"))}
+function hidChip(n){const box=$("#hids");if(!box.firstChild){const ch=el("label","chip"),c=el("input");c.type="checkbox";
+  ch.title="Show the rows you hid (🙈), greyed. Hide a row with the 🙈 after its name, or Hide in its details";c.onchange=()=>{showHidden=c.checked;redraw()};
+  ch.append(c,"🙈 Hidden",el("b",null,0));const u=el("button","btn","Unhide all");u.id="unhideall";
+  u.title="Show every hidden row again (the list of hidden rows is kept in this browser only)";
+  u.onclick=()=>{if(!confirm("Show all "+hidden.length+" hidden rows again?"))return;hidden=[];showHidden=false;saveHidden();redraw()};box.append(ch);$("#viewbtns").append(u)}
+ const ch=box.firstChild;ch.querySelector("b").textContent=n;ch.classList.toggle("on",showHidden);ch.classList.toggle("zero",!n&&!showHidden);
+ ch.querySelector("input").checked=showHidden;$("#unhideall").hidden=!hidden.length}
+// Comments (💬): notes on a session row, kept by the server in ~/.claude/tracker-comments.json (POST /api/comment).
+// openCmt: rows whose comments panel is shown; drafts: text typed but not added yet, by row key, kept across rebuilds.
+const openCmt=new Set(),drafts={},edits={},MAX_COMMENT=2000;let editFocus=null;   // the comment whose edit box takes focus once
+function cmtCount(i){return(i.comments||[]).length}
+function fillBubble(c,i){const n=cmtCount(i);c.dataset.n=n;c.replaceChildren();if(!n)return;const b=el("button",null,"💬 "+n);b.type="button";
+ const last=i.comments[n-1].text;b.title=(n>1?n+" comments; the last: ":"")+(last.length>300?last.slice(0,300)+"…":last)+"\n(click to show the comments)";
+ b.setAttribute("aria-label",n+(n>1?" comments":" comment"));
+ b.onclick=e=>{e.stopPropagation();const k=key(i);openCmt.add(k);open.add(k);redraw()};c.append(b)}
+// cmtFix: row key -> [loadSeq when its comments changed here, the new list]; a /api/sessions reply requested
+// at or before that seq may carry the old list, so the new one is put on it; a later reply has it already.
+const cmtFix={};
+function fixComments(d,my){for(const k in cmtFix){if(my>cmtFix[k][0]){delete cmtFix[k];continue}
+ for(const x of rowsOf(d))if(key(x)===k)x.comments=cmtFix[k][1]}}
+function setComments(i,list){cmtFix[key(i)]=[loadSeq,list];i.comments=list;for(const src of[data,pending])if(src)for(const x of rowsOf(src))if(key(x)===key(i))x.comments=list;redrawRow(i)}
+// One row rebuilt in place (its comments changed, an edit opened or closed): no other row moves, and the cursor in
+// another row's comment box stays. The row's own add box keeps the focus if it had it.
+function redrawRow(i){const old=document.querySelector(`#main .row[data-k="${CSS.escape(key(i))}"]`);if(!old)return;
+ const had=old.contains(document.activeElement),n=row(i);old.replaceWith(n);
+ if(had){const t=n.querySelector(".cmts>textarea");if(t)t.focus({preventScroll:true})}}
+async function sendComment(i,extra){const body=JSON.stringify(Object.assign(rowBody(i),extra));
+ if(new TextEncoder().encode(body).length>9000){toast("Too long to send: shorten the comment");return null}
+ try{const r=await fetch("/api/comment",{method:"POST",headers:{"Content-Type":"application/json","X-Tracker-Token":TOKEN},body});
+  if(r.status===403){toast("Server was restarted: reloading this page, your text is kept; then send it again");
+   savePageState();setTimeout(()=>location.reload(),1200);return null}const j=await r.json();
+  if(!j.ok){toast(j.message||"failed");return null}toast(j.message);return j}catch(e){toast("Page server not reachable");return null}}
+// sending: rows with a comment request on its way; their boxes are read-only until it answers, so a second Enter
+// or click cannot add the same comment twice and nothing typed meanwhile is lost.
+const sending=new Set();
+async function once(i,ta,extra,done){const k=key(i);if(sending.has(k))return;sending.add(k);ta.readOnly=true;
+ try{const j=await sendComment(i,extra);if(j){done();setComments(i,j.comments)}}finally{sending.delete(k);ta.readOnly=false}}
+async function addComment(i,ta){const text=ta.value.trim();if(!text)return toast("Type a comment first");
+ if(text.length>MAX_COMMENT)return toast("Too long: at most "+MAX_COMMENT+" characters ("+text.length+" now)");
+ await once(i,ta,{text},()=>{delete drafts[key(i)]})}   // a failed add keeps the text
+async function saveEdit(i,x,ta){const text=ta.value.trim();if(!text)return toast("Empty: use delete to remove the comment");
+ if(text.length>MAX_COMMENT)return toast("Too long: at most "+MAX_COMMENT+" characters ("+text.length+" now)");
+ await once(i,ta,{edit:x.id,text},()=>{delete edits[x.id]})}   // a failed save keeps the text
+// Enter adds or saves a comment; Shift+Enter is a new line. Not while an input method is composing (Enter then
+// picks the characters).
+function sendKey(e){return e.key==="Enter"&&!e.shiftKey&&!e.isComposing&&e.keyCode!==229&&!e.repeat}
+function lnk(text,title,fn){const b=el("button","lnk",text);b.type="button";b.title=title;b.onclick=e=>{e.stopPropagation();fn()};return b}
+async function delComment(i,x){if(!confirm("Delete this comment?\n\n"+(x.text.length>200?x.text.slice(0,200)+"…":x.text)))return;
+ const j=await sendComment(i,{delete:x.id});if(j)setComments(i,j.comments)}
+// The comments panel, in a wrapper that slides open and shut (class "on") like a row's details.
+function cmtPanel(i){const k=key(i),w=el("div","cwrap"+(openCmt.has(k)?" on":"")),p=el("div","cmts");w.append(p);
+ for(const x of i.comments||[]){const c=el("div","c"),at=el("span","at",ago(x.at));
+  at.title=full(x.at)+(x.edited?"\nedited "+full(x.edited):"");if(x.edited)at.append(el("div","ed","edited"));const ln=el("span","ln");
+  if(edits[x.id]!=null){const ta=el("textarea","cmtin");ta.rows=2;ta.maxLength=MAX_COMMENT;ta.value=edits[x.id];ta.dataset.cid=x.id;
+   ta.oninput=()=>{edits[x.id]=ta.value};const cancel=()=>{delete edits[x.id];redrawRow(i)};
+   ta.onkeydown=e=>{if(sendKey(e)){e.preventDefault();saveEdit(i,x,ta)}else if(e.key==="Escape")cancel()};
+   ln.append(lnk("save","Save the change (Enter; Shift+Enter for a new line)",()=>saveEdit(i,x,ta))," · ",lnk("cancel","Keep the comment as it was (Esc)",cancel));
+   c.append(at,ta,ln);if(editFocus===x.id){editFocus=null;queueMicrotask(()=>{if(ta.isConnected)ta.focus({preventScroll:true})})}}
+  else{ln.append(lnk("edit","Change this comment",()=>{edits[x.id]=x.text;editFocus=x.id;redrawRow(i)})," · ",lnk("delete","Delete this comment (asks first)",()=>delComment(i,x)));
+   c.append(at,el("div","tx",x.text),ln)}
+  p.append(c)}
+ const ta=el("textarea","cmtin");ta.rows=2;ta.maxLength=MAX_COMMENT;ta.placeholder="Add a comment (Enter to add, Shift+Enter for a new line)";ta.value=drafts[k]||"";
+ ta.oninput=()=>{if(ta.value)drafts[k]=ta.value;else delete drafts[k]};
+ ta.onkeydown=e=>{if(sendKey(e)){e.preventDefault();addComment(i,ta)}};
+ const add=el("button","btn primary","Add comment");add.onclick=()=>addComment(i,ta);const line=el("div","actions");line.append(add);p.append(ta,line);return w}
+function pinChip(n){const box=$("#pins");if(!box.firstChild){const ch=el("label","chip"),c=el("input");c.type="checkbox";
+  ch.title="Show only pinned rows (📌). Pin a row with the 📌 before its name";c.onchange=()=>{onlyPinned=c.checked;redraw()};
+  ch.append(c,"📌 Pinned",el("b",null,0));const u=el("button","btn","Unpin all");u.id="unpinall";
+  u.title="Unpin every pinned row (pins are kept in this browser only)";
+  u.onclick=()=>{if(!confirm("Unpin all "+pins.length+" pinned rows?"))return;pins=[];onlyPinned=false;savePins();redraw()};box.append(ch);$("#viewbtns").append(u)}
+ const ch=box.firstChild;ch.querySelector("b").textContent=n;ch.classList.toggle("on",onlyPinned);ch.classList.toggle("zero",!n&&!onlyPinned);
+ ch.querySelector("input").checked=onlyPinned;$("#unpinall").hidden=!pins.length}
 const $=s=>document.querySelector(s);
 // The expand arrow: a drawn chevron, so it turns around its own centre (a text ▶ wobbles).
 function caret(){const c=el("span","caret");c.innerHTML='<svg viewBox="0 0 10 10" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3.5 1.8 6.8 5 3.5 8.2"/></svg>';return c}
@@ -190,6 +318,14 @@ function ago(iso){if(!iso)return"";const d=new Date(iso),s=(Date.now()-d)/1000;
  if(s<90)return"just now";if(s<3600)return Math.round(s/60)+" min ago";if(s<86400)return Math.round(s/3600)+" h ago";
  return d.toLocaleDateString(undefined,{day:"numeric",month:"short"})+" "+d.toLocaleTimeString([],{hour:"2-digit",minute:"2-digit"})}
 function full(iso){return iso?new Date(iso).toLocaleString():""}
+// Last active can show "2 h ago", the clock time, or both (Settings; localStorage "timefmt"). Clock time helps when
+// the age is hard to place; past a day, ago() already shows the date and time.
+const TIMEFMTS=[["ago","2 h ago","How long ago"],["clock","Clock time","Date and time"],["both","Both","How long ago, and the date and time under it"]];
+let timeFmt="ago";try{const f=localStorage.getItem("timefmt");if(TIMEFMTS.some(x=>x[0]===f))timeFmt=f}catch(e){}
+function clock(iso){const d=new Date(iso);return d.toLocaleDateString(undefined,{day:"numeric",month:"short"})+" "+d.toLocaleTimeString([],{hour:"2-digit",minute:"2-digit"})}
+function when(iso){if(!iso)return"";const a=ago(iso);if(Date.now()-new Date(iso)>=86400000)return a;
+ return timeFmt==="clock"?clock(iso):timeFmt==="both"?a+"\n"+clock(iso):a}
+function setTimeFmt(f){timeFmt=f;try{f==="ago"?localStorage.removeItem("timefmt"):localStorage.setItem("timefmt",f)}catch(e){}redraw()}
 let toastT;function toast(m){const t=$("#toast");t.textContent=m;t.classList.add("show");clearTimeout(toastT);toastT=setTimeout(()=>t.classList.remove("show"),Math.max(1800,Math.min(12000,m.length*70)))}
 async function copy(text,where){try{await navigator.clipboard.writeText(text)}catch(e){const a=el("textarea");a.value=text;
  document.body.append(a);a.select();document.execCommand("copy");a.remove()}toast("Copied - paste it in "+(where||"PowerShell"))}
@@ -225,7 +361,19 @@ function repoMenu(i,b){const open=document.querySelector(".repomenu");closeMenu(
   x.onclick=e=>{e.stopPropagation();closeMenu();diffClick(i,repo)};const line=el("div","mline");line.append(x,stopBtn(i,repo));m.append(line)}
  m.onclick=e=>e.stopPropagation();document.body.append(m);const r=b.getBoundingClientRect();
  m.style.top=Math.min(r.bottom+4,innerHeight-m.offsetHeight-8)+"px";m.style.left=Math.max(8,Math.min(r.left,innerWidth-m.offsetWidth-8))+"px"}
-document.addEventListener("click",closeMenu);document.addEventListener("keydown",e=>{if(e.key==="Escape")closeMenu()});
+document.addEventListener("click",closeMenu);
+// Views ⋯: ❓ patterns, Unpin all and Unhide all, out of the way of the tick boxes (owner's request).
+function viewMenu(on){const m=$("#viewbtns"),b=$("#viewmore");m.classList.toggle("show",on);b.setAttribute("aria-expanded",String(on));if(!on)return;
+ const r=b.getBoundingClientRect();m.style.top=Math.min(r.bottom+4,innerHeight-m.offsetHeight-8)+"px";m.style.left=Math.max(8,Math.min(r.left,innerWidth-m.offsetWidth-8))+"px"}
+$("#viewmore").onclick=e=>{e.stopPropagation();viewMenu(!$("#viewbtns").classList.contains("show"))};
+$("#viewbtns").addEventListener("click",e=>{e.stopPropagation();if(e.target.closest("button"))setTimeout(()=>viewMenu(false))});
+document.addEventListener("click",()=>viewMenu(false));document.addEventListener("keydown",e=>{if(e.key==="Escape")viewMenu(false)});
+addEventListener("scroll",e=>{if(!$("#viewbtns").contains(e.target))viewMenu(false)},true);document.addEventListener("keydown",e=>{if(e.key==="Escape")closeMenu()});
+// Search shortcut: "/" when not typing in a box, or Ctrl+E (a normal Chrome tab may keep Ctrl+E for its address bar).
+document.addEventListener("keydown",e=>{const t=e.target,typing=t&&t.matches&&t.matches("textarea,select,[contenteditable],input:not([type=checkbox]):not([type=radio]):not([type=button])");   // a ticked filter keeps focus: / still works
+ const slash=e.key==="/"&&!e.ctrlKey&&!e.metaKey&&!e.altKey&&!typing,ctrlE=(e.ctrlKey||e.metaKey)&&!e.altKey&&!e.shiftKey&&e.key.toLowerCase()==="e";
+ if(slash||ctrlE){e.preventDefault();$("#q").focus();$("#q").select()}
+ else if(e.key==="Escape"&&t===$("#q")&&$("#q").value){$("#q").value="";$("#q").dispatchEvent(new Event("input"))}});
 addEventListener("scroll",closeMenu,true);
 function diffState(i,repo){const d=i.diff||{};return (d.warnings||[]).includes(repo)?"warn":(d.running||[]).includes(repo)?"open":""}
 // short (the row's single button): just "diff", the repo's name only in the tooltip, so a long subfolder name
@@ -271,6 +419,7 @@ function takeStatus(d){const m=new Map(rowsOf(d).map(i=>[key(i),i]));
   const st=n.state||"legacy",w=r.querySelector(".line .when"),p=r.querySelector(".line .pend"),t=status(n),pt=n.pending!=null?n.pending+" pending":"";
   if(w&&w.textContent!==t)w.textContent=t;if(p&&p.textContent!==pt)p.textContent=pt;
   const c=r.querySelector(".line .cost"),ct=usd(n.cost);if(c&&c.textContent!==ct)c.textContent=ct;
+  const cb=r.querySelector(".line .cmt");if(cb&&n.kind==="session"&&cb.dataset.n!==String(cmtCount(n)))fillBubble(cb,n);
   if(r.dataset.state!==st){r.classList.remove(r.dataset.state);r.classList.add(st);r.dataset.state=st}});totals()}
 // Each group heading's cost: the sum of the costs its shown rows display, so it always matches them.
 function totals(){document.querySelectorAll("#main section").forEach(sec=>{const hb=sec.querySelector("h2 button");if(!hb)return;
@@ -307,9 +456,9 @@ function diffWarnings(){const box=$("#diffwarn");box.replaceChildren();
    if(r.status===403)return toast("Server was restarted: reload this page first");const j=await r.json();toast(j.message||"done")}
    catch(e){toast("Page server not reachable")}load()};
   d.append(b);box.append(d)}}
-function status(i){if(i.kind==="legacy")return"old Notion row";switch(i.state){case"running":return"running, "+ago(i.start);
- case"parked":return"parked "+ago(i.marked);case"done":return"done "+ago(i.marked);
- case"exited":return"exited "+ago(i.end);default:return"no exit (crash/reboot)"}}
+function status(i){if(i.kind==="legacy")return"old Notion row";switch(i.state){case"running":return"running, "+when(i.start);
+ case"parked":return"parked "+when(i.marked);case"done":return"done "+when(i.marked);
+ case"exited":return"exited "+when(i.end);default:return"no exit (crash/reboot)"}}
 function key(i){return i.kind+":"+(i.id||i.name)}
 function kv(box,k,v,mono){if(!v&&v!==0)return;box.append(el("div","k",k));box.append(el("div","v"+(mono?" mono":""),v))}
 // ---- live status (polled every 2 s; patches the rows in place, never rebuilds the list) ----
@@ -351,7 +500,7 @@ function patch(){document.querySelectorAll(".row[data-sid]").forEach(paint);wait
  const n=waitingCount();document.title=(n?"("+n+") ":"")+"Claude sessions";badge(n)}
 function waitingCount(){return Object.keys(live).filter(needsMe).length}
 function waitChip(){const n=waitingCount(),box=$("#waits");if(!box.firstChild){const ch=el("label","chip"),c=el("input");
-  c.type="checkbox";c.onchange=()=>{onlyWaiting=c.checked;opened.clear();redraw()};ch.append(c,"✋ Waiting for me",el("b",null,0));box.append(ch,askChip())}
+  c.type="checkbox";c.onchange=()=>{onlyWaiting=c.checked;opened.clear();redraw()};ch.append(c,"✋ Waiting for me",el("b",null,0));box.append(ch);$("#viewbtns").append(askChip())}
  const ch=box.firstChild;ch.querySelector("b").textContent=n;ch.classList.toggle("on",onlyWaiting);
  ch.querySelector("input").checked=onlyWaiting}
 function setNote(t){liveNote=t;const f=$("#livenote");if(f)f.textContent=t}
@@ -379,7 +528,10 @@ async function poll(){clearTimeout(pollTimer);if(stopped||polling)return;polling
  }catch(e){live={};waitKey="";setNote(" · live status not reachable");patch()}
  polling=false;clearTimeout(pollTimer);if(!stopped)pollTimer=setTimeout(poll,2000)}
 window.addEventListener("storage",e=>{if(e.key==="seen"||e.key==="seenAsk"){try{const v=JSON.parse(e.newValue||"{}")||{};
- if(e.key==="seen")seen=v;else seenAsk=v}catch(x){}patch()}});   // the app window and a tab stay in step
+ if(e.key==="seen")seen=v;else seenAsk=v}catch(x){}patch()}
+ if(e.key==="pins"){readPins(e.newValue);if(data)rebuild()}   // the app window and a tab stay in step
+ if(e.key==="hidden"){readHidden(e.newValue);if(data)rebuild()}
+ if(e.key==="timefmt"){timeFmt=TIMEFMTS.some(x=>x[0]===e.newValue)?e.newValue:"ago";if(data)rebuild()}});
 function selecting(){const x=getSelection();return!x.isCollapsed&&($("#main").contains(x.anchorNode)||$("#diffwarn").contains(x.anchorNode))}
 // New data re-sorts the rows, so a click landing during a rebuild can hit another row (issue #3). What a row says
 // (status text, dot, pending count, live label, diff buttons) always updates in place (takeStatus, takeDiff, patch);
@@ -398,14 +550,17 @@ for(const ev of["pointermove","wheel","keydown"])addEventListener(ev,e=>{if(move
 addEventListener("scroll",()=>{lastMove=Date.now()},{capture:true,passive:true});
 addEventListener("blur",()=>{pressAt=0;closeMenu()});
 function pressing(){return pressAt&&Date.now()-pressAt<10000}   // a press with no release (scrollbar) ends after 10 s
-function over(){return!!document.querySelector("#main :is(.row,h2,button):hover,#diffwarn:hover,header:hover")}
+function over(){return!!document.querySelector("#main :is(.row,h2,button):hover,#diffwarn:hover,header:hover,#side:hover")}
 function away(){return document.hidden}
-function holding(){return pressing()||selecting()||!!document.querySelector(".repomenu")||!!document.querySelector("#pill:hover")||
+// typing(): a comment box has the cursor and a key, the pointer or the wheel moved in the last STILL ms; a box
+// merely left focused does not hold the list (a rebuild puts the cursor back, see render()).
+function typing(){return!!document.querySelector("#main textarea.cmtin:focus")&&Date.now()-lastMove<STILL}
+function holding(){return pressing()||selecting()||typing()||!!document.querySelector(".repomenu")||!!document.querySelector("#pill:hover")||
  (!away()&&over()&&Date.now()-lastMove<STILL)}
 function later(){stale=true}
 function apply(d){keepStarted(d);data=d;setAreas(d.areas);$("#wslbox").hidden=!d.wsl;for(const id in leaving)fresh.add(id)}
 // Rows on screen, as [key, top] pairs: compared before and after a rebuild to see whether anything moved.
-function onScreen(){const out=[];let n=0;for(const r of document.querySelectorAll("#main .row[data-k],#diffwarn .dw h3,header :is(label,button)")){
+function onScreen(){const out=[];let n=0;for(const r of document.querySelectorAll("#main .row[data-k],#diffwarn .dw h3,header :is(label,button),#side :is(label,button)")){
  const b=r.getBoundingClientRect(),id=r.dataset.k||(r.tagName==="H3"?r.textContent:"h"+n++);   // header items by place: their counts change
  if(b.top>-40&&b.top<innerHeight)out.push(id+"@"+Math.round(b.left)+","+Math.round(b.top))}return out.join("|")}
 let needMove=false;   // rows moved under a pointer that was on them: its next click waits for a move
@@ -416,7 +571,7 @@ function show(){for(const r of document.querySelectorAll("#main .row.slide"))r.c
 // Redraw for the user's own action (search, filters, expand): newer held data shows first, so nothing in place goes back.
 function redraw(){if(pending){apply(pending);pending=null}render();pill()}
 // Clicks right after rows moved under the pointer may have been aimed at another row.
-document.addEventListener("click",e=>{const t=e.target;if(!($("#main").contains(t)||$("#diffwarn").contains(t)||$("header").contains(t)))return;
+document.addEventListener("click",e=>{const t=e.target;if(!($("#main").contains(t)||$("#diffwarn").contains(t)||$("header").contains(t)||$("#side").contains(t)))return;
  if(Date.now()-movedAt<GUARD||needMove){needMove=false;e.preventDefault();e.stopPropagation();
   toast("The list just changed under the pointer: nothing was clicked. Click again")}},true);
 // The pill: how many shown rows would move (to another group, in or out of the list) if the held data showed now.
@@ -427,24 +582,30 @@ function pill(){const p=$("#pill"),n=moves(),re=!n&&pending&&order(pending)!==or
  if(n)p.textContent=n+(n>1?" changes":" change")+" waiting: show";else if(re)p.textContent="list updated: show"}
 $("#pill").onclick=()=>show();
 let waitDue=false;   // "Waiting for me" is ticked and the waiting set changed: show unless pressing, selecting or a menu is open
-setInterval(()=>{if(!data)return;if(onlyWaiting&&waitDue&&!pressing()&&!selecting()&&!document.querySelector(".repomenu")){waitDue=false;show();return}
+setInterval(()=>{if(!data)return;if(onlyWaiting&&waitDue&&!pressing()&&!selecting()&&!document.querySelector(".repomenu")&&!typing()){waitDue=false;show();return}
  if((pending||stale)&&!holding())show();else pill()},1000);
 function rebuild(){if(data&&holding())later();else show()}   // every automatic rebuild goes through here
-function row(i){const r=el("div","row "+(i.state||"legacy")+(open.has(key(i))?" open":""));r.dataset.k=key(i);r.dataset.state=i.state||"legacy";
+function row(i){const r=el("div","row "+(i.state||"legacy")+(open.has(key(i))?" open":"")+(isPinned(i)?" pinned":"")+(isHidden(i)?" hid":""));r.dataset.k=key(i);r.dataset.state=i.state||"legacy";
  const l=el("div","line");l.title="Click to expand, drag to select text";
- l.append(caret());l.append(el("span","dot"));l.append(el("span","name",i.name||"(no name)"));const ev=el("span","env "+env(i));{const g=el("span","logo");g.innerHTML=env(i)==="wsl"?UBUNTU:WINLOGO;ev.append(g)}ev.append(env(i)==="wsl"?"WSL":"Windows");l.append(ev);l.append(el("span","sig"));
+ l.append(caret());l.append(el("span","dot"));
+ {const nc=el("span","namec"),p=el("button","pin","📌"),on=isPinned(i);p.type="button";p.title=on?"Unpin: back to its place in the group":"Pin: show first in its group";
+  p.setAttribute("aria-label",on?"Unpin":"Pin");p.setAttribute("aria-pressed",String(on));p.onclick=e=>{e.stopPropagation();setPin(i,!isPinned(i))};
+  nc.append(p,el("span","name",i.name||"(no name)"));
+  const h=el("button","hidebtn",isHidden(i)?"👁":"🙈"),hon=isHidden(i);h.type="button";h.title=hon?"Show this row again":"Hide this row (only on this screen)";
+  h.setAttribute("aria-label",hon?"Unhide":"Hide");h.onclick=e=>{e.stopPropagation();setHidden(i,!isHidden(i))};nc.append(h);l.append(nc)}const ev=el("span","env "+env(i));{const g=el("span","logo");g.innerHTML=env(i)==="wsl"?UBUNTU:WINLOGO;ev.append(g)}ev.append(env(i)==="wsl"?"WSL":"Windows");l.append(ev);l.append(el("span","sig"));
  const d=el("span","dir");if(i.cwd)d.append(folderIcon(i));d.append(i.cwd||"(folder unknown)");
  if(i.cwd){d.classList.add("link");d.title="Open in File Explorer: "+i.cwd;let pend;d.onclick=e=>{e.stopPropagation();clearTimeout(pend);if(e.detail===1)pend=setTimeout(()=>{if(!selecting())openDir(i)},300)}}
  // Show diff sits next to the folder, outside .dir (a click inside .dir opens File Explorer).
- const dc=el("span","dirc");dc.append(d);
+ const dc=el("span","dirc");if(i.resume&&i.state!=="running"){const b=copyLink(i.resume);b.className="rcp";b.title="Copy resume command: "+i.resume;
+  b.setAttribute("aria-label","Copy resume command");b.onclick=e=>{e.stopPropagation();copy(i.resume)};dc.append(b)}dc.append(d);
  dc.append(...rowDiff(i));l.append(dc);
- l.append(el("span","when",status(i)));l.append(el("span","pend",i.pending!=null?i.pending+" pending":""));
+ l.append(el("span","when",status(i)));{const c=el("span","cmt");if(i.kind==="session")fillBubble(c,i);l.append(c)}l.append(el("span","pend",i.pending!=null?i.pending+" pending":""));
  {const c=el("span","cost",usd(i.cost));c.title="Claude Code's cost estimate for this session at list price, as the status line shows it (saved by the status line; blank where it never ran)";l.append(c)}
  const arts=(i.artifacts||[]).filter(a=>a.url.startsWith("https://claude.ai/"));
- l.append(el("span","art",arts.length?arts.length+(arts.length>1?" artifacts":" artifact"):""));
+ {const a=el("span","art",arts.length?"↗ "+arts.length:"");if(arts.length)a.title=arts.length+(arts.length>1?" artifacts":" artifact")+" (open the row for the links)";l.append(a)}
  const flip=()=>{const k=key(i);open.has(k)?open.delete(k):open.add(k);const on=open.has(k);
   r.classList.add("slide");if(on)void r.offsetHeight;   // lay the details out at 0 height first, so opening slides
-  r.classList.toggle("open",on);clearTimeout(r.slideT);r.slideT=setTimeout(()=>r.classList.remove("slide"),300)};
+  r.classList.toggle("open",on);expLabel();clearTimeout(r.slideT);r.slideT=setTimeout(()=>r.classList.remove("slide"),300)};
  // Drag selects text without expanding; a double-click selects a word and undoes its first click.
  l.onclick=e=>{if(!selecting()&&i.id)look(i.id);if(e.detail===2){if(l.flipped)flip();l.flipped=false}
   else if(e.detail<2){l.flipped=!selecting();if(l.flipped)flip()}};r.append(l);
@@ -462,10 +623,21 @@ function row(i){const r=el("div","row "+(i.state||"legacy")+(open.has(key(i))?" 
  if(i.state==="running"&&i.name&&!/^done - /i.test(i.name)){const b=el("button","btn primary","Copy rename to Done");
   b.title="Paste in the session's window, then /close and /exit";b.onclick=()=>copy("/rename Done - "+i.name,"the session's window");a.append(b)}
  if(i.id){const b=el("button","btn","Copy session id");b.onclick=()=>copy(i.id);a.append(b)}
- for(const repo of i.repos||[]){const b=diffBtn(i,repo,"Show diff");b.classList.remove("diff");a.append(b)}
+ {const rs=i.repos||[];if(rs.length>1){const b=el("button","btn");b.dataset.diff="";
+  b.upd=()=>{const busy=rs.some(r=>diffing.has(key(i)+"|"+r)),warn=rs.some(r=>diffState(i,r)==="warn");
+   b.classList.toggle("warn",warn);b.textContent=(warn?"⚠ ":"")+"Show diff ▾ "+rs.length+(busy?"…":"")};b.upd();
+  b.title="Show diff: "+rs.length+" repos in this folder ("+rs.join(", ")+")";b.onclick=e=>{e.stopPropagation();repoMenu(i,b)};a.append(b)}
+  else for(const repo of rs){const b=diffBtn(i,repo,"Show diff");b.classList.remove("diff");a.append(b)}}
+ {const b=el("button","btn",isHidden(i)?"👁 Unhide":"🙈 Hide");b.title=isHidden(i)?"Show this row again":"Hide this row from the list on this screen (🙈 Hidden shows it)";
+  b.onclick=()=>setHidden(i,!isHidden(i));a.append(b)}
  if(i.state!=="running"&&i.state!=="done"){const b=el("button","btn","Dismiss");
   b.onclick=()=>dismiss(i.kind==="legacy"?{kind:"legacy",name:i.name,id:i.id}:{kind:"session",id:i.id},i.name);a.append(b)}
- det.append(a);{const w=el("div","detail");w.append(det);r.append(w)}if(i.kind==="session"){r.dataset.sid=i.id;paint(r)}return r}
+ let cp=null;if(i.kind==="session"&&i.id){const n=cmtCount(i),k=key(i);cp=cmtPanel(i);
+  const b=el("button","btn",(openCmt.has(k)?"Hide comments":"💬 "+(n?"Comments ("+n+")":"Add comment")));
+  b.title="Notes on this session, kept in ~/.claude/tracker-comments.json; the backup (if set up) also copies them to your private backup repo";
+  b.onclick=()=>{openCmt.has(k)?openCmt.delete(k):openCmt.add(k);const on=openCmt.has(k);cp.classList.toggle("on",on);
+   b.textContent=on?"Hide comments":"💬 "+(n?"Comments ("+n+")":"Add comment");if(on)cp.querySelector(".cmts>textarea").focus({preventScroll:true})};a.append(b)}
+ det.append(a);if(cp)det.append(cp);{const w=el("div","detail");w.append(det);r.append(w)}if(i.kind==="session"){r.dataset.sid=i.id;paint(r)}return r}
 function inArea(i){return(!onlyEnv.size||onlyEnv.has(env(i)))&&(!onlyArea.size||onlyArea.has(area(i)))}
 function inGroup(g){return!only.size||only.has(g)}
 // One row of checkbox filters. "All" clears the others; the others can be combined.
@@ -484,15 +656,20 @@ function chips(box,sel,opts){const total=opts.reduce((n,o)=>n+o[2],0);
   lbl.innerHTML=e==="wsl"?UBUNTU:WINLOGO;if(opts.every(o=>o[3]!==e||o[4]))lbl.classList.add("zero");lbl.append(e==="wsl"?"WSL":"Windows");
   for(const o of opts)if(o[3]===e)line.append(chip(o));box.append(all,lbl,line)});
  if(focus!=null){const c=[...box.querySelectorAll("input")].find(c=>c.dataset.k===focus);if(c)c.focus()}}
-function match(i){if(!inArea(i)||(onlyWaiting&&!isWaiting(i)))return false;const q=$("#q").value.trim().toLowerCase();return!q||((i.name||"")+" "+(i.cwd||"")).toLowerCase().includes(q)}
+function match(i){if(!inArea(i)||(onlyWaiting&&!isWaiting(i))||(onlyPinned&&!isPinned(i)))return false;const q=$("#q").value.trim().toLowerCase();return!q||((i.name||"")+" "+(i.cwd||"")+" "+(i.comments||[]).map(x=>x.text).join(" ")).toLowerCase().includes(q)}
 function sets(){const showDone=$("#done").checked;return GROUPS.filter(g=>g[0]!=="done"||showDone).map(g=>{
  const items=g[0]==="legacy"?data.legacy:g[0]==="batch"?data.batch:g[0]!=="running"?data.groups[g[0]].filter(i=>!held(i)):
   [...data.groups.running,...Object.values(data.groups).flat().filter(held).map(i=>({...i,state:"running"}))];
- return[g,g[0]==="running"?[...items].sort((a,b)=>isWaiting(b)-isWaiting(a)):items]})
+ return[g,[...items].filter(i=>showHidden||!isHidden(i)||onlyWaiting&&isWaiting(i)).sort((a,b)=>isPinned(b)-isPinned(a)||(g[0]==="running"?isWaiting(b)-isWaiting(a):0))]})
  .filter(([g,items])=>(g[0]!=="batch"&&g[0]!=="legacy")||items.length)}
 function render(){if(!data)return;stale=false;const fa=document.activeElement,fr=fa&&fa.closest&&fa.closest("#main .row[data-k]"),
   fk=fr&&fa.matches(":focus-visible")?[fr.dataset.k,[...fr.querySelectorAll("button")].indexOf(fa)]:null;queueMicrotask(()=>{if(!fk)return;
   const r=document.querySelector(`#main .row[data-k="${CSS.escape(fk[0])}"]`),b=r&&r.querySelectorAll("button")[fk[1]];if(b)b.focus({preventScroll:true})});
+ // a comment box that had the cursor gets it back, at the same place (its text is kept in drafts / edits)
+ const ct=fa&&fa.matches&&fa.matches("#main textarea.cmtin")?[fr.dataset.k,fa.dataset.cid||"",fa.selectionStart,fa.selectionEnd]:null;
+ if(ct)queueMicrotask(()=>{const r=document.querySelector(`#main .row[data-k="${CSS.escape(ct[0])}"]`);
+  const t=r&&(ct[1]?r.querySelector(`textarea.cmtin[data-cid="${CSS.escape(ct[1])}"]`):r.querySelector(".cmts>textarea"));
+  if(t){t.focus({preventScroll:true});try{t.setSelectionRange(ct[2],ct[3])}catch(e){}}});
  shownRunning=new Set([...data.groups.running,...Object.values(data.groups).flat().filter(held)].map(i=>i.id));const m=$("#main");m.replaceChildren();diffWarnings();
  const shown=sets();for(const k of[...only])if(!shown.some(([g])=>g[0]===k))only.delete(k);
  // Done is the last chip; while it is off an invisible one keeps its place, so nothing moves when it is ticked.
@@ -506,6 +683,7 @@ function render(){if(!data)return;stale=false;const fa=document.activeElement,fr
  // Areas of an environment not chosen stay in place, dimmed (owner's request): the layout does not jump.
  const areas=data.wsl||inGroups.some(i=>env(i)==="wsl")?AREAS:AREAS.filter(a=>a[3]!=="wsl"),offEnv=a=>onlyEnv.size>0&&!onlyEnv.has(a[3]);for(const k of[...onlyArea])if(!areas.some(a=>a[0]===k&&!offEnv(a)))onlyArea.delete(k);
  chips($("#areas"),onlyArea,areas.map(a=>[a[0],a[1],inGroups.filter(i=>area(i)===a[0]&&(!onlyEnv.size||onlyEnv.has(env(i)))).length,a[3],offEnv(a)]));
+ pinChip(inGroups.filter(i=>inArea(i)&&isPinned(i)).length);hidChip(data?rowsOf(data).filter(isHidden).length:0);
  if(AREAS.length===OTHERS.length){const h=el("span","small");h.textContent="Group by project: python tracker.py areas --suggest";
   h.title="Proposes project areas from your past sessions (README, Project areas)";$("#areas").append(h)}
  for(const[g,items]of sets()){if(!inGroup(g[0]))continue;
@@ -514,34 +692,44 @@ function render(){if(!data)return;stale=false;const fa=document.activeElement,fr
   const fold=()=>{s.classList.toggle("shut",shut.has(g[0]));hb.setAttribute("aria-expanded",!shut.has(g[0]))};
   hb.onclick=()=>{shut.has(g[0])?shut.delete(g[0]):shut.add(g[0]);saveShut();fold()};fold();h.append(hb);s.append(h);
   const box=el("div","list");if(!list.length)box.append(el("div","empty",items.length?"No match for the filter.":"None."));
-  else list.forEach(i=>box.append(row(i)));s.append(box);
-  if(g[0]==="batch"&&items.length&&list.length===items.length){const b=el("button","btn","Dismiss all batch rows");b.style.marginTop="8px";
+  else{box.append(colHead());list.forEach(i=>box.append(row(i)))}s.append(box);
+  if(g[0]==="batch"&&items.length&&list.length===items.length&&!data.batch.some(isHidden)){const b=el("button","btn","Dismiss all batch rows");b.style.marginTop="8px";
    b.onclick=()=>dismiss({kind:"batch"},"all "+items.length+" batch rows");s.append(b)}
   m.append(s)}
  m.append(el("div","foot","Updated "+new Date(data.generated).toLocaleTimeString()+" · refreshes every 30 s"+
   (data.bad_lines?" · "+data.bad_lines+" unreadable lines skipped":"")+(data.last_error?" · last hook error: "+data.last_error:"")));
- const n=el("span",null,liveNote);n.id="livenote";m.lastChild.append(n);showBackup();patch();totals()}
+ const n=el("span",null,liveNote);n.id="livenote";m.lastChild.append(n);showBackup();patch();totals();expLabel()}
+// Column names above each group's rows: the same grid and cell classes, so the narrow-window rules hide a name
+// with its column. A click on Last active steps through ago / clock time / both.
+function colHead(){const l=el("div","line colhead");l.setAttribute("aria-hidden","true");
+ for(const[c,t]of[["",""],["",""],["namec","Session"],["env","Where"],["sig","State"],["dirc","Project"],["when","Last active"],["cmt",""],["pend","Tasks"],["cost","Cost"],["art","Artifacts"]]){
+  const x=el("span",c||null,t);if(c==="when"){x.title="Click: "+TIMEFMTS.map(f=>f[1]).join(" / ");
+   x.onclick=()=>setTimeFmt(TIMEFMTS[(TIMEFMTS.findIndex(f=>f[0]===timeFmt)+1)%TIMEFMTS.length][0])}l.append(x)}return l}
 // Age of the last good backup: up to 12 h green, 12-24 h amber, 24-48 h red, over 48 h (or none) blinking red.
 function showBackup(){const b=data&&data.backup||{},s=$("#bkinfo");$("#backup").hidden=s.hidden=!b.set;if(!b.set)return;
  const bad=b.last&&b.last.startsWith("backup failed"),h=b.ok_at?(Date.now()-new Date(b.ok_at))/3600000:Infinity;
  s.className=h<12?"fresh":h<24?"aging":h<48?"old":"stale";
- s.textContent=b.ok_at?"Last backup "+ago(b.ok_at):"No backup yet";
+ const t=b.ok_at?"Last backup "+ago(b.ok_at):"No backup yet";s.replaceChildren();
+ // the text links to the backup repo's page (phone view); only an https address the server built is used
+ if(/^https:\/\//.test(b.url||"")){const a=el("a",null,t);a.href=b.url;a.target="_blank";a.rel="noopener noreferrer";s.append(a)}else s.append(t);
  if(bad)s.append(el("span","fail"," · last attempt failed"));
- s.title=(b.ok_at?"Last good backup: "+full(b.ok_at)+"\n":"")+(b.last?"Last attempt: "+full(b.last_at)+"\n"+b.last:"")}
+ s.title=((b.ok_at?"Last good backup: "+full(b.ok_at)+"\n":"")+(b.last?"Last attempt: "+full(b.last_at)+"\n"+b.last:"")+(b.url?"\nClick to open "+b.url:"")).trim()}
 $("#backup").onclick=async()=>{const btn=$("#backup");btn.disabled=true;btn.textContent="Backing up…";
  try{const r=await fetch("/api/backup",{method:"POST",headers:{"X-Tracker-Token":TOKEN}});
   const j=await r.json().catch(()=>({}));toast(r.status===403?"Not backed up. Server was restarted: reload this page first":j.message||("error "+r.status))}
  catch(e){toast("Page server not reachable")}btn.disabled=false;btn.textContent="Back up now";load(true)};
 function allItems(){return sets().flatMap(([g,items])=>inGroup(g[0])?items.filter(match):[])}
-$("#expand").onclick=()=>{shut.clear();saveShut();allItems().forEach(i=>open.add(key(i)));redraw()};
-$("#collapse").onclick=()=>{open.clear();redraw()};
+// One button: Expand all (also unfolds folded groups) while any shown row is closed, else Collapse all.
+function allOpen(){const it=allItems();return it.length>0&&it.every(i=>open.has(key(i)))}
+function expLabel(){$("#expand").textContent=data&&allOpen()?"Collapse all":"Expand all"}
+$("#expand").onclick=()=>{if(allOpen())open.clear();else{shut.clear();saveShut();allItems().forEach(i=>open.add(key(i)))}redraw()};
 // auto: a timed refresh, which must not drop a text selection
 function q(){const p=[];if($("#headless").checked)p.push("all=1");if(!$("#wsl").checked)p.push("wsl=0");return p.length?"?"+p.join("&"):""}
 let loadSeq=0,newestSeq=0;   // replies can overlap: an older one never replaces a newer one
 let loadFails=0;   // one failed load is retried after 1 s before the banner shows: a window brought back to the
                    // front can lose its first request
 async function load(auto){if(stopped)return;const my=++loadSeq;try{const r=await fetch("/api/sessions"+q(),{cache:"no-store"});
- if(!r.ok)throw new Error(r.status);const d=await r.json();loadFails=0;clearTimeout(retry);
+ if(!r.ok)throw new Error(r.status);const d=await r.json();fixComments(d,my);loadFails=0;clearTimeout(retry);
  if(my<newestSeq){if(!auto&&pending)show();return}newestSeq=my;$("#banner").classList.remove("show");   // an older reply never replaces a newer one
  if(reloadFor(d.run))return;
  if(auto&&data&&holding()){pending=d;later();for(const id in leaving)fresh.add(id);data.backup=d.backup;showBackup();takeDiff(d);takeStatus(d);patch();pill();return}
@@ -550,7 +738,7 @@ async function load(auto){if(stopped)return;const my=++loadSeq;try{const r=await
   const b=$("#banner");b.title=String(e&&e.message||e);
   b.textContent="Page server not reachable ("+(e instanceof TypeError?"no connection":"error "+(e&&e.message||e))+") - showing the last list. Start it with the claude-session-tracker shortcut (Start menu); this page reconnects by itself.";
   b.classList.add("show");clearTimeout(retry);retry=setTimeout(()=>load(true),5000)}}
-// Server ▾ (issue #25): Restart server, or Stop server. Built like repoMenu: a click elsewhere, scroll or blur closes it.
+// Server items of the Settings menu (issue #25): Restart server, or Stop server.
 const STOPPED="Server stopped. Start it again with the claude-session-tracker shortcut (Start menu); this page reloads by itself when it is back.";
 // After a stop or a restart: halt load()/poll(), show the banner, and ask /ping every second until another run
 // answers; load() then reloads the page. A restart that is not back within 20 s shows the stopped text.
@@ -566,13 +754,8 @@ async function serverPost(path,verb){try{const r=await fetch(path,{method:"POST"
 async function stopServer(){if(!confirm("Stop the sessions page server?\nStart it again with sessions.cmd in the clone (or the claude-session-tracker Start-menu shortcut)."))return;
  if(await serverPost("/api/stop","stopped"))waitForNewRun(STOPPED,0)}
 async function restartServer(){if(await serverPost("/api/restart","restarted"))waitForNewRun("Restarting the server… this page reloads when it is back.",20000)}
-$("#stop").onclick=e=>{e.stopPropagation();const open=document.querySelector(".repomenu");closeMenu();if(open&&open.dataset.k==="server")return;
- const m=el("div","repomenu"),b=$("#stop");m.dataset.k="server";
- for(const[label,fn,tip]of[["Restart server",restartServer,"Stop the server and start it again from this clone's current code; this page reloads"],
-   ["Stop server",stopServer,"Stop the server. Start it again with sessions.cmd in the clone (or the claude-session-tracker Start-menu shortcut)"]]){
-  const x=el("button","btn",label);x.title=tip;x.onclick=ev=>{ev.stopPropagation();closeMenu();fn()};m.append(x)}
- m.onclick=ev=>ev.stopPropagation();document.body.append(m);const r=b.getBoundingClientRect();
- m.style.top=Math.min(r.bottom+4,innerHeight-m.offsetHeight-8)+"px";m.style.left=Math.max(8,Math.min(r.right-m.offsetWidth,innerWidth-m.offsetWidth-8))+"px"};
+const SERVER_ITEMS=[["Restart server",restartServer,"Stop the server and start it again from this clone's current code; this page reloads"],
+   ["Stop server",stopServer,"Stop the server. Start it again with sessions.cmd in the clone (or the claude-session-tracker Start-menu shortcut)"]];
 // ❓ patterns panel (issue #19): the ask_patterns in use, the skipped ones, and a box to test a reply. It only
 // reads: nothing here writes settings. Opening it posts an empty text, which returns the lists without a result.
 function askChip(){const b=el("button","chip","❓ patterns");b.id="askchip";
@@ -618,10 +801,26 @@ async function askTest(test,again){const my=++askSeq,res=$("#askres");if(test)re
 $("#asktest").onclick=()=>askTest(true);
 $("#asktext").onkeydown=e=>{if(e.key==="Enter"&&(e.ctrlKey||e.metaKey)){e.preventDefault();askTest(true)}};
 $("#q").oninput=redraw;$("#done").onchange=redraw;$("#headless").onchange=()=>load();
+// ⚙ Settings: one menu with the colour theme (current choice ticked) and the Server items (issue #25). Built like
+// repoMenu: a click elsewhere, scroll or blur closes it.
+const THEMES=[["light","Light","Light theme"],["system","System","Follow the Windows light or dark setting"],["dark","Dark","Dark theme"]];
+let theme="system";
 function setTheme(t,save){const h=document.documentElement;if(t==="light"||t==="dark")h.dataset.theme=t;else{t="system";delete h.dataset.theme}
  if(save)try{t==="system"?localStorage.removeItem("theme"):localStorage.setItem("theme",t)}catch(e){}
- for(const b of document.querySelectorAll("#theme button"))b.setAttribute("aria-pressed",String(b.dataset.t===t))}
-setTheme(document.documentElement.dataset.theme,false);for(const b of document.querySelectorAll("#theme button"))b.onclick=()=>setTheme(b.dataset.t,true);
+ theme=t}
+setTheme(document.documentElement.dataset.theme,false);
+$("#settings").onclick=e=>{e.stopPropagation();const open=document.querySelector(".repomenu");closeMenu();if(open&&open.dataset.k==="settings")return;
+ const m=el("div","repomenu"),b=$("#settings");m.dataset.k="settings";m.setAttribute("role","menu");m.append(el("div","hd","Theme"));
+ for(const[t,label,tip]of THEMES){const x=el("button","btn",(t===theme?"✓ ":"\u2003")+label);x.dataset.t=t;x.title=tip;x.setAttribute("role","menuitemradio");
+  x.setAttribute("aria-checked",String(t===theme));x.onclick=ev=>{ev.stopPropagation();closeMenu();setTheme(t,true)};m.append(x)}
+ m.append(el("div","hd","Last active"));
+ for(const[f,label,tip]of TIMEFMTS){const x=el("button","btn",(f===timeFmt?"✓ ":"\u2003")+label);x.dataset.f=f;x.title=tip;x.setAttribute("role","menuitemradio");
+  x.setAttribute("aria-checked",String(f===timeFmt));x.onclick=ev=>{ev.stopPropagation();closeMenu();setTimeFmt(f)};m.append(x)}
+ m.append(el("div","hd","Server"));
+ for(const[label,fn,tip]of SERVER_ITEMS){const x=el("button","btn","\u2003"+label);x.title=tip;x.setAttribute("role","menuitem");
+  x.onclick=ev=>{ev.stopPropagation();closeMenu();fn()};m.append(x)}
+ m.onclick=ev=>ev.stopPropagation();document.body.append(m);const r=b.getBoundingClientRect();
+ m.style.top=Math.min(r.bottom+4,innerHeight-m.offsetHeight-8)+"px";m.style.left=Math.max(8,Math.min(r.right-m.offsetWidth,innerWidth-m.offsetWidth-8))+"px"};
 try{$("#wsl").checked=localStorage.getItem("wsl")!=="0"}catch(e){$("#wsl").checked=true}
 $("#wsl").onchange=()=>{try{localStorage.setItem("wsl",$("#wsl").checked?"1":"0")}catch(e){}load();poll()};restoreState();load();poll();setInterval(()=>load(true),30000);
 document.addEventListener("visibilitychange",()=>{pressAt=0;if(document.hidden)closeMenu();else{load(true);poll()}});

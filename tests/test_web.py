@@ -35,6 +35,9 @@ class Web(unittest.TestCase):
         d = cls.dir.name
         with open(os.path.join(d, "session-events.jsonl"), "w") as f:
             f.write(json.dumps(start("bbbb2222", 0, cwd=d)) + "\n" + json.dumps(end("bbbb2222", 5)) + "\n")
+            for e in (start("cccc3333", 0, pid=7, cwd=d, entry="sdk-cli"), end("cccc3333", 5, reason="clear", pid=7),   # /clear
+                      start("dddd4444", 5, pid=7, source="clear", cwd=d, entry="sdk-cli"), end("dddd4444", 9, pid=7)):
+                f.write(json.dumps(e) + "\n")
         os.makedirs(os.path.join(d, "projects", "p"))
         for sid, n in ((OLD_ID, 1), (TRACKED_ID, 2)):
             with open(os.path.join(d, "projects", "p", sid + ".jsonl"), "w") as f:
@@ -230,7 +233,7 @@ class Web(unittest.TestCase):
 
     def test_page_has_the_patterns_panel(self):
         page = self.get("/")
-        for s in ('id="askpanel" hidden', 'id="asktext"', 'id="asktest"', "/api/asks-test", "box.append(ch,askChip())"):
+        for s in ('id="askpanel" hidden', 'id="asktext"', 'id="asktest"', "/api/asks-test", "box.append(ch);$(\"#viewbtns\").append(askChip())"):
             self.assertIn(s, page)
 
     def test_page_knows_its_server_run(self):
@@ -270,6 +273,212 @@ class Web(unittest.TestCase):
             finally:
                 os.unlink(f.name)
 
+    def test_page_rows_can_be_pinned(self):
+        page = self.get("/")
+        self.assertIn('<div class="counts" id="pins"></div>', page)              # 📌 Pinned chip + Unpin all
+        self.assertIn('localStorage.setItem("pins",', page)                       # kept in this browser
+        self.assertIn("p.onclick=e=>{e.stopPropagation();setPin(i,!isPinned(i))}", page)  # no expand on a pin
+        self.assertIn("isPinned(b)-isPinned(a)||(g[0]===\"running\"?isWaiting(b)-isWaiting(a):0)", page)  # first in group
+        self.assertIn("(onlyPinned&&!isPinned(i))", page)                         # the tick shows only pinned rows
+        self.assertIn("pinned:onlyPinned", page)                                  # kept across a server restart
+        self.assertIn('if(e.key==="pins")', page)                                 # app window and tab in step
+        self.assertIn('(i.prev||[]).map(p=>"session:"+p)', page)                  # a pin survives /clear
+
+    def test_rows_list_their_ids_before_clear(self):
+        d = json.loads(self.get("/api/sessions?all=1"))
+        rows = {i["id"]: i for g in d["groups"].values() for i in g}
+        self.assertEqual(rows["dddd4444"]["prev"], ["cccc3333"])   # the page keeps pins made before /clear (headless pair)
+        self.assertEqual(rows["bbbb2222"]["prev"], [])
+
+    # ---- comments on rows (💬)
+
+    def comment(self, body, tok=None):
+        """POST /api/comment: (status, parsed answer). Sent as UTF-8, as the page sends it."""
+        req = urllib.request.Request(self.base + "/api/comment", data=json.dumps(body, ensure_ascii=False).encode(),
+                                     method="POST", headers={"Content-Type": "application/json",
+                                                             "X-Tracker-Token": tok or self.token()})
+        try:
+            with urllib.request.urlopen(req, timeout=5) as r:
+                return r.status, json.loads(r.read())
+        except urllib.error.HTTPError as e:
+            return e.code, json.loads(e.read() or b"{}")
+
+    def row(self, sid):
+        d = json.loads(self.get("/api/sessions?all=1"))
+        return next(i for g in d["groups"].values() for i in g if i["id"] == sid)
+
+    def comments_file(self):
+        return os.path.join(self.dir.name, "tracker-comments.json")
+
+    def tearDown(self):
+        if os.path.exists(self.comments_file()):
+            os.remove(self.comments_file())
+
+    def test_comment_add_shows_on_the_row_and_delete_removes_it(self):
+        st, j = self.comment({"kind": "session", "id": "bbbb2222", "text": "  check the WSL box  "})
+        self.assertEqual((st, j["ok"], j["message"]), (200, True, "comment added"))
+        self.assertEqual([x["text"] for x in j["comments"]], ["check the WSL box"])   # trimmed
+        st, j = self.comment({"kind": "session", "id": "bbbb2222", "text": "second, ü 日本 😀\nline 2"})
+        self.assertEqual(st, 200)
+        got = self.row("bbbb2222")["comments"]
+        self.assertEqual([x["text"] for x in got], ["check the WSL box", "second, ü 日本 😀\nline 2"])  # oldest first
+        self.assertEqual(self.row(TRACKED_ID)["comments"], [])
+        st, j = self.comment({"kind": "session", "id": "bbbb2222", "delete": got[0]["id"]})
+        self.assertEqual((st, j["message"]), (200, "comment deleted"))
+        self.assertEqual([x["text"] for x in self.row("bbbb2222")["comments"]], ["second, ü 日本 😀\nline 2"])
+        st, j = self.comment({"kind": "session", "id": "bbbb2222", "delete": "nope"})
+        self.assertEqual((st, j["message"]), (400, "comment not found"))
+
+    def test_comment_edit_replaces_the_text_and_marks_it_edited(self):
+        st, j = self.comment({"kind": "session", "id": "bbbb2222", "text": "first"})
+        cid = j["comments"][0]["id"]
+        st, j = self.comment({"kind": "session", "id": "bbbb2222", "edit": cid, "text": "first"})
+        self.assertEqual((st, j["message"]), (200, "no change"))
+        self.assertNotIn("edited", j["comments"][0])
+        st, j = self.comment({"kind": "session", "id": "bbbb2222", "edit": cid, "text": " better \n"})
+        self.assertEqual((st, j["message"]), (200, "comment edited"))
+        x = self.row("bbbb2222")["comments"][0]
+        self.assertEqual((x["id"], x["text"]), (cid, "better"))          # same comment, same place
+        self.assertTrue(x["edited"] >= x["at"])
+        for body, why in (({"edit": cid, "text": "  "}, "empty comment"), ({"edit": "nope", "text": "x"}, "comment not found"),
+                          ({"edit": cid, "text": "x" * 2001}, "too long: at most 2000 characters")):
+            self.assertEqual(self.comment(dict(body, kind="session", id="bbbb2222")), (400, {"ok": False, "message": why}))
+        self.assertEqual(self.row("bbbb2222")["comments"][0]["text"], "better")
+
+    def test_page_comment_links_slide_and_diff_menu(self):
+        page = self.get("/")
+        self.assertIn('lnk("edit","Change this comment"', page)                 # small links, not buttons
+        self.assertIn('lnk("delete","Delete this comment (asks first)",()=>delComment(i,x))', page)
+        self.assertIn('if(!confirm("Delete this comment?', page)
+        self.assertIn('await once(i,ta,{edit:x.id,text},', page)
+        self.assertIn('function sendKey(e){return e.key==="Enter"&&!e.shiftKey&&!e.isComposing', page)  # Enter sends
+        self.assertEqual(page.count("if(sendKey(e)){e.preventDefault();"), 2)  # the add box and the edit box
+        self.assertIn("openCmt:[...openCmt],drafts,edits,", page)               # an open edit survives a restart
+        self.assertIn('.cwrap.on{grid-template-rows:1fr;', page)                # slides like a row's details
+        self.assertIn('cp.classList.toggle("on",on)', page)
+        self.assertIn('"Show diff ▾ "+rs.length', page)                         # several repos: one menu button
+        self.assertIn('b.onclick=e=>{e.stopPropagation();repoMenu(i,b)};a.append(b)}', page)
+
+    def test_comment_refuses_bad_requests_and_changes_nothing(self):
+        self.assertEqual(self.comment({"kind": "session", "id": "bbbb2222", "text": "x"}, tok="wrong")[0], 403)
+        for body, why in (({"kind": "session", "id": "zzzz", "text": "x"}, "not found"),
+                          ({"kind": "legacy", "id": OLD_ID, "text": "x"}, "comments are for session rows only"),
+                          ({"kind": "session", "id": "bbbb2222", "text": "   "}, "empty comment"),
+                          ({"kind": "session", "id": "bbbb2222", "text": 5}, "empty comment"),
+                          ({"kind": "session", "id": "bbbb2222", "text": "é" * 2001}, "too long: at most 2000 characters")):
+            self.assertEqual(self.comment(body), (400, {"ok": False, "message": why}))
+        self.assertFalse(os.path.exists(self.comments_file()))
+        st, j = self.comment({"kind": "session", "id": "bbbb2222", "text": "é" * 2000})   # 4,000 bytes: fits
+        self.assertEqual(st, 200)
+
+    def test_comment_made_before_clear_stays_on_the_row(self):
+        with open(self.comments_file(), "w", encoding="utf-8") as f:
+            json.dump({"cccc3333": [{"id": "a1", "at": "2026-11-29T10:01:00+08:00", "text": "before /clear"}]}, f)
+        st, j = self.comment({"kind": "session", "id": "dddd4444", "text": "after"})
+        self.assertEqual([x["text"] for x in j["comments"]], ["before /clear", "after"])
+        st, j = self.comment({"kind": "session", "id": "dddd4444", "delete": "a1"})   # deletable from the new row
+        self.assertEqual([x["text"] for x in j["comments"]], ["after"])
+
+    def test_unreadable_comments_file_is_never_overwritten(self):
+        with open(self.comments_file(), "w", encoding="utf-8") as f:
+            f.write("{not json")
+        st, j = self.comment({"kind": "session", "id": "bbbb2222", "text": "x"})
+        self.assertEqual(st, 400)
+        self.assertIn("cannot read tracker-comments.json", j["message"])
+        with open(self.comments_file(), encoding="utf-8") as f:
+            self.assertEqual(f.read(), "{not json")                            # the notes are left for the owner
+        self.assertEqual(self.row("bbbb2222")["comments"], [])                 # and the list still loads
+
+    def test_comment_write_keeps_entries_it_does_not_understand(self):
+        odd = {"x1": [{"id": "a", "text": None}, "loose"], "x2": "note", "bbbb2222": [{"id": "k", "at": "", "text": "kept"}, 7]}
+        with open(self.comments_file(), "w", encoding="utf-8") as f:
+            json.dump(odd, f)
+        st, j = self.comment({"kind": "session", "id": "bbbb2222", "text": "new"})
+        self.assertEqual(st, 200)
+        self.assertEqual([x["text"] for x in j["comments"]], ["kept", "new"])     # the page sees good ones only
+        with open(self.comments_file(), encoding="utf-8") as f:
+            c = json.load(f)
+        self.assertEqual((c["x1"], c["x2"], c["bbbb2222"][:2]), (odd["x1"], "note", odd["bbbb2222"]))  # all kept
+        st, j = self.comment({"kind": "session", "id": "bbbb2222", "delete": "k"})
+        with open(self.comments_file(), encoding="utf-8") as f:
+            self.assertEqual(json.load(f)["bbbb2222"][0], 7)                     # a delete leaves the rest too
+
+    def test_comment_refuses_a_row_entry_that_is_not_a_list(self):
+        with open(self.comments_file(), "w", encoding="utf-8") as f:
+            json.dump({"bbbb2222": "hand-written note"}, f)
+        st, j = self.comment({"kind": "session", "id": "bbbb2222", "text": "x"})
+        self.assertEqual(st, 400)
+        self.assertIn("nothing changed", j["message"])
+        with open(self.comments_file(), encoding="utf-8") as f:
+            self.assertEqual(json.load(f), {"bbbb2222": "hand-written note"})
+
+    def test_page_comment_review_fixes(self):
+        page = self.get("/")
+        self.assertIn('!document.querySelector(".repomenu")&&!typing()){waitDue=false;show()', page)
+        self.assertIn("const d=await r.json();fixComments(d,my);", page)       # an older reply cannot undo a change
+        self.assertIn("function setComments(i,list){cmtFix[key(i)]=[loadSeq,list];", page)
+        self.assertIn("savePageState();setTimeout(()=>location.reload(),1200);return null}", page)   # 403 keeps text
+        self.assertIn("also copies them to your private backup repo", page)
+
+    def test_comment_without_a_usable_id_is_hidden_kept_and_bad_ids_refused(self):
+        with open(self.comments_file(), "w", encoding="utf-8") as f:
+            json.dump({"bbbb2222": [{"at": "", "text": "no id"}, {"id": "", "text": "empty id"}, {"id": "ok", "at": "", "text": "fine"}]}, f)
+        self.assertEqual([x["text"] for x in self.row("bbbb2222")["comments"]], ["fine"])   # page cannot edit those
+        for bad in ({"edit": None, "text": "x"}, {"delete": None}, {"edit": "", "text": "x"}, {"delete": 5}):
+            self.assertEqual(self.comment(dict(bad, kind="session", id="bbbb2222")),
+                             (400, {"ok": False, "message": "bad comment id"}))   # never an add by mistake
+        st, j = self.comment({"kind": "session", "id": "bbbb2222", "delete": "ok"})
+        with open(self.comments_file(), encoding="utf-8") as f:
+            self.assertEqual([x["text"] for x in json.load(f)["bbbb2222"]], ["no id", "empty id"])   # kept
+
+    def test_page_filters_are_in_a_sidebar(self):
+        page = self.get("/")
+        side = page[page.index('<nav id="side" aria-label="Filters">'):page.index("</nav>")]
+        for box in ('id="waits"', 'id="pins"', 'id="counts"', 'id="envs"', 'id="areas"', 'id="bkinfo"', 'id="backup"'):
+            self.assertIn(box, side)                                        # every filter box moved, none lost
+        self.assertLess(page.index('id="waits"'), page.index('id="counts"'))   # Views first, then State, Project
+        self.assertLess(page.index('id="counts"'), page.index('id="areas"'))
+        self.assertNotIn('class="filters"', page)
+        self.assertIn("#side{flex:none;width:244px;position:sticky;top:0;height:100vh;overflow-y:auto;", page)
+        self.assertIn("#side .sec:has(>.counts:empty){display:none}", page)   # no empty Where heading without WSL
+        self.assertIn("@media (max-width:1235px){#shell{display:block}", page)   # narrow: sidebar above the list
+        # laptop widths: Where and Tasks drop out so the right-hand columns are not cut off (release review)
+        self.assertIn("@media (min-width:1253px) and (max-width:1464px){.line{", page)
+        self.assertIn(".line>.env,.line>.pend{display:none}}", page)
+        self.assertIn("@media (max-width:1252px){.line{", page)
+        self.assertIn("@media (max-width:990px){.line{grid-template-columns:16px 14px 1fr 110px 110px}", page)
+        # Project split by Windows / WSL: left-aligned like the other sections (.counts centres by default)
+        self.assertIn("#side .areagrid{display:flex;flex-direction:column;gap:1px;align-items:stretch}", page)
+        self.assertIn("header :is(label,button),#side :is(label,button)", page)   # moved-rows guard sees the sidebar
+        self.assertIn('#diffwarn:hover,header:hover,#side:hover")}', page)   # pointer on a filter holds the list
+        self.assertIn('||$("header").contains(t)||$("#side").contains(t)))return;', page)   # and guards its clicks
+
+    def test_page_backup_text_links_to_the_repo(self):
+        page = self.get("/")
+        self.assertIn('if(/^https:\\/\\//.test(b.url||"")){const a=el("a",null,t);a.href=b.url;a.target="_blank";'
+                      'a.rel="noopener noreferrer";s.append(a)}else s.append(t);', page)
+        self.assertIn("url", json.loads(self.get("/api/sessions"))["backup"])
+
+    def test_page_release_review_fixes(self):
+        page = self.get("/")
+        self.assertIn("if(sending.has(k))return;sending.add(k);ta.readOnly=true;", page)   # no double add
+        self.assertIn("&&!e.repeat}", page)                                       # a held Enter sends once
+        self.assertIn("x.comments=list;redrawRow(i)}", page)                      # only that row is rebuilt
+        self.assertIn('if(e.key==="pins"){readPins(e.newValue);if(data)rebuild()}', page)   # waits like any rebuild
+        self.assertIn("const was=onScreen();redraw();if(onScreen()!==was){movedAt=Date.now();needMove=true}", page)
+        self.assertIn("function typing(){return!!document.querySelector(\"#main textarea.cmtin:focus\")&&Date.now()-lastMove<STILL}", page)
+        self.assertIn("function holding(){return pressing()||selecting()||typing()||", page)
+        self.assertIn("t.focus({preventScroll:true});try{t.setSelectionRange(ct[2],ct[3])}", page)   # cursor back
+
+    def test_page_has_comment_bubble_and_panel(self):
+        page = self.get("/")
+        self.assertIn('fetch("/api/comment"', page)
+        self.assertIn('new TextEncoder().encode(body).length>9000', page)        # under the server's 10,000-byte read
+        self.assertIn('!!document.querySelector("#main textarea.cmtin:focus")', page)   # no rebuild while typing
+        self.assertIn("openCmt:[...openCmt],drafts,", page)                     # kept across a server restart
+        self.assertIn('.dirc,.pend,.cost,.art,.env,.cmt{display:none}', page)   # narrow window: no bubble column
+        self.assertIn('cb.dataset.n!==String(cmtCount(n))', page)               # count updates while the list is held
+
     def test_page_artifact_links_have_a_copy_button(self):
         page = self.get("/")
         self.assertIn("d.append(n,copyLink(x.url),", page)                # beside each artifact link
@@ -282,12 +491,62 @@ class Web(unittest.TestCase):
         self.assertIn('localStorage.getItem("theme")', head)          # applied before the first paint
         self.assertIn(":root[data-theme=dark]{", page)                  # Dark forces the dark colours
         self.assertIn(":root:not([data-theme=light])", page)            # Light overrides a dark system
-        for t in ("light", "system", "dark"):
-            self.assertIn(f'data-t="{t}"', page)
-        # v1.7.0 review: the switch sits in row 2 (done/headless/WSL), not beside the changing backup text
-        row2 = page[page.index('id="headless"'):page.index('id="bkinfo"')]
-        self.assertIn('id="theme"', row2)
-        self.assertIn("</div><div>", row2[row2.index('id="theme"'):])
+        self.assertIn('const THEMES=[["light","Light",', page)             # menu items, not three buttons
+        self.assertIn('["system","System",', page)
+        self.assertIn('["dark","Dark",', page)
+        self.assertNotIn('class="seg"', page)
+        # one Settings menu holds Theme and the Server items; no separate Theme or Server button
+        self.assertIn('<button class="btn" id="settings" aria-haspopup="menu"', page)
+        self.assertNotIn('id="theme"', page)
+        self.assertNotIn('id="stop"', page)
+        self.assertIn('m.append(el("div","hd","Theme"))', page)
+        self.assertIn('m.append(el("div","hd","Server"))', page)
+        self.assertIn('for(const[label,fn,tip]of SERVER_ITEMS)', page)
+        self.assertIn('["Restart server",restartServer,', page)
+        self.assertIn('["Stop server",stopServer,', page)
+        # v1.7.0 review: the menu sits in row 2 (done/headless/WSL), not beside the changing backup text
+        row2 = page[page.index('id="headless"'):page.index("</header>")]
+        self.assertIn('id="settings"', row2)
+        self.assertNotIn('id="bkinfo"', row2)                           # the backup text is in the sidebar
+
+    def test_page_columns_hide_and_time(self):
+        page = self.get("/")
+        # column names use the row cells' classes, so the narrow-window rules hide a name with its column
+        self.assertIn('["namec","Session"],["env","Where"],["sig","State"],["dirc","Project"],["when","Last active"]', page)
+        self.assertIn('["pend","Tasks"],["cost","Cost"],["art","Artifacts"]', page)
+        self.assertIn("else{box.append(colHead());list.forEach(i=>box.append(row(i)))}", page)
+        self.assertNotIn('class="row', page[page.index("function colHead"):page.index("function colHead") + 600])
+        # ⧉ copies the resume command, before the folder; artifacts as ↗ n
+        self.assertIn('b.className="rcp"', page)
+        self.assertIn('"↗ "+arts.length', page)
+        # hidden rows: kept like pins, left out of every list (so counts, totals, Expand all) unless shown
+        self.assertIn('localStorage.setItem("hidden"', page)
+        self.assertIn("[...items].filter(i=>showHidden||!isHidden(i)||onlyWaiting&&isWaiting(i))", page)
+        # review fixes: no ⧉ on a running session; batch Dismiss all not while a batch row is hidden;
+        # the hidden list and the time format stay in step between the app window and a tab
+        self.assertIn('if(i.resume&&i.state!=="running"){', page)
+        self.assertIn("list.length===items.length&&!data.batch.some(isHidden)", page)
+        self.assertIn('if(e.key==="hidden"){readHidden(e.newValue);if(data)rebuild()}', page)
+        self.assertIn('if(e.key==="timefmt"){', page)
+        self.assertIn('<div class="counts" id="hids"></div><div id="viewbtns"></div>', page)   # buttons after the boxes
+        self.assertIn('<h2>Views<button class="more" id="viewmore"', page)                    # ... in the Views ⋯ menu
+        self.assertIn("#viewbtns{display:none;position:fixed;", page)
+        self.assertIn("#viewbtns.show{display:flex}", page)
+        self.assertIn('u.id="unhideall"', page)
+        # Last active: ago / clock / both, from the same status() the live patch uses
+        self.assertIn('case"parked":return"parked "+when(i.marked)', page)
+        self.assertIn('const TIMEFMTS=[["ago",', page)
+        self.assertIn('m.append(el("div","hd","Last active"))', page)
+        # one Expand / Collapse button
+        self.assertNotIn('id="collapse"', page)
+        self.assertIn('$("#expand").textContent=data&&allOpen()?"Collapse all":"Expand all"', page)
+
+    def test_page_search_shortcut(self):
+        page = self.get("/")
+        self.assertIn('e.key==="/"&&!e.ctrlKey&&!e.metaKey&&!e.altKey&&!typing', page)   # not while typing
+        self.assertIn('input:not([type=checkbox]):not([type=radio])', page)   # a focused filter box is not typing
+        self.assertIn('e.key.toLowerCase()==="e"', page)                                 # Ctrl+E too
+        self.assertIn('$("#q").focus();$("#q").select()', page)
 
     def test_page_row_details_slide_cheaply(self):
         page = self.get("/")
@@ -399,6 +658,47 @@ class Web(unittest.TestCase):
                 urllib.request.urlopen(req, timeout=10)
             self.assertEqual(c.exception.code, 403)
             c.exception.close()
+
+
+class CommentsReplace(unittest.TestCase):
+    """Saving comments while the backup copies the file: Windows refuses the replace until the copy is done."""
+
+    def setUp(self):
+        import tracker_web
+        self.w = tracker_web
+        self.dir = tempfile.TemporaryDirectory()
+        self.tmp, self.dst = (os.path.join(self.dir.name, n) for n in ("c.tmp", "c.json"))
+        with open(self.tmp, "w") as f:
+            f.write("new")
+
+    def tearDown(self):
+        self.dir.cleanup()
+
+    def test_retries_while_the_file_is_busy(self):
+        real, calls = os.replace, []
+
+        def busy_twice(a, b):
+            calls.append(1)
+            if len(calls) < 3:
+                raise PermissionError(13, "in use")
+            real(a, b)
+        with unittest.mock.patch.object(self.w.os, "replace", busy_twice), \
+                unittest.mock.patch.object(self.w.time, "sleep"):
+            self.assertTrue(self.w._replace(self.tmp, self.dst))
+        self.assertEqual(len(calls), 3)
+        with open(self.dst) as f:
+            self.assertEqual(f.read(), "new")
+
+    def test_gives_up_cleanly_and_the_request_says_why(self):
+        with unittest.mock.patch.object(self.w.os, "replace", side_effect=PermissionError(13, "in use")), \
+                unittest.mock.patch.object(self.w.time, "sleep"):
+            self.assertFalse(self.w._replace(self.tmp, self.dst))
+        self.assertFalse(os.path.exists(self.tmp))                              # no .tmp left behind
+        row = {"id": "s1", "prev": [], "owned": [], "name": "s1"}
+        with unittest.mock.patch.dict(os.environ, {"TRACKER_HOME": self.dir.name}), \
+                unittest.mock.patch.object(self.w, "_replace", return_value=False):
+            ok, msg = self.w._change_comments(row, ["s1"], "hi", None)
+        self.assertEqual((ok, msg), (False, "tracker-comments.json is in use (a backup?): nothing changed, try again"))
 
 
 class OpenFolder(unittest.TestCase):

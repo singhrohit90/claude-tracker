@@ -106,7 +106,7 @@ About 10 minutes.
 5. **Open the page.** Double-click `sessions.cmd` in the clone. It starts the page server (no window stays
    open) and opens `http://127.0.0.1:47321/` in your browser, or the taskbar app once it is installed
    ([below](#notifications-and-the-taskbar-app-windows)). The server listens on `127.0.0.1` only, uses about
-   25 MB, and runs until you sign out or choose **Server ▾ > Stop server** on the page (**Restart server** there
+   25 MB, and runs until you sign out or choose **⚙ Settings ▾ > Stop server** on the page (**Restart server** there
    starts it again with the clone's current code). If no page opens, see
    [Troubleshooting](#troubleshooting). In Claude Code, `/sessions` opens the page
    while the server runs.
@@ -191,7 +191,7 @@ python tracker.py open-app             # open the taskbar app's window (Notifica
 | Running | Claude Code is open for that session. Status: working, ✋ waiting for you (a permission prompt), asks you (❓, see below), new reply, idle |
 | Parked | `/park` was typed, then the window was closed. Shows the next step and a resume command |
 | Ended without /park or /close | The window was closed without either (`python tracker.py` calls it NOT PARKED) |
-| Done | `/close` or `/done` was typed, or the row was dismissed. Hidden until the **done** checkbox is ticked |
+| Done | `/close` or `/done` was typed, or the row was dismissed. Not shown until the **done** checkbox is ticked |
 
 - **❓ asks you**: the session is idle and its last reply ends with a question ("Shall I push?"), so it waits for
   your answer as much as a permission prompt does. It is highlighted and counted like ✋, until you click
@@ -210,28 +210,69 @@ python tracker.py open-app             # open the taskbar app's window (Notifica
   shows the sum of its parts. It needs the [status-line](https://github.com/singhrohit90/status-line) script
   (v1.1.0 or newer) as your status line: it saves the cost to `~/.claude/session-cost/`, which `install` and
   `wsl-setup` create. Sessions with no status line (headless runs, sessions before this was set up) show none.
-- **Filters** at the top: by group, by Windows / WSL, by project area (see below; one line for Windows areas and
-  one for WSL, and chips with no sessions are dimmed), "✋ Waiting for me" and the **❓ patterns** panel.
+- **Filters** in the sidebar on the left (above the list in a window narrower than about 1236 pixels): under
+  **Views** "✋ Waiting for me", "📌 Pinned" and "🙈 Hidden" (the **⋯** after VIEWS opens **❓ patterns**,
+  **Unpin all** and **Unhide all**); under **State** the groups; under
+  **Where** Windows / WSL (shown once WSL is set up or has sessions); under **Project** the project areas (see
+  below; Windows areas, then WSL areas, and filters with no sessions are dimmed). Each filter is a tick box, and
+  several can be ticked; **All** clears the others. The last backup and **Back up now** are at the bottom of the
+  sidebar (it stays in view when the sidebar scrolls). **Expand all** (it reads **Collapse all** while every shown row is open), the search box, the done / headless /
+  WSL boxes and **⚙ Settings ▾** stay in the bar above the list. Press **/** (when not typing in a box) or
+  **Ctrl+E** to jump to the search box; **Esc** there clears it. In a normal Chrome tab Ctrl+E may go to the
+  address bar instead, so use /.
   Ticking the **headless** checkbox also shows `claude -p` runs (Claude Code run by scripts, with no window) and the session IDs a
   session leaves behind when you type `/clear`. Click a group heading to collapse it. A session that just
   ended stays in Running for 4 s with "exiting…", "parking…" or "closing…". The live status (working, ✋, ❓,
   new reply) updates every 2 s; the full list every 30 s. What a row says updates in place at the next 30 s refresh: its name (after `/rename`), status text ("running, 5 min ago", "exited just now"), dot
   colour, pending count, live label and diff buttons. Only changes that move rows (a session changing group,
   a new or removed row) wait while you are using the list, so a click never lands on a row that just moved:
-  while a button is pressed, text is selected or a repo menu is open, while the pointer rests on the
-  **N changes waiting: show** button at the bottom, and while the pointer is over the list or the header (a row,
-  a heading, the red warnings box, a filter) and you moved it, scrolled or typed in the last 10 s. They show at
-  once when the tab is hidden, within a second of the pointer leaving the list and header, after 10 s of a still
+  while a button is pressed, text is selected, a repo menu is open or a comment box has the cursor, while the
+  pointer rests on the
+  **N changes waiting: show** button at the bottom, and while the pointer is over the list, the bar above it or
+  the sidebar (a row, a heading, the red warnings box, a filter) and you moved it, scrolled or typed in the last 10 s. They show at
+  once when the tab is hidden, within a second of the pointer leaving the list, bar and sidebar, after 10 s of a still
   pointer, or when you click that button (it reads "list updated: show" when only the order changed). Searching,
-  a filter or Expand/Collapse all also shows them. A click on the list, header or warnings within half a second
+  a filter or Expand/Collapse all also shows them. A click on the list, bar, sidebar or warnings within half a second
   of them moving is dropped with a note to click again, and so is the first click after rows moved under a
   pointer that has not moved since.
   With **Waiting for me** ticked, the list updates as soon as a session starts or stops waiting (unless a button
-  is pressed, text is selected or a repo menu is open).
+  is pressed, text is selected, a repo menu is open or a comment box has the cursor).
+- **Pin (📌).** Point at a row and click the 📌 before its name to pin it: it then shows first in its own group
+  (Parked, Ended without /park or /close, ...; in Running, before the rows waiting for you), with the 📌 always
+  visible. Click it again to unpin. The **📌 Pinned** tick box shows only pinned rows, and **Unpin all** (in the **⋯** menu after VIEWS, shown while
+  anything is pinned; asks first) clears every pin. Pins are kept in this browser (the taskbar app shares them
+  with tabs of the browser it was installed from), not on the server, so the phone view and another browser do
+  not show them. A pin stays on its row after `/clear`, and when its row leaves the list (Done unticked, WSL off)
+  it shows again when the row comes back.
+- **Columns.** Each group's rows sit under column names: Session, Where, State (the live status: working, ✋, ❓, new reply), Project, Last active, Tasks (the
+  **N pending** count), Cost
+  and Artifacts (in a narrower window some columns drop out with their names: below about 1465 pixels Where and Tasks, below
+  about 1253 pixels Project). In the Project column the ⧉ before
+  the folder copies the session's resume command (not while it runs) and a click on the folder opens it in File Explorer; **diff**
+  follows the folder. **Artifacts** shows ↗ and how many pages the session published; open the row for the links.
+  **Last active** shows how long ago (default), the clock time, or both: click the column name, or choose in
+  **⚙ Settings ▾ > Last active** (saved in this browser). Past a day it always shows the date and time.
+- **Hide (🙈).** Point at a row and click the 🙈 after its name (or **🙈 Hide** in its details, shown when you click the row) to take it off the
+  list: it leaves the counts, the cost totals and **Expand all** too. Tick **🙈 Hidden** in the sidebar to show the
+  hidden rows, greyed, with 👁 to unhide one; **Unhide all** (in the **⋯** menu; asks first) shows them all again. Hidden rows are kept
+  in this browser, like pins, and the tick is not saved, so a reload hides them again. It only hides them on this
+  screen: the page still receives them, the phone view and other browsers show them, and a hidden session that
+  waits for you still counts in ✋ Waiting for me, is listed when that is ticked, and still notifies.
+- **Comments (💬).** Notes of your own on a session, for example what you were testing in it. Expand the row (click it) and
+  click **💬 Add comment** (or **💬 Comments (N)**): type in the box and press Enter (Shift+Enter for a new line) or click **Add comment**;
+  each comment shows when it was added, with small **edit** and **delete** links: edit changes the text in
+  place (save with Enter, cancel with Esc; the comment then says "edited"), delete asks first and removes
+  it for good. A row with comments shows a
+  **💬 N** bubble after its status time; point at it to read the last comment, click it to open the comments.
+  The search box also finds words in comments. Up to 2,000 characters each. Comments are kept by the page
+  server in `~/.claude/tracker-comments.json` (Files), so every browser and the app window show them; they stay
+  on the row after `/clear`. Text typed but not added stays in the box when the list refreshes. Not on old
+  rows imported from Notion by an earlier version (`tracker-legacy.json`), which have no session ID.
 - **Folder (📂).** Click a row's folder path to open it in File Explorer (brought to the front). WSL folders
   open through `\\wsl.localhost\<distro>`.
 - **diff.** Shows what a repo has committed and not pushed. A row gets a **diff** button when its folder is a
-  git repo (or inside one). A folder holding several repos gets one **diff ▾ n** button with a menu of them.
+  git repo (or inside one). A folder holding several repos gets one **diff ▾ n** button with a menu of them (an expanded row shows
+  the same menu as **Show diff ▾ n**).
   A folder with no repo gets none. Windows repos open as a side-by-side diff in VS Code or IntelliJ; WSL repos
   open a new Windows Terminal tab (`q` quits the diff, `exit` closes the tab). The server first runs
   the diff command with `--plan` (30 s limit) and starts the diff only when something is ahead; otherwise the
@@ -261,7 +302,9 @@ python tracker.py open-app             # open the taskbar app's window (Notifica
   [docs/diff-provider.md](docs/diff-provider.md) works.
   On Windows the page watches each diff until its viewer closes: if the repo changed meanwhile (git-pushdiff
   then exits 3), a red box at the top of the page shows its warning until you dismiss it.
-- **Light / System / Dark** (in the header, after the checkboxes) picks the colour theme. **System** (the
+- **⚙ Settings ▾** (in the bar above the list, after the checkboxes) opens one menu with the colour theme (Light,
+  System or Dark; the current one is ticked), what **Last active** shows, and the server's **Restart server** and
+  **Stop server**. **System** (the
   default) follows the browser's light/dark mode, which by default is the Windows setting; Light or Dark is saved
   in this browser only. Opening or closing a row slides its details, with no animation when Windows animation
   effects are off.
@@ -356,7 +399,7 @@ reading WSL; the hook inside WSL stays until you remove it ([Uninstall](#uninsta
 Notes:
 - A WSL session counts as running when Claude Code's status file is there and that process (its
   `/proc/<pid>/stat` start time) still runs. This is read as a file; nothing is started inside WSL.
-- The **WSL** box at the top of the page (shown once set up) stops the page's refreshes from reading WSL while
+- The **WSL** box in the bar above the list (shown once set up) stops the page's refreshes from reading WSL while
   unticked. While it is ticked, the page keeps WSL running, because reading `\\wsl.localhost` starts a stopped
   distro. Dismiss and Back up now still read WSL once.
 - Resume commands shown for WSL rows are PowerShell commands, for example
@@ -364,8 +407,8 @@ Notes:
 
 ## Project areas (optional)
 
-The filters at the top of the page are the same for everyone: group, Windows / WSL, "✋ Waiting for me" and
-**❓ patterns**.
+The built-in sidebar filters are the same for everyone: Views (✋ Waiting for me, 📌 Pinned, 🙈 Hidden), State
+and Where (Windows / WSL); the Project filters come from your config.
 Your own settings go in one file, `$env:USERPROFILE\.claude\tracker-config.json`, which is not in the repo:
 
 - **areas**: extra filter buttons by where a session's folder is, for example "work" and "personal";
@@ -396,7 +439,7 @@ Your own settings go in one file, `$env:USERPROFILE\.claude\tracker-config.json`
   `no match (last 3 paragraphs: '...' | '...' | '...')`, newest first.
   `python tracker.py asks` prints the patterns in use and the sessions asking now (also ones you clicked on the
   page; with WSL set up it reads WSL too, which starts the distro if it is stopped).
-  On the page, the **❓ patterns** chip (next to "✋ Waiting for me") opens a panel with the same information:
+  On the page, **❓ patterns** in the **⋯** menu after VIEWS opens a panel with the same information:
   the patterns in use, the skipped ones with the reason, and a box to paste a reply and test it, with the same
   result as `asks --test`. The panel only reads; change the patterns in `tracker-config.json`.
 - **ask_paragraphs**: how many of the last paragraphs of a reply are tested, each on its own, newest first: a
@@ -453,7 +496,8 @@ file that does not parse is ignored as a whole, and `python tracker.py selftest`
 ## Back up (optional)
 
 The data files (`session-events.jsonl`, `session-intent.jsonl`, `tracker-legacy.json`) are all the tracker
-needs to rebuild its lists. To keep a daily copy in a private Git repo of your own:
+needs to rebuild its lists; the backup also copies your row comments (`tracker-comments.json`), so a comment
+deleted or lost after a backup can be got back from the backup repo's history. To keep a daily copy in a private Git repo of your own:
 
 1. Create an empty **private** repo, for example on GitHub (do not let it add a README: the phone view below
    writes its own). The backup contains session names and folder paths, so do not make it public. Git must be able to push to it without asking (for example, you pushed to
@@ -467,12 +511,15 @@ needs to rebuild its lists. To keep a daily copy in a private Git repo of your o
    backup right away. The last line should start with `backup:`; `backup failed: ...` says what to fix.
    With WSL set up, the WSL files go under `wsl/` in the backup.
 3. Check: `Get-ScheduledTask -TaskName claude-tracker-backup` shows `Ready`. Each run adds a `backup: ...` line
-   to `tracker.log`, and the page shows the last backup (red if it failed) and a **Back up now** button.
+   to `tracker.log`, and the page shows the last backup (red if it failed) and a **Back up now** button. Click
+   the "Last backup ..." text to open the backup repo's page (the phone view) in the browser; it is built from the
+   clone's `origin` address, without any login in it.
 
 **Phone view.** Each backup also writes `README.md` and `phone-view.png` into the backup repo, so opening the
 repo in the GitHub app (or on github.com) on your phone shows your Running and Parked sessions: a dark screenshot
 in the page's style (no buttons or filters), then the same rows as tables (name, Windows or WSL, state, time,
-next step, resume command) you can search and copy from. Only sessions from Claude Code windows appear (no
+next step, resume command) you can search and copy from. A row with comments shows only how many (**💬 N**), never
+their text. Only sessions from Claude Code windows appear (no
 headless runs, no dismissed rows); ended and done sessions and the old Notion rows (`tracker-legacy.json`) stay in
 the data files only. Times are the laptop's local time, never "x min ago", so a day with no change adds no
 commit: the latest commit's time is when the content last changed.
@@ -513,8 +560,9 @@ python tracker.py install       # refreshes the commands and the hook
 python tracker.py wsl-setup <distro> <linux-user>   # only if you use WSL
 python tracker.py selftest
 ```
-Then restart the page server: choose **Server ▾ > Restart server** on the page; the page reloads by itself when
-the new server answers. When updating from a version without that menu, press **Stop server** once and
+Then restart the page server: choose **⚙ Settings ▾ > Restart server** on the page; the page reloads by itself when
+the new server answers. From a version before 1.10.0 use **Server ▾ > Restart server**; from one without that
+menu, press **Stop server** once and
 double-click `sessions.cmd` (or use the Start-menu shortcut). Open Claude Code sessions keep the old command text
 until restarted.
 
@@ -524,14 +572,29 @@ until restarted.
 
 **Pin a version or go back:** every release has a tag (`v1.0.0`, ...; see [CHANGELOG.md](CHANGELOG.md)).
 `git fetch --tags` then `git checkout v1.0.0` instead of `git pull`, followed by the same install steps;
-`git checkout main` and `git pull` return to the latest.
+`git checkout main` and `git pull` return to the latest. For example, to get the page as v1.10.0 shows it (sidebar,
+column names, ⚙ Settings) back after a later version changed the look:
+
+```powershell
+cd C:\tools\claude-tracker      # your clone
+git fetch --tags
+git checkout v1.10.0            # Git says "detached HEAD": expected, you are on that release
+python tracker.py install
+python tracker.py wsl-setup <distro> <linux-user>   # only if you use WSL
+python tracker.py selftest
+```
+Then restart the server from the page you have open now (it is still the later version): **Restart server** in
+its menu (**⚙ Settings ▾** in 1.10.0). Close any open diff viewer first: Restart server is refused while one is
+open. If you cannot find it, press **Stop server** and double-click `sessions.cmd`. The page reloads in the old
+look. Your pins, hidden rows, comments and settings are kept: they live in the browser and in `~/.claude`, not in
+the clone. A setting added after that release is ignored by it until you return to the latest.
 
 To use another port than 47321, set it for your user:
 `[Environment]::SetEnvironmentVariable('TRACKER_PORT', '47400', 'User')`. Sign out and in again.
 
 ## Uninstall
 
-1. Choose **Server ▾ > Stop server** on the page.
+1. Choose **⚙ Settings ▾ > Stop server** on the page.
 2. In `$env:USERPROFILE\.claude\settings.json`, under `"hooks"`, in `SessionStart` and `SessionEnd`, delete
    each entry whose `command` ends with `tracker.py hook`, for example
    `{"hooks": [{"type": "command", "command": "<python.exe> -I -S <clone>/tracker.py hook", "timeout": 10}]}`.
@@ -559,7 +622,7 @@ To use another port than 47321, set it for your user:
    ```
 6. Delete the clone. If you want no trace, also delete these from `$env:USERPROFILE\.claude`:
    `session-events.jsonl`, `session-intent.jsonl`, `tracker-legacy.json`, `tracker.log`, `tracker-config.json`,
-   `tracker-wsl.json`, `diff-warnings.json`, `toast-icon.png`, `restart.log`, `notify-sent.json`, `tracker-backup\` and `settings.json.bak-*`. Do **not** delete `sessions\` or `projects\`:
+   `tracker-comments.json`, `tracker-wsl.json`, `diff-warnings.json`, `toast-icon.png`, `restart.log`, `notify-sent.json`, `tracker-backup\` and `settings.json.bak-*`. Do **not** delete `sessions\` or `projects\`:
    they are Claude Code's own (your session history).
 
 Check: `tracker.py hook` no longer appears in `settings.json`, and a new session says `/park` is unknown.
@@ -575,6 +638,7 @@ Check: `tracker.py hook` no longer appears in `settings.json`, and a new session
 | `~/.claude/session-intent.jsonl` | Park and done marks (`/park`, `/close`, dismiss) |
 | `~/.claude/tracker-legacy.json` | Old rows with no session ID (from an earlier version; most installs have none) |
 | `~/.claude/tracker.log` | Hook errors, backup results, page actions (`web diff:`, `web dismiss:` ...), config problems |
+| `~/.claude/tracker-comments.json` | Windows only: your comments on session rows (💬 on the page, Windows and WSL rows), by session ID; written by the page server |
 | `~/.claude/diff-warnings.json` | Windows only: warnings from diff runs (the repo changed while the viewer was open), until dismissed on the page |
 | `~/.claude/toast-icon.png` | Windows only: the notifications' icon, written by the page server |
 | `~/.claude/restart.log` | Errors of the server that **Restart server** started (empty when it started fine) |
@@ -634,7 +698,7 @@ opening a browser.
   without asking. Fix it and press **Back up now**.
 - **Page not reachable, or `sessions.cmd` opens nothing:** run `python tracker.py serve` in PowerShell to see
   the error (or look for `serve failed` in `tracker.log`). If port 47321 is in use, set `TRACKER_PORT`
-  ([Update](#update)). **Server ▾ > Stop server** keeps it stopped until you start it again (or the next sign-in, with the
+  ([Update](#update)). **⚙ Settings ▾ > Stop server** keeps it stopped until you start it again (or the next sign-in, with the
   Startup shortcut).
 - **Page buttons say "Server was restarted":** reload the page (it normally reloads itself within 30 s).
 - **No diff button:** the diff program is not installed for that row's side (Windows or WSL), it is turned off
@@ -662,7 +726,8 @@ opening a browser.
     take a second, and PowerShell several);
   - the page server binds `127.0.0.1`, checks the Host header and a per-run token on every POST, and takes only
     a row's ID from the page (the server looks up the folder itself; for diff also a repo name, checked
-    against the repos it finds in that folder);
+    against the repos it finds in that folder; for a comment also its text, and for an edit or delete the comment's ID; the text is stored as text and
+    never run);
   - child processes start with `CREATE_NO_WINDOW`, never detached; a notification starts one Windows
     PowerShell (`notify.ps1`, run as `-EncodedCommand`, text in environment variables only), and only when a session is blocked;
     **Restart server** starts one `tracker.py serve --no-browser` the same way, after the old server has closed its port;
