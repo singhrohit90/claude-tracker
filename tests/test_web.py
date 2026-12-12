@@ -431,6 +431,21 @@ class Web(unittest.TestCase):
         with open(self.comments_file(), encoding="utf-8") as f:
             self.assertEqual([x["text"] for x in json.load(f)["bbbb2222"]], ["no id", "empty id"])   # kept
 
+    def test_page_filters_are_in_a_sidebar(self):
+        page = self.get("/")
+        side = page[page.index('<nav id="side" aria-label="Filters">'):page.index("</nav>")]
+        for box in ('id="waits"', 'id="pins"', 'id="counts"', 'id="envs"', 'id="areas"', 'id="bkinfo"', 'id="backup"'):
+            self.assertIn(box, side)                                        # every filter box moved, none lost
+        self.assertLess(page.index('id="waits"'), page.index('id="counts"'))   # Views first, then State, Project
+        self.assertLess(page.index('id="counts"'), page.index('id="areas"'))
+        self.assertNotIn('class="filters"', page)
+        self.assertIn("#side{flex:none;width:244px;position:sticky;top:0;height:100vh;overflow-y:auto;", page)
+        self.assertIn("#side .sec:has(>.counts:empty){display:none}", page)   # no empty Where heading without WSL
+        self.assertIn("@media (max-width:1030px){#shell{display:block}", page)   # narrow: sidebar above the list
+        self.assertIn("header :is(label,button),#side :is(label,button)", page)   # moved-rows guard sees the sidebar
+        self.assertIn('#diffwarn:hover,header:hover,#side:hover")}', page)   # pointer on a filter holds the list
+        self.assertIn('||$("header").contains(t)||$("#side").contains(t)))return;', page)   # and guards its clicks
+
     def test_page_backup_text_links_to_the_repo(self):
         page = self.get("/")
         self.assertIn('if(/^https:\\/\\//.test(b.url||"")){const a=el("a",null,t);a.href=b.url;a.target="_blank";'
@@ -469,12 +484,30 @@ class Web(unittest.TestCase):
         self.assertIn('localStorage.getItem("theme")', head)          # applied before the first paint
         self.assertIn(":root[data-theme=dark]{", page)                  # Dark forces the dark colours
         self.assertIn(":root:not([data-theme=light])", page)            # Light overrides a dark system
-        for t in ("light", "system", "dark"):
-            self.assertIn(f'data-t="{t}"', page)
-        # v1.7.0 review: the switch sits in row 2 (done/headless/WSL), not beside the changing backup text
-        row2 = page[page.index('id="headless"'):page.index('id="bkinfo"')]
-        self.assertIn('id="theme"', row2)
-        self.assertIn("</div><div>", row2[row2.index('id="theme"'):])
+        self.assertIn('const THEMES=[["light","Light",', page)             # menu items, not three buttons
+        self.assertIn('["system","System",', page)
+        self.assertIn('["dark","Dark",', page)
+        self.assertNotIn('class="seg"', page)
+        # one Settings menu holds Theme and the Server items; no separate Theme or Server button
+        self.assertIn('<button class="btn" id="settings" aria-haspopup="menu"', page)
+        self.assertNotIn('id="theme"', page)
+        self.assertNotIn('id="stop"', page)
+        self.assertIn('m.append(el("div","hd","Theme"))', page)
+        self.assertIn('m.append(el("div","hd","Server"))', page)
+        self.assertIn('for(const[label,fn,tip]of SERVER_ITEMS)', page)
+        self.assertIn('["Restart server",restartServer,', page)
+        self.assertIn('["Stop server",stopServer,', page)
+        # v1.7.0 review: the menu sits in row 2 (done/headless/WSL), not beside the changing backup text
+        row2 = page[page.index('id="headless"'):page.index("</header>")]
+        self.assertIn('id="settings"', row2)
+        self.assertNotIn('id="bkinfo"', row2)                           # the backup text is in the sidebar
+
+    def test_page_search_shortcut(self):
+        page = self.get("/")
+        self.assertIn('e.key==="/"&&!e.ctrlKey&&!e.metaKey&&!e.altKey&&!typing', page)   # not while typing
+        self.assertIn('input:not([type=checkbox]):not([type=radio])', page)   # a focused filter box is not typing
+        self.assertIn('e.key.toLowerCase()==="e"', page)                                 # Ctrl+E too
+        self.assertIn('$("#q").focus();$("#q").select()', page)
 
     def test_page_row_details_slide_cheaply(self):
         page = self.get("/")

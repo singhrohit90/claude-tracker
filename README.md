@@ -106,7 +106,7 @@ About 10 minutes.
 5. **Open the page.** Double-click `sessions.cmd` in the clone. It starts the page server (no window stays
    open) and opens `http://127.0.0.1:47321/` in your browser, or the taskbar app once it is installed
    ([below](#notifications-and-the-taskbar-app-windows)). The server listens on `127.0.0.1` only, uses about
-   25 MB, and runs until you sign out or choose **Server ▾ > Stop server** on the page (**Restart server** there
+   25 MB, and runs until you sign out or choose **⚙ Settings ▾ > Stop server** on the page (**Restart server** there
    starts it again with the clone's current code). If no page opens, see
    [Troubleshooting](#troubleshooting). In Claude Code, `/sessions` opens the page
    while the server runs.
@@ -210,8 +210,14 @@ python tracker.py open-app             # open the taskbar app's window (Notifica
   shows the sum of its parts. It needs the [status-line](https://github.com/singhrohit90/status-line) script
   (v1.1.0 or newer) as your status line: it saves the cost to `~/.claude/session-cost/`, which `install` and
   `wsl-setup` create. Sessions with no status line (headless runs, sessions before this was set up) show none.
-- **Filters** at the top: by group, by Windows / WSL, by project area (see below; one line for Windows areas and
-  one for WSL, and chips with no sessions are dimmed), "✋ Waiting for me", the **❓ patterns** panel and "📌 Pinned".
+- **Filters** in the sidebar on the left (above the list in a window narrower than about 1030 pixels): under
+  **Views** "✋ Waiting for me", the **❓ patterns** panel and "📌 Pinned"; under **State** the groups; under
+  **Where** Windows / WSL (shown once WSL is set up or has sessions); under **Project** the project areas (see
+  below; Windows areas, then WSL areas, and filters with no sessions are dimmed). Each filter is a tick box, and
+  several can be ticked; **All** clears the others. The last backup and **Back up now** are at the bottom of the
+  sidebar (it stays in view when the sidebar scrolls). The search box, Expand / Collapse all, the done / headless /
+  WSL boxes and **⚙ Settings ▾** stay in the bar above the list. Press **/** (or **Ctrl+E**) to jump to the search
+  box and **Esc** to clear it; in a normal Chrome tab Ctrl+E may go to the address bar instead, so use /.
   Ticking the **headless** checkbox also shows `claude -p` runs (Claude Code run by scripts, with no window) and the session IDs a
   session leaves behind when you type `/clear`. Click a group heading to collapse it. A session that just
   ended stays in Running for 4 s with "exiting…", "parking…" or "closing…". The live status (working, ✋, ❓,
@@ -220,11 +226,11 @@ python tracker.py open-app             # open the taskbar app's window (Notifica
   a new or removed row) wait while you are using the list, so a click never lands on a row that just moved:
   while a button is pressed, text is selected, a repo menu is open or a comment box has the cursor, while the
   pointer rests on the
-  **N changes waiting: show** button at the bottom, and while the pointer is over the list or the header (a row,
-  a heading, the red warnings box, a filter) and you moved it, scrolled or typed in the last 10 s. They show at
-  once when the tab is hidden, within a second of the pointer leaving the list and header, after 10 s of a still
+  **N changes waiting: show** button at the bottom, and while the pointer is over the list, the bar above it or
+  the sidebar (a row, a heading, the red warnings box, a filter) and you moved it, scrolled or typed in the last 10 s. They show at
+  once when the tab is hidden, within a second of the pointer leaving the list, bar and sidebar, after 10 s of a still
   pointer, or when you click that button (it reads "list updated: show" when only the order changed). Searching,
-  a filter or Expand/Collapse all also shows them. A click on the list, header or warnings within half a second
+  a filter or Expand/Collapse all also shows them. A click on the list, bar, sidebar or warnings within half a second
   of them moving is dropped with a note to click again, and so is the first click after rows moved under a
   pointer that has not moved since.
   With **Waiting for me** ticked, the list updates as soon as a session starts or stops waiting (unless a button
@@ -280,7 +286,8 @@ python tracker.py open-app             # open the taskbar app's window (Notifica
   [docs/diff-provider.md](docs/diff-provider.md) works.
   On Windows the page watches each diff until its viewer closes: if the repo changed meanwhile (git-pushdiff
   then exits 3), a red box at the top of the page shows its warning until you dismiss it.
-- **Light / System / Dark** (in the header, after the checkboxes) picks the colour theme. **System** (the
+- **⚙ Settings ▾** (in the bar above the list, after the checkboxes) opens one menu with the colour theme (Light,
+  System or Dark; the current one is ticked) and the server's **Restart server** and **Stop server**. **System** (the
   default) follows the browser's light/dark mode, which by default is the Windows setting; Light or Dark is saved
   in this browser only. Opening or closing a row slides its details, with no animation when Windows animation
   effects are off.
@@ -383,7 +390,7 @@ Notes:
 
 ## Project areas (optional)
 
-The filters at the top of the page are the same for everyone: group, Windows / WSL, "✋ Waiting for me" and
+The filters in the sidebar are the same for everyone: group, Windows / WSL, "✋ Waiting for me" and
 **❓ patterns**.
 Your own settings go in one file, `$env:USERPROFILE\.claude\tracker-config.json`, which is not in the repo:
 
@@ -536,7 +543,7 @@ python tracker.py install       # refreshes the commands and the hook
 python tracker.py wsl-setup <distro> <linux-user>   # only if you use WSL
 python tracker.py selftest
 ```
-Then restart the page server: choose **Server ▾ > Restart server** on the page; the page reloads by itself when
+Then restart the page server: choose **⚙ Settings ▾ > Restart server** on the page; the page reloads by itself when
 the new server answers. When updating from a version without that menu, press **Stop server** once and
 double-click `sessions.cmd` (or use the Start-menu shortcut). Open Claude Code sessions keep the old command text
 until restarted.
@@ -554,7 +561,7 @@ To use another port than 47321, set it for your user:
 
 ## Uninstall
 
-1. Choose **Server ▾ > Stop server** on the page.
+1. Choose **⚙ Settings ▾ > Stop server** on the page.
 2. In `$env:USERPROFILE\.claude\settings.json`, under `"hooks"`, in `SessionStart` and `SessionEnd`, delete
    each entry whose `command` ends with `tracker.py hook`, for example
    `{"hooks": [{"type": "command", "command": "<python.exe> -I -S <clone>/tracker.py hook", "timeout": 10}]}`.
@@ -658,7 +665,7 @@ opening a browser.
   without asking. Fix it and press **Back up now**.
 - **Page not reachable, or `sessions.cmd` opens nothing:** run `python tracker.py serve` in PowerShell to see
   the error (or look for `serve failed` in `tracker.log`). If port 47321 is in use, set `TRACKER_PORT`
-  ([Update](#update)). **Server ▾ > Stop server** keeps it stopped until you start it again (or the next sign-in, with the
+  ([Update](#update)). **⚙ Settings ▾ > Stop server** keeps it stopped until you start it again (or the next sign-in, with the
   Startup shortcut).
 - **Page buttons say "Server was restarted":** reload the page (it normally reloads itself within 30 s).
 - **No diff button:** the diff program is not installed for that row's side (Windows or WSL), it is turned off

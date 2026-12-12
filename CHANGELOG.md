@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- Page: the filters moved from the top of the page into a sidebar on the left, in sections Views (✋ Waiting for
+  me, ❓ patterns, 📌 Pinned), State (the groups), Where (Windows / WSL) and Project (areas), with the last backup
+  and **Back up now** at its bottom. They work as before (tick boxes, **All**); in a narrow window the sidebar
+  sits above the list.
+- Page: the Light / System / Dark switch and **Server ▾** are now one **⚙ Settings ▾** menu (Theme, then Restart
+  server and Stop server).
+- Page: press **/** or **Ctrl+E** to jump to the search box, **Esc** to clear it.
+- Page: the last backup and **Back up now** stay in view at the bottom of the sidebar.
 - Page: the "Last backup ..." text links to the backup repo's page, built from the backup clone's `origin`
   address (SSH addresses become their `https://` page; a login in the address is never shown).
 

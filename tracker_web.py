@@ -1878,8 +1878,8 @@ def _serve(args):
                 raise
             time.sleep(1)
     sweep_temp()
-    say(f"Claude sessions page: {url}  (runs until log-off, the Stop server button, or Ctrl+C; the page's Server menu"
-        " can also restart it)")
+    say(f"Claude sessions page: {url}  (runs until log-off, Settings > Stop server on the page, or Ctrl+C;"
+        " Settings > Restart server restarts it)")
     if "--no-browser" not in args:
         say(f"Opened in the {show_page(url)}.")
     stop = threading.Event()
