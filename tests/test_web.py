@@ -514,7 +514,13 @@ class Web(unittest.TestCase):
         self.assertIn('"↗ "+arts.length', page)
         # hidden rows: kept like pins, left out of every list (so counts, totals, Expand all) unless shown
         self.assertIn('localStorage.setItem("hidden"', page)
-        self.assertIn("[...items].filter(i=>showHidden||!isHidden(i))", page)
+        self.assertIn("[...items].filter(i=>showHidden||!isHidden(i)||onlyWaiting&&isWaiting(i))", page)
+        # review fixes: no ⧉ on a running session; batch Dismiss all not while a batch row is hidden;
+        # the hidden list and the time format stay in step between the app window and a tab
+        self.assertIn('if(i.resume&&i.state!=="running"){', page)
+        self.assertIn("list.length===items.length&&!data.batch.some(isHidden)", page)
+        self.assertIn('if(e.key==="hidden"){readHidden(e.newValue);if(data)rebuild()}', page)
+        self.assertIn('if(e.key==="timefmt"){', page)
         self.assertIn('<div class="counts" id="hids"></div>', page)
         self.assertIn('u.id="unhideall"', page)
         # Last active: ago / clock / both, from the same status() the live patch uses

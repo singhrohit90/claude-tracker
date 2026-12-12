@@ -244,7 +244,7 @@ python tracker.py open-app             # open the taskbar app's window (Notifica
   it shows again when the row comes back.
 - **Columns.** Each group's rows sit under column names: Session, Where, State, Project, Last active, Tasks, Cost
   and Artifacts (in a narrow window some columns drop out with their names). In the Project column the ⧉ before
-  the folder copies the session's resume command and a click on the folder opens it in File Explorer; **diff**
+  the folder copies the session's resume command (not while it runs) and a click on the folder opens it in File Explorer; **diff**
   follows the folder. **Artifacts** shows ↗ and how many pages the session published; open the row for the links.
   **Last active** shows how long ago (default), the clock time, or both: click the column name, or choose in
   **⚙ Settings ▾ > Last active** (saved in this browser). Past a day it always shows the date and time.
@@ -253,7 +253,7 @@ python tracker.py open-app             # open the taskbar app's window (Notifica
   hidden rows, greyed, with 👁 to unhide one; **Unhide all** (asks first) shows them all again. Hidden rows are kept
   in this browser, like pins, and the tick is not saved, so a reload hides them again. It only hides them on this
   screen: the page still receives them, the phone view and other browsers show them, and a hidden session that
-  waits for you still counts in ✋ Waiting for me and still notifies.
+  waits for you still counts in ✋ Waiting for me, is listed when that is ticked, and still notifies.
 - **Comments (💬).** Notes of your own on a session, for example what you were testing in it. Expand the row (click it) and
   click **💬 Add comment** (or **💬 Comments (N)**): type in the box and press Enter (Shift+Enter for a new line) or click **Add comment**;
   each comment shows when it was added, with small **edit** and **delete** links: edit changes the text in

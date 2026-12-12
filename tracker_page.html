@@ -227,7 +227,8 @@ function setPin(i,on){const ks=pinKeys(i);pins=pins.filter(x=>!ks.includes(x));i
 // Hidden rows (🙈, owner's request 2026-12-12): kept in this browser (localStorage "hidden", row keys like pins).
 // A hidden row leaves the list, the counts, the totals and Expand all until "🙈 Hidden" is ticked (not saved:
 // a reload hides them again). It only hides on this screen; the data is still served to the page.
-let hidden=[],showHidden=false;try{const a=JSON.parse(localStorage.getItem("hidden")||"[]");hidden=Array.isArray(a)?a.filter(k=>typeof k==="string"):[]}catch(e){}
+let hidden=[],showHidden=false;function readHidden(v){try{const a=JSON.parse(v||"[]");hidden=Array.isArray(a)?a.filter(k=>typeof k==="string"):[]}catch(e){hidden=[]}}
+try{readHidden(localStorage.getItem("hidden"))}catch(e){}
 function saveHidden(){if(hidden.length>300)hidden=hidden.slice(-300);try{localStorage.setItem("hidden",JSON.stringify(hidden))}catch(e){}}
 function isHidden(i){return pinKeys(i).some(k=>hidden.includes(k))}
 function setHidden(i,on){const ks=pinKeys(i);hidden=hidden.filter(x=>!ks.includes(x));if(on)hidden.push(key(i));saveHidden();
@@ -517,7 +518,9 @@ async function poll(){clearTimeout(pollTimer);if(stopped||polling)return;polling
  polling=false;clearTimeout(pollTimer);if(!stopped)pollTimer=setTimeout(poll,2000)}
 window.addEventListener("storage",e=>{if(e.key==="seen"||e.key==="seenAsk"){try{const v=JSON.parse(e.newValue||"{}")||{};
  if(e.key==="seen")seen=v;else seenAsk=v}catch(x){}patch()}
- if(e.key==="pins"){readPins(e.newValue);if(data)rebuild()}});   // the app window and a tab stay in step
+ if(e.key==="pins"){readPins(e.newValue);if(data)rebuild()}   // the app window and a tab stay in step
+ if(e.key==="hidden"){readHidden(e.newValue);if(data)rebuild()}
+ if(e.key==="timefmt"){timeFmt=TIMEFMTS.some(x=>x[0]===e.newValue)?e.newValue:"ago";if(data)rebuild()}});
 function selecting(){const x=getSelection();return!x.isCollapsed&&($("#main").contains(x.anchorNode)||$("#diffwarn").contains(x.anchorNode))}
 // New data re-sorts the rows, so a click landing during a rebuild can hit another row (issue #3). What a row says
 // (status text, dot, pending count, live label, diff buttons) always updates in place (takeStatus, takeDiff, patch);
@@ -582,7 +585,7 @@ function row(i){const r=el("div","row "+(i.state||"legacy")+(open.has(key(i))?" 
  const d=el("span","dir");if(i.cwd)d.append(folderIcon(i));d.append(i.cwd||"(folder unknown)");
  if(i.cwd){d.classList.add("link");d.title="Open in File Explorer: "+i.cwd;let pend;d.onclick=e=>{e.stopPropagation();clearTimeout(pend);if(e.detail===1)pend=setTimeout(()=>{if(!selecting())openDir(i)},300)}}
  // Show diff sits next to the folder, outside .dir (a click inside .dir opens File Explorer).
- const dc=el("span","dirc");if(i.resume){const b=copyLink(i.resume);b.className="rcp";b.title="Copy resume command: "+i.resume;
+ const dc=el("span","dirc");if(i.resume&&i.state!=="running"){const b=copyLink(i.resume);b.className="rcp";b.title="Copy resume command: "+i.resume;
   b.setAttribute("aria-label","Copy resume command");b.onclick=e=>{e.stopPropagation();copy(i.resume)};dc.append(b)}dc.append(d);
  dc.append(...rowDiff(i));l.append(dc);
  l.append(el("span","when",status(i)));{const c=el("span","cmt");if(i.kind==="session")fillBubble(c,i);l.append(c)}l.append(el("span","pend",i.pending!=null?i.pending+" pending":""));
@@ -646,7 +649,7 @@ function match(i){if(!inArea(i)||(onlyWaiting&&!isWaiting(i))||(onlyPinned&&!isP
 function sets(){const showDone=$("#done").checked;return GROUPS.filter(g=>g[0]!=="done"||showDone).map(g=>{
  const items=g[0]==="legacy"?data.legacy:g[0]==="batch"?data.batch:g[0]!=="running"?data.groups[g[0]].filter(i=>!held(i)):
   [...data.groups.running,...Object.values(data.groups).flat().filter(held).map(i=>({...i,state:"running"}))];
- return[g,[...items].filter(i=>showHidden||!isHidden(i)).sort((a,b)=>isPinned(b)-isPinned(a)||(g[0]==="running"?isWaiting(b)-isWaiting(a):0))]})
+ return[g,[...items].filter(i=>showHidden||!isHidden(i)||onlyWaiting&&isWaiting(i)).sort((a,b)=>isPinned(b)-isPinned(a)||(g[0]==="running"?isWaiting(b)-isWaiting(a):0))]})
  .filter(([g,items])=>(g[0]!=="batch"&&g[0]!=="legacy")||items.length)}
 function render(){if(!data)return;stale=false;const fa=document.activeElement,fr=fa&&fa.closest&&fa.closest("#main .row[data-k]"),
   fk=fr&&fa.matches(":focus-visible")?[fr.dataset.k,[...fr.querySelectorAll("button")].indexOf(fa)]:null;queueMicrotask(()=>{if(!fk)return;
@@ -679,7 +682,7 @@ function render(){if(!data)return;stale=false;const fa=document.activeElement,fr
   hb.onclick=()=>{shut.has(g[0])?shut.delete(g[0]):shut.add(g[0]);saveShut();fold()};fold();h.append(hb);s.append(h);
   const box=el("div","list");if(!list.length)box.append(el("div","empty",items.length?"No match for the filter.":"None."));
   else{box.append(colHead());list.forEach(i=>box.append(row(i)))}s.append(box);
-  if(g[0]==="batch"&&items.length&&list.length===items.length){const b=el("button","btn","Dismiss all batch rows");b.style.marginTop="8px";
+  if(g[0]==="batch"&&items.length&&list.length===items.length&&!data.batch.some(isHidden)){const b=el("button","btn","Dismiss all batch rows");b.style.marginTop="8px";
    b.onclick=()=>dismiss({kind:"batch"},"all "+items.length+" batch rows");s.append(b)}
   m.append(s)}
  m.append(el("div","foot","Updated "+new Date(data.generated).toLocaleTimeString()+" · refreshes every 30 s"+
