@@ -16,6 +16,7 @@
   clears them.
 - Page: Last active can show how long ago, the clock time, or both (click the column name, or Settings).
 - Page: **Expand all** and **Collapse all** are one button.
+- Page: ❓ patterns, Unpin all and Unhide all are in a **⋯** menu after VIEWS.
 - Page: the "Last backup ..." text links to the backup repo's page, built from the backup clone's `origin`
   address (SSH addresses become their `https://` page; a login in the address is never shown).
 

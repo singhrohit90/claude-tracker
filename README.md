@@ -211,7 +211,8 @@ python tracker.py open-app             # open the taskbar app's window (Notifica
   (v1.1.0 or newer) as your status line: it saves the cost to `~/.claude/session-cost/`, which `install` and
   `wsl-setup` create. Sessions with no status line (headless runs, sessions before this was set up) show none.
 - **Filters** in the sidebar on the left (above the list in a window narrower than about 1030 pixels): under
-  **Views** "✋ Waiting for me", the **❓ patterns** panel and "📌 Pinned"; under **State** the groups; under
+  **Views** "✋ Waiting for me", "📌 Pinned" and "🙈 Hidden" (the **⋯** after VIEWS opens **❓ patterns**,
+  **Unpin all** and **Unhide all**); under **State** the groups; under
   **Where** Windows / WSL (shown once WSL is set up or has sessions); under **Project** the project areas (see
   below; Windows areas, then WSL areas, and filters with no sessions are dimmed). Each filter is a tick box, and
   several can be ticked; **All** clears the others. The last backup and **Back up now** are at the bottom of the
@@ -237,7 +238,7 @@ python tracker.py open-app             # open the taskbar app's window (Notifica
   is pressed, text is selected, a repo menu is open or a comment box has the cursor).
 - **Pin (📌).** Point at a row and click the 📌 before its name to pin it: it then shows first in its own group
   (Parked, Ended without /park or /close, ...; in Running, before the rows waiting for you), with the 📌 always
-  visible. Click it again to unpin. The **📌 Pinned** chip shows only pinned rows, and **Unpin all** (shown while
+  visible. Click it again to unpin. The **📌 Pinned** chip shows only pinned rows, and **Unpin all** (in the **⋯** menu after VIEWS, shown while
   anything is pinned; asks first) clears every pin. Pins are kept in this browser (the taskbar app shares them
   with tabs of the browser it was installed from), not on the server, so the phone view and another browser do
   not show them. A pin stays on its row after `/clear`, and when its row leaves the list (Done unticked, WSL off)
@@ -250,7 +251,7 @@ python tracker.py open-app             # open the taskbar app's window (Notifica
   **⚙ Settings ▾ > Last active** (saved in this browser). Past a day it always shows the date and time.
 - **Hide (🙈).** Point at a row and click the 🙈 after its name (or **Hide** in its details) to take it off the
   list: it leaves the counts, the cost totals and **Expand all** too. Tick **🙈 Hidden** in the sidebar to show the
-  hidden rows, greyed, with 👁 to unhide one; **Unhide all** (asks first) shows them all again. Hidden rows are kept
+  hidden rows, greyed, with 👁 to unhide one; **Unhide all** (in the **⋯** menu; asks first) shows them all again. Hidden rows are kept
   in this browser, like pins, and the tick is not saved, so a reload hides them again. It only hides them on this
   screen: the page still receives them, the phone view and other browsers show them, and a hidden session that
   waits for you still counts in ✋ Waiting for me, is listed when that is ticked, and still notifies.

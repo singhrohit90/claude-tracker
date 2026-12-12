@@ -521,7 +521,10 @@ class Web(unittest.TestCase):
         self.assertIn("list.length===items.length&&!data.batch.some(isHidden)", page)
         self.assertIn('if(e.key==="hidden"){readHidden(e.newValue);if(data)rebuild()}', page)
         self.assertIn('if(e.key==="timefmt"){', page)
-        self.assertIn('<div class="counts" id="hids"></div><div id="viewbtns"></div>', page)   # buttons under the boxes
+        self.assertIn('<div class="counts" id="hids"></div><div id="viewbtns"></div>', page)   # buttons after the boxes
+        self.assertIn('<h2>Views<button class="more" id="viewmore"', page)                    # ... in the Views ⋯ menu
+        self.assertIn("#viewbtns{display:none;position:fixed;", page)
+        self.assertIn("#viewbtns.show{display:flex}", page)
         self.assertIn('u.id="unhideall"', page)
         # Last active: ago / clock / both, from the same status() the live patch uses
         self.assertIn('case"parked":return"parked "+when(i.marked)', page)

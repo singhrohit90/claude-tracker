@@ -29,7 +29,7 @@ text-transform:uppercase;color:var(--muted)}#side .sec:has(>.counts:empty){displ
 #side .chip.on{background:var(--hover);color:var(--ink);font-weight:600;box-shadow:inset 3px 0 0 var(--accent)}#side .chip.on b{color:var(--ink)}
 #side .chip:focus-within{outline:2px solid var(--accent);outline-offset:-2px}#side .chip input{flex:none}
 #side .areagrid{display:flex;flex-direction:column;gap:1px}#side .areagrid .envlbl{padding:8px 8px 2px;font-weight:600}
-#side .counts>.small{padding:4px 8px;white-space:normal}#viewbtns{display:flex;flex-wrap:wrap;gap:6px;padding:6px 8px 0}#viewbtns:empty{display:none}#viewbtns>*{margin:0}#viewbtns #askchip{order:1}#viewbtns #unpinall{order:2}#viewbtns #unhideall{order:3}#side #viewbtns .chip{min-height:0;padding:2px 9px;border:1px solid var(--line);font-size:12px}
+#side .counts>.small{padding:4px 8px;white-space:normal}#side .sec h2{display:flex;align-items:center}#viewmore{all:unset;cursor:pointer;margin-left:auto;padding:0 6px;border-radius:5px;font-size:15px;line-height:18px;letter-spacing:0;color:var(--muted)}#viewmore:hover,#viewmore[aria-expanded=true]{background:var(--hover);color:var(--ink)}#viewmore:focus-visible{outline:2px solid var(--accent)}#viewbtns{display:none;position:fixed;z-index:50;flex-direction:column;align-items:stretch;gap:4px;min-width:150px;padding:6px;background:var(--card);border:1px solid var(--line);border-radius:8px;box-shadow:0 6px 24px #0004}#viewbtns.show{display:flex}#viewbtns>*{margin:0}#viewbtns #askchip{order:1}#viewbtns #unpinall{order:2}#viewbtns #unhideall{order:3}#side #viewbtns .chip{min-height:0;padding:2px 9px;border:1px solid var(--line);font-size:12px}
 #side .foot2{margin-top:auto;position:sticky;bottom:-12px;background:var(--card);padding:10px 8px 12px;border-top:1px solid var(--line);display:flex;flex-direction:column;gap:6px;align-items:flex-start}
 html{scrollbar-gutter:stable}
 h1{font-size:18px;margin:0}.counts{display:flex;gap:6px;flex-wrap:wrap}
@@ -132,7 +132,7 @@ border-right:0;border-bottom:1px solid var(--line);flex-flow:row wrap;gap:8px 24
 <div id="shell">
 <nav id="side" aria-label="Filters">
   <h1>Claude sessions</h1>
-  <div class="sec"><h2>Views</h2><div class="counts" id="waits"></div><div class="counts" id="pins"></div><div class="counts" id="hids"></div><div id="viewbtns"></div></div>
+  <div class="sec"><h2>Views<button class="more" id="viewmore" type="button" aria-haspopup="menu" aria-expanded="false" aria-label="More" title="More: ❓ patterns, Unpin all, Unhide all">⋯</button></h2><div class="counts" id="waits"></div><div class="counts" id="pins"></div><div class="counts" id="hids"></div><div id="viewbtns"></div></div>
   <div class="sec"><h2>State</h2><div class="counts" id="counts"></div></div>
   <div class="sec"><h2>Where</h2><div class="counts" id="envs"></div></div>
   <div class="sec"><h2>Project</h2><div class="counts" id="areas"></div></div>
@@ -357,7 +357,14 @@ function repoMenu(i,b){const open=document.querySelector(".repomenu");closeMenu(
   x.onclick=e=>{e.stopPropagation();closeMenu();diffClick(i,repo)};const line=el("div","mline");line.append(x,stopBtn(i,repo));m.append(line)}
  m.onclick=e=>e.stopPropagation();document.body.append(m);const r=b.getBoundingClientRect();
  m.style.top=Math.min(r.bottom+4,innerHeight-m.offsetHeight-8)+"px";m.style.left=Math.max(8,Math.min(r.left,innerWidth-m.offsetWidth-8))+"px"}
-document.addEventListener("click",closeMenu);document.addEventListener("keydown",e=>{if(e.key==="Escape")closeMenu()});
+document.addEventListener("click",closeMenu);
+// Views ⋯: ❓ patterns, Unpin all and Unhide all, out of the way of the tick boxes (owner's request).
+function viewMenu(on){const m=$("#viewbtns"),b=$("#viewmore");m.classList.toggle("show",on);b.setAttribute("aria-expanded",String(on));if(!on)return;
+ const r=b.getBoundingClientRect();m.style.top=Math.min(r.bottom+4,innerHeight-m.offsetHeight-8)+"px";m.style.left=Math.max(8,Math.min(r.left,innerWidth-m.offsetWidth-8))+"px"}
+$("#viewmore").onclick=e=>{e.stopPropagation();viewMenu(!$("#viewbtns").classList.contains("show"))};
+$("#viewbtns").addEventListener("click",e=>{e.stopPropagation();if(e.target.closest("button"))setTimeout(()=>viewMenu(false))});
+document.addEventListener("click",()=>viewMenu(false));document.addEventListener("keydown",e=>{if(e.key==="Escape")viewMenu(false)});
+addEventListener("scroll",e=>{if(!$("#viewbtns").contains(e.target))viewMenu(false)},true);document.addEventListener("keydown",e=>{if(e.key==="Escape")closeMenu()});
 // Search shortcut: "/" when not typing in a box, or Ctrl+E (a normal Chrome tab may keep Ctrl+E for its address bar).
 document.addEventListener("keydown",e=>{const t=e.target,typing=t&&t.matches&&t.matches("textarea,select,[contenteditable],input:not([type=checkbox]):not([type=radio]):not([type=button])");   // a ticked filter keeps focus: / still works
  const slash=e.key==="/"&&!e.ctrlKey&&!e.metaKey&&!e.altKey&&!typing,ctrlE=(e.ctrlKey||e.metaKey)&&!e.altKey&&!e.shiftKey&&e.key.toLowerCase()==="e";
