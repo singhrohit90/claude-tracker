@@ -9,7 +9,7 @@
 | Plan ID | Objective | Wave | Depends On | Requirements |
 |---------|-----------|------|------------|--------------|
 | 01-01 | `tracker.py` core: `default_home()`, `profiles()` parser, machine-file helpers (read, label, time zone, create-once), per-source `collect()` with row fields `machine`/`profile`/`source_dir`, profile-aware live path (`live_sessions` once over all dirs, `live_status`, `needs_you`, `_ask_transcript`, `transcript_of`), `cmd_dismiss` into the row's folder, resume prefix for non-default profiles; no-profiles path byte-for-byte today | 1 | none | COMP-01, MACH-01, PROF-01, PROF-02, PROF-03, PROF-04 |
-| 01-02 | `tracker_page.html`: sidebar Machines / Profiles sections via `chips()` (hidden with one), Where cell becomes Machine · profile (two lines only with more than one profile/machine), filter state saved across restarts, `profile` added to session POST bodies, CSS that keeps the 112 px Where track; static + CSS-budget unit check | 1 | none | COMP-01, PAGE-01, PAGE-02, PAGE-03 |
+| 01-02 | `tracker_page.html`: sidebar Machines / Profiles sections via `chips()` (hidden with one), Where cell becomes Machine · profile (two lines only with more than one profile/machine), profile tag under the session name at 1253-1464 px with two or more profiles (A-03, gate 1), filter state saved across restarts, `profile` added to session POST bodies, CSS that keeps the 112 px Where track; static + CSS-budget unit check | 1 | none | COMP-01, PAGE-01, PAGE-02, PAGE-03 |
 | 01-03 | `tracker.py` commands: `machine [--label L] [--timezone Z]`, `install` into every profile folder / `install --profile <label>`, new `uninstall`, `selftest` per profile + machine line + profile problems + default-folder INFO; README (Profiles section, machine/uninstall usage, PROF-06 owner-check steps) and CHANGELOG "Unreleased" | 2 | 01-01 | COMP-01, MACH-01, MACH-02, PROF-01, PROF-05, PROF-06 |
 | 01-04 | `tracker_web.py`: snapshot items gain `machine`/`profile`, top level gains `machine`/`profiles`; `dismiss`/`comment`/`row_of` match id + optional `profile` and dismiss writes to the row's `source_dir`; `_serve` creates the machine file after the port is bound; notifier covers a second profile | 2 | 01-01 | COMP-01, MACH-01, PROF-02, PROF-03, PROF-04 |
 
@@ -113,6 +113,10 @@ a Windows row whose source is not `home` gets `config_dir_prefix(r["source_dir"]
 - Visibility comes from server data, never from the rows on screen: Profiles when `(data.profiles || []).length > 1`;
   Machines when the distinct machines in `data` are more than one (always one on a local page in phase 1).
 - "multi" (two-line Machine · profile cell, header text swapped at runtime) = Profiles or Machines would show.
+- Profile tag (A-03, changed at gate 1): when `(data.profiles || []).length > 1`, a row whose `profile` is non-empty
+  gets `.ptag` with text `i.profile` (never the machine part) beside `.name` inside a `.nmw` box in the name cell;
+  the elements are created only then (no new DOM with 0-1 profiles) and the CSS shows them only at 1253-1464 px
+  (a new bare `.ptag` rule plus a new @media block; the frozen laptop rule is untouched).
 
 ## Notes
 
@@ -159,7 +163,7 @@ a Windows row whose source is not `home` gets `config_dir_prefix(r["source_dir"]
 | D-21 | 01-01 (`collect` never creates), 01-03 (`install`/`machine` create; `selftest` never creates), 01-04 (`_serve` creates) |
 | A-01 | 01-01 (`resume_cmd`, `config_dir_prefix`); 01-03 installs `RESUME_WIN` with the same prefix into non-default profile folders' commands (research open question 1 recommendation; listed for the approval brief) |
 | A-02 | 01-01 (WSL `profile` ""), 01-02 ("WSL" chip label) |
-| A-03 | 01-02 (cell hidden at 1253-1464 px, frozen rule untouched) |
+| A-03 | 01-02 (cell hidden at 1253-1464 px, frozen rule untouched; with 2+ profiles a `.ptag` profile tag under the session name in that range only, gate 1) |
 | A-04 | 01-01 (`"profiles"` from `default_home()`; every other shared file stays on `path()`) |
 | A-05 | 01-01 (per-profile `fold`; test: two profiles with different ids never mix), 01-04 (lookups stay keyed by id + optional profile) |
 | A-06 | no plan (phase 6); work rows may appear in the backup phone view meanwhile |
@@ -176,7 +180,7 @@ a Windows row whose source is not `home` gets `config_dir_prefix(r["source_dir"]
   golden no-profiles diff. If the per-plan planner finds this over the context budget, it reports to the lead
   instead of adding a wave.
 - **01-02:** (1) tracer: Profiles section + Machine · profile two-line cell + filter in `inArea` driven by
-  `data.profiles`; (2) Machines section, `savePageState`/`restoreState`, `profile` in POST bodies, header swap;
+  `data.profiles`, plus the profile tag under the session name at 1253-1464 px (A-03, gate 1); (2) Machines section, `savePageState`/`restoreState`, `profile` in POST bodies, header swap;
   (3) CSS-budget unit check per grid + frozen-literal guard.
 - **01-03:** (1) tracer: `machine` command (show creates the file; `--label`, `--timezone`; id kept; bad value
   refused, exit 2); (2) `install` per profile / `--profile` / unknown label exit 2 / `ensure_machine`, `uninstall`
@@ -247,7 +251,8 @@ points before PR #45, not at the baseline. Compare `list --all --json` rows afte
   snapshot, so the lead's 500-1700 px measurement with profiles is meaningful after wave 2 (or after wave 1 against
   a stubbed `/api/sessions`). 01-02's unit check: per grid, sum of visible track minimums + 10 px gaps + 74 + 244
   (at >= 1236 px) + 17 is at most the lower edge of its range; `.env` track 112 px in the full grid; `.prof` has
-  `overflow:hidden` and `text-overflow:ellipsis`.
+  `overflow:hidden` and `text-overflow:ellipsis`; `.ptag` is hidden by the cascade outside 1253-1464 px and shown at
+  1253 and 1464, has ellipsis, `min-width:0` and `max-width:100%`, and the name cell with the tag adds no track.
 - Existing `test_web.py` server tests will now leave a `tracker-machine.json` in their temp `TRACKER_HOME`; 01-04
   checks no existing test lists that folder's contents before relying on it.
 - Labels reach the page only through `el()` / `textContent`, never `innerHTML` (01-02).
