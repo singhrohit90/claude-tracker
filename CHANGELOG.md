@@ -19,6 +19,29 @@
 - `install` sets up every profile folder; `install --profile <label>` sets up one. The new
   `python tracker.py uninstall` removes the hook and the session commands again and keeps your data. `selftest`
   checks each profile and prints one line about the machine file.
+- `python tracker.py areas --suggest` (and `--write`) counts the sessions of every profile, also when run from a
+  work session, and `--write` keeps your other settings.
+- Hubs (README "Hubs (v2)"): `"hubs"` in `tracker-config.json` lists where this machine sends its sessions; each
+  hub's token is kept only in `tracker-machine.json` under `"hub_tokens"`. `python tracker.py hub` lists them
+  (tokens masked), `python tracker.py hub --add <url> --token <token>` adds one and `hub --remove <url>` removes one.
+- The page server sends this machine's sessions to each hub with a token: at start, when the list changed (checked
+  every 30 s), and a heartbeat every 5 minutes otherwise. With no hub nothing is sent. Never sent: comment text
+  (only their number), the diff button's repo data, old Notion rows, and sessions the page does not show by
+  default, such as headless runs.
+- The push thread starts only when a hub has a token when the page server starts; while it runs, hub changes
+  apply within 30 s. Otherwise a new hub needs Restart server (Sync now uses it at once).
+- WSL sessions are read only while the page, with its WSL box ticked, asked in the last 3 minutes; otherwise they
+  are sent as last read. Right after a start or Restart server no WSL rows are sent until the page asks again.
+- Page: **Sync now** (waits 12 s from the click, the time to build the list included; a slower build is not cut
+  short and sends nothing) and one status line per hub (last contact,
+  not reachable, no token, or the error, such as `snapshot failed, see tracker.log` or `token not sendable`) in
+  the sidebar footer, shown only when hubs are configured. `tracker.log` gets `push: <host>: <error>[: <detail>]`
+  once per distinct error per hub until it accepts a send again, and `push: snapshot failed: <repr>`.
+- `"exclude_areas"` in `tracker-config.json` keeps the sessions of those project areas off every hub. A
+  `tracker-config.json` that exists but cannot be read (also a blank one) stops all sending, as
+  `tracker-config.json cannot be read, so exclude_areas cannot be applied`, and keeps each hub's push state.
+- `areas --suggest --write` writes `tracker-config.json` through a temp file, so it is never seen half-written.
+- README: the tracker now promises no network unless you configure a hub.
 
 ## v1.10.0 (2026-12-12)
 

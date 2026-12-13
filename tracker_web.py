@@ -26,8 +26,14 @@ It reads WSL only while the page's WSL box is ticked. The page is also an instal
 service worker that caches nothing), whose taskbar icon shows how many sessions wait. Showing the page at start
 (serve without --no-browser) starts that app's Start-menu shortcut when it is installed, else opens the browser
 (show_page). Restart server on the page (POST /api/restart) starts one new `tracker.py serve --no-browser` after
-this server has closed its port (restart_self, CREATE_NO_WINDOW, never detached). Nothing else calls out, starts or
-ends a process. Runs until log-off or the page's Stop server button (POST /api/stop). If a tracker page is already
+this server has closed its port (restart_self, CREATE_NO_WINDOW, never detached). With hubs configured ("hubs" in
+tracker-config.json) and a token for a hub in tracker-machine.json ("hub_tokens"), the page server sends this
+machine's snapshot to each such hub: a push thread, started at server start only then, on every OS, and joined
+before a restart, sends it at start, when it changed (checked every 30 s) and as a small heartbeat every 5 minutes,
+and Sync now (POST /api/sync) sends it at once. GET /api/sessions then carries each hub's status ("hubs": host, last
+contact, error and the token flag, never the URL or the token). Every such send goes through tracker_push.post to
+that hub's URL and to nothing else. With no tokened hub there is no push thread and no connection. Nothing else
+calls out, starts or ends a process. Runs until log-off or the page's Stop server button (POST /api/stop). If a tracker page is already
 running on the port, it just shows the page and exits.
 """
 import base64
@@ -49,26 +55,47 @@ import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import tracker as t
+import tracker_push as tp
+import tracker_snapshot as ts
 
 DEFAULT_PORT = 47321
 PORT = int(os.environ.get("TRACKER_PORT") or DEFAULT_PORT)
 TOKEN = secrets.token_urlsafe(16)
 RUN = secrets.token_hex(8)   # names this server run (not a secret): a page from an earlier run reloads itself
+PUSH = tp.PushState()   # the hubs' push state of this server process: a restart (a new process) starts empty
 
 
 def iso(v):
     return v.isoformat() if isinstance(v, dt.datetime) else None
 
 
-def snapshot(show_all=False, wsl=True):
+def _sort_groups(groups):
+    """snapshot()'s order of each group, in place: newest first by the group's own time (shared with push_doc)."""
+    for k in groups:
+        field = {"running": "start", "parked": "marked", "done": "marked"}.get(k, "end")
+        groups[k].sort(key=lambda i: i[field] or i["start"] or "", reverse=True)
+
+
+def snapshot(show_all=False, wsl=True, local=True):
+    """The page's data. local=False (the push) leaves out this machine's folder data: every item gets "repos" []
+    and "diff" [], "diff_warnings" is [], and no diff or folder helper is called. "hubs" only when hubs are
+    configured (D-24)."""
     rows, legacy, bad = t.collect(show_all=True, wsl=wsl)
     by_id = {r["id"]: r for r in rows}
     notes = read_comments()
-    cfg, memo, cmd, warns = t.wsl_config(), {}, diff_command(), diff_warnings()
+    if local:
+        cfg, memo, cmd, warns = t.wsl_config(), {}, diff_command(), diff_warnings()
+    else:
+        cfg, memo, cmd, warns = t.wsl_config(), {}, None, []
+
+    def runs(local_dir_, rp):
+        return runs_of(local_dir_, rp, warns) if local else []
 
     def repos(cwd, host):
         """Diff buttons for a folder, worked out once per distinct folder per refresh (WSL stats are slow);
         none when the diff command is not installed for that host or is turned off."""
+        if not local:
+            return []
         if (cwd, host) not in memo:
             memo[(cwd, host)] = repos_cached(local_dir(cwd, host, cfg)) \
                 if cwd and diff_installed(host, cfg, cmd) else []
@@ -89,29 +116,67 @@ def snapshot(show_all=False, wsl=True):
                 "prev": list(r["owned"]),
                 "comments": comments_of(notes, [r["id"]] + list(r["owned"])),
                 "repos": repos(r["cwd"], r["host"]),
-                "diff": runs_of(r["cwd"] if r["host"] != "wsl" else None, repos(r["cwd"], r["host"]), warns),
+                "diff": runs(r["cwd"] if r["host"] != "wsl" else None, repos(r["cwd"], r["host"])),
                 # this machine's label and the row's profile label ("" with one source and for WSL rows); the
                 # row's folder (source_dir) never leaves the server
                 "machine": r.get("machine", ""), "profile": r.get("profile", "")}
         key ={"running": "running", "parked": "parked", "done": "done"}.get(r["state"], "notparked")
         groups[key].append(item)
-    for k in groups:
-        field = {"running": "start", "parked": "marked", "done": "marked"}.get(k, "end")
-        groups[k].sort(key=lambda i: i[field] or i["start"] or "", reverse=True)
+    _sort_groups(groups)
     old = [{"kind": "legacy", "name": l.get("name"), "cwd": l.get("cwd"), "id": l.get("session_id") or "",
             "artifacts": t.artifacts_of([(t.transcript_of(l.get("session_id"), ""), None)]),
             "resume": t.legacy_resume(l), "batch": t.is_batch(l),
             "repos": repos(l.get("cwd") if isinstance(l.get("cwd"), str) else None, "windows"),
-            "diff": runs_of(l.get("cwd") if isinstance(l.get("cwd"), str) else None,
-                            repos(l.get("cwd") if isinstance(l.get("cwd"), str) else None, "windows"), warns)}
+            "diff": runs(l.get("cwd") if isinstance(l.get("cwd"), str) else None,
+                         repos(l.get("cwd") if isinstance(l.get("cwd"), str) else None, "windows"))}
            for l in legacy]
     sources, _ = t.profiles()
-    return {"generated": t.stamp(), "run": RUN, "groups": groups, "legacy": [o for o in old if not o["batch"]],
-            "batch": [o for o in old if o["batch"]], "bad_lines": bad, "last_error": t.last_error(),
-            "backup": t.last_backup(), "wsl": t.wsl_config() is not None, "areas": areas(),
-            "diff_warnings": warns, "machine": t.machine_label(),   # reads the machine file, never creates it
-            # the profile labels in config order, only when two or more folders are read
-            "profiles": [s["label"] for s in sources] if len(sources) > 1 else []}
+    out = {"generated": t.stamp(), "run": RUN, "groups": groups, "legacy": [o for o in old if not o["batch"]],
+           "batch": [o for o in old if o["batch"]], "bad_lines": bad, "last_error": t.last_error(),
+           "backup": t.last_backup(), "wsl": t.wsl_config() is not None, "areas": areas(),
+           "diff_warnings": warns, "machine": t.machine_label(),   # reads the machine file, never creates it
+           # the profile labels in config order, only when two or more folders are read
+           "profiles": [s["label"] for s in sources] if len(sources) > 1 else []}
+    hubs = t.hub_list()
+    if hubs:   # D-24: host, last contact, error and a token flag per hub; never the URL or the token
+        out["hubs"] = tp.hub_status(PUSH, hubs)
+    return out
+
+
+_push_seen = {}              # push_doc's log-once memory
+_push_wsl = {}               # D-35: {"groups": {group: [WSL snapshot items]}} of the last build that read WSL
+_push_wsl_lock = threading.Lock()   # taken only by push_doc (never by snapshot(), hub_status or a request)
+
+
+def push_doc():
+    """The push's build callable (push thread and Sync now): (doc, digest, problem) of tracker_snapshot.make_doc over
+    snapshot(False, local=False), the rows the page shows by default. D-35: WSL is read only while the page with its
+    WSL box ticked asked within PAGE_WSL_FRESH seconds (the notifier's rule); otherwise the WSL items kept from the
+    last build that read WSL are sent (none before the first; kept in memory only, never across a restart). Fresh
+    and stale builds go through the same merge and sort, so closing the page changes nothing. Never raises."""
+    try:
+        fresh = time.time() - _page_wsl[0] < PAGE_WSL_FRESH
+        snap = snapshot(False, wsl=fresh, local=False)
+        groups = snap["groups"]
+        if fresh:
+            kept = {g: [i for i in items if i.get("host") == "wsl"] for g, items in groups.items()}
+            with _push_wsl_lock:
+                _push_wsl["groups"] = kept
+        else:
+            with _push_wsl_lock:
+                kept = _push_wsl.get("groups") or {}
+        merged = {g: [i for i in items if i.get("host") != "wsl"] + list(kept.get(g, []))
+                  for g, items in groups.items()}
+        _sort_groups(merged)
+        snap["groups"] = merged
+        result = ts.make_doc(snap)
+    except Exception as e:
+        if _push_seen.get("bad") != repr(e):   # once per new problem, not on every 30 s tick
+            _push_seen["bad"] = repr(e)
+            t.log(f"push: snapshot failed: {e!r}")
+        return None, None, "snapshot failed, see tracker.log"
+    _push_seen.pop("bad", None)
+    return result
 
 
 _areas_seen = {}
@@ -1263,6 +1328,20 @@ class Handler(BaseHTTPRequestHandler):
                 t.log(f"web backup error: {e!r}")
                 ok, msg = False, "error, see tracker.log"
             return self._send(200 if ok else 400, json.dumps({"ok": ok, "message": msg}))
+        if self.path == "/api/sync":   # Sync now (D-23): a full push to every hub with a token here; body ignored
+            try:
+                hubs = t.hub_list()
+                if not hubs:
+                    code, answer = 400, {"ok": False, "message": "no hubs configured", "hubs": []}
+                else:
+                    results = tp.sync_now(PUSH, push_doc, hubs)   # one result per hub, in hub order
+                    mine = [r for h, r in zip(hubs, results) if h.get("token")]
+                    code, answer = 200, {"ok": bool(mine) and all(r.get("ok") is True for r in mine),
+                                         "hubs": results}
+            except Exception as e:
+                t.log(f"web /api/sync error: {e!r}")
+                code, answer = 400, {"ok": False, "message": "error, see tracker.log", "hubs": []}
+            return self._send(code, json.dumps(answer))
         if self.path == "/api/asks-test":
             try:
                 body = json.loads(raw)
@@ -1918,6 +1997,17 @@ def _serve(args):
     if os.name == "nt":
         watcher = threading.Thread(target=notifier, args=(stop,), kwargs={"state": state}, daemon=True)
         watcher.start()
+    # the push thread (D-10), on every OS, only when a hub has a token here at start (D-09, D-25): none means no
+    # connection; a hub added later is used by Sync now at once and by the push thread after Restart server
+    pusher, push_state = None, PUSH
+    try:
+        if any(h.get("token") for h in t.hub_list()):
+            pusher = threading.Thread(target=tp.pusher, args=(stop, push_state, push_doc, t.push_hubs),
+                                      name="tracker-push", daemon=True)
+            pusher.start()
+    except Exception as e:
+        pusher = None
+        t.log(f"page server: push thread not started: {e!r}")
     try:
         server.serve_forever()
     except KeyboardInterrupt:
@@ -1929,6 +2019,10 @@ def _serve(args):
         try:
             if watcher:
                 watcher.join(NOTIFY_JOIN)   # let a look (and a toast) in progress finish before its state is saved
+            try:   # also with no push thread: Sync now sends may be in flight; bounded by PUSH_JOIN; nothing of the
+                tp.join(push_state, pusher, tp.PUSH_JOIN)   # push state is handed over (the new run pushes in full)
+            except Exception as e:
+                t.log(f"page server restart: push sends not joined: {e!r}")
             save_sent(state)
         finally:
             restart_self()

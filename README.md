@@ -21,14 +21,15 @@ some take a minute.
 **What it touches.** Two Claude Code *hooks* (commands Claude Code runs when a session starts and ends) append
 one line each to a file in your `.claude` folder. The page reads those files, Claude Code's own status files,
 and the sessions' transcripts (for titles and artifact links). `/park` and `/close` rename the session the
-same way `/rename` does. No database, no account. Network use, all optional: the daily backup pushes to a
-private Git repo of yours; the **diff** button and `git pushdiff` fetch from your remotes; `/can-close` and
-`/close` run `gh pr list` when the GitHub CLI is installed.
+same way `/rename` does. No database, no account, and no network unless you configure a hub
+([Hubs (v2)](#hubs-v2)). Network use, all optional: the daily backup pushes to a private Git repo of yours; the
+**diff** button and `git pushdiff` fetch from your remotes; `/can-close` and `/close` run `gh pr list` when the
+GitHub CLI is installed; with a hub configured, the page server sends this machine's session list to that hub.
 
 **Contents:** [Requirements](#requirements) · [Install on Windows](#install-on-windows) ·
 [Using it](#using-it) · [The page](#the-page) ·
 [Notifications](#notifications-and-the-taskbar-app-windows) · [Add WSL](#add-wsl-optional) ·
-[Project areas](#project-areas-optional) · [Back up](#back-up-optional) · [Update](#update) ·
+[Project areas](#project-areas-optional) · [Hubs (v2)](#hubs-v2) · [Back up](#back-up-optional) · [Update](#update) ·
 [Uninstall](#uninstall) · [Files](#files) · [Troubleshooting](#troubleshooting) · [Develop](#develop)
 
 ## Requirements
@@ -185,6 +186,9 @@ python tracker.py open                 # open the page if the server runs
 python tracker.py open-app             # open the taskbar app's window (Notifications and the taskbar app), else like open
 python tracker.py machine              # this machine's id, label and time zone (This machine)
 python tracker.py machine --label "office laptop" --timezone Asia/Singapore   # change the label and time zone
+python tracker.py hub                  # the hubs this machine sends its sessions to, tokens masked (Hubs (v2))
+python tracker.py hub --add http://office-laptop:47321 --token <token>   # add a hub and this machine's token (Hubs (v2))
+python tracker.py hub --remove http://office-laptop:47321                # remove a hub and its token (Hubs (v2))
 python tracker.py uninstall            # remove the hook and the session commands (Uninstall)
 ```
 
@@ -514,6 +518,8 @@ Your own settings go in one file, `$env:USERPROFILE\.claude\tracker-config.json`
   a question and then answers it can be marked ❓ too. Another value uses 1 and `selftest` says FAIL.
   To try several paragraphs, paste the reply into the **❓ patterns** panel on the page, or in PowerShell write a
   blank line as `` `n`n ``: `python tracker.py asks --test "Shall I push?`n`nFiles changed: a.py"`.
+- **hubs**: where this machine sends its sessions; see [Hubs (v2)](#hubs-v2).
+- **exclude_areas**: areas whose sessions are never sent to a hub; see [Hubs (v2)](#hubs-v2).
 
 **Let the tracker propose the areas.** It looks at the folders your past sessions ran in and proposes one area
 per folder used two or more times:
@@ -557,6 +563,80 @@ file that does not parse is ignored as a whole, and `python tracker.py selftest`
   writing them, put the same `ignore` in the WSL user's `~/.claude/tracker-config.json`.
 - An entry without a name, a valid `env` or a `folders` list is ignored. If the file is not valid JSON, the
   page shows no areas, `selftest` says so, and `tracker.log` says why. Changes show at the next refresh.
+
+## Hubs (v2)
+
+A *hub* is another tracker that collects the session lists of several machines, for example your office laptop
+collecting the sessions of your home laptop too. This version only **sends**: the page server sends this machine's
+session list to each hub you configure. The page that receives and shows them comes in a later v2 step; until then
+a hub's status line shows an error. With no hub configured nothing changes: no push thread starts and no
+connection is opened.
+
+**Set one up.** The hub's owner gives you a token for this machine. Then:
+```powershell
+python tracker.py hub --add http://office-laptop:47321 --token <token>
+```
+and click **Restart server** once (Settings > Restart server), so the page server starts sending. The page server
+starts its push thread only when a hub has a token at the moment it starts. While that thread runs, later adds,
+removes and token changes apply within 30 s, with no restart. If no hub had a token when the server started, a
+new hub needs **Restart server** again for the 30 s sending; **Sync now** uses a new hub at once.
+`python tracker.py hub` lists each hub, as
+`http://office-laptop:47321  token ****abcd` or `http://office-laptop:47321  no token`, plus any entry it skips and
+why. `python tracker.py hub --remove http://office-laptop:47321` removes the hub and its token.
+
+**Where it is stored.**
+- `"hubs": [{"url": "http://office-laptop:47321"}]` in `~/.claude/tracker-config.json`. That file is shared and may
+  be copied to another laptop.
+- The token only in `~/.claude/tracker-machine.json`, under `"hub_tokens"`. That file belongs to this laptop, is
+  never backed up, and on Linux / WSL is readable only by you. So a copied config shows the hub as `no token`, and
+  nothing is sent to it until you add a token on that laptop.
+
+**Rules.**
+- A hub address is `http://` or `https://`, with no user name, query or `#`. A trailing `/` is dropped, and the
+  host name (`office-laptop`) is the hub's display name.
+- A token is 1 to 512 visible ASCII characters with no spaces. There is one token per machine per hub, so the hub
+  can revoke one laptop at a time. It is shown as `****` plus its last 4 characters (only `****` when it is shorter
+  than 8 characters), never whole.
+- An `http://` hub gets the token and your session list unencrypted: use `https://` or a network you trust.
+
+**What is sent, and when.** Once when the page server starts, then whenever the list changed (checked every 30 s),
+and a small heartbeat every 5 minutes otherwise. **Sync now** at the bottom of the sidebar sends at once and shows
+the result per hub for 10 s. It waits for the answers 12 s, counted from the click, so the time to build the list
+comes out of those 12 s. A build that takes longer is not cut short; then nothing is sent and each hub shows
+`no answer within 12 s`. Next to Sync now is one status line per hub: `office-laptop: last contact 2 min ago`,
+`office-laptop: not reachable`, `office-laptop: no token`, or the error. Other errors you may see:
+- `snapshot failed, see tracker.log`: the session list could not be built; `tracker.log` has the reason.
+- `token not sendable`: a safety check before sending. A token that breaks the rules above normally shows as
+  `no token` instead.
+- `tracker-config.json cannot be read, so exclude_areas cannot be applied`: see "Keep an area off every hub".
+
+Errors are written to `tracker.log` as `push: <host>: <error>[: <detail>]`; the detail, when there is one, is the
+Python error behind it (for example the network error). Each distinct error is written once per hub, until that
+hub accepts a send again (an HTTP 2xx answer); a new detail alone (a timeout instead of a refused connection) adds
+no line. A list that could not be built is written as `push: snapshot failed: <repr>` (the Python error), once for
+each new error. The connection is direct (proxy settings are not used, a redirect is not followed, 10 s timeout).
+Nothing is sent while `tracker-machine.json` is missing or unreadable.
+
+**What the hub sees.** This machine's id, label and time zone, the tracker version, and the session rows the page
+shows by default (Running, Parked, Not parked, Done). So session names, folders and resume commands go to the hub,
+plus each row's state, times, next step, pending tasks, HANDOFF, artifact links, cost, Windows / WSL, profile and
+the number of comments. Never sent: comment text, the diff button's repo data, old Notion rows (legacy and batch
+rows), and the sessions the page does not show by default (for example headless runs). WSL sessions are read only
+while the page, with its WSL box ticked, asked for the list in the last 3 minutes, the same rule the notifications
+follow, so a closed page never wakes the WSL distro; otherwise the hub gets the WSL rows as last read. Right after
+the page server starts (also after Restart server) no WSL rows are sent until the page, with the WSL box ticked,
+asks again.
+
+**Keep an area off every hub.** `"exclude_areas": ["personal"]` in `tracker-config.json` keeps the sessions of
+those [project areas](#project-areas-optional) (the page's own area match) off every hub, and their changes do not
+count as a change. Names compare ignoring upper and lower case. A name that matches no area, or a value that is not
+a list of names, stops all sending until it is fixed; each hub's status line says why.
+
+When `tracker-config.json` exists but cannot be read (blank, half-saved or not valid JSON), `exclude_areas`
+cannot be applied, so all sending stops until the file is fixed: nothing goes to any hub, and each hub keeps its
+last contact. The hub list cannot be read either, so the page hides Sync now and the hub status lines until the
+file is fixed. Only when the file breaks between two reads of one send do the status lines show
+`tracker-config.json cannot be read, so exclude_areas cannot be applied`. Only a missing file means "no settings".
 
 ## Back up (optional)
 
@@ -716,8 +796,8 @@ Check: `tracker.py hook` no longer appears in `settings.json`, and a new session
 | `~/.claude/restart.log` | Errors of the server that **Restart server** started (empty when it started fine) |
 | `~/.claude/notify-sent.json` | The notifications' state (what was shown, what is waiting), handed to the next run during a restart, then removed |
 | `~/.claude/session-cost/<id>.json` | Each session's cost, saved by the status-line script (created empty by `install` / `wsl-setup`) |
-| `~/.claude/tracker-config.json` | Your settings: `areas`, `ignore`, `diff`, `notify`, `notify_after`, `ask_patterns`, `ask_paragraphs`, `profiles` (all optional) |
-| `~/.claude/tracker-machine.json` | This machine's id, label and time zone ([This machine](#this-machine)); created by the page server, `install` or `python tracker.py machine`; never backed up |
+| `~/.claude/tracker-config.json` | Your settings: `areas`, `ignore`, `diff`, `notify`, `notify_after`, `ask_patterns`, `ask_paragraphs`, `profiles`, `hubs`, `exclude_areas` (all optional) |
+| `~/.claude/tracker-machine.json` | This machine's id, label and time zone ([This machine](#this-machine)), and `hub_tokens` ([Hubs (v2)](#hubs-v2)); created by the page server, `install`, `python tracker.py machine` or `hub --add`; never backed up |
 | `~/.claude/tracker-wsl.json` | Windows only: which WSL distro and user to read (written by `wsl-setup`) |
 | `~/.claude/tracker/session-rules.md` | The rules the session commands follow (written by `install` / `wsl-setup`) |
 | `~/.claude/tracker-backup/` | Windows only: clone of your private backup repo (optional); also holds the phone view (`README.md`, `phone-view.png`) |
@@ -725,6 +805,8 @@ Check: `tracker.py hook` no longer appears in `settings.json`, and a new session
 | `~/.claude/projects/*/<id>.jsonl` | Claude Code's transcripts: read for titles and artifact links; `/park` and `/close` append the title lines `/rename` writes |
 | `tracker.py` | Hook, installer, session list, the commands' helper (`status`, `mark`, `intents`, `exclude`) |
 | `tracker_web.py`, `tracker_page.html` | Page server and page |
+| `tracker_snapshot.py` | Builds the snapshot sent to hubs ([Hubs (v2)](#hubs-v2)); no network |
+| `tracker_push.py` | Sends the snapshot to each hub with a token: the only code that connects to a hub |
 | `commands/*.md`, `docs/session-rules.md` | Templates for the session commands and their rules (`install` and `wsl-setup` fill in `{{TRACKER}}`, `{{RULES}}`, `{{RESUME}}`) |
 | `docs/diff-provider.md` | What the **diff** button runs and reads: the contract any diff program must meet |
 | `sessions.cmd`, `install-shortcuts.ps1` | Start the server; create the sign-in and Start-menu shortcuts |
@@ -807,6 +889,9 @@ opening a browser.
   - the service worker caches nothing (the page holds a per-run token);
   - the diff button knows only [docs/diff-provider.md](docs/diff-provider.md); a change to what it runs or reads
     changes that page, `tracker_web.py` and the `ShowDiff` tests together;
+  - only `tracker_push.post` connects out, only to a hub in `"hubs"` with a token on this machine, directly (no
+    proxy, no redirect, 10 s timeout); with no tokened hub the page server starts no push thread and opens no
+    connection; tests use a fake hub on `127.0.0.1`, never a real one;
   - the session commands pre-approve only `tracker.py status`, `mark`, `intents`, `exclude` (`list`, `open`
     for `/sessions`), plus `git status`, `git log` and `gh pr list` for the check, and reading
     `session-rules.md`; `install`, `backup` and the
