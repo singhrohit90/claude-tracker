@@ -1008,8 +1008,8 @@ class ServeLifecycle(InProc):
         args = rec["args"]
         self.assertIs(args[1], tracker_web.PUSH)
         self.assertIs(args[1], self.state)
-        self.assertIs(args[2], tracker_web.push_doc)
-        self.assertIs(args[3], tracker.push_hubs)
+        self.assertEqual(len(args), 4)   # (stop, state, build, hubs): one config read per tick (review-2 #2)
+        self.assertTrue(callable(args[2]) and callable(args[3]))
         self.assertIsInstance(args[0], threading.Event)
         self.assertTrue(args[0].is_set())
         for m in mocks:
@@ -1051,6 +1051,84 @@ class ServeLifecycle(InProc):
         self.config(hubs=[])
         tick(1030.0)
         self.assertNotIn(url, state.hubs)   # a config read fine with the hub removed still prunes
+
+    def test_missing_config_keeps_the_push_state(self):
+        """review-2 #3: a tick that finds tracker-config.json missing (an editor that saves by delete + rename) sends
+        nothing and prunes nothing, and logs the problem once, not on every tick."""
+        url = "http://127.0.0.1:9"
+        self.config(hubs=[{"url": url}])
+        self.machine({url: TOKEN5})
+        self.no_network()
+        self.recorder()
+        self.assertEqual(self.run_serve(), 0)
+        self.recorded[0]["thread"].join(5)
+        hubs_fn = self.recorded[0]["args"][3]
+        state, sent = tp.PushState(), []
+
+        def send(u, token, body):
+            sent.append(u)
+            return 200, None, ""
+
+        def tick(now):
+            for th in tp.push_once(state, lambda: ({"format": 1, "machine": {}}, "d" * 64, ""), hubs_fn(),
+                                   clock=lambda: now, send=send):
+                th.join(5)
+        tick(1000.0)
+        self.assertEqual(sent, [url])
+        os.remove(os.path.join(self.personal, "tracker-config.json"))
+        for now in (1010.0, 1020.0):
+            tick(now)
+            self.assertIn(url, state.hubs)
+            self.assertEqual((state.hubs[url].accepted, state.hubs[url].contact), ("d" * 64, 1000.0))
+        self.assertEqual(sent, [url])
+        self.assertEqual(len([l for l in self.log().splitlines() if "tracker-config.json is missing" in l]), 1,
+                         self.log())
+
+    def config_gap(self):
+        """From the build's snapshot() on, tracker-config.json is gone: the gap of a delete + rename save that falls
+        after the send read the hub list."""
+        cfg, real = os.path.join(self.personal, "tracker-config.json"), tracker_web.snapshot
+
+        def snapshot(*a, **kw):
+            if os.path.exists(cfg):
+                os.remove(cfg)
+            return real(*a, **kw)
+        p = unittest.mock.patch.object(tracker_web, "snapshot", snapshot)
+        p.start()
+        self.addCleanup(p.stop)
+
+    def excluded_fixture(self):
+        hub = self.hub(TOKEN5)
+        self.config(areas=[{"name": "personal", "env": "windows", "folders": [self.proj_x]}],
+                    exclude_areas=["personal"], hubs=[{"url": hub.url}])
+        self.machine({hub.url: TOKEN5})
+        self.events(start("wp-x", 0, cwd=self.proj_x), end("wp-x", 5),
+                    start("wp-y", 10, cwd=self.proj_y), end("wp-y", 15))
+        return hub
+
+    def test_tick_config_gap_keeps_exclude_areas(self):
+        """review-2 #2: the tick's hub list and the areas + exclude_areas its rows are filtered by come from one read,
+        so a delete + rename save between reads never sends an excluded area's rows."""
+        hub = self.excluded_fixture()
+        self.recorder()
+        self.assertEqual(self.run_serve(), 0)
+        self.recorded[0]["thread"].join(5)
+        build_fn, hubs_fn = self.recorded[0]["args"][2], self.recorded[0]["args"][3]
+        hubs = hubs_fn()
+        self.config_gap()
+        for th in tp.push_once(tp.PushState(), build_fn, hubs):
+            th.join(10)
+        bodies = [r["body"] for r in hub.recorded()]
+        self.assertEqual([rows_of(b) for b in bodies], [["wp-y"]])
+
+    def test_sync_config_gap_keeps_exclude_areas(self):
+        """review-2 #2 for Sync now: one read gives the hub list and the exclusion."""
+        hub = self.excluded_fixture()
+        self.server()
+        self.config_gap()
+        status, body = self.post_sync()
+        self.assertEqual(status, 200, body)
+        self.assertEqual([rows_of(r["body"]) for r in hub.recorded()], [["wp-y"]])
 
     def test_a_failing_push_start_never_stops_the_server(self):
         with unittest.mock.patch.object(tracker, "hub_list", side_effect=RuntimeError("boom")):

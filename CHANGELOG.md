@@ -32,14 +32,17 @@
   apply within 30 s. Otherwise a new hub needs Restart server (Sync now uses it at once).
 - WSL sessions are read only while the page, with its WSL box ticked, asked in the last 3 minutes; otherwise they
   are sent as last read. Right after a start or Restart server no WSL rows are sent until the page asks again.
-- Page: **Sync now** (waits 12 s from the click, the time to build the list included; a slower build is not cut
-  short and sends nothing) and one status line per hub (last contact,
+- Page: **Sync now** (answers within 12 s of the click, the time to build the list included; a slower build
+  finishes in the background, is not sent by that click, and a second click meanwhile answers busy) and one
+  status line per hub (last contact,
   not reachable, no token, or the error, such as `snapshot failed, see tracker.log` or `token not sendable`) in
   the sidebar footer, shown only when hubs are configured. `tracker.log` gets `push: <host>: <error>[: <detail>]`
   once per distinct error per hub until it accepts a send again, and `push: snapshot failed: <repr>`.
-- `"exclude_areas"` in `tracker-config.json` keeps the sessions of those project areas off every hub. A
-  `tracker-config.json` that exists but cannot be read (also a blank one) stops all sending, as
-  `tracker-config.json cannot be read, so exclude_areas cannot be applied`, and keeps each hub's push state.
+- `"exclude_areas"` in `tracker-config.json` keeps the sessions of those project areas off every hub. Each send
+  takes the hub list, the areas and `exclude_areas` from one read of the file. A `tracker-config.json` that is
+  missing or cannot be read (also a blank one) during a send stops all sending, as
+  `tracker-config.json is missing, so exclude_areas cannot be applied` (or `... cannot be read, ...`, logged once),
+  and keeps each hub's push state.
 - `areas --suggest --write` writes `tracker-config.json` through a temp file, so it is never seen half-written.
 - README: the tracker now promises no network unless you configure a hub.
 

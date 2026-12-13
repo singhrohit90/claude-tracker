@@ -410,18 +410,36 @@ def hub_list(cfg=None):
         return []
 
 
-def push_hubs():
-    """The push thread's hub list: hub_list() from one read of the shared config, but None when the file exists
-    and cannot be read as a JSON object (also blank, e.g. mid-save), so the tick neither sends nor forgets any
-    hub's push state. A missing file is no hubs ([]). Never raises."""
+CONFIG_UNREADABLE = "tracker-config.json cannot be read, so exclude_areas cannot be applied"
+CONFIG_MISSING = "tracker-config.json is missing, so exclude_areas cannot be applied"
+_push_config_logged = set()   # push_config's log-once memory, cleared by a read that works
+
+
+def push_config():
+    """(cfg, hubs, problem) from ONE read of the shared config, for one send (a push tick or Sync now): the hub list
+    and the areas + exclude_areas the rows are filtered by all come from this cfg, so a save between two reads
+    (delete + rename, or a half-written file) cannot drop exclude_areas. While pushing, a missing, blank or broken
+    file (or one that is not a JSON object) is (None, None, problem): nothing is sent and no hub's push state is
+    pruned. The problem is logged once per distinct text until a read works. hub_list() and hubs_config() outside
+    pushing are unchanged (there a missing file is no hubs). Never raises."""
+    problem = CONFIG_UNREADABLE
     try:
         with open(shared_path("tracker-config.json"), encoding="utf-8-sig") as f:
             cfg = json.loads(f.read())
+        if isinstance(cfg, dict):
+            _push_config_logged.clear()
+            return cfg, hub_list(cfg), ""
     except FileNotFoundError:
-        return []
+        problem = CONFIG_MISSING
     except Exception:
-        return None
-    return hub_list(cfg) if isinstance(cfg, dict) else None
+        pass
+    try:
+        if problem not in _push_config_logged:
+            _push_config_logged.add(problem)
+            log(f"push: {problem}")
+    except Exception:
+        pass
+    return None, None, problem
 
 
 def _write_machine(info):

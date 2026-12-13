@@ -25,7 +25,7 @@ KEEP = ("kind", "id", "name", "cwd", "state", "start", "end", "marked", "end_rea
         "handoff", "resume", "artifacts", "headless", "host", "cost", "prev", "machine", "profile")
 AREA_NAME_MAX = 40   # tracker_web.areas() cuts area names to this length
 MACHINE_PROBLEM = "tracker-machine.json missing or unreadable (python tracker.py selftest)"
-_CONFIG_PROBLEM = "tracker-config.json cannot be read, so exclude_areas cannot be applied"
+_CONFIG_PROBLEM = t.CONFIG_UNREADABLE
 
 _version_cache = {}
 

@@ -21,7 +21,7 @@ import tracker as t
 PUSH_EVERY = 30          # seconds between ticks
 HEARTBEAT_AFTER = 300    # seconds without contact before a heartbeat
 REQUEST_TIMEOUT = 10     # seconds per request
-SYNC_WAIT = 12           # seconds Sync now waits at most
+SYNC_WAIT = 12           # seconds Sync now answers within, counted from the call, the build included
 PUSH_JOIN = 15           # seconds a restart waits for the push thread and its sends
 PUSH_PATH = "/api/push"
 
@@ -118,6 +118,7 @@ class PushState:
         self.lock = threading.Lock()
         self.hubs = {}
         self.inflight = []
+        self.abandoned = []   # Sync now builds still running after their Sync answered (no second build meanwhile)
 
     def entry(self, url, token):
         with self.lock:
@@ -253,8 +254,8 @@ def _build(state, build):
 def push_once(state, build, hubs, clock=None, send=None):
     """One tick (D-11): for each tokened hub, a full push when its accepted digest differs, a heartbeat after
     HEARTBEAT_AFTER s without contact, else nothing. Each hub is sent from its own daemon thread; returns the threads
-    started. hubs None means the config could not be read this tick: nothing is sent and nothing pruned, so every
-    hub keeps its accepted digest and contact. Never raises."""
+    started. hubs None means the config was missing or could not be read this tick: nothing is sent and nothing
+    pruned, so every hub keeps its accepted digest and contact. Never raises."""
     try:
         if hubs is None:
             return []
@@ -316,10 +317,11 @@ def _result(host, ok, value, at):
 
 def sync_now(state, build, hubs, wait=None, clock=None, send=None):
     """Sync now (D-23): a full push to every tokened hub at once, ignoring the accepted digest, under the same send
-    lock as the tick. Returns one result per hub in hubs order; the `wait` (SYNC_WAIT) seconds count from the call,
-    so the build's time comes out of them. A send still running then keeps going in its thread and updates the hub's
-    state when it ends. The build itself is not cut short: one that used the whole wait (or more) sends nothing
-    ("no answer within <wait> s"), so the call can then take as long as the build."""
+    lock as the tick. Returns one result per hub in hubs order, always within the `wait` (SYNC_WAIT) seconds counted
+    from the call, the build included. The build runs in a daemon thread "tracker-push-build"; one not done by the
+    deadline is left to finish in the background, its result is never sent (the next tick sends), and every tokened
+    hub answers "no answer within <wait> s". While such a build still runs, another Sync starts no build and answers
+    busy. A send still running at the deadline keeps going in its thread and updates the hub's state when it ends."""
     w = SYNC_WAIT if wait is None else wait
     clock = clock or time.time
     send = send or post
@@ -333,7 +335,31 @@ def sync_now(state, build, hubs, wait=None, clock=None, send=None):
     if not tokened:
         return results
     deadline = time.monotonic() + w   # before the build: the wait covers the build (WSL read) and the sends
-    doc, digest, problem = _build(state, build)
+    box = []
+    with state.lock:
+        state.abandoned = [th for th in state.abandoned if th.is_alive()]
+        busy = bool(state.abandoned)
+        if not busy:
+            builder = threading.Thread(target=lambda: box.append(_build(state, build)), name="tracker-push-build",
+                                       daemon=True)
+            builder.start()
+    if busy:   # an earlier Sync's build is still running: no second build
+        for i, h in tokened:
+            results[i] = _result(h["host"], False, _BUSY, utc_iso(clock()))
+        return results
+    builder.join(max(0.0, deadline - time.monotonic()))
+    with state.lock:
+        if not box:   # still building: answer now, its result is dropped
+            if builder.is_alive():
+                state.abandoned.append(builder)
+            done = None
+        else:
+            done = box[0]
+    if done is None:
+        for i, h in tokened:
+            results[i] = _result(h["host"], False, f"no answer within {w:g} s", utc_iso(clock()))
+        return results
+    doc, digest, problem = done
     if problem:
         _build_problem(state, [h for _, h in tokened], problem)
         for i, h in tokened:

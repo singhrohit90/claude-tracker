@@ -899,6 +899,39 @@ class SyncNow(PushCase):
         self.assertEqual(b.arrived, 0)
         self.assertEqual(state.inflight, [])
 
+    def test_answers_within_the_wait_while_the_build_hangs(self):
+        """review-2 #1 (D-23): Sync now answers within its wait even when the build hangs (a stuck WSL read); the
+        build goes on in a daemon thread "tracker-push-build", its result is never sent by that Sync, and a second
+        Sync while it still runs answers busy without starting another build."""
+        a = self.hub(TOKEN1)
+        state = self.new_state()
+        go = threading.Event()
+        self.addCleanup(go.set)
+        builds = []
+
+        def stuck_build():
+            builds.append(threading.current_thread())
+            go.wait(2)
+            return make_doc(), DIGEST, ""
+        hubs = [hub_dict(a, TOKEN1), hub_dict(URL_A, None)]
+        t0 = time.monotonic()
+        res = tp.sync_now(state, stuck_build, hubs, wait=0.3, clock=Clock(T0))
+        self.assertLess(time.monotonic() - t0, 1.0)
+        self.assertEqual(res, [{"host": "127.0.0.1", "ok": False, "error": "no answer within 0.3 s", "at": T0_ISO},
+                               {"host": "127.0.0.1", "ok": False, "error": "no token", "at": T0_ISO}])
+        res = tp.sync_now(state, stuck_build, hubs, wait=0.3, clock=Clock(T0))
+        self.assertEqual(res[0]["error"], "busy: another send to this hub is still running")
+        self.assertEqual(len(builds), 1)
+        self.assertEqual((builds[0].name, builds[0].daemon), ("tracker-push-build", True))
+        self.assertEqual(state.inflight, [])
+        go.set()
+        builds[0].join(2)
+        time.sleep(0.2)
+        self.assertEqual(a.arrived, 0)   # the abandoned build's result is never sent
+        res = tp.sync_now(state, stuck_build, hubs, wait=3, clock=Clock(T0))
+        self.assertIs(res[0]["ok"], True)
+        self.assertEqual(len(builds), 2)
+
     def test_busy(self):
         a = self.hub(TOKEN1)
         state = self.new_state()

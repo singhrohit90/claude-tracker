@@ -601,9 +601,10 @@ why. `python tracker.py hub --remove http://office-laptop:47321` removes the hub
 
 **What is sent, and when.** Once when the page server starts, then whenever the list changed (checked every 30 s),
 and a small heartbeat every 5 minutes otherwise. **Sync now** at the bottom of the sidebar sends at once and shows
-the result per hub for 10 s. It waits for the answers 12 s, counted from the click, so the time to build the list
-comes out of those 12 s. A build that takes longer is not cut short; then nothing is sent and each hub shows
-`no answer within 12 s`. Next to Sync now is one status line per hub: `office-laptop: last contact 2 min ago`,
+the result per hub for 10 s. It always answers within 12 s of the click, the time to build the list included. A
+build that takes longer (for example a slow WSL read) finishes in the background but is not sent by that click:
+each hub shows `no answer within 12 s`, and the next 30 s check sends. A second click while that build still runs
+shows `busy: another send to this hub is still running`. Next to Sync now is one status line per hub: `office-laptop: last contact 2 min ago`,
 `office-laptop: not reachable`, `office-laptop: no token`, or the error. Other errors you may see:
 - `snapshot failed, see tracker.log`: the session list could not be built; `tracker.log` has the reason.
 - `token not sendable`: a safety check before sending. A token that breaks the rules above normally shows as
@@ -632,11 +633,14 @@ those [project areas](#project-areas-optional) (the page's own area match) off e
 count as a change. Names compare ignoring upper and lower case. A name that matches no area, or a value that is not
 a list of names, stops all sending until it is fixed; each hub's status line says why.
 
-When `tracker-config.json` exists but cannot be read (blank, half-saved or not valid JSON), `exclude_areas`
-cannot be applied, so all sending stops until the file is fixed: nothing goes to any hub, and each hub keeps its
-last contact. The hub list cannot be read either, so the page hides Sync now and the hub status lines until the
-file is fixed. Only when the file breaks between two reads of one send do the status lines show
-`tracker-config.json cannot be read, so exclude_areas cannot be applied`. Only a missing file means "no settings".
+Each send (every 30 s check, and each Sync now) reads `tracker-config.json` once, and takes the hub list, the
+areas and `exclude_areas` from that one read, so a save in between (an editor that saves by deleting and renaming
+the file) cannot turn `exclude_areas` off. When that read finds the file missing, blank, half-saved or not valid
+JSON, nothing is sent to any hub, and each hub keeps its last contact and push state; `tracker.log` gets
+`push: tracker-config.json is missing, so exclude_areas cannot be applied` (or `... cannot be read, ...`) once
+until a read works again, and Sync now answers with that text. The page cannot read the hub list either, so it
+hides Sync now and the hub status lines until the file is back. Outside sending (the page's areas,
+`python tracker.py hub`) a missing file still means "no settings".
 
 ## Back up (optional)
 

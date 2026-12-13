@@ -148,13 +148,19 @@ _push_wsl = {}               # D-35: {"groups": {group: [WSL snapshot items]}} o
 _push_wsl_lock = threading.Lock()   # taken only by push_doc (never by snapshot(), hub_status or a request)
 
 
-def push_doc():
+def push_doc(cfg=None):
     """The push's build callable (push thread and Sync now): (doc, digest, problem) of tracker_snapshot.make_doc over
-    snapshot(False, local=False), the rows the page shows by default. D-35: WSL is read only while the page with its
+    snapshot(False, local=False), the rows the page shows by default. cfg is the send's one read of
+    tracker-config.json (t.push_config): the rows are filtered by its areas and exclude_areas, never by a second read;
+    without cfg this call reads the file once itself. D-35: WSL is read only while the page with its
     WSL box ticked asked within PAGE_WSL_FRESH seconds (the notifier's rule); otherwise the WSL items kept from the
     last build that read WSL are sent (none before the first; kept in memory only, never across a restart). Fresh
     and stale builds go through the same merge and sort, so closing the page changes nothing. Never raises."""
     try:
+        if cfg is None:
+            cfg, _, problem = t.push_config()
+            if cfg is None:
+                return None, None, problem
         fresh = time.time() - _page_wsl[0] < PAGE_WSL_FRESH
         snap = snapshot(False, wsl=fresh, local=False)
         groups = snap["groups"]
@@ -169,7 +175,8 @@ def push_doc():
                   for g, items in groups.items()}
         _sort_groups(merged)
         snap["groups"] = merged
-        result = ts.make_doc(snap)
+        snap["areas"] = areas(cfg)   # the areas of the send's own read, not of snapshot()'s
+        result = ts.make_doc(snap, cfg)
     except Exception as e:
         if _push_seen.get("bad") != repr(e):   # once per new problem, not on every 30 s tick
             _push_seen["bad"] = repr(e)
@@ -179,26 +186,47 @@ def push_doc():
     return result
 
 
+def push_reader():
+    """(build, hubs) for the push thread (D-10): hubs() reads tracker-config.json once per tick (t.push_config; None
+    when the file is missing or cannot be read, so the tick sends and prunes nothing) and build() filters the rows by
+    that same read. Both run in the push thread, hubs() first (tracker_push.pusher), so no save can fall between."""
+    box = [None]
+
+    def hubs():
+        box[0], got, _ = t.push_config()
+        return got
+
+    def build():
+        if box[0] is None:
+            return None, None, t.CONFIG_UNREADABLE
+        return push_doc(box[0])
+    return build, hubs
+
+
 _areas_seen = {}
 
 
-def areas():
+def areas(cfg=None):
     """The page's project-area filters, from ~/.claude/tracker-config.json (optional, never committed):
     {"areas": [{"name": "pma", "env": "windows" | "wsl", "folders": ["C:/work/pma", "~/github"]}, ...]}.
     A session belongs to the first area with a folder that is its folder or a parent of it; "~/" is any user's
-    home folder. Without the file the page groups only by Windows / WSL ("Others")."""
-    p = t.shared_path("tracker-config.json")
-    try:
-        with open(p, encoding="utf-8-sig") as f:
-            raw = json.load(f).get("areas")
-    except FileNotFoundError:
-        return []
-    except (OSError, ValueError, AttributeError) as e:
-        if _areas_seen.get("bad") != repr(e):  # once per new problem, not on every 30 s refresh
-            _areas_seen["bad"] = repr(e)
-            t.log(f"web: tracker-config.json not read, so no project areas: {e!r}")
-        return []
-    _areas_seen.pop("bad", None)
+    home folder. Without the file the page groups only by Windows / WSL ("Others"). With cfg (a config already
+    read, such as a push's one read) the file is not read."""
+    if cfg is not None:
+        raw = cfg.get("areas") if isinstance(cfg, dict) else None
+    else:
+        p = t.shared_path("tracker-config.json")
+        try:
+            with open(p, encoding="utf-8-sig") as f:
+                raw = json.load(f).get("areas")
+        except FileNotFoundError:
+            return []
+        except (OSError, ValueError, AttributeError) as e:
+            if _areas_seen.get("bad") != repr(e):  # once per new problem, not on every 30 s refresh
+                _areas_seen["bad"] = repr(e)
+                t.log(f"web: tracker-config.json not read, so no project areas: {e!r}")
+            return []
+        _areas_seen.pop("bad", None)
     out = []
     for a in raw if isinstance(raw, list) else []:
         if not isinstance(a, dict) or not isinstance(a.get("name"), str) or not a["name"].strip() \
@@ -1330,11 +1358,13 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(200 if ok else 400, json.dumps({"ok": ok, "message": msg}))
         if self.path == "/api/sync":   # Sync now (D-23): a full push to every hub with a token here; body ignored
             try:
-                hubs = t.hub_list()
-                if not hubs:
+                cfg, hubs, problem = t.push_config()   # one read: the hub list and the exclusion (review-2 #2)
+                if cfg is None:
+                    code, answer = 400, {"ok": False, "message": problem, "hubs": []}
+                elif not hubs:
                     code, answer = 400, {"ok": False, "message": "no hubs configured", "hubs": []}
                 else:
-                    results = tp.sync_now(PUSH, push_doc, hubs)   # one result per hub, in hub order
+                    results = tp.sync_now(PUSH, lambda: push_doc(cfg), hubs)   # one result per hub, in hub order
                     mine = [r for h, r in zip(hubs, results) if h.get("token")]
                     code, answer = 200, {"ok": bool(mine) and all(r.get("ok") is True for r in mine),
                                          "hubs": results}
@@ -2002,7 +2032,7 @@ def _serve(args):
     pusher, push_state = None, PUSH
     try:
         if any(h.get("token") for h in t.hub_list()):
-            pusher = threading.Thread(target=tp.pusher, args=(stop, push_state, push_doc, t.push_hubs),
+            pusher = threading.Thread(target=tp.pusher, args=(stop, push_state) + push_reader(),
                                       name="tracker-push", daemon=True)
             pusher.start()
     except Exception as e:
