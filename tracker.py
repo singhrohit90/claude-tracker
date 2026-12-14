@@ -11,6 +11,8 @@ Commands:
   python tracker.py lineage <session id>   IDs this session had before /clear
   python tracker.py selftest
   python tracker.py machine [--label L] [--timezone Z]   this machine's id, label and time zone
+  python tracker.py hub [--add <url> --token <token> | --remove <url>]
+                                    the hubs this machine sends its sessions to (README "Hubs (v2)")
   python tracker.py serve          browser page on http://127.0.0.1:47321 (tracker_web.py)
   python tracker.py open            open that page in the browser (when the server is running)
   python tracker.py open-app        open the installed app "Claude sessions" (else like open); run by a
@@ -31,10 +33,12 @@ Data (all in ~/.claude, override the folder with env TRACKER_HOME):
   tracker-config.json    your settings (optional): "areas" (page filters), "ignore" (folders never tracked),
                          "diff" (the diff button's command), "notify" (false: no Windows notifications),
                          "notify_after" (seconds before a notification),
-                         "ask_patterns" (when a reply counts as asking you) and
-                         "profiles" (several Claude config folders, README "Profiles")
-  tracker-machine.json   this machine's id, label and time zone; created by serve, install or machine;
-                         never backed up
+                         "ask_patterns" (when a reply counts as asking you),
+                         "profiles" (several Claude config folders, README "Profiles"),
+                         "hubs" (where to send this machine's sessions) and
+                         "exclude_areas" (areas never sent)
+  tracker-machine.json   this machine's id, label and time zone, and "hub_tokens" (one token per hub, never in
+                         tracker-config.json); created by serve, install, machine or hub --add; never backed up
   tracker-wsl.json       {"distro": ..., "user": ...}, written by wsl-setup: also read that WSL user's ~/.claude
                          through \\wsl.localhost (event, intent and status files, /proc/<pid>/stat for liveness)
   sessions/<pid>.json    Claude Code's own live status per open session (read only; the .key files are never opened)
@@ -43,7 +47,9 @@ Data (all in ~/.claude, override the folder with env TRACKER_HOME):
 Each session's next step and pending count are read from the HANDOFF*.md in its folder whose
 first line is "Owner: <session id> (...)".
 
-Standard library only. No network. The hook touches no other process and starts no child.
+Standard library only. There is no network unless you configure a hub (README "Hubs (v2)"): then the page server
+sends this machine's snapshot to each hub in "hubs" that has a token here (tracker_push.py), and to nothing else.
+The hook touches no other process and starts no child.
 Only `backup` (a daily scheduled task, install-backup-task.ps1, or the page's Back up now button) runs git, which pushes to
 your own private backup repo; its clone is ~/.claude/tracker-backup (env TRACKER_BACKUP overrides it).
 """
@@ -60,6 +66,7 @@ import sys
 import tempfile
 import threading
 import time
+import urllib.parse
 
 NO_PID_RUNNING_HOURS = 24
 CLEAR_GAP_SECONDS = 30
@@ -282,6 +289,368 @@ def _create_machine_in_place(p, info):
         log(f"machine file: cannot write {p}: {e}")
         return None
     return info
+
+
+# ---------------------------------------------------------------- hubs (v2): where this machine sends its sessions
+# "hubs" (a list of {"url"}) lives in the shared tracker-config.json; the tokens only in tracker-machine.json under
+# "hub_tokens" ({url: token}), so a copied config never carries one. Nothing here opens a connection: the page server
+# sends (tracker_push.py); this file only reads and writes the two JSON files.
+
+HUB_USAGE = "usage: python tracker.py hub [--add <url> --token <token> | --remove <url>]"
+HUB_TOKEN_MAX = 512
+
+
+def hub_url(url):
+    """The normalised hub URL (scheme and host lower-cased, trailing / dropped), or None: only http:// or https://
+    with a host, no user name or password, no query, no fragment, a valid port, no space or control character.
+    Never raises."""
+    try:
+        if not isinstance(url, str):
+            return None
+        s = url.strip()
+        if not s or _CONTROL.search(s) or any(c.isspace() for c in s) or "?" in s or "#" in s:
+            return None
+        parts = urllib.parse.urlsplit(s)
+        scheme = parts.scheme.lower()
+        if scheme not in ("http", "https") or not parts.hostname or "@" in parts.netloc:
+            return None
+        parts.port   # raises ValueError for a port that is not a number from 0 to 65535
+        return f"{scheme}://{parts.netloc.lower()}{parts.path.rstrip('/')}"
+    except Exception:
+        return None
+
+
+def hub_host(url):
+    """A hub's display name: its host name (office-laptop for http://office-laptop:47321)."""
+    try:
+        return urllib.parse.urlsplit(url).hostname or url
+    except Exception:
+        return url
+
+
+def valid_token(s):
+    """A hub token: 1 to HUB_TOKEN_MAX visible ASCII characters (no space, control character or non-ASCII), so it
+    is safe in an Authorization header."""
+    return isinstance(s, str) and 0 < len(s) <= HUB_TOKEN_MAX and all("!" <= c <= "~" for c in s)
+
+
+def mask_token(s):
+    """How a token is shown: **** plus its last 4 characters, only **** for one under 8 characters."""
+    return "****" + s[-4:] if len(s) >= 8 else "****"
+
+
+def _hub_entry_url(entry, bare=False):
+    """The normalised URL of a "hubs" entry {"url": ...} (with bare=True also of a bare string), else None."""
+    if isinstance(entry, dict) and isinstance(entry.get("url"), str):
+        return hub_url(entry["url"])
+    if bare and isinstance(entry, str):
+        return hub_url(entry)
+    return None
+
+
+def hubs_config(cfg=None):
+    """(urls, problems): the normalised URLs of the shared config's "hubs" in config order, and why each skipped
+    entry was skipped. Never raises."""
+    try:
+        if cfg is None:
+            cfg = read_config()
+        if not isinstance(cfg, dict):
+            cfg = {}
+        raw = cfg.get("hubs")
+        if raw is None or raw == []:
+            return [], []
+        if not isinstance(raw, list):
+            return [], ['"hubs" must be a list; ignored']
+        urls, problems = [], []
+        for n, entry in enumerate(raw, 1):
+            if not isinstance(entry, dict) or not isinstance(entry.get("url"), str):
+                problems.append(f'hub {n}: must be {{"url": "http://<host>:<port>"}}')
+                continue
+            u = hub_url(entry["url"])
+            if u is None:
+                problems.append(f"hub {n}: not an http:// or https:// address: {entry['url']}")
+            elif u in urls:
+                problems.append(f"hub {n}: {u} is listed twice")
+            else:
+                urls.append(u)
+        return urls, problems
+    except Exception:
+        return [], []
+
+
+def hub_tokens():
+    """{normalised url: token} from tracker-machine.json "hub_tokens"; {} when the file is missing or unusable.
+    Keys that are not hub URLs and values that are not valid tokens are skipped; when two keys name one URL the
+    first wins. Never creates or writes the file; never raises."""
+    try:
+        info = read_machine()[0]
+        raw = info.get("hub_tokens") if isinstance(info, dict) else None
+        if not isinstance(raw, dict):
+            return {}
+        out = {}
+        for k, v in raw.items():
+            u = hub_url(k)
+            if u is not None and u not in out and valid_token(v):
+                out[u] = v
+        return out
+    except Exception:
+        return {}
+
+
+def hub_list(cfg=None):
+    """[{"url", "host", "token"}] for each configured hub in config order; token None when this machine has none
+    for it. [] when no hub is configured (then the machine file is not read). Never raises."""
+    try:
+        urls = hubs_config(cfg)[0]
+        if not urls:
+            return []
+        tokens = hub_tokens()
+        return [{"url": u, "host": hub_host(u), "token": tokens.get(u)} for u in urls]
+    except Exception:
+        return []
+
+
+CONFIG_UNREADABLE = "tracker-config.json cannot be read, so exclude_areas cannot be applied"
+CONFIG_MISSING = "tracker-config.json is missing, so exclude_areas cannot be applied"
+_push_config_logged = set()   # push_config's log-once memory, cleared by a read that works
+
+
+def push_config():
+    """(cfg, hubs, problem) from ONE read of the shared config, for one send (a push tick or Sync now): the hub list
+    and the areas + exclude_areas the rows are filtered by all come from this cfg, so a save between two reads
+    (delete + rename, or a half-written file) cannot drop exclude_areas. While pushing, a missing, blank or broken
+    file (or one that is not a JSON object) is (None, None, problem): nothing is sent and no hub's push state is
+    pruned. The problem is logged once per distinct text until a read works. hub_list() and hubs_config() outside
+    pushing are unchanged (there a missing file is no hubs). Never raises."""
+    problem = CONFIG_UNREADABLE
+    try:
+        with open(shared_path("tracker-config.json"), encoding="utf-8-sig") as f:
+            cfg = json.loads(f.read())
+        if isinstance(cfg, dict):
+            _push_config_logged.clear()
+            return cfg, hub_list(cfg), ""
+    except FileNotFoundError:
+        problem = CONFIG_MISSING
+    except Exception:
+        pass
+    try:
+        if problem not in _push_config_logged:
+            _push_config_logged.add(problem)
+            log(f"push: {problem}")
+    except Exception:
+        pass
+    return None, None, problem
+
+
+def _write_machine(info):
+    """Write tracker-machine.json through a unique temp file and os.replace; 0600 on POSIX (it may hold hub
+    tokens). Returns "" or the error text; the temp file never stays behind."""
+    import uuid
+    p = machine_path()
+    tmp = os.path.join(os.path.dirname(p), f".tracker-machine-{os.getpid()}-{uuid.uuid4().hex}.tmp")
+    try:
+        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as f:
+            json.dump(info, f, ensure_ascii=False, indent=1)
+            f.write("\n")
+        os.replace(tmp, p)
+        if os.name != "nt":
+            os.chmod(p, 0o600)
+    except OSError as e:
+        try:
+            os.remove(tmp)
+        except OSError:
+            pass
+        return str(e)
+    return ""
+
+
+def _write_config(file, cfg, existed):
+    """Write the shared config (UTF-8, indent 2) through a unique temp file and os.replace, after a .bak-<time>
+    copy of the old file when there was one. Returns "" or the error text."""
+    import uuid
+    tmp = os.path.join(os.path.dirname(file), f".tracker-config-{os.getpid()}-{uuid.uuid4().hex}.tmp")
+    try:
+        os.makedirs(os.path.dirname(file), exist_ok=True)
+        if existed:
+            shutil.copyfile(file, f"{file}.bak-{now_local():%Y%m%d-%H%M%S}")
+        with open(tmp, "x", encoding="utf-8", newline="\n") as f:
+            json.dump(cfg, f, indent=2, ensure_ascii=False)
+            f.write("\n")
+        os.replace(tmp, file)
+    except OSError as e:
+        try:
+            os.remove(tmp)
+        except OSError:
+            pass
+        return str(e)
+    return ""
+
+
+def _shared_config_for_write():
+    """(file, cfg, existed, problem) for a command that changes the shared config: a missing or blank file is {};
+    a file that does not parse as a JSON object is a problem (nothing may be written over it)."""
+    file = shared_path("tracker-config.json")
+    existed = os.path.exists(file)
+    bad = (f"{file} is not valid JSON (python tracker.py selftest says why). Fix it first, so its other settings "
+           "are not lost; nothing written.")
+    if not existed:
+        return file, {}, False, ""
+    try:
+        with open(file, encoding="utf-8-sig") as f:
+            text = f.read()
+        if not text.strip():
+            return file, {}, True, ""
+        cfg = json.loads(text)
+    except (OSError, ValueError):
+        return file, None, True, bad
+    if not isinstance(cfg, dict):
+        return file, None, True, bad
+    return file, cfg, True, ""
+
+
+def _hub_show():
+    file = shared_path("tracker-config.json")
+    urls, problems = hubs_config()
+    tokens = hub_tokens()
+    for u in urls:
+        print(f"{u}  token {mask_token(tokens[u])}" if u in tokens else f"{u}  no token")
+    if not urls:
+        print("No hubs configured. Add one with: python tracker.py hub --add <url> --token <token>")
+    for p in problems:
+        print(f"skipped: {p}")
+    for u in tokens:
+        if u not in urls:
+            print(f"token without a hub in tracker-config.json: {u} (remove it with: python tracker.py hub --remove "
+                  f"{u})")
+    if _shared_config_for_write()[3]:
+        print(f"{file} is not valid JSON (python tracker.py selftest says why): no hubs are read from it.")
+    why = read_machine()[1]
+    if why:
+        print(f"Cannot read {machine_path()} ({why}): hub tokens are not shown and nothing is sent.")
+    return 0
+
+
+def _bad_hub_address(url):
+    print(f"Not a hub address: {url}. Use http://<host>:<port> or https://<host>, without a user name, a query or #.")
+    return 2
+
+
+def _hub_add(raw, token):
+    u = hub_url(raw)
+    if u is None:
+        return _bad_hub_address(raw)
+    if not valid_token(token):
+        print(f"The token must be 1 to {HUB_TOKEN_MAX} visible ASCII characters (no spaces).")
+        return 2
+    file, cfg, existed, bad = _shared_config_for_write()
+    if bad:
+        print(bad)
+        return 1
+    p = machine_path()
+    info = ensure_machine()
+    why = ""
+    for _ in range(5):   # another process may have created the file a moment ago and not finished writing it
+        if info is not None:
+            break
+        time.sleep(0.05)
+        info, why = read_machine()
+    if info is None:
+        print(f"Cannot read {p} ({why or 'cannot be created'}). Fix it, or delete it: python tracker.py machine "
+              "then creates a new file, which gives this machine a new id.")
+        return 1
+    tokens = info["hub_tokens"] if isinstance(info.get("hub_tokens"), dict) else {}
+    same = [k for k in tokens if hub_url(k) == u]
+    hubs = cfg["hubs"] if isinstance(cfg.get("hubs"), list) else []
+    present = any(_hub_entry_url(e) == u for e in hubs)
+    token_set = same == [u] and tokens[u] == token
+    if present and token_set:
+        print(f"Already configured: {u}")
+        return 0
+    if not token_set:   # one token per machine per hub: older keys for this URL go
+        new = dict(info)
+        new["hub_tokens"] = dict({k: v for k, v in tokens.items() if k not in same}, **{u: token})
+        err = _write_machine(new)
+        if err:
+            print(f"Cannot write {p}: {err}")
+            return 1
+    if not present:
+        hubs = list(hubs)
+        for n, e in enumerate(hubs):
+            if isinstance(e, str) and hub_url(e) == u:   # the design doc's bare-string shape, converted in place
+                hubs[n] = {"url": u}
+                break
+        else:
+            hubs.append({"url": u})
+        err = _write_config(file, dict(cfg, hubs=hubs), existed)
+        if err:
+            print(f"Cannot write {file}: {err}")
+            return 1
+    print(f"Added {u} (token {mask_token(token)}). Restart the page server (Settings > Restart server) so it starts "
+          "sending.")
+    return 0
+
+
+def _hub_remove(raw):
+    u = hub_url(raw)
+    if u is None:
+        return _bad_hub_address(raw)
+    file, cfg, existed, bad = _shared_config_for_write()
+    if bad:
+        print(bad)
+        return 1
+    removed, code = False, 0
+    hubs = cfg.get("hubs")
+    if isinstance(hubs, list):
+        kept = [e for e in hubs if _hub_entry_url(e, bare=True) != u]
+        if len(kept) != len(hubs):
+            err = _write_config(file, dict(cfg, hubs=kept), existed)
+            if err:
+                print(f"Cannot write {file}: {err}")
+                return 1
+            print(f"Removed {u} from {file}.")
+            removed = True
+    p = machine_path()
+    info, why = read_machine()   # never ensure_machine: --remove creates no machine file
+    if why:
+        print(f"Cannot read {p} ({why}): the token for {u} was not removed.")
+        code = 1
+    elif info is not None and isinstance(info.get("hub_tokens"), dict):
+        tokens = info["hub_tokens"]
+        rest = {k: v for k, v in tokens.items() if hub_url(k) != u}
+        if len(rest) != len(tokens):
+            err = _write_machine(dict(info, hub_tokens=rest))
+            if err:
+                print(f"Cannot write {p}: {err}")
+                return 1
+            print(f"Removed the token for {u} from {p}.")
+            removed = True
+    if not removed and not code:
+        print(f"Not configured: {u}")
+    return code
+
+
+def cmd_hub(args):
+    """hub [--add <url> --token <token> | --remove <url>]: list the hubs this machine sends its sessions to (tokens
+    masked), add one (URL to the shared config's "hubs", token to tracker-machine.json "hub_tokens") or remove one.
+    Every value is checked before any file is written or created."""
+    want = {}
+    i = 0
+    while i < len(args):
+        flag = args[i]
+        if flag not in ("--add", "--token", "--remove") or flag in want or i + 1 >= len(args):
+            print(HUB_USAGE)
+            return 2
+        want[flag] = args[i + 1]
+        i += 2
+    if ("--add" in want and "--remove" in want) or (("--token" in want) != ("--add" in want)):
+        print(HUB_USAGE)
+        return 2
+    if "--add" in want:
+        return _hub_add(want["--add"], want["--token"])
+    if "--remove" in want:
+        return _hub_remove(want["--remove"])
+    return _hub_show()
 
 
 _TZ_NAME = re.compile(r"[A-Za-z_]+(/[A-Za-z0-9_+-]+){1,2}")
@@ -910,18 +1279,9 @@ def cmd_machine(args):
     if "--timezone" in want:
         new["timezone"] = want["--timezone"]
     if new != info:
-        tmp = p + ".tmp"
-        try:
-            with open(tmp, "w", encoding="utf-8", newline="\n") as f:
-                json.dump(new, f, ensure_ascii=False, indent=1)
-                f.write("\n")
-            os.replace(tmp, p)
-        except OSError as e:
-            try:
-                os.remove(tmp)
-            except OSError:
-                pass
-            print(f"Cannot write {p}: {e}")
+        err = _write_machine(new)   # same bytes as before; unique temp file, 0600 on POSIX (it may hold hub tokens)
+        if err:
+            print(f"Cannot write {p}: {err}")
             return 1
         info = new
     show = (lambda k: "" if info.get(k) is None else str(info.get(k)))
@@ -1050,11 +1410,15 @@ def suggest_areas(events, limit=8):
 
 
 def cmd_areas(args):
-    """areas --suggest [--write]: propose "areas" for tracker-config.json from the recorded sessions."""
+    """areas --suggest [--write]: propose "areas" for tracker-config.json from the recorded sessions of every
+    profile in "profiles" (the same sources the page reads), plus WSL; --write writes the shared config, keeping
+    every other key ("profiles", "hubs", "exclude_areas", ...)."""
     if not args or args[0] != "--suggest" or args[1:] not in ([], ["--write"]):
         print("usage: python tracker.py areas --suggest [--write]")
         return 2
-    events, _ = read_jsonl(path("session-events.jsonl"))
+    events = []
+    for source in profiles()[0]:   # a folder that does not exist reads as no events; it is never created
+        events += read_jsonl(os.path.join(source["dir"], "session-events.jsonl"))[0]
     cfg_w = wsl_config()
     if cfg_w:
         w, _ = read_jsonl(os.path.join(cfg_w["home"], "session-events.jsonl"))
@@ -1082,10 +1446,10 @@ def cmd_areas(args):
               + "\n\nSave it with: python tracker.py areas --suggest --write   (or edit the file by hand; rename or"
               " merge areas freely)")
         return 0
-    if existed:
-        shutil.copyfile(file, f"{file}.bak-{now_local():%Y%m%d-%H%M%S}")
-    with open(file, "w", encoding="utf-8") as f:
-        json.dump(new, f, indent=2)
+    err = _write_config(file, new, existed)   # temp file + os.replace: a reader never sees it blank or half-written
+    if err:
+        print(f"\nCould not write {file}: {err}. The old file is unchanged.")
+        return 1
     print(f"\nWrote {file}" + (" (the old one is kept as .bak-<time>)" if existed else "")
           + ". The page shows the areas at its next refresh.")
     return 0
@@ -2938,6 +3302,8 @@ def main(argv):
         return cmd_install(args)
     if cmd == "machine":
         return cmd_machine(args)
+    if cmd == "hub":
+        return cmd_hub(args)
     if cmd == "uninstall":
         return cmd_uninstall(args)
     if cmd == "areas":

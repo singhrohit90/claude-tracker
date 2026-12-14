@@ -49,6 +49,7 @@ button.primary{background:var(--accent);border-color:var(--accent);color:#fff}
 #bkinfo.old,#bkinfo.stale{color:var(--warn)}#bkinfo.stale{animation:blink 1s steps(2,start) infinite}
 #bkinfo .fail{color:var(--warn)}#bkinfo a{color:inherit;text-decoration:none}#bkinfo a:hover{text-decoration:underline}@keyframes blink{to{visibility:hidden}}
 @media (prefers-reduced-motion:reduce){#bkinfo.stale{animation:none;text-decoration:underline wavy}}
+#side .foot2{min-width:0;max-width:100%}#hubinfo{align-self:stretch;min-width:0;max-width:100%;font-size:11px;line-height:16px;color:var(--muted)}.hubline{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:100%}.hubline.err{color:var(--warn)}
 #banner{display:none;background:var(--warn);color:#fff;padding:8px 24px;font-size:13px}#banner.show{display:block}
 main{padding:4px 24px 48px;max-width:1600px}
 section h2{font-size:12px;text-transform:uppercase;letter-spacing:.06em;color:var(--muted);margin:20px 0 6px}
@@ -146,7 +147,8 @@ border-right:0;border-bottom:1px solid var(--line);flex-flow:row wrap;gap:8px 24
   <div class="sec"><h2>Profiles</h2><div class="counts" id="profiles"></div></div>
   <div class="sec"><h2>Project</h2><div class="counts" id="areas"></div></div>
   <div class="foot2"><span class="small" id="bkinfo"></span>
-  <button class="btn" id="backup" title="Copy the session files to your private backup repo now (README, Back up). The scheduled task does this every day at 13:00." hidden>Back up now</button></div>
+  <button class="btn" id="backup" title="Copy the session files to your private backup repo now (README, Back up). The scheduled task does this every day at 13:00." hidden>Back up now</button>
+  <div class="small" id="hubinfo" hidden></div><button class="btn" id="sync" title="Send this machine's sessions to every hub now (README, Hubs). The tracker also sends them by itself every 30 s when they change." hidden>Sync now</button></div>
 </nav>
 <div id="body">
 <header>
@@ -731,7 +733,7 @@ function render(){if(!data)return;stale=false;const fa=document.activeElement,fr
   m.append(s)}
  m.append(el("div","foot","Updated "+new Date(data.generated).toLocaleTimeString()+" · refreshes every 30 s"+
   (data.bad_lines?" · "+data.bad_lines+" unreadable lines skipped":"")+(data.last_error?" · last hook error: "+data.last_error:"")));
- const n=el("span",null,liveNote);n.id="livenote";m.lastChild.append(n);showBackup();patch();totals();expLabel()}
+ const n=el("span",null,liveNote);n.id="livenote";m.lastChild.append(n);showBackup();showHubs();patch();totals();expLabel()}
 // Column names above each group's rows: the same grid and cell classes, so the narrow-window rules hide a name
 // with its column. A click on Last active steps through ago / clock time / both.
 function colHead(){const l=el("div","line colhead");l.setAttribute("aria-hidden","true");
@@ -753,6 +755,30 @@ $("#backup").onclick=async()=>{const btn=$("#backup");btn.disabled=true;btn.text
  try{const r=await fetch("/api/backup",{method:"POST",headers:{"X-Tracker-Token":TOKEN}});
   const j=await r.json().catch(()=>({}));toast(r.status===403?"Not backed up. Server was restarted: reload this page first":j.message||("error "+r.status))}
  catch(e){toast("Page server not reachable")}btn.disabled=false;btn.textContent="Back up now";load(true)};
+// Hubs (v2): one footer line per hub from the server's `hubs` (absent when no hub is configured). Text only through
+// el() / textContent / title: host and error texts come from the config file and from the hubs. Only host, error,
+// last_ok and the token yes/no flag are read; never a hub URL or a token string.
+function hubHost(x){return typeof x.host==="string"&&x.host?x.host:"(unnamed hub)"}
+function hubLine(h){if(!h||typeof h!=="object")return null;let p,err=false;
+ if(h.token===false)p="no token";else if(h.error){p=String(h.error);err=true}else if(h.last_ok)p="last contact "+ago(h.last_ok);else p="no contact yet";
+ const t=hubHost(h)+": "+p,e=el("div","hubline"+(err?" err":""),t);e.title=t+(h.last_ok?"\nLast contact: "+full(h.last_ok):"");return e}
+// A Sync now result replaces the status lines for SYNC_SHOW ms (one line per hub either way, so the footer keeps
+// its height); renders and held refreshes in that time keep it.
+const SYNC_SHOW=10000;let syncRes=null,syncT;
+function resLine(r){if(!r||typeof r!=="object")return null;const ok=r.ok===true,
+ t=hubHost(r)+": "+(ok?"sent":r.error?String(r.error):"error"),e=el("div","hubline"+(ok?"":" err"),t);
+ e.title=t+(r.at?"\n"+full(r.at):"");return e}
+function showHubs(){const l=data&&Array.isArray(data.hubs)?data.hubs:[],s=$("#hubinfo");$("#sync").hidden=s.hidden=!l.length;
+ if(!l.length){s.replaceChildren();return}
+ s.replaceChildren(...(Array.isArray(syncRes)?syncRes.map(resLine):l.map(hubLine)).filter(Boolean))}
+// Sync now: the only place the page sends /api/sync (no timer, load path or retry does).
+$("#sync").onclick=async()=>{const btn=$("#sync");btn.disabled=true;btn.textContent="Syncing…";
+ try{const r=await fetch("/api/sync",{method:"POST",headers:{"X-Tracker-Token":TOKEN}});
+  let j=await r.json().catch(()=>({}));if(!j||typeof j!=="object")j={};
+  if(r.status===200&&Array.isArray(j.hubs)&&j.hubs.length){syncRes=j.hubs;clearTimeout(syncT);
+   syncT=setTimeout(()=>{syncRes=null;showHubs()},SYNC_SHOW);showHubs()}
+  else toast(r.status===403?"Not synced. Server was restarted: reload this page first":j.message?String(j.message):"error "+r.status)}
+ catch(e){toast("Page server not reachable")}btn.disabled=false;btn.textContent="Sync now";load(true)};
 function allItems(){return sets().flatMap(([g,items])=>inGroup(g[0])?items.filter(match):[])}
 // One button: Expand all (also unfolds folded groups) while any shown row is closed, else Collapse all.
 function allOpen(){const it=allItems();return it.length>0&&it.every(i=>open.has(key(i)))}
@@ -767,7 +793,7 @@ async function load(auto){if(stopped)return;const my=++loadSeq;try{const r=await
  if(!r.ok)throw new Error(r.status);const d=await r.json();fixComments(d,my);loadFails=0;clearTimeout(retry);
  if(my<newestSeq){if(!auto&&pending)show();return}newestSeq=my;$("#banner").classList.remove("show");   // an older reply never replaces a newer one
  if(reloadFor(d.run))return;
- if(auto&&data&&holding()){pending=d;later();for(const id in leaving)fresh.add(id);data.backup=d.backup;showBackup();takeDiff(d);takeStatus(d);patch();pill();return}
+ if(auto&&data&&holding()){pending=d;later();for(const id in leaving)fresh.add(id);data.backup=d.backup;showBackup();data.hubs=d.hubs;showHubs();takeDiff(d);takeStatus(d);patch();pill();return}
  pending=null;apply(d);render();pill();if(restoredY){scrollTo(0,restoredY);restoredY=0}}
  catch(e){if(my<newestSeq)return;clearTimeout(retry);if(++loadFails<2){retry=setTimeout(()=>load(true),1000);return}
   const b=$("#banner");b.title=String(e&&e.message||e);

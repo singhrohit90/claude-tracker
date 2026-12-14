@@ -1,0 +1,449 @@
+"""The push: sends this machine's snapshot to each hub (claude-tracker v2, phase 2).
+
+This is the only module of the tracker that opens a connection to another computer. It sends this machine's
+snapshot to each hub in the hub list that has a token on this machine, and to nothing else: a hub without a token
+gets nothing, and with no tokened hub no thread starts and no connection is opened. post() is the one function that
+connects; it uses urllib only, connects directly (no proxy) and follows no redirect.
+
+It never imports tracker_web or tracker_snapshot: the hub list arrives as plain dicts {"url", "host", "token"} and
+the document only through a build() callable returning (doc, digest, problem). Time (clock) and the transport (send)
+are injectable for tests; the constants below are read at call time, so tests patch them.
+"""
+import datetime
+import json
+import threading
+import time
+import urllib.error
+import urllib.request
+
+import tracker as t
+
+PUSH_EVERY = 30          # seconds between ticks
+HEARTBEAT_AFTER = 300    # seconds without contact before a heartbeat
+REQUEST_TIMEOUT = 10     # seconds per request
+SYNC_WAIT = 12           # seconds Sync now answers within, counted from the call, the build included
+PUSH_JOIN = 15           # seconds a restart waits for the push thread and its sends
+PUSH_PATH = "/api/push"
+
+_ANSWER_MAX = 65536      # bytes of a hub's answer read at most
+_TOKEN_MAX = 512
+
+
+def utc_iso(ts):
+    """UTC ISO time at second resolution ("2026-12-13T08:00:00+00:00"); None for None."""
+    if ts is None:
+        return None
+    return datetime.datetime.fromtimestamp(ts, datetime.timezone.utc).isoformat(timespec="seconds")
+
+
+# ---------------------------------------------------------------- transport
+
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    """Refuses every redirect: urllib then raises HTTPError with the 3xx code, so the Bearer header never goes to
+    another host."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
+def _token_ok(token):
+    """1 to 512 characters, each visible ASCII ("!".."~"): safe in an Authorization header."""
+    return isinstance(token, str) and 0 < len(token) <= _TOKEN_MAX and all("!" <= c <= "~" for c in token)
+
+
+def _scrub(text, token):
+    """text with the token replaced by ****; unchanged when the token is not a non-empty str."""
+    if isinstance(token, str) and token and isinstance(text, str):
+        return text.replace(token, "****")
+    return text
+
+
+def post(url, token, body, timeout=None):
+    """POST body as JSON to url + PUSH_PATH with 'Authorization: Bearer <token>'. Returns (status, error, detail):
+    (2xx, None, "") on success; never raises. The token never appears in error or detail."""
+    if not isinstance(url, str) or not (url.startswith("http://") or url.startswith("https://")):
+        return None, "not an http address", ""
+    if not _token_ok(token):
+        return None, "token not sendable", ""
+    try:
+        data = json.dumps(body, ensure_ascii=False, separators=(",", ":"), allow_nan=False).encode("utf-8")
+    except (ValueError, TypeError) as e:
+        return None, "snapshot not sendable", _scrub(repr(e), token)
+    try:
+        req = urllib.request.Request(url + PUSH_PATH, data=data, method="POST", headers={
+            "Authorization": "Bearer " + token,
+            "Content-Type": "application/json; charset=utf-8",
+            "User-Agent": "claude-tracker"})
+        opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), _NoRedirect())
+        answer = opener.open(req, timeout=REQUEST_TIMEOUT if timeout is None else timeout)
+        try:
+            status = answer.status
+            answer.read(_ANSWER_MAX)
+        finally:
+            answer.close()
+        if 200 <= status < 300:
+            return status, None, ""
+        return status, f"HTTP {status}", ""
+    except urllib.error.HTTPError as e:
+        try:
+            e.close()
+        except Exception:
+            pass
+        code = e.code
+        error = f"token refused (HTTP {code})" if code in (401, 403) else f"HTTP {code}"
+        return code, error, _scrub(repr(e), token)
+    except Exception as e:   # URLError, OSError (timeouts), http.client.HTTPException, anything else
+        return None, "not reachable", _scrub(repr(e), token)
+
+
+# ---------------------------------------------------------------- per-hub state
+
+class HubEntry:
+    """Per-hub state. Fields are written only by the thread holding send_lock (held for one whole send)."""
+
+    def __init__(self, token=None):
+        self.send_lock = threading.Lock()
+        self.accepted = None     # digest of the last snapshot this hub answered 2xx
+        self.contact = None      # time of the last 2xx answer (full push or heartbeat)
+        self.error = None        # short text of the last failure, None after a 2xx
+        self.logged = None       # set of error texts logged since the last 2xx (None: none yet)
+        self.token = token       # the token it was last used with; never output
+        self._problem = False    # error holds a build problem (cleared by the next build that works)
+
+
+class PushState:
+    """All hubs' state for one server run: hubs keyed by URL (never by host), and the send threads in flight."""
+
+    def __init__(self):
+        self.lock = threading.Lock()
+        self.hubs = {}
+        self.inflight = []
+        self.abandoned = []   # Sync now builds still running after their Sync answered (no second build meanwhile)
+
+    def entry(self, url, token):
+        with self.lock:
+            e = self.hubs.get(url)
+            if e is None:
+                e = self.hubs[url] = HubEntry(token)
+            return e
+
+    def prune(self, urls):
+        keep = set(urls)
+        with self.lock:
+            for url in [u for u in self.hubs if u not in keep]:
+                del self.hubs[url]
+
+    def _track(self, threads):
+        """Start threads and add them to inflight, dropping the ones that have ended, in one step under lock (an
+        unstarted thread reads as not alive, so starting first keeps a concurrent tick or Sync from dropping it)."""
+        with self.lock:
+            for th in threads:
+                th.start()
+            self.inflight = [th for th in self.inflight if th.is_alive()] + list(threads)
+
+
+_BUILD_FAILED = "snapshot failed, see tracker.log"
+
+
+def _adopt(entry, token):
+    """A changed token is a new registration at that hub: forget what it accepted, so the next send is a full push.
+    Runs only in the thread holding entry.send_lock, so an old-token send still in flight cannot overwrite it."""
+    if entry.token != token:
+        entry.accepted = entry.contact = entry.error = entry.logged = None
+        entry.token = token
+
+
+def _log_once(entry, host, error, detail):
+    """Log a hub's failure once per distinct error text (D-14) until its next 2xx, which clears the set: a hub that
+    alternates between failures, or fails with another detail (timeout, refused, DNS), adds no new line."""
+    if entry.logged is None:
+        entry.logged = set()
+    if error not in entry.logged:
+        t.log(f"push: {host}: {error}" + (f": {detail}" if detail else ""))
+        entry.logged.add(error)
+
+
+def _record(entry, host, status, error, detail, digest, clock):
+    """Store the outcome of one send. A 2xx: accepted = digest (a full push; None for a heartbeat keeps it),
+    contact = clock(). Anything else: accepted and contact unchanged, error set and logged once."""
+    entry._problem = False
+    if error is None and isinstance(status, int) and 200 <= status < 300:
+        if digest is not None:
+            entry.accepted = digest
+        entry.contact = clock()
+        entry.error = None
+        entry.logged = None
+        return
+    entry.error = error or f"HTTP {status}"
+    _log_once(entry, host, entry.error, detail or "")
+
+
+def _send(send, url, token, body):
+    """Call the transport; an exception from an injected send counts as not reachable, so nothing escapes."""
+    try:
+        return send(url, token, body)
+    except Exception as e:
+        return None, "not reachable", _scrub(repr(e), token)
+
+
+def heartbeat_body(doc, accepted, now):
+    """The heartbeat (D-32): no rows, no version."""
+    return {"format": doc["format"], "machine": doc["machine"], "heartbeat": True, "hash": accepted,
+            "sent": utc_iso(now)}
+
+
+# ---------------------------------------------------------------- one tick
+
+def _push_hub(state, entry, hub, doc, digest, clock, send):
+    if not entry.send_lock.acquire(blocking=False):
+        return   # an earlier send or a Sync holds it: skip this tick, nothing queued
+    try:
+        _adopt(entry, hub["token"])
+        if entry._problem:   # the build works again: clear its problem text (the log memory waits for a 2xx)
+            entry.error = None
+            entry._problem = False
+        now = clock()
+        if entry.accepted is None or digest != entry.accepted:
+            status, error, detail = _send(send, hub["url"], hub["token"], dict(doc, sent=utc_iso(now)))
+            _record(entry, hub["host"], status, error, detail, digest, clock)
+        elif entry.contact is None or now - entry.contact >= HEARTBEAT_AFTER:
+            status, error, detail = _send(send, hub["url"], hub["token"], heartbeat_body(doc, entry.accepted, now))
+            _record(entry, hub["host"], status, error, detail, None, clock)
+    except Exception as e:
+        try:
+            t.log(f"push: {hub.get('host')}: {e!r}")
+        except Exception:
+            pass
+    finally:
+        entry.send_lock.release()
+
+
+def _build_problem(state, tokened, problem):
+    """A build that failed: each tokened hub shows the problem (logged once per hub), nothing is sent. A hub whose
+    send lock is held is left alone; the send in flight records its own result."""
+    for h in tokened:
+        entry = state.entry(h["url"], h["token"])
+        if entry.send_lock.acquire(blocking=False):
+            try:
+                _adopt(entry, h["token"])
+                entry.error = problem
+                entry._problem = True
+                _log_once(entry, h["host"], problem, "")
+            finally:
+                entry.send_lock.release()
+
+
+def _build(state, build):
+    """(doc, digest, problem) from build(); a raise or a malformed result is the problem _BUILD_FAILED, and the
+    exception is logged once per state until a build succeeds."""
+    try:
+        doc, digest, problem = build()
+    except Exception as e:
+        if repr(e) != getattr(state, "_tick_logged", None):
+            t.log(f"push: {e!r}")
+        state._tick_logged = repr(e)
+        return None, None, _BUILD_FAILED
+    state._tick_logged = None
+    if problem:
+        return None, None, str(problem)
+    if not isinstance(doc, dict) or not isinstance(digest, str):
+        return None, None, _BUILD_FAILED
+    return doc, digest, ""
+
+
+def push_once(state, build, hubs, clock=None, send=None):
+    """One tick (D-11): for each tokened hub, a full push when its accepted digest differs, a heartbeat after
+    HEARTBEAT_AFTER s without contact, else nothing. Each hub is sent from its own daemon thread; returns the threads
+    started. hubs None means the config was missing or could not be read this tick: nothing is sent and nothing
+    pruned, so every hub keeps its accepted digest and contact. Never raises."""
+    try:
+        if hubs is None:
+            return []
+        clock = clock or time.time
+        send = send or post
+        state.prune([h["url"] for h in hubs])
+        tokened = [h for h in hubs if h.get("token")]
+        if not tokened:
+            return []
+        doc, digest, problem = _build(state, build)
+        if problem:
+            _build_problem(state, tokened, problem)
+            return []
+        threads = []
+        for h in tokened:
+            entry = state.entry(h["url"], h["token"])
+            threads.append(threading.Thread(target=_push_hub, args=(state, entry, h, doc, digest, clock, send),
+                                            name="tracker-push-hub", daemon=True))
+        state._track(threads)   # starts them
+        return threads
+    except Exception as e:
+        try:
+            if repr(e) != getattr(state, "_tick_logged", None):
+                t.log(f"push: {e!r}")
+            state._tick_logged = repr(e)
+        except Exception:
+            pass
+        return []
+
+
+def pusher(stop, state, build, hubs, every=None, clock=None, send=None):
+    """The push thread (D-10): one tick at once, then one every `every` (PUSH_EVERY) seconds until stop is set; the
+    hub list is re-read each tick. An exception is logged once until a different one comes; never ends the loop."""
+    if stop.is_set():
+        return
+    last = None
+    while True:
+        try:
+            push_once(state, build, hubs(), clock, send)
+            last = None
+        except Exception as e:
+            if repr(e) != last:
+                t.log(f"push: {e!r}")
+            last = repr(e)
+        if stop.wait(every or PUSH_EVERY):
+            return
+
+
+# ---------------------------------------------------------------- Sync now and status
+
+_BUSY = "busy: another send to this hub is still running"
+
+
+def _result(host, ok, value, at):
+    if ok:
+        return {"host": host, "ok": True, "status": value, "at": at}
+    return {"host": host, "ok": False, "error": value, "at": at}
+
+
+def sync_now(state, build, hubs, wait=None, clock=None, send=None):
+    """Sync now (D-23): a full push to every tokened hub at once, ignoring the accepted digest, under the same send
+    lock as the tick. Returns one result per hub in hubs order, always within the `wait` (SYNC_WAIT) seconds counted
+    from the call, the build included. The build runs in a daemon thread "tracker-push-build"; one not done by the
+    deadline is left to finish in the background, its result is never sent (the next tick sends), and every tokened
+    hub answers "no answer within <wait> s". While such a build still runs, another Sync starts no build and answers
+    busy. A send still running at the deadline keeps going in its thread and updates the hub's state when it ends."""
+    w = SYNC_WAIT if wait is None else wait
+    clock = clock or time.time
+    send = send or post
+    results = [None] * len(hubs)
+    tokened = []
+    for i, h in enumerate(hubs):
+        if h.get("token"):
+            tokened.append((i, h))
+        else:
+            results[i] = _result(h["host"], False, "no token", utc_iso(clock()))
+    if not tokened:
+        return results
+    deadline = time.monotonic() + w   # before the build: the wait covers the build (WSL read) and the sends
+    box = []
+    with state.lock:
+        state.abandoned = [th for th in state.abandoned if th.is_alive()]
+        busy = bool(state.abandoned)
+        if not busy:
+            builder = threading.Thread(target=lambda: box.append(_build(state, build)), name="tracker-push-build",
+                                       daemon=True)
+            builder.start()
+    if busy:   # an earlier Sync's build is still running: no second build
+        for i, h in tokened:
+            results[i] = _result(h["host"], False, _BUSY, utc_iso(clock()))
+        return results
+    builder.join(max(0.0, deadline - time.monotonic()))
+    with state.lock:
+        if not box:   # still building: answer now, its result is dropped
+            if builder.is_alive():
+                state.abandoned.append(builder)
+            done = None
+        else:
+            done = box[0]
+    if done is None:
+        for i, h in tokened:
+            results[i] = _result(h["host"], False, f"no answer within {w:g} s", utc_iso(clock()))
+        return results
+    doc, digest, problem = done
+    if problem:
+        _build_problem(state, [h for _, h in tokened], problem)
+        for i, h in tokened:
+            results[i] = _result(h["host"], False, problem, utc_iso(clock()))
+        return results
+    if time.monotonic() >= deadline:   # the build used the whole wait: send nothing, the next tick sends
+        for i, h in tokened:
+            results[i] = _result(h["host"], False, f"no answer within {w:g} s", utc_iso(clock()))
+        return results
+
+    guard = threading.Lock()   # guards results, sending and closed
+    sending = set()
+    closed = [False]
+
+    def run(i, h, entry):
+        if not entry.send_lock.acquire(timeout=max(0.0, deadline - time.monotonic())):
+            with guard:
+                if not closed[0]:
+                    results[i] = _result(h["host"], False, _BUSY, utc_iso(clock()))
+            return
+        try:
+            with guard:
+                if closed[0]:
+                    return   # the call has already answered: send nothing
+                sending.add(i)
+            _adopt(entry, h["token"])
+            now = clock()
+            status, error, detail = _send(send, h["url"], h["token"], dict(doc, sent=utc_iso(now)))
+            _record(entry, h["host"], status, error, detail, digest, clock)
+            ok = error is None and isinstance(status, int) and 200 <= status < 300
+            res = _result(h["host"], ok, status if ok else (error or f"HTTP {status}"), utc_iso(clock()))
+            with guard:
+                if not closed[0]:
+                    results[i] = res
+        except Exception as e:
+            try:
+                t.log(f"push: {h.get('host')}: {e!r}")
+            except Exception:
+                pass
+        finally:
+            entry.send_lock.release()
+
+    threads = []
+    for i, h in tokened:
+        entry = state.entry(h["url"], h["token"])
+        threads.append(threading.Thread(target=run, args=(i, h, entry), name="tracker-push-sync", daemon=True))
+    state._track(threads)   # starts them
+    for th in threads:
+        th.join(max(0.0, deadline - time.monotonic()))
+    with guard:
+        closed[0] = True
+        for i, h in tokened:
+            if results[i] is None:
+                text = f"no answer within {w:g} s" if i in sending else _BUSY
+                results[i] = _result(h["host"], False, text, utc_iso(clock()))
+    return results
+
+
+def hub_status(state, hubs):
+    """Per hub, in hubs order: host, last contact, error and whether this machine has a token (D-24). Reads the
+    entries under state.lock only: never takes a send lock, never creates an entry, never gives the URL or token."""
+    out = []
+    for h in hubs:
+        token = bool(h.get("token"))
+        with state.lock:
+            e = state.hubs.get(h.get("url"))
+        last_ok = error = None
+        if token and e is not None:
+            last_ok, error = utc_iso(e.contact), e.error or None
+        out.append({"host": h.get("host"), "last_ok": last_ok, "error": error, "token": token})
+    return out
+
+
+def join(state, thread, timeout=None):
+    """Join thread and every in-flight send within one deadline; True when all ended. Never raises."""
+    try:
+        deadline = time.monotonic() + (PUSH_JOIN if timeout is None else timeout)
+        if thread is not None:
+            thread.join(max(0.0, deadline - time.monotonic()))
+        with state.lock:
+            pending = list(state.inflight)
+        for th in pending:
+            th.join(max(0.0, deadline - time.monotonic()))
+        alive = (thread is not None and thread.is_alive()) or any(th.is_alive() for th in pending)
+        return not alive
+    except Exception:
+        return False
