@@ -10,6 +10,9 @@ separators=(",", ":"), ensure_ascii=False) and encoded as UTF-8.
 
 Never sent: comment text (only the count, D-17), "repos" and "diff" (D-18), legacy and batch rows (D-19), and rows of
 an area listed in "exclude_areas" (D-21); any doubt about "exclude_areas" stops the document (fail closed).
+
+Each row carries "asks", a bool (True only for a session that asks you), never the question text (D-25);
+asking(status) gives the asking session ids for the page server's join.
 """
 import hashlib
 import json
@@ -22,7 +25,7 @@ import tracker as t
 FORMAT = 1
 GROUPS = ("running", "parked", "notparked", "done")
 KEEP = ("kind", "id", "name", "cwd", "state", "start", "end", "marked", "end_reason", "mark", "next", "pending",
-        "handoff", "resume", "artifacts", "headless", "host", "cost", "prev", "machine", "profile")
+        "handoff", "resume", "artifacts", "headless", "host", "cost", "prev", "machine", "profile", "asks")
 AREA_NAME_MAX = 40   # tracker_web.areas() cuts area names to this length
 MACHINE_PROBLEM = "tracker-machine.json missing or unreadable (python tracker.py selftest)"
 _CONFIG_PROBLEM = t.CONFIG_UNREADABLE
@@ -104,8 +107,19 @@ def push_rows(snap, areas, keys):
             row["group"] = g
             row["comments"] = len(i["comments"]) if isinstance(i.get("comments"), list) else 0
             row["cost"] = _cost(row["cost"])
+            row["asks"] = i.get("asks") is True   # D-25: a bool only; a question text becomes False and stays here
             rows.append(row)
     return rows
+
+
+def asking(status):
+    """The session ids that ask you, from the dict t.live_status() returns; the page server joins them, not this
+    module. Any other shape gives an empty set."""
+    sessions = status.get("sessions") if isinstance(status, dict) else None
+    if not isinstance(sessions, dict):
+        return frozenset()
+    return frozenset(sid for sid, e in sessions.items()
+                     if isinstance(e, dict) and isinstance(e.get("asks"), str) and e["asks"])
 
 
 def _cost(v):
@@ -164,11 +178,11 @@ def snapshot_hash(doc):
                                      separators=(",", ":"), ensure_ascii=False).encode("utf-8")).hexdigest()
 
 
-def _shared_config():
-    """(cfg, problem, found) from the shared tracker-config.json, the file tracker_web.areas() reads. Unlike
+def shared_config(path=None):
+    """(cfg, problem, found) from the shared tracker-config.json (or path), the file tracker_web.areas() reads. Unlike
     t.read_config() a broken file (also one that exists but is blank, or is not a JSON object) is a problem, not {},
     so exclude_areas is never dropped silently; only a missing file is "no config". Never writes."""
-    p = t.shared_path("tracker-config.json")
+    p = path or t.shared_path("tracker-config.json")
     try:
         with open(p, encoding="utf-8-sig") as f:
             text = f.read()
@@ -180,7 +194,7 @@ def _shared_config():
         return {}, _CONFIG_PROBLEM, True
     try:
         cfg = json.loads(text)
-    except ValueError:
+    except (ValueError, RecursionError):
         return {}, _CONFIG_PROBLEM, True
     if not isinstance(cfg, dict):
         return {}, _CONFIG_PROBLEM, True
@@ -196,7 +210,7 @@ def make_doc(snap, cfg=None, info=None):
     areas = areas if isinstance(areas, list) else []
     problem = ""
     if cfg is None:
-        cfg, problem, found = _shared_config()
+        cfg, problem, found = shared_config()
         if not found and areas:   # the file changed between snapshot()'s areas() read and this one
             problem = _CONFIG_PROBLEM
     if not isinstance(cfg, dict):

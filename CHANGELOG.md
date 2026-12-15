@@ -45,6 +45,42 @@
   and keeps each hub's push state.
 - `areas --suggest --write` writes `tracker-config.json` through a temp file, so it is never seen half-written.
 - README: the tracker now promises no network unless you configure a hub.
+- Hub mode (README "Hub mode"): this machine can collect the session lists of your other machines.
+  `python tracker.py hub-serve --add-machine <label>` adds one and prints its token once, inside the command to run on
+  that machine; `hub-serve --remove-machine <label>` removes one; `hub-serve` lists them, never with a token. The
+  tokens' SHA-256 hashes and the viewer key are in `tracker-hub.json`, the received lists in
+  `tracker-hub-snapshots.json`.
+- The page server listens on the network only in hub mode, which is decided when it starts (Restart server applies a
+  change). Other machines then reach only `POST /api/push` and, with the viewer key, `/all` and `/api/all`; everything
+  else answers them 403. Without hub mode nothing changes.
+- New read-only page `/all` in hub mode: the sessions of every machine, this one's first, with a Machines filter, the
+  "asks you" badge and Copy resume. A machine with no contact for 10 minutes is greyed. From another machine it needs
+  the viewer key: `hub-serve --viewer-key` prints it with the link, and `--viewer-key --new` replaces it, which refuses
+  the old key and every browser that used it.
+- A hub answers a push with 200 (stored), 204 (unchanged heartbeat), 400 (bad body), 401 (unknown token, logged once
+  per address per hour), 403 (the token is bound to another machine), 409 (send the full list), 413 (above 2 MB) or
+  503 (the token's first binding could not be written).
+- A machine whose `tracker-machine.json` is a copy of the hub's is refused (403, `same machine id as this hub`, one
+  line per hour in `tracker.log`), because `/all` could not show it. Its Check connection and status line say so; the
+  fix is in README, Troubleshooting.
+- `hub-serve` and the page server change `tracker-hub.json` one at a time (a lock on `tracker-hub.lock`), so a removed
+  machine stays removed. `hub-serve` says when it could not get the lock within 5 s, and then changes nothing.
+- Limits for requests from the network: 64 KB of headers within 15 s, 60 s for a whole request, 8 at once from one
+  address and 32 in all. A push's token is checked before its body is read, and the body of a refused push is not kept.
+- When `exclude_areas` or `ignore` hid rows and `tracker-config.json` is now missing, blank or broken, `/all` shows
+  none of this machine's rows and says why, also after a restart (`tracker-hub-exclude.txt` remembers it).
+- Windows: the page server takes its port exclusively, so a server started before hub mode was turned on and one
+  started after it cannot run side by side.
+- `hub-serve --viewer-key` prints a viewer key only when the page server takes it; for a hand-typed key that a cookie
+  cannot hold it says to run `--viewer-key --new`.
+- `/all` offers no Copy resume for a command with a control character or a line break in it, and says so on the row.
+- `/all`: the State column shows its whole text at every window width, on two lines where it does not fit on one.
+- A hub that answers a heartbeat with 409 gets the full list at the next send, and no error is shown.
+- Page: **Check connection** next to Sync now tests each hub and its token (`reachable, token ok`,
+  `token refused (HTTP 401)`, `not reachable`); in hub mode an All machines link opens `/all`, and a note says when a
+  hub mode change waits for Restart server.
+- Rows sent to a hub carry `asks`, whether the session asks you something: yes or no, never the question. This changes
+  every list once, so each hub gets one full list after the update.
 
 ## v1.10.0 (2026-12-12)
 

@@ -365,7 +365,7 @@ class TracerPush(RealServer):
         self.assertRegex(body["sent"], UTC_ISO)
         self.assertEqual([r["id"] for r in body["rows"]], ["wp-t1"])
         self.assertEqual(body["rows"][0]["group"], "notparked")
-        self.assertEqual(len(body["rows"][0]), 23)
+        self.assertEqual(len(body["rows"][0]), 24)
 
         def last_ok():
             snap, _ = self.sessions()
@@ -580,8 +580,8 @@ class PushDocument(InProc):
             self.assertIn(sid, everything)
         item = next(i for i in items_of(tracker_web.snapshot(False, True)) if i["id"] == "wp-c")
         row = doc["rows"][0]
-        self.assertEqual(row, dict({k: item[k] for k in KEPT}, group="parked", comments=1))
-        self.assertEqual(len(row), 23)
+        self.assertEqual(row, dict({k: item[k] for k in KEPT}, group="parked", comments=1, asks=False))
+        self.assertEqual(len(row), 24)
         self.assertIs(type(row["comments"]), int)
         self.assertEqual(row["prev"], ["wp-a", "wp-b"])
         self.assertEqual(len(row["artifacts"]), 2)

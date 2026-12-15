@@ -1,12 +1,21 @@
 """Browser view for tracker.py: python tracker.py serve
 
-Serves one page on http://127.0.0.1:<port> (default 47321, env TRACKER_PORT). Local only:
-binds 127.0.0.1, rejects other Host headers, and POSTs need the per-run token in the page.
+Serves one page on http://127.0.0.1:<port> (default 47321, env TRACKER_PORT). It
+binds 127.0.0.1 unless hub mode is on: tracker-hub.json lists at least one machine when the server starts (`python
+tracker.py hub-serve`). Then it binds 0.0.0.0, and only /api/push and the read-only /all (with /api/all, its data) are
+reachable from the network: POST /api/push, where other machines send their snapshots, checked by its Bearer machine
+token; GET /all, the sessions of every machine, by the viewer key or the cookie it sets. Any other request from the
+network is answered 403, whatever its Host header. Requests from this machine are refused with another Host header, and
+their POSTs need the per-run token in the page (/api/push its machine token instead). See README "Hub mode" for
+set-up, the viewer key and the firewall.
 Reads the same files as `tracker.py list`, plus the sessions' transcripts for the links of artifacts they
 published (and, after `tracker.py wsl-setup`, the same files of one WSL user through \\wsl.localhost,
 unless the page's WSL box is unticked); the only writes are the Dismiss buttons, the row comments (POST /api/comment, tracker-comments.json), diff-warnings.json (warnings from watched Windows diff runs,
 until dismissed), tracker-machine.json (this machine's id, label and time zone: created once at start, after the
-port is bound, in the default Claude folder when it does not exist, never rewritten) and Back up now (POST
+port is bound, in the default Claude folder when it does not exist, never rewritten), in hub mode through
+tracker_hub the latest snapshot of each machine (tracker-hub-snapshots.json: read at start, flushed on stop and
+restart), the machine a token belongs to (machine_id in tracker-hub.json, under the lock file tracker-hub.lock) and the
+note that tracker-config.json hides rows from /all (tracker-hub-exclude.txt, own_config), and Back up now (POST
 /api/backup), which runs
 `tracker.py backup`: git commits and pushes to the private backup repo. Clicking a folder (POST /api/open) opens
 that session's own folder in File Explorer (os.startfile); Show diff (POST /api/diff) runs the diff command (docs/diff-provider.md; default `git pushdiff`) in that
@@ -30,7 +39,8 @@ this server has closed its port (restart_self, CREATE_NO_WINDOW, never detached)
 tracker-config.json) and a token for a hub in tracker-machine.json ("hub_tokens"), the page server sends this
 machine's snapshot to each such hub: a push thread, started at server start only then, on every OS, and joined
 before a restart, sends it at start, when it changed (checked every 30 s) and as a small heartbeat every 5 minutes,
-and Sync now (POST /api/sync) sends it at once. GET /api/sessions then carries each hub's status ("hubs": host, last
+and Sync now (POST /api/sync) sends it at once. Check connection (POST /api/check) sends each such hub a heartbeat (the
+whole snapshot where the hub has none or an old one) and answers one line per hub within 12 s. GET /api/sessions then carries each hub's status ("hubs": host, last
 contact, error and the token flag, never the URL or the token). Every such send goes through tracker_push.post to
 that hub's URL and to nothing else. With no tokened hub there is no push thread and no connection. Nothing else
 calls out, starts or ends a process. Runs until log-off or the page's Stop server button (POST /api/stop). If a tracker page is already
@@ -38,6 +48,7 @@ running on the port, it just shows the page and exits.
 """
 import base64
 import datetime as dt
+import io
 import json
 import os
 import pathlib
@@ -45,6 +56,7 @@ import posixpath
 import re
 import secrets
 import shutil
+import socket
 import subprocess
 import sys
 import tempfile
@@ -57,12 +69,29 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import tracker as t
 import tracker_push as tp
 import tracker_snapshot as ts
+import tracker_hub as th
 
 DEFAULT_PORT = 47321
 PORT = int(os.environ.get("TRACKER_PORT") or DEFAULT_PORT)
 TOKEN = secrets.token_urlsafe(16)
 RUN = secrets.token_hex(8)   # names this server run (not a secret): a page from an earlier run reloads itself
 PUSH = tp.PushState()   # the hubs' push state of this server process: a restart (a new process) starts empty
+HUB = th.Hub()          # what other machines pushed here (hub mode); reads nothing until it is loaded
+HUB_ON = False          # hub mode, decided once when the server starts: the bind address and the network routes
+_NOREF = (("Referrer-Policy", "no-referrer"),)   # on every /all and /api/all answer: the address may hold ?key=
+_NET_TIMEOUT = 60       # seconds a socket read or write may take while hub mode is on: an idle client is dropped
+# Limits for a network client (never for one on this machine). A sender gives up on its own after 10 s without progress
+# (tracker_push.REQUEST_TIMEOUT); a full 2 MB push inside _READ_TIME needs 35 KB/s.
+_HEAD_TIME = 15         # seconds until the request line and the headers are in, however slowly they arrive
+_READ_TIME = 60         # seconds until the whole request is in, counted from the connection
+_HEAD_MAX = 65536       # bytes of request line and headers
+_NET_MAX = 32           # network requests served at once, each with one thread and at most one push body (64 MB in all)
+_NET_MAX_ADDR = 8       # of those from one address, so one laptop cannot keep the others out
+_net_open = {}          # client address -> its network requests being served
+_net_lock = threading.Lock()   # guards _net_open
+_HUB_JOIN = 5           # seconds a closing server waits for pushes still being received
+_hub_state = {"busy": 0, "closed": False}   # pushes inside HUB.receive; closed: no more are let in
+_hub_cv = threading.Condition()             # guards _hub_state
 
 
 def iso(v):
@@ -140,12 +169,45 @@ def snapshot(show_all=False, wsl=True, local=True):
     hubs = t.hub_list()
     if hubs:   # D-24: host, last contact, error and a token flag per hub; never the URL or the token
         out["hubs"] = tp.hub_status(PUSH, hubs)
+    mode = th.hub_mode()
+    if HUB_ON or mode:   # restart: the hub file asks for another mode than this run started with
+        out["hub"] = {"on": HUB_ON, "restart": mode != HUB_ON}
     return out
 
 
 _push_seen = {}              # push_doc's log-once memory
 _push_wsl = {}               # D-35: {"groups": {group: [WSL snapshot items]}} of the last build that read WSL
 _push_wsl_lock = threading.Lock()   # taken only by push_doc (never by snapshot(), hub_status or a request)
+
+
+def _push_snap(cfg, keep=True):
+    """The snapshot a push is made from, with the areas and "ignore" of cfg (the send's own read, not snapshot()'s).
+    keep=False, for this machine's own rows on /all: without the WSL rows kept for the push, which are neither read nor changed."""
+    fresh = time.time() - _page_wsl[0] < PAGE_WSL_FRESH
+    snap = snapshot(False, wsl=fresh, local=False)
+    asking = ts.asking(t.live_status(wsl=fresh))
+    for items in snap["groups"].values():
+        for i in items:
+            i["asks"] = i.get("id") in asking   # only this yes or no leaves the machine, never the question
+    if keep:   # kept WSL rows keep the asks they were read with, so closing the page changes nothing
+        groups = snap["groups"]
+        if fresh:
+            kept = {g: [i for i in items if i.get("host") == "wsl"] for g, items in groups.items()}
+            with _push_wsl_lock:
+                _push_wsl["groups"] = kept
+        else:
+            with _push_wsl_lock:
+                kept = _push_wsl.get("groups") or {}
+        merged = {g: [i for i in items if i.get("host") != "wsl"] + list(kept.get(g, []))
+                  for g, items in groups.items()}
+        _sort_groups(merged)
+        snap["groups"] = merged
+    pats = t.ignore_patterns(cfg)   # t.collect read the file by itself: it may have been missing at that moment
+    if pats:
+        snap["groups"] = {g: [i for i in items if not t.ignored(i.get("cwd"), pats)]
+                          for g, items in snap["groups"].items()}
+    snap["areas"] = areas(cfg)
+    return snap
 
 
 def push_doc(cfg=None):
@@ -161,22 +223,7 @@ def push_doc(cfg=None):
             cfg, _, problem = t.push_config()
             if cfg is None:
                 return None, None, problem
-        fresh = time.time() - _page_wsl[0] < PAGE_WSL_FRESH
-        snap = snapshot(False, wsl=fresh, local=False)
-        groups = snap["groups"]
-        if fresh:
-            kept = {g: [i for i in items if i.get("host") == "wsl"] for g, items in groups.items()}
-            with _push_wsl_lock:
-                _push_wsl["groups"] = kept
-        else:
-            with _push_wsl_lock:
-                kept = _push_wsl.get("groups") or {}
-        merged = {g: [i for i in items if i.get("host") != "wsl"] + list(kept.get(g, []))
-                  for g, items in groups.items()}
-        _sort_groups(merged)
-        snap["groups"] = merged
-        snap["areas"] = areas(cfg)   # the areas of the send's own read, not of snapshot()'s
-        result = ts.make_doc(snap, cfg)
+        result = ts.make_doc(_push_snap(cfg), cfg)
     except Exception as e:
         if _push_seen.get("bad") != repr(e):   # once per new problem, not on every 30 s tick
             _push_seen["bad"] = repr(e)
@@ -201,6 +248,121 @@ def push_reader():
             return None, None, t.CONFIG_UNREADABLE
         return push_doc(box[0])
     return build, hubs
+
+
+_all_seen = {}   # own_block's log-once memory
+_own_lock = threading.Lock()   # own_config runs one call at a time (request threads, the start, the owner's page)
+
+
+def own_config():
+    """(cfg, problem) for this machine's rows on /all, from one read of tracker-config.json. A file that never existed
+    excludes nothing: ({}, ""). One that hid rows ("exclude_areas", "ignore") when it was last read and is missing now
+    (an editor saving it, or deleted) is a problem, also when the server started meanwhile or another file would be read instead: the rows it
+    hid must not appear. When another file is read, the remembered one must also parse; only when it is gone or cannot
+    be opened (_remembered_read) and the file read is the one in default_home() (~/.claude moved) does that file
+    decide. The hub's server calls this also
+    at its start and for the owner's page, to remember that. One call at a time: a call holding an older config must
+    not remove the note a call with a newer one just wrote."""
+    with _own_lock:
+        return _own_config()
+
+
+def _own_config():
+    path = t.shared_path("tracker-config.json")
+    cfg, problem, found = ts.shared_config(path)
+    if problem:
+        return None, problem
+    noted = th.remembered_exclusion()
+    hiding = noted or _all_seen.get("exclude")
+    if hiding:
+        other = t.norm(hiding) != t.norm(path)
+        named = f" ({hiding} hid rows when it was last read)" if other else ""
+        gone = t.CONFIG_MISSING + named
+        if not found:
+            return None, gone
+        if other:
+            # another file is read now (in a profile session a blank or broken default file makes shared_path()
+            # read the profile's own one): the remembered file must itself be readable, or the rows it hid stay
+            # hidden. One exception: the remembered file is gone or cannot be opened (another Windows user's
+            # folder, a drive that is not ready) and the file read now is the one in default_home(), found and
+            # valid: ~/.claude moved (a new laptop, another user name), and its file decides
+            there, why = _remembered_read(hiding)
+            if why:
+                return None, why
+            if there != "ok" and t.norm(path) != t.norm(os.path.join(t.default_home(), "tracker-config.json")):
+                return None, gone if there == "gone" else t.CONFIG_UNREADABLE + named
+    now = path if cfg.get("exclude_areas") or t.ignore_patterns(cfg) else None
+    _all_seen["exclude"] = now   # in case the note cannot be written
+    if now != noted:
+        why = th.remember_exclusion(now)
+        if why and not _all_seen.get("exclude_bad"):
+            _all_seen["exclude_bad"] = True
+            t.log(f"web /api/all: {th.EXCLUDE_FILE} cannot be written: {why}")
+    return cfg, ""
+
+
+def _remembered_read(path):
+    """(state, problem) of the remembered config file, from one read: ("ok", "") when it parses to a JSON object,
+    ("gone", "") when it does not exist, ("unreadable", "") when it exists but cannot be opened or read (OSError:
+    access denied, a drive that is not ready), and ("broken", CONFIG_UNREADABLE) when it is blank or not valid JSON
+    (ts.shared_config's rule, which does not tell an OSError from a broken file)."""
+    try:
+        with open(path, encoding="utf-8-sig") as f:
+            text = f.read()
+    except FileNotFoundError:
+        return "gone", ""
+    except OSError:
+        return "unreadable", ""
+    except ValueError:   # not UTF-8: the file is there and broken
+        return "broken", t.CONFIG_UNREADABLE
+    try:
+        cfg = json.loads(text) if text.strip() else None
+    except (ValueError, RecursionError):
+        cfg = None
+    return ("ok", "") if isinstance(cfg, dict) else ("broken", t.CONFIG_UNREADABLE)
+
+
+def own_block():
+    """This machine's block of /api/all, built live and never from the store. Its rows go through make_doc like a
+    push, so viewers see what a hub would get: exclude_areas applies, and any doubt about it shows no rows
+    (own_config)."""
+    info = t.read_machine()[0]
+    label = t.machine_label()
+    try:
+        cfg, problem = own_config()
+        doc = None
+        if not problem:
+            doc, _, problem = ts.make_doc(_push_snap(cfg, keep=False), cfg)
+        _all_seen.pop("bad", None)
+    except Exception as e:
+        if _all_seen.get("bad") != repr(e):   # once per new problem, not on every 30 s poll of every viewer
+            _all_seen["bad"] = repr(e)
+            t.log(f"web /api/all: own rows failed: {e!r}")
+        doc, problem = None, "snapshot failed, see tracker.log"
+    return {"id": info["id"] if info else "", "label": label, "own": True, "sender_label": label,
+            "timezone": doc["machine"]["timezone"] if doc else "UTC",
+            "version": doc["version"] if doc else ts.tracker_version(),
+            "last_contact": None, "received": None, "stale": False, "problem": problem or "",
+            "rows": [{k: r.get(k) for k in th.ROW_KEYS} for r in doc["rows"]] if doc and not problem else []}
+
+
+def wsl_idle():
+    """True when this machine has WSL set up (tracker-wsl.json) and its WSL sessions are not read now: the main page
+    with its WSL box ticked has not asked within PAGE_WSL_FRESH seconds (_push_snap's rule), so /all has none of
+    them. Approved as is (review 1 item 1); the page only says so."""
+    return time.time() - _page_wsl[0] >= PAGE_WSL_FRESH and t.wsl_config() is not None
+
+
+def all_answer(network=False):
+    """GET /api/all: this machine first, then every machine that pushed here. wsl_idle: wsl_idle(), only for a
+    loopback request (network False): it would tell a network viewer when the owner has the main page open, and that
+    WSL is set up (review 3 item 3). The page shows its note only for wsl_idle === true, so no key shows nothing."""
+    own = own_block()
+    answer = {"generated": t.stamp(), "stale_after": th.STALE_AFTER}
+    if not network:
+        answer["wsl_idle"] = wsl_idle()
+    answer["machines"] = [own] + HUB.view(skip=own["id"] or None)
+    return answer
 
 
 _areas_seen = {}
@@ -1283,8 +1445,108 @@ def backup():
         BACKUP_LOCK.release()
 
 
+def _hub_close(timeout=None):
+    """Let no more pushes in (they are answered 503) and wait for the ones being received, so that nothing is written
+    after the flush that follows; server_close() does not wait for request threads. False when one is still running
+    after timeout (_HUB_JOIN) seconds."""
+    with _hub_cv:
+        _hub_state["closed"] = True
+        return _hub_cv.wait_for(lambda: _hub_state["busy"] == 0, _HUB_JOIN if timeout is None else timeout)
+
+
+def _net_enter(addr):
+    """Take a place for a network request; False when none is free."""
+    with _net_lock:
+        if _net_open.get(addr, 0) >= _NET_MAX_ADDR or sum(_net_open.values()) >= _NET_MAX:
+            return False
+        _net_open[addr] = _net_open.get(addr, 0) + 1
+        return True
+
+
+def _net_leave(addr):
+    with _net_lock:
+        _net_open[addr] -= 1
+        if not _net_open[addr]:
+            del _net_open[addr]
+
+
+class _NetReader(io.RawIOBase):
+    """What a network client sends, with a limit on the whole time: a socket timeout alone starts again with every byte
+    that arrives. First the limits of the request line and headers; body() moves on to those of the whole request."""
+
+    def __init__(self, sock):
+        self._sock = sock
+        self._start = time.monotonic()
+        self._until = self._start + _HEAD_TIME
+        self._room = _HEAD_MAX   # bytes that may still arrive; None: no limit (the caller knows how much it reads)
+
+    def body(self):
+        self._until, self._room = self._start + _READ_TIME, None
+
+    def readable(self):
+        return True
+
+    def readinto(self, b):
+        left = self._until - time.monotonic()
+        if left <= 0:
+            raise socket.timeout("request too slow")
+        if self._room is not None:
+            if not self._room:
+                raise ConnectionAbortedError("headers too large")
+            b = memoryview(b)[:self._room]
+        self._sock.settimeout(min(left, _NET_TIMEOUT))
+        try:
+            n = self._sock.recv_into(b)
+        finally:
+            self._sock.settimeout(_NET_TIMEOUT)   # for the answer: one send has this long in all
+        if self._room is not None:
+            self._room -= n
+        return n
+
+
 class Handler(BaseHTTPRequestHandler):
+    """A request from a network client (th.is_network: any address that is not loopback) is refused with 403 before
+    anything else is looked at, its Host header included, unless it is POST /api/push, GET /all or GET /api/all while
+    hub mode is on: _push, _viewer. parse_request refuses the methods that have no do_ function, do_GET and do_POST
+    the rest."""
     server_version = "tracker"
+
+    def setup(self):
+        if HUB_ON:
+            self.timeout = _NET_TIMEOUT
+        super().setup()
+        self._net_reader = None
+        if th.is_network(self._client_ip()):
+            self.rfile.close()
+            self._net_reader = _NetReader(self.connection)
+            self.rfile = io.BufferedReader(self._net_reader)
+
+    def handle(self):
+        """A network request is served only when a place is free, else its connection is closed unread. Requests from
+        this machine take no place, so the network cannot keep the owner from the page."""
+        if self._net_reader is None:
+            return super().handle()
+        addr = self._client_ip()
+        if not _net_enter(addr):
+            if not _all_seen.get("busy"):   # once per run: a flood must not fill the log
+                _all_seen["busy"] = True
+                t.log(f"web: too many network requests at once, one from {addr} closed unanswered (at most "
+                      f"{_NET_MAX_ADDR} per address, {_NET_MAX} in all; logged once per run)")
+            return None
+        try:
+            return super().handle()
+        finally:
+            _net_leave(addr)
+
+    def parse_request(self):
+        if not super().parse_request():
+            return False
+        if self._net_reader is not None:
+            self._net_reader.body()
+        if self.command in ("GET", "POST") or not th.is_network(self._client_ip()):
+            return True   # on loopback another method gets the library's 501
+        self._refuse()
+        return False      # answered
 
     def log_message(self, *a):
         pass
@@ -1292,22 +1554,115 @@ class Handler(BaseHTTPRequestHandler):
     def _host_ok(self):
         return self.headers.get("Host", "") in (f"127.0.0.1:{PORT}", f"localhost:{PORT}")
 
-    def _send(self, code, body, ctype="application/json"):
+    def _client_ip(self):
+        return self.client_address[0]
+
+    def _send(self, code, body, ctype="application/json", headers=()):
         data = body if isinstance(body, bytes) else body.encode("utf-8")
         self.send_response(code)
         self.send_header("Content-Type", ctype if ctype.startswith("image/") else ctype + "; charset=utf-8")
         self.send_header("Content-Length", str(len(data)))
         self.send_header("Cache-Control", "no-store")
         self.send_header("X-Content-Type-Options", "nosniff")
+        for name, value in headers:
+            self.send_header(name, value)
         self.end_headers()
         self.wfile.write(data)
 
+    def _refuse(self):
+        """403, after reading the body (see do_POST)."""
+        try:
+            n = min(max(int(self.headers.get("Content-Length") or 0), 0), 10000)
+        except ValueError:
+            n = 0
+        if n:
+            self.rfile.read(n)
+        self._send(403, '{"error":"forbidden"}')
+
+    def _viewer(self, query):
+        """(ok, set_cookie) of th.viewer_ok for this network request. Without a usable hub file there is no key and
+        nobody gets in. Nor with a key th.key_ok refuses; the answer is the same 401."""
+        data, _ = th.read_hub()
+        key = data["viewer_key"] if data else None
+        if key and not th.key_ok(key):
+            if not _all_seen.get("key"):   # once per run: a viewer must not be able to flood the log
+                _all_seen["key"] = True
+                t.log("web: " + th.KEY_PROBLEM)
+            key = None
+        return th.viewer_ok(key, query, self.headers.get("Cookie"))
+
+    def _all_get(self, route, headers=()):
+        """Answer GET /all (the page as it is on disk: it holds no token) or GET /api/all; the caller has decided
+        that this client may see them."""
+        try:
+            code, ctype = 200, "text/html" if route == "/all" else "application/json"
+            body = all_page() if route == "/all" else json.dumps(all_answer(th.is_network(self._client_ip())))
+        except Exception as e:
+            t.log(f"web {route} error: {e!r}")
+            code, ctype, body, headers = 500, "application/json", '{"error":"error, see tracker.log"}', ()
+        self._send(code, body, ctype, _NOREF + tuple(headers))
+
+    def _drain(self, n):
+        """Read and drop n bytes of body: on Windows, closing a socket with unread data resets the connection, and the
+        client would not see the answer."""
+        while n > 0:
+            got = len(self.rfile.read(min(n, 65536)))
+            n = n - got if got else 0
+
+    def _push(self, network):
+        """POST /api/push: a snapshot or heartbeat from another machine. Its size, Host and Bearer token are judged
+        from the headers, so the body of a push that is refused for one of them is dropped, never kept; HUB.receive
+        then checks the token again with the body. The page token is never asked here (a sender has none). The Host
+        is checked only on loopback (DNS rebinding): a sender on the network uses this machine's name."""
+        try:
+            n = max(int(self.headers.get("Content-Length") or 0), 0)   # a negative read would wait for the client
+        except ValueError:
+            n = 0
+        if n > th.PUSH_MAX:
+            if n <= 2 * th.PUSH_MAX:
+                self._drain(n)
+            else:
+                self.close_connection = True
+            return self._send(413, '{"error":"too large"}')
+        if not network and not self._host_ok():
+            self._drain(n)
+            return self._send(403, '{"error":"forbidden"}')
+        if not HUB.authorize(self.headers.get("Authorization"), self._client_ip()):
+            self._drain(n)
+            return self._send(401, '{"error":"token"}')
+        raw = self.rfile.read(n) if n else b""
+        with _hub_cv:
+            closed = _hub_state["closed"]
+            if not closed:
+                _hub_state["busy"] += 1
+        if closed:
+            return self._send(503, '{"error":"hub stopping"}')
+        try:
+            status, answer = HUB.receive(self.headers.get("Authorization"), raw, self._client_ip())
+        except Exception as e:
+            t.log(f"web /api/push error: {e!r}")
+            status, answer = 500, {"error": "error, see tracker.log"}
+        finally:
+            with _hub_cv:
+                _hub_state["busy"] -= 1
+                _hub_cv.notify_all()
+        self._send(status, b"" if status == 204 else json.dumps(answer))
+
     def do_GET(self):
+        route, _, query = self.path.partition("?")
+        if th.is_network(self._client_ip()):
+            if not HUB_ON or route not in ("/all", "/api/all"):
+                return self._refuse()
+            ok, cookie = self._viewer(query)
+            if not ok:   # one answer for a missing and a wrong key
+                return self._send(401, '{"error":"viewer key"}', headers=_NOREF)
+            return self._all_get(route, (("Set-Cookie", cookie),) if cookie else ())
         if not self._host_ok():
             return self._send(403, '{"error":"host"}')
-        route, _, query = self.path.partition("?")
         if route in ("/", "/index.html"):
             return self._send(200, page().replace("__TOKEN__", TOKEN).replace("__RUN__", RUN), "text/html")
+        if HUB_ON and route in ("/all", "/api/all"):
+            return self._all_get(route)
         wsl = "wsl=0" not in query.split("&")
         if wsl and route in ("/api/sessions", "/api/status"):
             _page_wsl[0] = time.time()   # the WSL box is ticked: notifications may read WSL too
@@ -1318,6 +1673,8 @@ class Handler(BaseHTTPRequestHandler):
         if route == "/sw.js":
             return self._send(200, SERVICE_WORKER, "text/javascript")
         if route == "/api/sessions":
+            if HUB_ON:
+                own_config()   # only to remember that rows are hidden from /all
             return self._send(200, json.dumps(snapshot("all=1" in query.split("&"), wsl), default=str))
         if route == "/api/status":
             return self._send(200, json.dumps(t.live_status(wsl=wsl)))
@@ -1326,6 +1683,11 @@ class Handler(BaseHTTPRequestHandler):
         self._send(404, '{"error":"not found"}')
 
     def do_POST(self):
+        network = th.is_network(self._client_ip())
+        if HUB_ON and self.path == "/api/push":
+            return self._push(network)
+        if network:
+            return self._refuse()
         # Read the body before any answer: on Windows, closing a socket with unread data resets the connection,
         # so a refused request would reach the client as "connection reset" instead of 403.
         try:
@@ -1370,6 +1732,22 @@ class Handler(BaseHTTPRequestHandler):
                                          "hubs": results}
             except Exception as e:
                 t.log(f"web /api/sync error: {e!r}")
+                code, answer = 400, {"ok": False, "message": "error, see tracker.log", "hubs": []}
+            return self._send(code, json.dumps(answer))
+        if self.path == "/api/check":   # Check connection (D-29): one line per hub; body ignored
+            try:
+                cfg, hubs, problem = t.push_config()
+                if cfg is None:
+                    code, answer = 400, {"ok": False, "message": problem, "hubs": []}
+                elif not hubs:
+                    code, answer = 400, {"ok": False, "message": "no hubs configured", "hubs": []}
+                else:
+                    results = tp.check_now(PUSH, lambda: push_doc(cfg), hubs)   # one result per hub, in hub order
+                    mine = [r for h, r in zip(hubs, results) if h.get("token")]
+                    code, answer = 200, {"ok": bool(mine) and all(r.get("ok") is True for r in mine),
+                                         "hubs": results}
+            except Exception as e:
+                t.log(f"web /api/check error: {e!r}")
                 code, answer = 400, {"ok": False, "message": "error, see tracker.log", "hubs": []}
             return self._send(code, json.dumps(answer))
         if self.path == "/api/asks-test":
@@ -1879,6 +2257,13 @@ class Server(ThreadingHTTPServer):
     # SO_REUSEADDR on Windows would let a second server bind the port of a running one.
     allow_reuse_address = os.name != "nt"
 
+    def server_bind(self):
+        """Windows also lets one program bind 127.0.0.1 and another 0.0.0.0 on the same port: a server from before hub
+        mode and one from after it would both run. SO_EXCLUSIVEADDRUSE refuses that, whichever comes first."""
+        if os.name == "nt":
+            self.socket.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+        super().server_bind()
+
     def handle_error(self, request, client_address):
         """A request that failed: a page that went away (reload, closed window) is normal and says nothing; anything
         else goes to tracker.log, not to stderr (under pythonw there is none, and after a restart it is
@@ -1993,6 +2378,10 @@ def serve(args):
 
 
 def _serve(args):
+    global HUB_ON
+    HUB_ON = th.hub_mode()   # once, before the bind: a machine added or removed later needs a restart
+    _hub_state["closed"] = False
+    host = "0.0.0.0" if HUB_ON else "127.0.0.1"
     url = f"http://127.0.0.1:{PORT}/"
     for attempt in range(5):
         if already_running():
@@ -2002,7 +2391,7 @@ def _serve(args):
                 say(f"Already running: {url}")
             return 0
         try:
-            server = Server(("127.0.0.1", PORT), Handler)
+            server = Server((host, PORT), Handler)
             break
         except OSError:  # another server is just starting, or the old one is just stopping
             if attempt == 4:
@@ -2017,6 +2406,12 @@ def _serve(args):
     except Exception as e:
         t.log(f"page server: cannot create {t.MACHINE_FILE}: {e!r}")
     sweep_temp()
+    if HUB_ON:
+        HUB.load()
+        own_config()
+        text = f"hub mode on: /api/push and /all are reachable from the network on port {PORT}"
+        t.log("page server: " + text)
+        say(text[0].upper() + text[1:])
     say(f"Claude sessions page: {url}  (runs until log-off, Settings > Stop server on the page, or Ctrl+C;"
         " Settings > Restart server restarts it)")
     if "--no-browser" not in args:
@@ -2045,6 +2440,12 @@ def _serve(args):
     finally:
         stop.set()
         server.server_close()
+        if HUB_ON:   # on every way out, and before restart_self: the new server reads the store at its start
+            try:
+                _hub_close()
+                HUB.flush()
+            except Exception as e:
+                t.log(f"page server: hub store not saved: {e!r}")
     if getattr(server, "restart", False):
         try:
             if watcher:
@@ -2062,4 +2463,10 @@ def _serve(args):
 def page():
     """The page template (tracker_page.html next to this file), read on each request."""
     with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "tracker_page.html"), encoding="utf-8") as f:
+        return f.read()
+
+
+def all_page():
+    """The merged page (tracker_all.html next to this file) as bytes, read on each request and served unchanged."""
+    with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "tracker_all.html"), "rb") as f:
         return f.read()

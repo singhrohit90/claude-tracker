@@ -1,0 +1,149 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<title>Claude sessions - all machines</title>
+<script>/* theme chosen with the Light / System / Dark switch; set before the first paint so the page does not flash */
+try{const t=localStorage.getItem("theme");if(t==="light"||t==="dark")document.documentElement.dataset.theme=t}catch(e){}</script>
+<style>
+:root{color-scheme:light dark}:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+:root{--bg:#f6f7f9;--card:#fff;--ink:#1d2330;--muted:#667085;--line:#e4e7ec;--hover:#eef1f6;--accent:#3b5bdb;
+--park:#f79009;--warn:#d92d20;--mono:ui-monospace,Consolas,monospace}
+@media (prefers-color-scheme:dark){:root:not([data-theme=light]){--bg:#0f1218;--card:#171b23;--ink:#e6e9ef;--muted:#98a2b3;
+--line:#262c38;--hover:#1e2430;--accent:#7c95ff}}
+:root[data-theme=dark]{--bg:#0f1218;--card:#171b23;--ink:#e6e9ef;--muted:#98a2b3;
+--line:#262c38;--hover:#1e2430;--accent:#7c95ff}
+*{box-sizing:border-box}html{scrollbar-gutter:stable}body{margin:0;background:var(--bg);color:var(--ink);
+font:14px/1.45 system-ui,-apple-system,"Segoe UI",sans-serif}
+header{padding:12px 8px 4px}h1{font-size:18px;margin:0 0 8px}
+/* No display here: the script shows and hides this line with the hidden attribute, which a display value would beat. */
+#banner{background:var(--warn);color:#fff;padding:8px;font-size:13px;overflow-wrap:anywhere}
+.chips{display:flex;flex-wrap:wrap;gap:6px}
+.chip{display:inline-flex;align-items:center;gap:6px;min-width:0;max-width:100%;border:1px solid var(--line);border-radius:999px;
+padding:3px 8px;background:var(--card);cursor:pointer;font-size:12px}
+.chip.stale{opacity:.55}.chip input{flex:none;margin:0}.chip b{flex:none}
+.mlabel{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.lc{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--muted)}
+main{padding:4px 8px 48px}
+.problem{color:var(--warn);font-size:13px;margin-top:8px;overflow-wrap:anywhere}
+.wslnote{color:var(--muted);font-size:13px;margin-top:8px;overflow-wrap:anywhere}
+.keymsg{margin:24px 0;overflow-wrap:anywhere}
+section h2{font-size:12px;text-transform:uppercase;letter-spacing:.06em;color:var(--muted);margin:20px 0 6px}
+.list{background:var(--card);border:1px solid var(--line);border-radius:10px;overflow:hidden}
+/* Layouts: the base is the narrowest (500 px up, no folder); each wider one is a min-width rule. The track minimums,
+   gaps and paddings must fit the window: tests/test_page_all.py adds them up on both sides of every breakpoint.
+   Write cell rules as .x, .x.y or .line>.x only, the forms that test reads. */
+.line{display:grid;grid-template-columns:minmax(56px,1fr) minmax(80px,1.5fr) 98px 92px minmax(96px,180px);
+gap:6px;align-items:center;padding:8px 8px}
+.line+.line{border-top:1px solid var(--line)}.line.stale{opacity:.55}
+.mach{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:12px;color:var(--muted)}
+.name{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:600}
+/* The state wraps: it must be readable whole at every width. */
+.sig{min-width:0;white-space:normal;overflow-wrap:anywhere;font-size:12px;color:var(--muted)}
+.dir{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:12px;color:var(--muted);font-family:var(--mono)}
+.when{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:12px;color:var(--muted)}
+.copy{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.nocopy{display:block;white-space:normal;overflow-wrap:anywhere;font-size:12px;color:var(--warn)}
+.line>.dir{display:none}
+@media (min-width:900px){.line{grid-template-columns:minmax(110px,1fr) minmax(150px,1.6fr) 120px minmax(140px,1.6fr) 110px minmax(150px,220px)}
+.line>.dir{display:block}}
+@media (min-width:1300px){.line{grid-template-columns:minmax(140px,1fr) minmax(200px,1.6fr) 150px minmax(200px,2fr) 130px minmax(210px,260px)}}
+.ask{color:var(--park);font-weight:600}
+.btn{border:1px solid var(--line);background:var(--card);color:var(--ink);border-radius:7px;padding:4px 10px;cursor:pointer;font:inherit;font-size:12px}
+.btn:hover{border-color:var(--accent)}.btn:focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
+.cpb{max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;vertical-align:middle}
+.line.colhead{padding-top:6px;padding-bottom:6px}
+.colhead>span{font-size:11px;font-weight:600;font-family:inherit;color:var(--muted);text-transform:uppercase;letter-spacing:.04em}
+.empty{color:var(--muted);font-size:13px;padding:8px 12px}
+.foot{color:var(--muted);font-size:12px;margin-top:24px;overflow-wrap:anywhere}
+#toast{position:fixed;bottom:18px;left:50%;transform:translateX(-50%);background:var(--ink);color:var(--bg);
+padding:8px 14px;border-radius:8px;overflow-wrap:anywhere;opacity:0;transition:opacity .2s;pointer-events:none}#toast.show{opacity:1}
+</style></head><body>
+<header><h1>All machines</h1><div class="chips" id="machines"></div></header>
+<div id="banner" hidden></div>
+<main id="main"></main>
+<div id="toast"></div>
+<script>
+// The sessions of every machine, read-only. Every value below was written by another machine: it is type-checked and
+// reaches the page only as text (el, textContent, title), never as markup. The page only ever reads /api/all.
+const GROUPS=[["running","Running"],["parked","Parked"],["notparked","Ended without /park or /close"],["done","Done"]];
+const CELLS=[["mach","Machine · profile"],["name","Session"],["sig","State"],["dir","Project"],["when","Last active"],["copy",""]];
+const POLL_MS=30000;
+const KEY_MESSAGE="Viewer key needed: open /all?key=<viewer key> (on the hub: python tracker.py hub-serve --viewer-key)";
+let data=null,loadSeq=0,newestSeq=0;   // the last good answer; the number of the last request and of the newest one answered
+const off=new Set();                   // keys of the machines whose chip is unticked (kept in memory only)
+const $=s=>document.querySelector(s);
+const str=v=>typeof v==="string"?v:"",isObj=v=>v!==null&&typeof v==="object"&&!Array.isArray(v);
+function el(tag,cls,text){const e=document.createElement(tag);if(cls)e.className=cls;if(text!=null)e.textContent=text;return e}
+// Times in this browser's zone; "" for a missing or unreadable one.
+function date(iso){const d=new Date(str(iso)||NaN);return isNaN(d)?null:d}
+function clock(iso){const d=date(iso);return d?d.toLocaleDateString(undefined,{day:"numeric",month:"short"})+" "+d.toLocaleTimeString([],{hour:"2-digit",minute:"2-digit"}):""}
+function full(iso){const d=date(iso);return d?d.toLocaleString():""}
+let toastT;function toast(m){const t=$("#toast");t.textContent=m;t.classList.add("show");clearTimeout(toastT);toastT=setTimeout(()=>t.classList.remove("show"),Math.max(1800,Math.min(12000,m.length*70)))}
+// A control character or a line or paragraph separator: many terminals run a pasted line break at once, so a resume text
+// holding one gets no copy button. spell() makes such a character visible.
+const CONTROL=/[\p{Cc}\p{Zl}\p{Zp}]/u;
+function spell(s){return s.replace(/[\p{Cc}\p{Zl}\p{Zp}]/gu,c=>"\\u"+c.charCodeAt(0).toString(16).padStart(4,"0"))}
+// Browsers give a page opened over plain http no clipboard API: then copy from a selected text box.
+async function copyResume(text,label){try{await navigator.clipboard.writeText(text)}catch(e){const a=el("textarea");a.value=text;
+ document.body.append(a);a.select();document.execCommand("copy");a.remove()}toast("Copied - paste it in a terminal on "+label)}
+function lastActive(r){const s=str(r.start),e=str(r.end),m=str(r.marked);
+ return r.state==="running"?s:r.state==="parked"||r.state==="done"?m:e||m||s}
+function stateText(r){return["running","parked","done","exited"].includes(r.state)?r.state:"no exit (crash/reboot)"}
+// A machine's key in the filter. This machine's own id can be "": a key like any other.
+function key(b,n){return typeof b.id==="string"?"id:"+b.id:"pos:"+n}
+// The usable blocks of an answer, each with its filter key, a label to show and its usable rows.
+function blocks(d){return d.machines.filter(isObj).map((b,n)=>({...b,key:key(b,n),label:str(b.label)||"(unnamed machine)",
+ rows:Array.isArray(b.rows)?b.rows.filter(isObj):[]}))}
+function rowLine(b,r){const l=el("div","line"+(b.stale===true?" stale":"")),cell=(cls,text,title)=>{const c=el("span",cls,text);if(title)c.title=title;l.append(c);return c};
+ const mach=b.label+(str(r.profile)?" · "+r.profile:""),name=str(r.name)||"(no name)",at=lastActive(r);
+ cell("mach",mach,mach);cell("name",name,name);
+ const sig=cell("sig");if(r.asks===true)sig.append(el("span","ask","❓ asks you")," · ");sig.append(stateText(r));sig.title=sig.textContent;
+ cell("dir",str(r.cwd),str(r.cwd));cell("when",clock(at),full(at));
+ const c=cell("copy"),resume=str(r.resume);
+ if(CONTROL.test(resume)){const x=el("span","nocopy","Not copyable: it has a control character");
+  x.title="The resume command from "+b.label+" holds a control character, such as a line break, which a terminal could run: "+spell(resume);c.append(x)}
+ else if(resume){const x=el("button","btn cpb","Copy resume ("+b.label+")");x.type="button";
+  x.title="Copy the resume command to run on "+b.label+": "+resume;x.onclick=()=>copyResume(resume,b.label);c.append(x)}
+ return l}
+// Column names: the same cell classes, so a narrow layout hides a name with its column.
+function colHead(){const l=el("div","line colhead");l.setAttribute("aria-hidden","true");
+ for(const[c,t]of CELLS)l.append(el("span",c,t));return l}
+// One tick box per machine, also for one without rows; a silent machine is greyed and says since when.
+function renderChips(list){const bar=$("#machines"),was=bar.contains(document.activeElement)?document.activeElement.dataset.k:null;
+ let focus=null;
+ bar.replaceChildren(...list.map(b=>{const stale=b.stale===true,c=el("label","chip"+(stale?" stale":"")),i=el("input"),m=el("span","mlabel",b.label);
+  i.type="checkbox";i.checked=!off.has(b.key);i.dataset.k=b.key;m.title=b.label;
+  i.onchange=()=>{i.checked?off.delete(b.key):off.add(b.key);render()};if(b.key===was)focus=i;
+  c.append(i,m,el("b",null,b.rows.length));
+  if(stale)c.append(el("span","lc","last contact "+(clock(b.last_contact)||"unknown")));return c}));
+ if(focus)focus.focus()}   // the bar is rebuilt on every tick and poll: keep the keyboard where it was
+function render(){const list=blocks(data),out=[];renderChips(list);
+ for(const b of list)if(str(b.problem))out.push(el("div","problem",b.label+": "+b.problem));
+ // The hub reads its own WSL sessions only while its main page is open with the WSL box ticked (approved as is).
+ const me=list.find(b=>b.own===true);
+ if(data.wsl_idle===true)out.push(el("div","wslnote",(me?me.label:"The hub")+": WSL sessions are not listed now. They are"
+  +" read only while the main sessions page on that machine is open with its WSL box ticked, and leave this list about"
+  +" 3 minutes after it closes."));
+ for(const[g,head]of GROUPS){const s=el("section"),box=el("div","list"),found=[];let total=0;
+  for(const b of list)for(const r of b.rows)if(r.group===g){total++;if(!off.has(b.key))found.push(rowLine(b,r))}
+  if(found.length)box.append(colHead(),...found);else box.append(el("div","empty",total?"No match for the filter.":"None."));
+  s.append(el("h2",null,head+" ("+(found.length<total?found.length+" of ":"")+total+")"),box);out.push(s)}
+ const at=date(data.generated);out.push(el("div","foot",(at?"Updated "+at.toLocaleTimeString()+" · ":"")+"refreshes every 30 s"));
+ $("#main").replaceChildren(...out)}
+// The viewer key was turned into a cookie when this page was served: take it out of the address bar.
+function dropKey(){const p=new URLSearchParams(location.search);if(!p.has("key"))return;p.delete("key");const rest=p.toString();
+ history.replaceState(null,"",location.pathname+(rest?"?"+rest:"")+location.hash)}
+function unreachable(){const b=$("#banner"),at=data&&clock(data.generated);
+ b.textContent="Hub not reachable"+(at?" - showing the list from "+at:"");b.hidden=false}
+// Requests can be answered out of order: once a newer one is answered, an older answer changes nothing.
+async function load(){const my=++loadSeq;let r,d=null;
+ try{r=await fetch("/api/all",{credentials:"same-origin",cache:"no-store"})}catch(e){if(my>newestSeq)unreachable();return}
+ dropKey();
+ if(r.status===200)try{d=await r.json()}catch(e){}
+ if(my<newestSeq)return;newestSeq=my;
+ if(r.status===401){data=null;$("#main").replaceChildren(el("div","keymsg",KEY_MESSAGE));$("#machines").replaceChildren();$("#banner").hidden=true;return}
+ if(!isObj(d)||!Array.isArray(d.machines))return unreachable();
+ data=d;const now=new Set(blocks(d).map(b=>b.key));for(const k of[...off])if(!now.has(k))off.delete(k);   // a machine that left is forgotten
+ $("#banner").hidden=true;render()}
+load();setInterval(load,POLL_MS);
+</script></body></html>
