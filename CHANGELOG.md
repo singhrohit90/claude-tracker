@@ -81,6 +81,10 @@
   hub mode change waits for Restart server.
 - Rows sent to a hub carry `asks`, whether the session asks you something: yes or no, never the question. This changes
   every list once, so each hub gets one full list after the update.
+- Hub mode: `install-hub.ps1` (Windows, as administrator) adds the hub's firewall rule `claude-tracker-hub` (inbound
+  TCP on the hub's port or `-Port`, Domain and Private networks only), adds machines with `-AddMachine`, and warns
+  when a network is Public. `-Remove` removes the rule. `hub-serve --add-machine` and `uninstall` now point to it
+  instead of printing firewall commands.
 
 ## v1.10.0 (2026-12-12)
 

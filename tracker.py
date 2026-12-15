@@ -681,6 +681,13 @@ def _stored_label(entries, label):
     return next((e["label"] for e in entries if e["label"].strip().casefold() == want), None)
 
 
+def _hub_firewall_hint(port, windows):
+    """The one firewall line `hub-serve --add-machine` prints (D-12): the script on Windows, the port elsewhere."""
+    if windows:
+        return "Firewall: run .\\install-hub.ps1 in PowerShell as administrator (once)"
+    return f"Firewall: make TCP {port} reachable from the other machine (install-hub.ps1 is Windows only)"
+
+
 def _hub_serve_add(th, label, name, port):
     first = not th.hub_mode()
     token, problem = th.add_machine(label)
@@ -697,12 +704,7 @@ def _hub_serve_add(th, label, name, port):
     print(f"python tracker.py hub --add http://{name}:{port} --token {token}")
     print(f"The other laptop must reach this machine by the name {name}. Check there with: "
           f"Test-NetConnection {name} -Port {port}")
-    print(f"Until a later release's installer adds it, this machine needs a firewall rule for TCP {port}. On Windows, "
-          "in PowerShell as administrator, remove an older rule first (an error that none was found is fine), then "
-          "add the new one:")
-    print("Remove-NetFirewallRule -DisplayName claude-tracker-hub")
-    print("New-NetFirewallRule -DisplayName claude-tracker-hub -Direction Inbound -Protocol TCP "
-          f"-LocalPort {port} -Action Allow -Profile Domain,Private")
+    print(_hub_firewall_hint(port, os.name == "nt"))
     if first:
         print("Restart the page server (Settings > Restart server) to turn hub mode on.")
     return 0
@@ -1307,10 +1309,25 @@ def _drop_tracker_hooks(s):
     return removed
 
 
+def _hub_firewall_rule_exists():
+    """True when Windows has a firewall rule named claude-tracker-hub (made by install-hub.ps1). It only reads, with
+    Get-NetFirewallRule in Windows PowerShell, for at most 5 s; any failure or timeout gives False."""
+    exe = os.path.join(os.environ.get("SystemRoot") or "C:\\Windows", "System32", "WindowsPowerShell", "v1.0",
+                       "powershell.exe")
+    cmd = "if (Get-NetFirewallRule -DisplayName claude-tracker-hub -ErrorAction SilentlyContinue) { 'yes' }"
+    try:
+        r = subprocess.run([exe, "-NoProfile", "-NonInteractive", "-Command", cmd], capture_output=True, text=True, errors="replace",
+                           stdin=subprocess.DEVNULL, timeout=5, creationflags=0x08000000 if os.name == "nt" else 0)
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return False
+    return r.returncode == 0 and r.stdout.strip() == "yes"
+
+
 def cmd_uninstall(args):
     """uninstall: remove what install wrote (the tracker.py hook entries in settings.json, the session commands and
     tracker/session-rules.md when they still hold the install mark) from ~/.claude or every profile folder. Keeps
-    the data files, session-cost, tracker-config.json, tracker-machine.json and every *.bak-* backup."""
+    the data files, session-cost, tracker-config.json, tracker-machine.json and every *.bak-* backup. On Windows it
+    ends by pointing to install-hub.ps1 -Remove when the hub's firewall rule exists."""
     if args:
         print("usage: python tracker.py uninstall")
         return 2
@@ -1368,6 +1385,8 @@ def cmd_uninstall(args):
             pass
         print(f"{pre}removed {gone} session command files from {os.path.join(cd, 'commands')}")
     print("Kept your data files, session-cost, tracker-machine.json and *.bak-* backups (README, Uninstall).")
+    if _hub_firewall_rule_exists():
+        print("Firewall rule: run .\\install-hub.ps1 -Remove in PowerShell as administrator")
     return 1 if failed else 0
 
 
