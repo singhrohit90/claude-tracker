@@ -13,6 +13,9 @@ Commands:
   python tracker.py machine [--label L] [--timezone Z]   this machine's id, label and time zone
   python tracker.py hub [--add <url> --token <token> | --remove <url>]
                                     the hubs this machine sends its sessions to (README "Hubs (v2)")
+  python tracker.py hub-serve [--add-machine <label> | --remove-machine <label> | --viewer-key [--new]]
+                                    the machines that may send their sessions to this one, and the viewer key of
+                                    /all (README "Hub mode")
   python tracker.py serve          browser page on http://127.0.0.1:47321 (tracker_web.py)
   python tracker.py open            open that page in the browser (when the server is running)
   python tracker.py open-app        open the installed app "Claude sessions" (else like open); run by a
@@ -39,6 +42,13 @@ Data (all in ~/.claude, override the folder with env TRACKER_HOME):
                          "exclude_areas" (areas never sent)
   tracker-machine.json   this machine's id, label and time zone, and "hub_tokens" (one token per hub, never in
                          tracker-config.json); created by serve, install, machine or hub --add; never backed up
+  tracker-hub.json       hub mode only: one entry per machine that may send here (label, SHA-256 of its token, the
+                         machine id it is bound to) and the viewer key. Written by hub-serve; the bound id by the
+                         page server. Never backed up
+  tracker-hub-snapshots.json   hub mode only: the latest snapshot of each sending machine, written only by the page
+                         server
+  tracker-hub.lock       hub mode only: empty; hub-serve and the page server lock it to change tracker-hub.json
+  tracker-hub-exclude.txt   hub mode only: which tracker-config.json hides rows from /all; written by the page server
   tracker-wsl.json       {"distro": ..., "user": ...}, written by wsl-setup: also read that WSL user's ~/.claude
                          through \\wsl.localhost (event, intent and status files, /proc/<pid>/stat for liveness)
   sessions/<pid>.json    Claude Code's own live status per open session (read only; the .key files are never opened)
@@ -49,6 +59,9 @@ first line is "Owner: <session id> (...)".
 
 Standard library only. There is no network unless you configure a hub (README "Hubs (v2)"): then the page server
 sends this machine's snapshot to each hub in "hubs" that has a token here (tracker_push.py), and to nothing else.
+The page server listens on the network only in hub mode (README "Hub mode": at least one machine added with hub-serve,
+decided when the server starts). Then other machines reach only POST /api/push, and with the viewer key the read-only
+/all and /api/all.
 The hook touches no other process and starts no child.
 Only `backup` (a daily scheduled task, install-backup-task.ps1, or the page's Back up now button) runs git, which pushes to
 your own private backup repo; its clone is ~/.claude/tracker-backup (env TRACKER_BACKUP overrides it).
@@ -651,6 +664,126 @@ def cmd_hub(args):
     if "--remove" in want:
         return _hub_remove(want["--remove"])
     return _hub_show()
+
+
+# hub-serve is the hub side: which machines may send their sessions to this one, and the viewer key of /all. It writes
+# only tracker-hub.json, and only through tracker_hub's functions; the page server alone writes the store and the
+# machine id a token is bound to. Nothing here opens a connection.
+
+HUB_SERVE_USAGE = ("usage: python tracker.py hub-serve [--add-machine <label> | --remove-machine <label> | "
+                   "--viewer-key [--new]]")
+_HUB_SERVE_FLAGS = ("--add-machine", "--remove-machine", "--viewer-key", "--new")
+
+
+def _stored_label(entries, label):
+    """The label as the hub file has it, or None: the same comparison as tracker_hub's."""
+    want = label.strip().casefold()
+    return next((e["label"] for e in entries if e["label"].strip().casefold() == want), None)
+
+
+def _hub_serve_add(th, label, name, port):
+    first = not th.hub_mode()
+    token, problem = th.add_machine(label)
+    if problem:
+        print(problem)
+        if not valid_label(label):
+            return 2
+        if _stored_label(th.machine_list()[0], label) is not None:
+            print(f'Remove it first: python tracker.py hub-serve --remove-machine "{label.strip()}"')
+        return 1
+    print(f'Added machine "{label.strip()}".')
+    print("On the other laptop, run this once (the token is shown only now; if it is lost, remove this machine and "
+          "add it again):")
+    print(f"python tracker.py hub --add http://{name}:{port} --token {token}")
+    print(f"The other laptop must reach this machine by the name {name}. Check there with: "
+          f"Test-NetConnection {name} -Port {port}")
+    print(f"Until a later release's installer adds it, this machine needs a firewall rule for TCP {port}. On Windows, "
+          "in PowerShell as administrator, remove an older rule first (an error that none was found is fine), then "
+          "add the new one:")
+    print("Remove-NetFirewallRule -DisplayName claude-tracker-hub")
+    print("New-NetFirewallRule -DisplayName claude-tracker-hub -Direction Inbound -Protocol TCP "
+          f"-LocalPort {port} -Action Allow -Profile Domain,Private")
+    if first:
+        print("Restart the page server (Settings > Restart server) to turn hub mode on.")
+    return 0
+
+
+def _hub_serve_remove(th, label):
+    entries, problem = th.machine_list()
+    shown = _stored_label(entries, label)
+    removed = False
+    if not problem:
+        removed, problem = th.remove_machine(label)
+    if problem:
+        print(problem)
+        return 1
+    if not removed:
+        print(f'No machine labelled "{label.strip()}".')
+        return 0
+    print(f"Removed {shown or label.strip()}.")
+    if not th.hub_mode():
+        print("Restart the page server (Settings > Restart server) to turn hub mode off.")
+    return 0
+
+
+def _hub_serve_key(th, new, name, port):
+    key, _, problem = th.viewer_key(new=new)
+    if problem:
+        print(problem)
+        return 1
+    print(f"Viewer key: {key}")
+    print(f"Open the merged page on another laptop with: http://{name}:{port}/all?key="
+          + urllib.parse.quote(key, safe=""))
+    print(f"On this machine http://127.0.0.1:{port}/all needs no key.")
+    if new:
+        print("The old key and every browser that used it are refused from now on.")
+    if not th.hub_mode():
+        print("Hub mode is off: add a machine first (python tracker.py hub-serve --add-machine <label>), then Restart "
+              "server.")
+    return 0
+
+
+def _hub_serve_list(th):
+    entries, problem = th.machine_list()
+    data, problem2 = th.read_hub()
+    if problem or problem2:
+        print(problem or problem2)
+        return 1
+    if entries:
+        print(f"Hub mode: on ({len(entries)} machine{'' if len(entries) == 1 else 's'})")
+    else:
+        print("Hub mode: off (no machine added). Add one with: python tracker.py hub-serve --add-machine <label>")
+    for e in entries:
+        print(f"{e['label']}  machine {e['machine_id'] or 'not bound yet'}  last contact {e['last_contact'] or 'never'}")
+    if not data["viewer_key"]:
+        print("Viewer key: none (create it with --viewer-key)")
+    elif th.key_ok(data["viewer_key"]):
+        print("Viewer key: set (print it with --viewer-key)")
+    else:
+        print("Viewer key: not usable (make a new one with --viewer-key --new)")
+    return 0
+
+
+def cmd_hub_serve(args):
+    """hub-serve: list the machines that may send here (never a token or its hash); --add-machine <label>: let one
+    more send, printing its token once; --remove-machine <label>; --viewer-key [--new]: print or replace the key
+    other machines need to read /all."""
+    labelled = len(args) == 2 and args[0] in ("--add-machine", "--remove-machine") and args[1] not in _HUB_SERVE_FLAGS
+    if not labelled and args not in ([], ["--viewer-key"], ["--viewer-key", "--new"], ["--new", "--viewer-key"]):
+        print(HUB_SERVE_USAGE)
+        return 2
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    import socket
+    import tracker_hub as th
+    import tracker_web
+    if not args:
+        return _hub_serve_list(th)
+    if args[0] == "--remove-machine":
+        return _hub_serve_remove(th, args[1])
+    name, port = socket.gethostname(), tracker_web.PORT
+    if args[0] == "--add-machine":
+        return _hub_serve_add(th, args[1], name, port)
+    return _hub_serve_key(th, "--new" in args, name, port)
 
 
 _TZ_NAME = re.compile(r"[A-Za-z_]+(/[A-Za-z0-9_+-]+){1,2}")
@@ -3304,6 +3437,8 @@ def main(argv):
         return cmd_machine(args)
     if cmd == "hub":
         return cmd_hub(args)
+    if cmd == "hub-serve":
+        return cmd_hub_serve(args)
     if cmd == "uninstall":
         return cmd_uninstall(args)
     if cmd == "areas":

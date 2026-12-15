@@ -3,7 +3,10 @@
 This is the only module of the tracker that opens a connection to another computer. It sends this machine's
 snapshot to each hub in the hub list that has a token on this machine, and to nothing else: a hub without a token
 gets nothing, and with no tokened hub no thread starts and no connection is opened. post() is the one function that
-connects; it uses urllib only, connects directly (no proxy) and follows no redirect.
+connects; it uses urllib only, connects directly (no proxy) and follows no redirect. A hub that answers a heartbeat
+with 409 has an old or no snapshot of this machine, so the next send to it is a full push. check_now
+(Check connection) sends, on demand, a heartbeat or a full push to each tokened hub and reports one line per hub;
+it sends to nothing else.
 
 It never imports tracker_web or tracker_snapshot: the hub list arrives as plain dicts {"url", "host", "token"} and
 the document only through a build() callable returning (doc, digest, problem). Time (clock) and the transport (send)
@@ -27,6 +30,8 @@ PUSH_PATH = "/api/push"
 
 _ANSWER_MAX = 65536      # bytes of a hub's answer read at most
 _TOKEN_MAX = 512
+SAME_ID = "same machine id as this hub"   # tracker_hub.SAME_ID, the error text of that 403
+SAME_ID_LINE = "refused (HTTP 403): this machine has the same machine id as the hub, see README Troubleshooting"
 
 
 def utc_iso(ts):
@@ -58,6 +63,15 @@ def _scrub(text, token):
     return text
 
 
+def _same_id(e):
+    """True when a 403's answer is the hub's SAME_ID error. The hub's text is only compared, never shown."""
+    try:
+        answer = json.loads(e.read(4096).decode("utf-8"))
+        return isinstance(answer, dict) and answer.get("error") == SAME_ID
+    except Exception:
+        return False
+
+
 def post(url, token, body, timeout=None):
     """POST body as JSON to url + PUSH_PATH with 'Authorization: Bearer <token>'. Returns (status, error, detail):
     (2xx, None, "") on success; never raises. The token never appears in error or detail."""
@@ -85,12 +99,14 @@ def post(url, token, body, timeout=None):
             return status, None, ""
         return status, f"HTTP {status}", ""
     except urllib.error.HTTPError as e:
+        code = e.code
+        error = f"token refused (HTTP {code})" if code in (401, 403) else f"HTTP {code}"
+        if code == 403 and _same_id(e):
+            error = SAME_ID_LINE
         try:
             e.close()
         except Exception:
             pass
-        code = e.code
-        error = f"token refused (HTTP {code})" if code in (401, 403) else f"HTTP {code}"
         return code, error, _scrub(repr(e), token)
     except Exception as e:   # URLError, OSError (timeouts), http.client.HTTPException, anything else
         return None, "not reachable", _scrub(repr(e), token)
@@ -165,7 +181,9 @@ def _log_once(entry, host, error, detail):
 
 def _record(entry, host, status, error, detail, digest, clock):
     """Store the outcome of one send. A 2xx: accepted = digest (a full push; None for a heartbeat keeps it),
-    contact = clock(). Anything else: accepted and contact unchanged, error set and logged once."""
+    contact = clock(). A 409 to a heartbeat (digest None): the hub has an old or no snapshot of this machine, so
+    accepted is cleared and the next send is a full push; no error, no log line, contact stays the last 2xx.
+    Anything else, a 409 to a full push included: accepted and contact unchanged, error set and logged once."""
     entry._problem = False
     if error is None and isinstance(status, int) and 200 <= status < 300:
         if digest is not None:
@@ -173,6 +191,9 @@ def _record(entry, host, status, error, detail, digest, clock):
         entry.contact = clock()
         entry.error = None
         entry.logged = None
+        return
+    if status == 409 and digest is None:
+        entry.accepted = entry.error = entry.logged = None
         return
     entry.error = error or f"HTTP {status}"
     _log_once(entry, host, entry.error, detail or "")
@@ -415,6 +436,135 @@ def sync_now(state, build, hubs, wait=None, clock=None, send=None):
             if results[i] is None:
                 text = f"no answer within {w:g} s" if i in sending else _BUSY
                 results[i] = _result(h["host"], False, text, utc_iso(clock()))
+    return results
+
+
+# ---------------------------------------------------------------- Check connection
+
+CHECK_OK = "reachable, token ok"
+
+
+def _check_result(host, ok, line, last_ok, at):
+    return {"host": host, "ok": bool(ok), "line": line, "last_ok": last_ok, "at": at}
+
+
+def _last_ok(state, url):
+    """The hub's last 2xx contact as UTC ISO text, or None. Like hub_status: no send lock, creates no entry."""
+    with state.lock:
+        e = state.hubs.get(url)
+    return None if e is None else utc_iso(e.contact)
+
+
+def check_now(state, build, hubs, wait=None, clock=None, send=None):
+    """Check connection (D-29): one {"host", "ok", "line", "last_ok", "at"} per hub in hubs order, within the `wait`
+    (SYNC_WAIT) seconds counted from the call, the build included; the same frame and send lock as sync_now. A hub
+    that has accepted nothing from this run gets a full push, any other a heartbeat with its accepted hash; a
+    heartbeat answered 409 is followed by one full push while time is left, and nothing is sent after that. ok is
+    True, with the line CHECK_OK, only when the hub's last send was answered 2xx; else line says why. last_ok is the
+    last 2xx contact. A send still running at the deadline goes on in its thread and updates the hub's state when it
+    ends; a build still running then is dropped, and until it ends another Check or Sync answers busy."""
+    w = SYNC_WAIT if wait is None else wait
+    clock = clock or time.time
+    send = send or post
+    results = [None] * len(hubs)
+    tokened = []
+    for i, h in enumerate(hubs):
+        if h.get("token"):
+            tokened.append((i, h))
+        else:
+            results[i] = _check_result(h["host"], False, "no token", None, utc_iso(clock()))
+    if not tokened:
+        return results
+
+    def all_tokened(line):
+        for i, h in tokened:
+            results[i] = _check_result(h["host"], False, line, _last_ok(state, h["url"]), utc_iso(clock()))
+        return results
+
+    no_answer = f"no answer within {w:g} s"
+    deadline = time.monotonic() + w   # before the build: the wait covers the build (WSL read) and the sends
+    box = []
+    with state.lock:
+        state.abandoned = [th for th in state.abandoned if th.is_alive()]
+        busy = bool(state.abandoned)
+        if not busy:
+            builder = threading.Thread(target=lambda: box.append(_build(state, build)), name="tracker-push-build",
+                                       daemon=True)
+            builder.start()
+    if busy:   # an earlier Check's or Sync's build is still running: no second build
+        return all_tokened(_BUSY)
+    builder.join(max(0.0, deadline - time.monotonic()))
+    with state.lock:
+        done = box[0] if box else None
+        if done is None and builder.is_alive():   # still building: answer now, its result is dropped
+            state.abandoned.append(builder)
+    if done is None:
+        return all_tokened(no_answer)
+    doc, digest, problem = done
+    if problem:
+        _build_problem(state, [h for _, h in tokened], problem)
+        return all_tokened(problem)
+    if time.monotonic() >= deadline:   # the build used the whole wait: send nothing, the next tick sends
+        return all_tokened(no_answer)
+
+    guard = threading.Lock()   # guards results, sending and closed
+    sending = set()
+    closed = [False]
+
+    def store(i, h, ok, line, last_ok):
+        res = _check_result(h["host"], ok, line, last_ok, utc_iso(clock()))
+        with guard:
+            if not closed[0]:
+                results[i] = res
+
+    def full_push(h, entry, now):
+        status, error, detail = _send(send, h["url"], h["token"], dict(doc, sent=utc_iso(now)))
+        _record(entry, h["host"], status, error, detail, digest, clock)
+        return status, error
+
+    def run(i, h, entry):
+        if not entry.send_lock.acquire(timeout=max(0.0, deadline - time.monotonic())):
+            store(i, h, False, _BUSY, utc_iso(entry.contact))
+            return
+        try:
+            with guard:
+                if closed[0]:
+                    return   # the call has already answered: send nothing
+                sending.add(i)
+            _adopt(entry, h["token"])
+            now = clock()
+            if entry.accepted is None:
+                status, error = full_push(h, entry, now)
+            else:
+                status, error, detail = _send(send, h["url"], h["token"], heartbeat_body(doc, entry.accepted, now))
+                _record(entry, h["host"], status, error, detail, None, clock)
+                # _record has cleared accepted: the hub needs the whole snapshot (with no time left, the next tick
+                # sends it)
+                if status == 409 and time.monotonic() < deadline:
+                    status, error = full_push(h, entry, clock())
+            ok = error is None and isinstance(status, int) and 200 <= status < 300
+            store(i, h, ok, CHECK_OK if ok else (error or f"HTTP {status}"), utc_iso(entry.contact))
+        except Exception as e:
+            try:
+                t.log(f"push: {h.get('host')}: {e!r}")
+            except Exception:
+                pass
+        finally:
+            entry.send_lock.release()
+
+    threads = []
+    for i, h in tokened:
+        entry = state.entry(h["url"], h["token"])
+        threads.append(threading.Thread(target=run, args=(i, h, entry), name="tracker-push-check", daemon=True))
+    state._track(threads)   # starts them
+    for th in threads:
+        th.join(max(0.0, deadline - time.monotonic()))
+    with guard:
+        closed[0] = True
+        for i, h in tokened:
+            if results[i] is None:
+                results[i] = _check_result(h["host"], False, no_answer if i in sending else _BUSY,
+                                           _last_ok(state, h["url"]), utc_iso(clock()))
     return results
 
 

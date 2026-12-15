@@ -103,12 +103,15 @@ only, so this trial checks the name and the route now; the port itself is checke
    network and the output.
 
 **T3. A firewall rule for the hub is allowed (about 5 min, office laptop).**
-1. On the office laptop, open PowerShell **as administrator** and run:
+1. On the office laptop, open PowerShell **as administrator** and run the lines below. The first removes an older
+   rule with the same name (Windows keeps both, and one made without `-Profile` stays open on Public networks); if
+   there is none, its "no rule found" error is fine:
    ```powershell
-   New-NetFirewallRule -DisplayName claude-tracker-hub -Direction Inbound -Protocol TCP -LocalPort 47321 -Action Allow
+   Remove-NetFirewallRule -DisplayName claude-tracker-hub
+   New-NetFirewallRule -DisplayName claude-tracker-hub -Direction Inbound -Protocol TCP -LocalPort 47321 -Action Allow -Profile Domain,Private
    Get-NetFirewallRule -DisplayName claude-tracker-hub | Select-Object DisplayName, Enabled, PrimaryStatus
    ```
-2. Pass: the second command shows `Enabled True` and `PrimaryStatus OK`. If you cannot run
+2. Pass: the `Get-NetFirewallRule` line shows `Enabled True` and `PrimaryStatus OK`. If you cannot run
    PowerShell as administrator, or the rule shows a policy error, T3 fails: company policy decides, and the hub
    must be the cloud hub (section 9) or a VPN such as Tailscale, if allowed.
 3. To undo: `Remove-NetFirewallRule -DisplayName claude-tracker-hub` (administrator).

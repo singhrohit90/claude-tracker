@@ -31,7 +31,7 @@ except ModuleNotFoundError as e:   # the file still loads before the module exis
 
 # The D-17 kept fields, written out here on purpose (never imported from tracker_snapshot).
 KEPT = ("kind", "id", "name", "cwd", "state", "start", "end", "marked", "end_reason", "mark", "next", "pending",
-        "handoff", "resume", "artifacts", "headless", "host", "cost", "prev", "machine", "profile")
+        "handoff", "resume", "artifacts", "headless", "host", "cost", "prev", "machine", "profile", "asks")
 
 
 def item(id, **over):
@@ -127,7 +127,7 @@ class TracerDocument(Isolated):
         self.assertNotEqual(doc["version"], "unknown")
         self.assertEqual([r["id"] for r in doc["rows"]], ["s-a", "s-b", "s-c"])
         self.assertEqual([r["group"] for r in doc["rows"]], ["running", "parked", "done"])
-        want = {k: self.a[k] for k in KEPT}
+        want = dict({k: self.a[k] for k in KEPT if k != "asks"}, asks=False)
         want.update(group="running", comments=2)
         self.assertEqual(doc["rows"][0], want)
         text = json.dumps(doc, ensure_ascii=False)
@@ -435,11 +435,11 @@ class RowFields(Isolated):
     def test_boundary_keys(self):
         self.machine()
         full = rows_of(snap_of(running=[item("s-a")]))[0]
-        self.assertEqual(len(full), 23)
+        self.assertEqual(len(full), 24)
         self.assertEqual(set(full), set(KEPT) | {"group", "comments"})
         bare = rows_of(snap_of(parked=[{"kind": "session"}]))[0]
-        self.assertEqual(len(bare), 23)
-        want = {k: None for k in KEPT}
+        self.assertEqual(len(bare), 24)
+        want = dict({k: None for k in KEPT}, asks=False)
         want.update(kind="session", group="parked", comments=0)
         self.assertEqual(bare, want)
         for comments, n in (("x", 0), ([], 0), ([{"text": "a"}, {"text": "b"}, {"text": "c"}], 3)):
