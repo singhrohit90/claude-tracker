@@ -112,7 +112,8 @@ About 10 minutes.
    open) and opens `http://127.0.0.1:47321/` in your browser, or the taskbar app once it is installed
    ([below](#notifications-and-the-taskbar-app-windows)). The server listens on `127.0.0.1` only
    (unless you turn on [hub mode](#hub-mode)), uses about 25 MB, and runs until you sign out or choose **⚙ Settings ▾ > Stop server** on the page (**Restart server** there
-   starts it again with the clone's current code). If no page opens, see
+   starts it again with the clone's current code). On a brand-new install the page first asks once: **Just this
+   machine**, **Create hub** or **Join hub** ([Hubs (v2)](#hubs-v2)). If no page opens, see
    [Troubleshooting](#troubleshooting). In Claude Code, `/sessions` opens the page
    while the server runs.
 
@@ -314,7 +315,8 @@ python tracker.py uninstall            # remove the hook and the session command
   On Windows the page watches each diff until its viewer closes: if the repo changed meanwhile (git-pushdiff
   then exits 3), a red box at the top of the page shows its warning until you dismiss it.
 - **⚙ Settings ▾** (in the bar above the list, after the checkboxes) opens one menu with the colour theme (Light,
-  System or Dark; the current one is ticked), what **Last active** shows, and the server's **Restart server** and
+  System or Dark; the current one is ticked), what **Last active** shows, **Hub setup** (connect machines:
+  [Hub mode](#hub-mode), [Hubs (v2)](#hubs-v2)), and the server's **Restart server** and
   **Stop server**. **System** (the
   default) follows the browser's light/dark mode, which by default is the Windows setting; Light or Dark is saved
   in this browser only. Opening or closing a row slides its details, with no animation when Windows animation
@@ -573,7 +575,51 @@ file that does not parse is ignored as a whole, and `python tracker.py selftest`
 A *hub* is another tracker that collects the session lists of several machines, for example your office laptop
 collecting the sessions of your home laptop too. The hub is a tracker in [hub mode](#hub-mode). This section is the
 sending side: the page server sends this machine's session list to each hub you configure. With no hub configured
-nothing changes: no push thread starts and no connection is opened.
+nothing changes: no push thread starts and no connection is opened. **Join hub** connects once, to the address you
+typed, only when you press it.
+
+### Set up from the page
+
+The other machine must be a hub first: **Create hub** in **⚙ Settings ▾ > Hub setup** on its page ([Hub mode](#hub-mode)).
+
+1. On this machine, choose **⚙ Settings ▾ > Hub setup**, type the hub's name as its Hub setup screen shows it
+   (`office-laptop`, which means port 47321, or `http://office-laptop:47400` for another port) and press **Join hub**.
+2. The page checks that the hub answers, makes this machine's own token, adds the hub, starts sending at once with no
+   restart, and shows a one-line pairing code with **Copy** and the line
+   `Copy this code and paste it into Add a machine on office-laptop (Settings > Hub setup) within 15 minutes.`
+   Paste it into **Add a machine** on the hub.
+3. Until the hub accepts it, Hub setup shows `Waiting for office-laptop to accept this machine (code valid until hh:mm)`,
+   then `Sending to office-laptop` with the last contact, and this machine's sessions show on the hub's `/all` within
+   30 s. While the hub has not accepted, the pushes to it carry no session rows (only this machine's name and
+   a heartbeat), so a mistyped name that reaches some other web server learns nothing about your sessions.
+
+If the hub cannot be used, nothing is stored, and the page says
+`Cannot use office-laptop as a hub (not reachable): check the name, that Hub setup on that machine says it is a hub, and run the check it shows. Nothing was stored.`
+A hub this machine already sends to is answered with `Already sending to office-laptop: Leave hub first.`
+
+A code the hub has not accepted when it expires (15 minutes, judged by the hub's answer) removes that hub and its
+token again, as `hub --remove` does, and Hub setup offers **Make a new code**: it joins again with the same name. A
+hub that never answers (switched off) keeps the Waiting line with the hub's error, plus **Make a new code** and
+**Leave hub**. **Leave hub** stops sending to that hub, the same as `hub --remove`, and either removes what the other
+added.
+
+**Or use a join code from the hub.** Paste the whole line from the hub's **Make a join code** into the Hub address box
+of Join hub (or type one of the addresses it shows and paste the code into the **Join code** box) and press **Join
+hub**. The page checks the hub, sends one push with that code's token before it stores anything, and answers
+`Sending to office-laptop: this machine's sessions are on its /all now and are sent every 30 seconds.` There is
+nothing to paste back on the hub. A code that is not whole is answered with
+`This join code is not whole: copy the code or the whole line again from Make a join code on the hub.` and a pairing
+code typed into Join hub with
+`This is a pairing code made by Join hub: paste it into Add a machine on the hub, not into Join hub.` A used, expired
+or cancelled code gives `office-laptop did not accept this join code (<why>): make a new join code on the hub and try again. Nothing was stored.`
+Pick the pairing code above when the hub's owner pastes, and the join code when everything should be done on this
+machine.
+
+**First start.** On a brand-new install the page asks once: **Just this machine** (the normal page, nothing is
+sent), **Create hub** or **Join hub** (Hub setup). The answer is kept as `setup_choice` in `tracker-machine.json`.
+Installs from before this version are not asked.
+
+### From the command line
 
 **Set one up.** On the hub, `python tracker.py hub-serve --add-machine "home desktop"` creates a token for this machine
 and prints the exact command to run here:
@@ -581,23 +627,29 @@ and prints the exact command to run here:
 python tracker.py hub --add http://office-laptop:47321 --token <token>
 ```
 and click **Restart server** once (Settings > Restart server), so the page server starts sending. The page server
-starts its push thread only when a hub has a token at the moment it starts. While that thread runs, later adds,
-removes and token changes apply within 30 s, with no restart. If no hub had a token when the server started, a
-new hub needs **Restart server** again for the 30 s sending; **Sync now** uses a new hub at once.
+starts its push thread when a hub has a token at the moment it starts, or when Join hub on the page stores one.
+While that thread runs, later adds, removes and token changes apply within 30 s, with no restart. A hub added with
+`hub --add` while no push thread runs needs **Restart server** for the 30 s sending; **Sync now** uses a new hub at
+once.
 `python tracker.py hub` lists each hub, as
 `http://office-laptop:47321  token ****abcd` or `http://office-laptop:47321  no token`, plus any entry it skips and
 why. `python tracker.py hub --remove http://office-laptop:47321` removes the hub and its token.
 
+### How sending works
+
 **Where it is stored.**
 - `"hubs": [{"url": "http://office-laptop:47321"}]` in `~/.claude/tracker-config.json`. That file is shared and may
   be copied to another laptop.
+- A join made on the page also keeps the waiting join under `"hub_pending"` in `tracker-machine.json` (the hub
+  address, the code's creation time and whether it expired; never the token) until the hub accepts it.
 - The token only in `~/.claude/tracker-machine.json`, under `"hub_tokens"`. That file belongs to this laptop, is
   never backed up, and on Linux / WSL is readable only by you. So a copied config shows the hub as `no token`, and
   nothing is sent to it until you add a token on that laptop.
 
 **Rules.**
 - A hub address is `http://` or `https://`, with no user name, query or `#`. A trailing `/` is dropped, and the
-  host name (`office-laptop`) is the hub's display name.
+  host name (`office-laptop`) is the hub's display name. **Join hub** also takes just the computer name
+  (`office-laptop` becomes `http://office-laptop:47321`).
 - A token is 1 to 512 visible ASCII characters with no spaces. There is one token per machine per hub, so the hub
   can revoke one laptop at a time. It is shown as `****` plus its last 4 characters (only `****` when it is shorter
   than 8 characters), never whole.
@@ -667,10 +719,67 @@ hides Sync now and the hub status lines until the file is back. Outside sending 
 
 Hub mode makes this machine a hub: it accepts the session lists other machines send ([Hubs (v2)](#hubs-v2)) and
 shows them, together with its own, on the read-only page `/all`. Hub mode is on when `~/.claude/tracker-hub.json`
-lists at least one machine; the page server checks that once, when it starts. With hub mode off nothing changes: the
+has the hub flag (set by **Create hub** on Hub setup) or lists at least one machine; the page server checks that once,
+when it starts. With hub mode off nothing changes: the
 server is reachable from this machine only.
 
-**Turn it on.** The examples use a hub named `office-laptop` and a second machine, "home desktop".
+The examples use a hub named `office-laptop` and a second machine, "home desktop".
+
+### Set up from the page
+
+1. On the hub, choose **⚙ Settings ▾ > Hub setup** and press **Create hub**. The page server restarts in hub mode
+   the same way as **Restart server** (refused while a diff viewer is open), and the page reloads and opens Hub
+   setup again.
+2. Hub setup now shows the name the other machine types, `office-laptop` (`http://office-laptop:47400` when this
+   page server runs on another `TRACKER_PORT`), and the check to run on the other machine, where
+   `TcpTestSucceeded : True` is a pass:
+   ```powershell
+   Test-NetConnection office-laptop -Port 47321
+   ```
+   On Windows it also shows one firewall line (**Firewall** below). When another security product runs the firewall
+   it says `<product> runs the firewall here: no Windows rule is needed; run the check above`; otherwise it says
+   `Firewall: run .\install-hub.ps1 in PowerShell as administrator (once)`, the one administrator command. On Linux
+   and WSL it shows no firewall line.
+3. On the other machine, press **Join hub** with the name `office-laptop` ([Hubs (v2)](#hubs-v2)) and copy the pairing
+   code its page shows.
+4. On the hub, paste the code into **Add a machine**. The machine is added with no restart:
+   `Added "home desktop": its sessions show on /all within 30 seconds.`
+
+A code that cannot be used is refused with a plain message, and nothing changes. The hub says
+`This is not a whole pairing code: copy the full line from Hub setup on the joining machine and paste it here.` for a
+code that is not whole,
+`This pairing code has expired (a code is valid for 15 minutes): make a new code on the joining machine.` for one
+older than 15 minutes (on the hub's clock),
+`This pairing code is dated in the future: check the date and time on both machines, then make a new code.` for one
+made ahead of the hub's clock, and
+`This pairing code was already used: make a new code on the joining machine.` for a second paste (a code works once).
+Until this machine is a hub it says
+`Only a hub accepts a pairing code: press Create hub on this machine first (if you just did, wait for the restart), then paste the code again.`
+It also refuses, in words, a label already used on this hub and a machine that is already on it. The code carries the
+joining machine's token, so paste it only into **Add a machine** on the hub: the hub keeps only the SHA-256 of the
+token, and the code is never saved or logged.
+
+Hub setup lists the machines with their last contact, each with **Remove**: the same as
+`hub-serve --remove-machine`, so a machine added on the page can be removed from the command line and the other way
+round. **Stop being a hub** clears the hub flag and restarts the page server the same way. The machines stay listed
+until you remove them, and while one is listed hub mode stays on:
+`Hub mode stays on while machines are listed here: Remove them to stop being a hub.`
+
+**Or let the hub make the code.** On the hub, press **Make a join code** (with an optional label for the joining
+machine). Hub setup shows this computer's name, its IPv4 addresses (for example `192.0.2.10`, never written as a
+URL), the port, a one-time join code and one line that holds all of them, each with **Copy**, and until when the code
+works. It says
+`Paste the line into Join hub on the joining machine (or type one of these addresses there and paste the code): it starts sending at once, with nothing to paste back here. The code works once, within 15 minutes.`
+The code works once, within 15 minutes on the hub's clock, and the hub keeps only its SHA-256. Pending codes are
+listed with their expiry and **Cancel**. Treat the line like a password until it is used, and **Cancel** a code you
+shared by mistake. A join code pasted into Add a machine is answered with
+`This is a join code made by this hub: use it in Join hub on the joining machine, not in Add a machine.`
+Pick the pairing code (steps 3 and 4) when the hub's owner pastes, and the join code when everything should be done
+on the joining machine.
+
+### From the command line
+
+**Turn it on.**
 1. On the hub:
    ```powershell
    python tracker.py hub-serve --add-machine "home desktop"
@@ -690,13 +799,16 @@ server is reachable from this machine only.
    ```
    **Check connection** on its page then also checks the token.
 
+### How a hub works
+
 Once hub mode is on, adding or removing a machine works at once, with no restart. A label is 1 to 24 characters with
 no control characters, and unique on the hub, ignoring upper and lower case and outer spaces. `hub-serve` and the page
 server change `tracker-hub.json` one at a time. When `hub-serve` cannot get its turn within 5 s it says so
 (`another process is changing it`) and changes nothing: run it again.
 
 **Firewall.** A Windows hub needs one firewall rule, `claude-tracker-hub`, and `install-hub.ps1` in the clone sets
-it up. After step 1, open PowerShell as administrator, go to the clone and run it:
+it up. When Hub setup shows the `install-hub.ps1` line, or after step 1 of the command line, open PowerShell as
+administrator, go to the clone and run it:
 ```powershell
 cd C:\tools\claude-tracker
 powershell -NoProfile -ExecutionPolicy Bypass -File .\install-hub.ps1
@@ -756,7 +868,8 @@ home desktop  machine not bound yet  last contact never
 Viewer key: none (create it with --viewer-key)
 ```
 `python tracker.py hub-serve --remove-machine "home desktop"` removes one: its token is refused from then on, and its
-rows leave `/all`.
+rows leave `/all`. A hub made with **Create hub** and no machine yet shows `Hub mode: on (no machine added yet)`, and
+Hub setup lists the same machines, each with **Remove**.
 
 **One token, one machine.** The first full list sent with a token binds that token to the sending machine's id. The
 same token from another machine is refused with HTTP 403 (`token bound to another machine`), which that machine shows
@@ -840,8 +953,8 @@ each machine sends its full list again after its next heartbeat (409).
 **Unencrypted.** The hub speaks plain `http://`, so tokens, the viewer key and the session lists travel unencrypted. Use
 hub mode only on a network you trust.
 
-**Turn hub mode off.** Remove every machine with `--remove-machine`, then **Restart server**: the server listens on
-`127.0.0.1` only again. Then, if you like, remove the firewall rule (`install-hub.ps1 -Remove`, see **Firewall** above) and delete `tracker-hub.json`,
+**Turn hub mode off.** On Hub setup, **Remove** each machine, then press **Stop being a hub**; or, from the command
+line, `--remove-machine` each one, then **Restart server**. The server then listens on `127.0.0.1` only again. Then, if you like, remove the firewall rule (`install-hub.ps1 -Remove`, see **Firewall** above) and delete `tracker-hub.json`,
 `tracker-hub.lock`, `tracker-hub-exclude.txt` and `tracker-hub-snapshots.json`.
 
 ## Back up (optional)
@@ -1011,8 +1124,8 @@ Check: `tracker.py hook` no longer appears in `settings.json`, and a new session
 | `~/.claude/notify-sent.json` | The notifications' state (what was shown, what is waiting), handed to the next run during a restart, then removed |
 | `~/.claude/session-cost/<id>.json` | Each session's cost, saved by the status-line script (created empty by `install` / `wsl-setup`) |
 | `~/.claude/tracker-config.json` | Your settings: `areas`, `ignore`, `diff`, `notify`, `notify_after`, `ask_patterns`, `ask_paragraphs`, `profiles`, `hubs`, `exclude_areas` (all optional) |
-| `~/.claude/tracker-machine.json` | This machine's id, label and time zone ([This machine](#this-machine)), and `hub_tokens` ([Hubs (v2)](#hubs-v2)); created by the page server, `install`, `python tracker.py machine` or `hub --add`; never backed up |
-| `~/.claude/tracker-hub.json` | [Hub mode](#hub-mode) only: the machines that may send here (label, SHA-256 of the token, the machine id it is bound to) and the viewer key; written by `python tracker.py hub-serve`, the bound id by the page server; never backed up; on Linux / WSL readable only by you |
+| `~/.claude/tracker-machine.json` | This machine's id, label and time zone ([This machine](#this-machine)), and `hub_tokens` ([Hubs (v2)](#hubs-v2)); also `hub_pending` (a Join hub waiting for the hub: hub address, code creation time, expired; never the token), `setup_choice` (the first-start answer: single, create or join) and `new_install` (written once when the file is created: true when no tracker data file existed yet); created by the page server, `install`, `python tracker.py machine` or `hub --add`; never backed up |
+| `~/.claude/tracker-hub.json` | [Hub mode](#hub-mode) only: the machines that may send here (label, SHA-256 of the token, the machine id it is bound to), the viewer key, the hub flag (`"hub": true`, set by Create hub, cleared by Stop being a hub) and pending join codes (label, SHA-256, creation time and a short ref, never the token; removed when used, cancelled or expired); written by `python tracker.py hub-serve` and by the page server (Create hub, Stop being a hub, Add a machine, Remove, Make a join code, Cancel and the bound id); never backed up; on Linux / WSL readable only by you |
 | `~/.claude/tracker-hub.lock` | [Hub mode](#hub-mode) only: an empty file that `hub-serve` and the page server lock while they change `tracker-hub.json`; never deleted by the tracker, and no harm when it stays |
 | `~/.claude/tracker-hub-exclude.txt` | [Hub mode](#hub-mode) only, while `exclude_areas` or `ignore` is in use: the path of the `tracker-config.json` that hides rows, so that `/all` shows none of this machine's rows when that file is missing; written and removed by the page server |
 | `~/.claude/tracker-hub-snapshots.json` | [Hub mode](#hub-mode) only: the latest session list of each sending machine, written by the page server; never backed up; on Linux / WSL readable only by you |
@@ -1024,8 +1137,8 @@ Check: `tracker.py hook` no longer appears in `settings.json`, and a new session
 | `tracker.py` | Hook, installer, session list, the commands' helper (`status`, `mark`, `intents`, `exclude`) |
 | `tracker_web.py`, `tracker_page.html`, `tracker_all.html` | Page server, the page, and the merged page `/all` of [hub mode](#hub-mode) |
 | `tracker_snapshot.py` | Builds the snapshot sent to hubs ([Hubs (v2)](#hubs-v2)); no network |
-| `tracker_push.py` | Sends the snapshot to each hub with a token: the only code that connects to a hub |
-| `tracker_hub.py` | The hub side ([Hub mode](#hub-mode)): tokens, the stored lists, the answer to each push; opens no connection |
+| `tracker_push.py` | Sends the snapshot to each hub with a token: the only code that connects to a hub, with Join hub's one reachability check |
+| `tracker_hub.py` | The hub side ([Hub mode](#hub-mode)): the hub flag, the pairing code (made and read there), tokens, the stored lists, the answer to each push; opens no connection |
 | `commands/*.md`, `docs/session-rules.md` | Templates for the session commands and their rules (`install` and `wsl-setup` fill in `{{TRACKER}}`, `{{RULES}}`, `{{RESUME}}`) |
 | `docs/diff-provider.md` | What the **diff** button runs and reads: the contract any diff program must meet |
 | `sessions.cmd`, `install-shortcuts.ps1` | Start the server; create the sign-in and Start-menu shortcuts |
@@ -1081,10 +1194,13 @@ opening a browser.
   that machine delete `tracker-machine.json`, `tracker-hub.json`, `tracker-hub-snapshots.json`, `tracker-hub.lock` and
   `tracker-hub-exclude.txt` in `~/.claude` (the last three may not be there), then press **⚙ Settings ▾ > Restart
   server** on its page so it stops being a hub. Then run the `python tracker.py hub --add ... --token ...` command from
-  the hub again: it creates `tracker-machine.json` with a new id. The hub has not used up the token; if you no longer have it, remove the
+  the hub again (or Join hub again on the page): it creates `tracker-machine.json` with a new id. The hub has not used up the token; if you no longer have it, remove the
   machine on the hub and add it again (`hub-serve`). If the message is on the hub itself, the hub is in its own hub
   list: `python tracker.py hub --remove <its address>`.
-- **`not reachable` for a hub, or `/all` does not open from another machine:** on the hub, check that hub mode is on (its
+- **Add a machine refuses the pairing code:** the message says why. For a code that is expired, already used or not
+  whole, press **Make a new code** on the joining machine and paste the new one. For `Only a hub accepts a pairing
+  code`, press **Create hub** on the hub first and wait for the restart.
+- **`not reachable` for a hub (or Join hub's `Cannot use <hub> as a hub (not reachable)`), or `/all` does not open from another machine:** on the hub, check that hub mode is on (its
   page has the **All machines** link; if not, **Restart server**), that the firewall rule is there, and that
   `Get-NetConnectionProfile` says `Private` or `DomainAuthenticated`: on a `Public` network the rule keeps the port
   closed. From the other machine, `Test-NetConnection <hub name> -Port 47321` must say `TcpTestSucceeded : True`.
@@ -1122,14 +1238,19 @@ opening a browser.
     never run);
   - child processes start with `CREATE_NO_WINDOW`, never detached; a notification starts one Windows
     PowerShell (`notify.ps1`, run as `-EncodedCommand`, text in environment variables only), and only when a session is blocked; `uninstall` starts one Windows
-    PowerShell for a read-only lookup of the hub's firewall rule (at most 5 s);
+    PowerShell for a read-only lookup of the hub's firewall rule (at most 5 s); on a hub the page server starts one
+    Windows PowerShell for a read-only lookup of the firewall products (Windows Security Center) the first time Hub
+    setup is read in a server run (at most 5 s); Make a join code looks up this machine's own addresses with
+    `socket.getaddrinfo` of its name;
     **Restart server** starts one `tracker.py serve --no-browser` the same way, after the old server has closed its port;
   - the service worker caches nothing (the page holds a per-run token);
   - the diff button knows only [docs/diff-provider.md](docs/diff-provider.md); a change to what it runs or reads
     changes that page, `tracker_web.py` and the `ShowDiff` tests together;
   - only `tracker_push.post` connects out, only to a hub in `"hubs"` with a token on this machine, directly (no
-    proxy, no redirect, 10 s timeout); with no tokened hub the page server starts no push thread and opens no
-    connection; `tracker_hub.py` decides every answer of a hub and never connects out; tests use a fake or test hub on
+    proxy, no redirect, 10 s timeout); it also connects once to the address typed into Join hub (a check with a
+    throwaway token, 5 s timeout, before anything is stored); the push thread starts at server start or when Join hub
+    stores a token (one per server run, joined before a restart); with no tokened hub and no Join hub the page server
+    starts no push thread and opens no connection; `tracker_hub.py` decides every answer of a hub and never connects out; tests use a fake or test hub on
     `127.0.0.1`, never a real one, and simulate a network client by patching `Handler._client_ip`;
   - the session commands pre-approve only `tracker.py status`, `mark`, `intents`, `exclude` (`list`, `open`
     for `/sessions`), plus `git status`, `git log` and `gh pr list` for the check, and reading

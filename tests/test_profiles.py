@@ -744,7 +744,7 @@ class MachineFile(Base):
     def test_ensure_machine_creates_the_file_once(self):
         info = getattr(tracker, "ensure_machine", lambda: None)()
         self.assertTrue(os.path.exists(self.mf()))
-        self.assertEqual(set(info), {"id", "label", "timezone"})
+        self.assertEqual(set(info), {"id", "label", "timezone", "new_install"})
         self.assertRegex(info["id"], r"\A[0-9a-f]{32}\Z")
         self.assertEqual(info["label"], tracker.default_label())
         self.assertTrue(tracker.valid_timezone(info["timezone"]))

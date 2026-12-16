@@ -126,6 +126,12 @@ background:var(--hover);border-radius:4px;padding:1px 5px;overflow-wrap:anywhere
 #asktext{display:block;width:100%;margin:8px 0 6px;font:12px/1.4 var(--mono);background:var(--bg);color:var(--ink);border:1px solid var(--line);
 border-radius:6px;padding:6px;resize:vertical}#askres b{display:block;margin-top:6px}#askres pre{margin:4px 0 0;white-space:pre-wrap;
 overflow-wrap:anywhere;font-family:var(--mono);font-size:12px;max-height:240px;overflow:auto}
+#firstrun,#setup{margin:8px auto 0;width:calc(100% - 48px);max-width:1552px;min-width:0;padding:10px 12px;border:1px solid var(--line);border-radius:8px;background:var(--card);font-size:13px;overflow-wrap:anywhere}
+#firstrun[hidden],#setup[hidden]{display:none}#firstrun .sh,#setup .sh{font-weight:600;font-size:14px;margin:0 0 6px}#setup .sg{font-weight:600;margin:12px 0 4px}
+#firstrun .sl,#setup .sl{margin:3px 0}#firstrun .sl.err,#setup .sl.err{color:var(--warn)}
+#firstrun .sb,#setup .sb{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:4px 0}
+#setup input,#setup textarea{box-sizing:border-box;width:100%;max-width:420px;font:12px/1.4 var(--mono);background:var(--bg);color:var(--ink);border:1px solid var(--line);border-radius:6px;padding:6px}
+#setup textarea{max-width:640px;resize:vertical}#setup span.err{color:var(--warn)}
 #toast{position:fixed;bottom:18px;left:50%;transform:translateX(-50%);background:var(--ink);color:var(--bg);
 padding:8px 14px;border-radius:8px;opacity:0;transition:opacity .2s;pointer-events:none}#toast.show{opacity:1}
 /* With the 244px sidebar beside the list the full grid needs a window of about 1465px (measured in Chrome).
@@ -160,7 +166,7 @@ border-right:0;border-bottom:1px solid var(--line);flex-flow:row wrap;gap:8px 24
   <label class="small" title="Sessions closed with /close or dismissed"><input type="checkbox" id="done"> done</label>
   <label class="small" title="Automated runs (claude -p), and session IDs left behind by /clear"><input type="checkbox" id="headless"> headless</label>
   <label class="small" id="wslbox" hidden title="Show Claude sessions running in WSL. Reading them starts WSL if it has stopped, and keeps it running while this page is open."><input type="checkbox" id="wsl"> WSL</label>
-  <button class="btn" id="settings" aria-haspopup="menu" title="Colour theme, and Restart or Stop the local page server">⚙ Settings ▾</button>
+  <button class="btn" id="settings" aria-haspopup="menu" title="Colour theme, Hub setup, and Restart or Stop the local page server">⚙ Settings ▾</button>
   </div></div>
 </header>
 <div id="askpanel" hidden><div class="hd">A reply counts as ❓ asks you when its last paragraph (the text after the last blank line; with <code>ask_paragraphs</code> set, any of the last N paragraphs) matches one of these <code>ask_patterns</code> from tracker-config.json (README, "Project areas"). Read-only: change them in that file; each test reads the file as it is now.</div>
@@ -168,6 +174,8 @@ border-right:0;border-bottom:1px solid var(--line);flex-flow:row wrap;gap:8px 24
 <textarea id="asktext" rows="4" placeholder="Paste a reply to test (Ctrl+Enter)"></textarea>
 <button class="btn" id="asktest">Test</button>
 <div id="askres"></div></div>
+<div id="firstrun" hidden></div>
+<div id="setup" hidden></div>
 <div id="banner"></div>
 <div id="diffwarn"></div>
 <main id="main"></main>
@@ -191,12 +199,13 @@ function reloadFor(run){if(!run||run===RUN)return false;const b=$("#banner");
  location.reload();return true}
 function savePageState(){try{sessionStorage.setItem("pageState",JSON.stringify({q:$("#q").value,
   done:$("#done").checked,headless:$("#headless").checked,only:[...only],onlyArea:[...onlyArea],onlyEnv:[...onlyEnv],
-  onlyMachine:[...onlyMachine],onlyProfile:[...onlyProfile],open:[...open],waiting:onlyWaiting,pinned:onlyPinned,openCmt:[...openCmt],drafts,edits,y:scrollY,ask:$("#askpanel").hidden?null:$("#asktext").value}))}catch(e){}}
+  onlyMachine:[...onlyMachine],onlyProfile:[...onlyProfile],open:[...open],waiting:onlyWaiting,pinned:onlyPinned,openCmt:[...openCmt],drafts,edits,y:scrollY,ask:$("#askpanel").hidden?null:$("#asktext").value,setup:setupOpen}))}catch(e){}}
 function restoreState(){let s=null;try{s=JSON.parse(sessionStorage.getItem("pageState")||"null");
  sessionStorage.removeItem("pageState")}catch(e){}if(!s)return;$("#q").value=s.q||"";$("#done").checked=!!s.done;
  $("#headless").checked=!!s.headless;for(const[set,v]of[[only,s.only],[onlyArea,s.onlyArea],[onlyEnv,s.onlyEnv],[onlyMachine,s.onlyMachine],[onlyProfile,s.onlyProfile],[open,s.open]])
   for(const k of v||[])set.add(k);onlyWaiting=!!s.waiting;onlyPinned=!!s.pinned;for(const k of s.openCmt||[])openCmt.add(k);Object.assign(drafts,s.drafts||{});Object.assign(edits,s.edits||{});
  if(typeof s.ask==="string"){$("#askpanel").hidden=false;$("#asktext").value=s.ask;askTest(false)}   // the ❓ patterns panel was open
+ if(s.setup===true)openSetup()   // Hub setup was open (also after Create hub / Stop being a hub restarted the server)
  restoredY=s.y||0}
 let restoredY=0;
 // Installable app (#15): the service worker caches nothing; the badge on the taskbar icon (only while the app
@@ -734,7 +743,7 @@ function render(){if(!data)return;stale=false;const fa=document.activeElement,fr
   m.append(s)}
  m.append(el("div","foot","Updated "+new Date(data.generated).toLocaleTimeString()+" · refreshes every 30 s"+
   (data.bad_lines?" · "+data.bad_lines+" unreadable lines skipped":"")+(data.last_error?" · last hook error: "+data.last_error:"")));
- const n=el("span",null,liveNote);n.id="livenote";m.lastChild.append(n);showBackup();showHubs();patch();totals();expLabel()}
+ const n=el("span",null,liveNote);n.id="livenote";m.lastChild.append(n);showBackup();showHubs();patch();totals();expLabel();showFirstRun()}
 // Column names above each group's rows: the same grid and cell classes, so the narrow-window rules hide a name
 // with its column. A click on Last active steps through ago / clock time / both.
 function colHead(){const l=el("div","line colhead");l.setAttribute("aria-hidden","true");
@@ -887,6 +896,154 @@ async function askTest(test,again){const my=++askSeq,res=$("#askres");if(test)re
 $("#asktest").onclick=()=>askTest(true);
 $("#asktext").onkeydown=e=>{if(e.key==="Enter"&&(e.ctrlKey||e.metaKey)){e.preventDefault();askTest(true)}};
 $("#q").oninput=redraw;$("#done").onchange=redraw;$("#headless").onchange=()=>load();
+// Hub setup (plan 04.1-07): a panel above the list, built only with el() / textContent / value (server and typed text is
+// never HTML). The state comes from GET /api/setup, re-read every SETUP_POLL ms while the panel is open; every action is a
+// POST with the page token. setupOpen is kept in pageState, so the reload after a restart reopens the panel.
+let setupOpen=false,setupData=null,setupTimer=0,setupMsg=null,setupGetErr="",setupSeq=0,setupNewest=0;
+const setupBusy=new Set();
+const SETUP_POLL=5000;
+const sObj=v=>v!==null&&typeof v==="object"&&!Array.isArray(v);
+function openSetup(){setupOpen=true;$("#setup").hidden=false;renderSetup();loadSetup()}
+function closeSetup(){setupOpen=false;clearTimeout(setupTimer);setupMsg=null;joinMade=null;joinCode=null;$("#setup").hidden=true}
+async function loadSetup(){if(!setupOpen||stopped)return;clearTimeout(setupTimer);const my=++setupSeq;
+ try{const r=await fetch("/api/setup",{cache:"no-store"});let j={};try{j=await r.json()}catch(e){}
+  if(my<setupNewest)return;setupNewest=my;
+  if(!r.ok)setupGetErr="Could not read the hub setup: "+(sObj(j)&&j.error||"error "+r.status);
+  else{if(sObj(j)&&typeof j.run==="string"&&j.run!==RUN&&reloadFor(j.run))return;setupData=sObj(j)?j:{};setupGetErr="";dropMade();dropCode()}}
+ catch(e){if(my<setupNewest)return;setupNewest=my;setupGetErr="Could not read the hub setup: page server not reachable"}
+ renderSetup();clearTimeout(setupTimer);if(setupOpen&&!stopped)setupTimer=setTimeout(loadSetup,SETUP_POLL)}
+// a join code made here stays on screen only while the hub still lists it (not used, cancelled or expired)
+function dropMade(){if(!joinMade)return;const cs=Array.isArray(setupData.codes)?setupData.codes:[];
+ if(!cs.some(c=>sObj(c)&&c.ref===joinMade.ref))joinMade=null}
+// the pairing code Join hub showed goes once that hub is sending or the code expired, or the hub is no longer listed
+function dropCode(){if(!joinCode)return;const hs=Array.isArray(setupData.hubs)?setupData.hubs:[],e=hs.find(x=>sObj(x)&&x.address===joinCode.address);
+ if(!e||e.state==="sending"||e.state==="expired")joinCode=null}
+async function setupPost(path,body){try{const r=await fetch(path,{method:"POST",headers:{"Content-Type":"application/json","X-Tracker-Token":TOKEN},body:JSON.stringify(body||{})});
+ let j={};try{j=await r.json()}catch(e){}return{status:r.status,j:sObj(j)?j:{}}}catch(e){return null}}
+// [text, ok] of an answer of setupPost: the server's message, else its error, else "error <status>"
+function setupText(a){if(!a)return["Page server not reachable",false];
+ if(a.status===403)return["Server was restarted: reload this page first",false];
+ return[String(a.j.message||a.j.error||"error "+a.status),a.status===200&&a.j.ok!==false]}
+function setupSay(a){const[t,ok]=setupText(a);setupMsg=[t,!ok];return ok}
+// one request of a kind at a time: its button is disabled while it runs, a second click or Enter sends nothing
+async function setupAct(name,path,body){if(setupBusy.has(name))return null;setupBusy.add(name);renderSetup();
+ try{return await setupPost(path,body)}finally{setupBusy.delete(name)}}
+function setupDone(a){setupSay(a);renderSetup();loadSetup()}
+function sbtn(text,fn,busy){const b=el("button","btn",text);b.onclick=()=>fn();if(busy&&setupBusy.has(busy))b.disabled=true;return b}
+// The panel is rebuilt on every refresh: the text and the cursor of its input boxes are carried over by hand (a typed
+// pairing code lives only in the box and in these variables, never in storage).
+const setupIn={},setupVals={};let setupFocus="",setupSel=null,joinMade=null;
+function keepInputs(){const fa=document.activeElement;
+ for(const k of Object.keys(setupIn)){const e=setupIn[k];if(!e)continue;setupVals[k]=e.value;
+  if(fa===e){setupFocus=k;try{setupSel=[e.selectionStart,e.selectionEnd]}catch(x){}}setupIn[k]=null}}
+function sinput(key,label,ph,onEnter){const i=el("input");i.type="text";i.setAttribute("aria-label",label);i.setAttribute("placeholder",ph);
+ i.setAttribute("spellcheck","false");i.setAttribute("autocomplete","off");i.value=setupVals[key]||"";
+ i.onkeydown=e=>{if(e.key==="Enter"&&!e.isComposing){e.preventDefault();onEnter()}};setupIn[key]=i;return i}
+function restoreFocus(){const e=setupFocus&&setupIn[setupFocus];if(e){e.focus({preventScroll:true});try{if(setupSel)e.setSelectionRange(setupSel[0],setupSel[1])}catch(x){}}
+ setupFocus="";setupSel=null}
+function hhmm(iso){const t=Date.parse(iso);return isNaN(t)?"":new Date(t).toLocaleTimeString([],{hour:"2-digit",minute:"2-digit"})}
+const sl=(t,err)=>el("div","sl"+(err?" err":""),t);
+function sb(...xs){const r=el("div","sb");r.append(...xs);return r}
+function codeBox(label,value,where){const t=el("textarea");t.setAttribute("aria-label",label);t.readOnly=true;t.rows=3;t.value=value;
+ return sb(t,sbtn("Copy",()=>copy(value,where)))}
+function renderSetup(){if(!setupOpen)return;keepInputs();const p=$("#setup");p.replaceChildren();
+ const d=sObj(setupData)?setupData:{},h=sObj(d.hub)?d.hub:{},on=h.on===true,flag=h.flag===true,
+  ms=Array.isArray(h.machines)?h.machines:[],codes=Array.isArray(d.codes)?d.codes:[];
+ p.append(el("div","sh","Hub setup"),sl(on?"Hub with "+ms.length+(ms.length===1?" machine":" machines"):"Not a hub"));
+ if(!on&&!flag)p.append(sl("Create hub: this machine collects the sessions of your other machines. The page server restarts and listens on the network."),
+  sb(sbtn("Create hub",createHub,"create")));
+ if(h.restart===true)p.append(sl("Hub mode changes after Settings > Restart server"),sb(sbtn("Restart server",restartServer)));
+ if(on&&!flag&&ms.length)p.append(sl("Hub mode stays on while machines are listed here: Remove them to stop being a hub."));
+ if(typeof h.problem==="string"&&h.problem)p.append(sl(h.problem,true));
+ if(flag)p.append(sb(sbtn("Stop being a hub",stopHub,"stop")));
+ if(setupMsg)p.append(sl(setupMsg[0],setupMsg[1]));
+ if(setupGetErr)p.append(sl(setupGetErr,true));
+ if(on){if(typeof h.address==="string")p.append(sl("Name to type in Join hub on the other machine: "+h.address));
+  if(typeof h.check==="string"&&h.check)p.append(sb(el("span",null,"Check from the other machine (PowerShell): "+h.check),
+   sbtn("Copy",()=>copy(h.check,"PowerShell on the other machine"))));
+  if(typeof h.firewall==="string"&&h.firewall)p.append(sl(h.firewall));
+  p.append(el("div","sg","Add a machine"),sb(sinput("pair","Pairing code","Paste the pairing code from Join hub on the other machine",acceptCode),
+   sbtn("Add",acceptCode,"accept")));
+  p.append(el("div","sg","Make a join code"),sb(sinput("label","Label for the joining machine (optional)","Label for the joining machine (optional)",makeJoinCode),
+   sbtn("Make a join code",makeJoinCode,"code")));
+  if(joinMade){const j=joinMade;
+   p.append(sl("Computer name: "+j.name),sl("IPv4 addresses: "+(Array.isArray(j.ipv4)&&j.ipv4.length?j.ipv4.join(", "):"none found, use the computer name")),
+    sl("Port: "+j.port),codeBox("Join code to copy",j.code,"Join hub on the joining machine"),
+    codeBox("Join line to copy",j.line,"Join hub on the joining machine"),sl("Valid until "+hhmm(j.valid_until)+", works once"),sl(String(j.message||"")))}
+  for(const c of codes)if(sObj(c)&&typeof c.ref==="string")
+   p.append(sb(el("span",null,"Join code for "+(typeof c.label==="string"&&c.label?c.label:"any machine")+" waiting, valid until "+hhmm(c.valid_until)),
+    sbtn("Cancel",()=>cancelJoinCode(c.ref))))}
+ const mach=ms.filter(m=>sObj(m)&&typeof m.label==="string");
+ if(mach.length){p.append(el("div","sg","Machines"));
+  for(const m of mach)p.append(sb(el("span",null,m.label+", "+(m.last_contact?"last contact "+ago(m.last_contact):"no contact yet")),
+   sbtn("Remove",()=>removeMachine(m.label))))}
+ const fromBox=()=>joinHub(setupIn.address?setupIn.address.value:"",setupIn.jcode?setupIn.jcode.value:"",true);
+ p.append(el("div","sg","Join hub"),sb(sinput("address","Hub address","The hub's computer name, as Hub setup on the hub shows it",fromBox),
+  sinput("jcode","Join code","Only with a join code from the hub",fromBox),sbtn("Join hub",fromBox,"join")));
+ if(joinCode)p.append(codeBox("Pairing code to copy",joinCode.code,"Add a machine on "+joinCode.host));
+ const lines=[];
+ for(const e of Array.isArray(d.hubs)?d.hubs:[]){if(!sObj(e)||typeof e.address!=="string")continue;
+  const host=typeof e.host==="string"&&e.host?e.host:e.address,err=typeof e.error==="string"&&e.error?e.error:"",
+   mk=sbtn("Make a new code",()=>joinHub(e.address,"")),lv=sbtn("Leave hub",()=>leaveHub(e.address,host)),v=Date.parse(e.valid_until);
+  if(e.state==="sending")lines.push(sb(el("span",err?"err":null,"Sending to "+host+(err?": "+err:"")+(e.last_ok?", last contact "+ago(e.last_ok):", no contact yet")),lv));
+  else if(e.state==="waiting")lines.push(sb(el("span",null,"Waiting for "+host+" to accept this machine"+(isNaN(v)?"":v>Date.now()?" (code valid until "+hhmm(e.valid_until)+")":
+   " (code expired at "+hhmm(e.valid_until)+"; "+host+" has not answered"+(err?": "+err:"")+")")),mk,lv));
+  else if(e.state==="expired")lines.push(sb(el("span",null,"The pairing code for "+host+" expired before "+host+" accepted it: make a new code and paste it into Add a machine there."),mk,lv));
+  else if(e.state==="no token")lines.push(sb(el("span",null,host+" is listed without a token here: Leave hub, then Join hub again."),lv))}
+ if(lines.length)p.append(...lines);else p.append(sl("Not sending to a hub"));
+ p.append(sb(sbtn("Close",closeSetup)));restoreFocus()}
+// Join hub: a bare hub name makes a pairing code (shown once, in this box, to paste into Add a machine on the hub); with a
+// join code from the hub (or its whole line in the address box) the hub is joined at once and nothing is pasted back.
+let joinCode=null,firstRunDone=false,firstRunShown=false,firstBtns=[],firstMsg=null;
+async function joinHub(address,codeText,fromBox){address=String(address||"").trim();
+ if(!address){setupMsg=["Type the hub's computer name first.",true];renderSetup();return}
+ if(setupBusy.has("join"))return;const code=String(codeText||"").trim();
+ const a=await setupAct("join","/api/hub/join",code?{address,code}:{address});
+ if(a&&a.status===200&&a.j.ok!==false){
+  if(typeof a.j.code==="string")joinCode={address:a.j.address,host:a.j.host,code:a.j.code};
+  else if(fromBox){for(const k of["address","jcode"]){if(setupIn[k])setupIn[k].value="";setupVals[k]=""}}}
+ setupDone(a)}
+async function leaveHub(address,host){if(!confirm("Leave "+host+"?\nThis machine stops sending its sessions there."))return;
+ const a=await setupAct("leave","/api/hub/leave",{address});
+ if(a&&a.status===200&&joinCode&&joinCode.address===address)joinCode=null;
+ setupDone(a)}
+// First start of a new install: /api/sessions carries first_run true once; the answer is recorded with POST /api/setup-choice.
+function showFirstRun(){const due=!!data&&data.first_run===true&&!firstRunDone;if(!due&&!firstRunShown)return;
+ const p=$("#firstrun");if(!due){p.hidden=true;firstRunShown=false;return}
+ if(firstRunShown)return;firstRunShown=true;firstBtns=[];p.replaceChildren(el("div","sh","How will you use this tracker?"));
+ for(const[c,label,text]of[["single","Just this machine","Track the Claude sessions on this machine only."],
+  ["create","Create hub","Collect the sessions of your other machines on this one."],
+  ["join","Join hub","Send this machine's sessions to a hub you created on another machine."]]){
+  const b=el("button","btn",label);b.onclick=()=>pickChoice(c);firstBtns.push(b);p.append(sb(b,el("span",null,text)))}
+ firstMsg=sl("",true);p.append(firstMsg,sl("Settings > Hub setup changes this later."));p.hidden=false}
+async function pickChoice(choice){for(const b of firstBtns)b.disabled=true;firstMsg.textContent="";
+ const a=await setupPost("/api/setup-choice",{choice});
+ if(a&&a.status===200&&a.j.ok===true){firstRunDone=true;firstRunShown=false;$("#firstrun").hidden=true;
+  if(choice==="single")toast("Just this machine: Settings > Hub setup connects other machines later.");
+  else{if(choice==="join")setupFocus="address";openSetup()}return}
+ firstMsg.textContent=setupText(a)[0];for(const b of firstBtns)b.disabled=false}
+async function acceptCode(){const i=setupIn.pair,code=((i?i.value:setupVals.pair)||"").trim();
+ if(!code){setupMsg=["Paste the pairing code from the other machine first.",true];renderSetup();return}
+ if(setupBusy.has("accept"))return;
+ const a=await setupAct("accept","/api/hub/accept",{code});
+ if(setupSay(a)&&a.j.ok===true){if(setupIn.pair)setupIn.pair.value="";setupVals.pair=""}
+ renderSetup();loadSetup()}
+async function removeMachine(label){if(!confirm('Remove "'+label+'" from this hub?\nIts token stops working at once.'))return;
+ setupDone(await setupAct("remove","/api/hub/remove",{label}))}
+async function stopHub(){if(setupBusy.has("stop")||!confirm("Stop being a hub?\nThe page server restarts; machines stay listed until you remove them."))return;
+ setupMsg=null;const a=await setupAct("stop","/api/hub/stop",{});
+ if(a&&a.status===200&&a.j.restart===true){clearTimeout(setupTimer);waitForNewRun("Restarting the server… this page reloads when it is back.",20000);return}
+ setupDone(a)}
+async function makeJoinCode(){if(setupBusy.has("code"))return;const i=setupIn.label,label=((i?i.value:"")||"").trim();
+ const a=await setupAct("code","/api/hub/code",label?{label}:{});
+ if(a&&a.status===200&&a.j.ok===true&&typeof a.j.code==="string"&&typeof a.j.line==="string"){joinMade=a.j;setupMsg=null;
+  if(setupIn.label)setupIn.label.value="";setupVals.label=""}
+ else setupSay(a);
+ renderSetup();loadSetup()}
+async function cancelJoinCode(ref){setupDone(await setupAct("cancel","/api/hub/cancel",{ref}))}
+async function createHub(){if(setupBusy.has("create"))return;setupMsg=null;const a=await setupAct("create","/api/hub/create",{});
+ if(a&&a.status===200&&a.j.restart===true){clearTimeout(setupTimer);waitForNewRun("Restarting as a hub… this page reloads when it is back.",20000);return}
+ setupDone(a)}
 // ⚙ Settings: one menu with the colour theme (current choice ticked) and the Server items (issue #25). Built like
 // repoMenu: a click elsewhere, scroll or blur closes it.
 const THEMES=[["light","Light","Light theme"],["system","System","Follow the Windows light or dark setting"],["dark","Dark","Dark theme"]];
@@ -902,6 +1059,9 @@ $("#settings").onclick=e=>{e.stopPropagation();const open=document.querySelector
  m.append(el("div","hd","Last active"));
  for(const[f,label,tip]of TIMEFMTS){const x=el("button","btn",(f===timeFmt?"✓ ":"\u2003")+label);x.dataset.f=f;x.title=tip;x.setAttribute("role","menuitemradio");
   x.setAttribute("aria-checked",String(f===timeFmt));x.onclick=ev=>{ev.stopPropagation();closeMenu();setTimeFmt(f)};m.append(x)}
+ m.append(el("div","hd","Hubs"));
+ {const x=el("button","btn"," Hub setup");x.title="Connect this machine to a hub, or make it one";x.setAttribute("role","menuitem");
+  x.onclick=ev=>{ev.stopPropagation();closeMenu();openSetup()};m.append(x)}
  m.append(el("div","hd","Server"));
  for(const[label,fn,tip]of SERVER_ITEMS){const x=el("button","btn","\u2003"+label);x.title=tip;x.setAttribute("role","menuitem");
   x.onclick=ev=>{ev.stopPropagation();closeMenu();fn()};m.append(x)}
