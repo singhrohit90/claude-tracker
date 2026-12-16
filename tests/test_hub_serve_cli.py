@@ -1,4 +1,5 @@
-"""Tests for the `hub-serve` command and the phase 3 docs (plan 03-06: HUB-01, HUB-03, HUB-09, HUB-11).
+"""Tests for the `hub-serve` command and the phase 3 docs (plan 03-06: HUB-01, HUB-03, HUB-09, HUB-11; plan 04-02:
+HUB-14, HUB-16).
 Run: python -m unittest discover -s tests -p "test_hub_serve_cli.py"
 
 Every test that runs tracker code works in its own temp TRACKER_HOME, with HOME and USERPROFILE beside it and
@@ -36,8 +37,10 @@ UTC_ISO = re.compile(r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\+00:00$")
 HEX64 = re.compile(r"[0-9a-f]{64}")
 TOKEN_RE = re.compile(r"^[A-Za-z0-9_-]{43}$")
 SENDER_LINE = re.compile(r"^python tracker\.py hub --add http://office-laptop:47999 --token (\S+)$", re.M)
-FIREWALL = ("New-NetFirewallRule -DisplayName claude-tracker-hub -Direction Inbound -Protocol TCP -LocalPort 47999 "
-            "-Action Allow -Profile Domain,Private")
+# The D-12 line `hub-serve --add-machine` prints (plan 04-02): the Windows one names the script, the other one the port
+FIREWALL_WINDOWS = "Firewall: run .\\install-hub.ps1 in PowerShell as administrator (once)"
+FIREWALL_OTHER = "Firewall: make TCP 47999 reachable from the other machine (install-hub.ps1 is Windows only)"
+FIREWALL_HINT = FIREWALL_WINDOWS if os.name == "nt" else FIREWALL_OTHER
 # Windows keeps an older rule with the same name (one made without -Profile stays open on Public networks): remove first
 REMOVE_FIREWALL = "Remove-NetFirewallRule -DisplayName claude-tracker-hub"
 HUB_ON_LINE = "Restart the page server (Settings > Restart server) to turn hub mode on."
@@ -155,6 +158,9 @@ class Tracer(Home):
         token = self.token_of(r.stdout)
         self.assertTrue(TOKEN_RE.match(token))
         self.assertEqual(r.stdout.count(token), 1)
+        self.assertIn(FIREWALL_HINT, r.stdout.splitlines())
+        self.assertNotIn("NetFirewallRule", r.stdout)
+        self.assertNotIn("later release", r.stdout)
 
         entries = self.hub()["machines"]
         self.assertEqual(len(entries), 1)
@@ -196,18 +202,23 @@ class AddMachine(Home):
         code, out = self.call("--add-machine", "office laptop")
         self.assertEqual(code, 0)
         lines = out.replace(self.token_of(out), "<token>").splitlines()
-        self.assertEqual(len(lines), 8)
+        self.assertEqual(lines[4:], [FIREWALL_HINT, HUB_ON_LINE])
+        self.assertEqual(len(lines), 6)
         self.assertEqual(lines[0], 'Added machine "office laptop".')
         self.assertTrue(lines[1].startswith("On the other laptop, run this once (the token is shown only now"), lines[1])
         self.assertEqual(lines[2], "python tracker.py hub --add http://office-laptop:47999 --token <token>")
         self.assertIn("Test-NetConnection office-laptop -Port 47999", lines[3])
-        self.assertIn("TCP 47999", lines[4])
-        self.assertIn("later release", lines[4])
-        self.assertIn("remove an older rule first", lines[4])
-        self.assertEqual(lines[5], REMOVE_FIREWALL)
-        self.assertEqual(lines[6], FIREWALL)
-        self.assertEqual(lines[7], HUB_ON_LINE)
+        self.assertNotIn("NetFirewallRule", out)
+        self.assertNotIn("later release", out)
         self.assertTrue(self.host.called)
+
+    def test_firewall_hint_both_platforms(self):
+        self.assertEqual(tracker._hub_firewall_hint(47999, True), FIREWALL_WINDOWS)
+        self.assertEqual(FIREWALL_WINDOWS.count("\\"), 1)
+        self.assertEqual(tracker._hub_firewall_hint(47999, False), FIREWALL_OTHER)
+        self.assertIn("TCP 47321", tracker._hub_firewall_hint(47321, False))
+        for windows in (True, False):
+            self.assertNotIn("NetFirewallRule", tracker._hub_firewall_hint(47999, windows))
 
     def test_second_machine(self):
         code, out = self.call("--add-machine", "office laptop")
@@ -215,6 +226,7 @@ class AddMachine(Home):
         code, out2 = self.call("--add-machine", "home desktop")
         self.assertEqual(code, 0)
         self.assertEqual(out2.count("turn hub mode on"), 0)
+        self.assertIn(FIREWALL_HINT, out2.splitlines())
         self.assertEqual(self.labels(), ["office laptop", "home desktop"])
         hashes = [e["sha256"] for e in self.hub()["machines"]]
         self.assertEqual(len(set(hashes)), 2)
@@ -480,17 +492,38 @@ class DocsHubMode(unittest.TestCase):
                 "Restart server", "Hub mode changes after Settings > Restart server", "All machines",
                 "Test-NetConnection", "New-NetFirewallRule -DisplayName claude-tracker-hub",
                 "-Action Allow -Profile Domain,Private",
-                "Remove-NetFirewallRule -DisplayName claude-tracker-hub", "firewall prompt", "later release",
+                "Remove-NetFirewallRule -DisplayName claude-tracker-hub", "firewall prompt",
                 "tracker-hub.json", "tracker-hub-snapshots.json",
                 "own rows", "last contact", "10 minutes", "Copy resume", "30 s", "Machines", "asks you",
                 "HttpOnly", "SameSite=Strict", "30 days", "Viewer key needed", "address bar",
-                "unencrypted", "Turn hub mode off"):
+                "unencrypted", "Turn hub mode off",
+                # plan 04-02 (HUB-16, D-14): the script, in README's own form
+                'install-hub.ps1 -AddMachine "home desktop"',
+                "adds each machine through python tracker.py hub-serve --add-machine",
+                "Without -AddMachine it sets up only the rule", "label that already exists is reported",
+                "Firewall rule claude-tracker-hub: TCP 47321, Domain+Private, enabled",
+                "Running it again is safe: it leaves one rule",
+                "-Port when the page server runs on another TRACKER_PORT", "install-hub.ps1 -Port 47400",
+                ".\\install-hub.ps1 -Remove", "Network profile type", "never changes it itself",
+                "only if you trust it", "an older clone, or a policy that blocks scripts",
+                "another process is changing it"):
             with self.subTest(want=want):
                 self.assertTrue(want in s, want + " missing")
         self.assertIn("[Hub mode](#hub-mode)", readme)
         # the firewall step removes an older rule with the same name before it adds the new one (review 2 item 4)
         step = s[s.index("Firewall."):]
+        self.assertIn("install-hub.ps1", step)
+        self.assertLess(step.index("install-hub.ps1"), step.index(REMOVE_FIREWALL))   # the script, then the fallback
         self.assertLess(step.index(REMOVE_FIREWALL), step.index("New-NetFirewallRule -DisplayName claude-tracker-hub"))
+
+    def test_readme_firewall_commands_only_in_the_fallback(self):
+        """D-19, D-14: README carries firewall cmdlet lines only in the Firewall paragraph's by-hand fallback."""
+        readme = self.read("README.md")
+        start = readme.index("**Firewall.**")
+        end = readme.index("**Machines.**", start)
+        self.assertNotIn("NetFirewallRule", readme[:start] + readme[end:])
+        self.assertEqual(readme.count("New-NetFirewallRule"), 1)
+        self.assertNotIn("later release", flat(readme).lower())
 
     def test_readme_same_machine_id_repair_drops_the_copied_hub_files(self):
         """Review 2 item 5: a ~/.claude copied from the hub also holds its hub files, so the copy would be a second hub
@@ -512,7 +545,8 @@ class DocsHubMode(unittest.TestCase):
     def test_readme_develop_rule(self):
         s = plain(self.section(self.read("README.md"), "## Develop"))
         for want in ("binds 127.0.0.1 unless hub mode is on; then only /api/push and the read-only /all are reachable "
-                     "from the network", "tracker_push.post", "tracker_hub.py", "tracker_all.html"):
+                     "from the network", "tracker_push.post", "tracker_hub.py", "tracker_all.html",
+                     "uninstall starts one Windows PowerShell for a read-only lookup of the hub's firewall rule"):
             self.assertIn(want, s)
 
     def test_readme_promise(self):
@@ -532,10 +566,12 @@ class DocsHubMode(unittest.TestCase):
         for stale in ("comes in a later v2 step", "status line shows an error"):
             self.assertNotIn(stale, h)
         files = plain(self.section(readme, "## Files"))
-        for want in ("tracker-hub.json", "tracker-hub-snapshots.json", "tracker_hub.py", "tracker_all.html"):
+        for want in ("tracker-hub.json", "tracker-hub-snapshots.json", "tracker_hub.py", "tracker_all.html",
+                     "install-hub.ps1"):
             self.assertIn(want, files)
         uninstall = plain(self.section(readme, "## Uninstall"))
-        for want in ("tracker-hub.json", "tracker-hub-snapshots.json", "Remove-NetFirewallRule"):
+        for want in ("tracker-hub.json", "tracker-hub-snapshots.json", ".\\install-hub.ps1 -Remove",
+                     "Firewall rule: run .\\install-hub.ps1 -Remove in PowerShell as administrator"):
             self.assertIn(want, uninstall)
 
     def test_changelog(self):
@@ -544,7 +580,7 @@ class DocsHubMode(unittest.TestCase):
         s = flat(self.section(text, "## Unreleased"))
         for want in ("hub-serve --add-machine", "--remove-machine", "--viewer-key", "--new", "/api/push", "/all",
                      "/api/all", "Check connection", "409", "asks", "tracker-hub.json", "tracker-hub-snapshots.json",
-                     "Restart server"):
+                     "Restart server", "install-hub.ps1", "claude-tracker-hub", "-AddMachine", "-Remove"):
             self.assertIn(want, s)
         self.assertIn("listens on the network only in hub mode", s.lower())
 

@@ -684,7 +684,7 @@ server is reachable from this machine only.
    and restart its page server once, as [Hubs (v2)](#hubs-v2) says.
 3. On the hub, choose **⚙ Settings ▾ > Restart server**. Until then its page shows
    `Hub mode changes after Settings > Restart server`.
-4. Add the firewall rule (next paragraph). Then, on the other machine, check that it reaches the hub by name; `TcpTestSucceeded : True` is a pass:
+4. On the hub, set up the firewall rule with `install-hub.ps1` (**Firewall** below). Then, on the other machine, check that it reaches the hub by name; `TcpTestSucceeded : True` is a pass:
    ```powershell
    Test-NetConnection office-laptop -Port 47321
    ```
@@ -695,18 +695,58 @@ no control characters, and unique on the hub, ignoring upper and lower case and 
 server change `tracker-hub.json` one at a time. When `hub-serve` cannot get its turn within 5 s it says so
 (`another process is changing it`) and changes nothing: run it again.
 
-**Firewall.** Until a later release's installer adds it, a Windows hub needs one firewall rule. Run this once, in
-PowerShell as administrator. The first line removes an older rule with the same name: Windows keeps both, and one
-made earlier without `-Profile` would leave the port open on Public networks. If there is none, it prints an error
-that no rule was found; that is fine.
+**Firewall.** A Windows hub needs one firewall rule, `claude-tracker-hub`, and `install-hub.ps1` in the clone sets
+it up. After step 1, open PowerShell as administrator, go to the clone and run it:
+```powershell
+cd C:\tools\claude-tracker
+powershell -NoProfile -ExecutionPolicy Bypass -File .\install-hub.ps1
+```
+(`-ExecutionPolicy Bypass` applies to this one run, and the `cd` is needed because an administrator window starts
+in `C:\Windows\System32`.) The script removes any older rule with that name first: Windows keeps both, and one made
+earlier without `-Profile` would leave the port open on Public networks. It then adds one rule, inbound TCP on the
+hub's port, for Domain and Private networks only. It reads the rule back and prints
+`Firewall rule claude-tracker-hub: TCP 47321, Domain+Private, enabled`. Running it again is safe: it leaves one rule.
+If another security product runs the firewall on that machine, Windows keeps the rule but does not use it; the
+script then names the product, carries on and prints a `Test-NetConnection` line to run from the other machine,
+because only that check shows whether the port is open.
+
+Without `-AddMachine` it sets up only the rule. In place of step 1, the script can also add the machine:
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File .\install-hub.ps1 -AddMachine "home desktop"
+```
+With `-AddMachine` it adds each machine through `python tracker.py hub-serve --add-machine`, as step 1 does, and prints
+each token and `hub --add` command. To add another machine later, run it again with that label. A label that already
+exists is reported and the script exits 1; the rule is set up anyway. It ends with the machine list, and when it turned
+hub mode on, it says to choose **Restart server**.
+
+The script uses port 47321, or `TRACKER_PORT` as the administrator window sees it. Pass `-Port` when the page server
+runs on another `TRACKER_PORT`:
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File .\install-hub.ps1 -Port 47400
+```
+Started from a window that is not run as administrator, the script changes nothing and prints the command to run in
+one. When it says that company policy may block the rule, the rule could not be added or is not active: ask whoever
+manages the laptop, or make another machine the hub.
+
+The rule opens the port on networks Windows marks Domain or Private, never on a Public one (a cafe, a
+hotel). `Get-NetConnectionProfile` shows the mark of the network you are on (`NetworkCategory`). When a connected
+network is marked Public, the script says so and how to mark it Private (Settings > Network > your connection >
+Network profile type); it never changes it itself. Mark a network Private only if you trust it, such as your home or
+office network.
+
+By hand, without the script (an older clone, or a policy that blocks scripts), in PowerShell as administrator. The
+first line removes an older rule with the same name; if there is none, it prints an error that no rule was found,
+and that is fine:
 ```powershell
 Remove-NetFirewallRule -DisplayName claude-tracker-hub
 New-NetFirewallRule -DisplayName claude-tracker-hub -Direction Inbound -Protocol TCP -LocalPort 47321 -Action Allow -Profile Domain,Private
 ```
-The rule opens the port on networks Windows marks Domain or Private, never on a Public one (a cafe, a
-hotel). `Get-NetConnectionProfile` shows the mark of the network you are on (`NetworkCategory`).
-To undo it: `Remove-NetFirewallRule -DisplayName claude-tracker-hub` (administrator). On Windows, the first start in
-hub mode may also show a firewall prompt for Python.
+To undo it, from the clone as administrator:
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File .\install-hub.ps1 -Remove
+```
+It removes the rule and keeps your machines and hub files. Without the script, run the first line of the block above.
+On Windows, the first start in hub mode may also show a firewall prompt for Python.
 
 **Machines.** `python tracker.py hub-serve` lists them in the order they were added, and never shows a token or the
 viewer key:
@@ -801,7 +841,7 @@ each machine sends its full list again after its next heartbeat (409).
 hub mode only on a network you trust.
 
 **Turn hub mode off.** Remove every machine with `--remove-machine`, then **Restart server**: the server listens on
-`127.0.0.1` only again. Then, if you like, remove the firewall rule and delete `tracker-hub.json`,
+`127.0.0.1` only again. Then, if you like, remove the firewall rule (`install-hub.ps1 -Remove`, see **Firewall** above) and delete `tracker-hub.json`,
 `tracker-hub.lock`, `tracker-hub-exclude.txt` and `tracker-hub-snapshots.json`.
 
 ## Back up (optional)
@@ -909,7 +949,9 @@ To use another port than 47321, set it for your user:
 2. Run `python tracker.py uninstall`. It removes the `tracker.py hook` entries from `settings.json` (dated backup
    first) and the files `install` wrote, from `$env:USERPROFILE\.claude` or every profile folder, and keeps your
    other hooks, your own command files, `*.bak-*` backups, `session-cost` and the data files. When it names a
-   `settings.json` it cannot read, fix that file and run it again, or do step 3 by hand.
+   `settings.json` it cannot read, fix that file and run it again, or do step 3 by hand. On Windows, when the hub's
+   firewall rule is still there, it ends with
+   `Firewall rule: run .\install-hub.ps1 -Remove in PowerShell as administrator` (see step 4).
 3. By hand instead of step 2: in `$env:USERPROFILE\.claude\settings.json`, under `"hooks"`, in `SessionStart` and
    `SessionEnd`, delete each entry whose `command` ends with `tracker.py hook`, for example
    `{"hooks": [{"type": "command", "command": "<python.exe> -I -S <clone>/tracker.py hook", "timeout": 10}]}`.
@@ -930,10 +972,12 @@ To use another port than 47321, set it for your user:
    Remove-Item -Recurse "HKCU:\Software\Classes\AppUserModelId\ClaudeTracker.Sessions" -ErrorAction SilentlyContinue
    Remove-Item -Recurse "HKCU:\Software\Classes\claude-tracker" -ErrorAction SilentlyContinue
    ```
-   If you added the firewall rule for [hub mode](#hub-mode), remove it in PowerShell as administrator:
+   If you added the firewall rule for [hub mode](#hub-mode), remove it before you delete the clone: in PowerShell as
+   administrator, from the clone:
    ```powershell
-   Remove-NetFirewallRule -DisplayName claude-tracker-hub
+   powershell -NoProfile -ExecutionPolicy Bypass -File .\install-hub.ps1 -Remove
    ```
+   Without the script, use the by-hand undo under [Hub mode](#hub-mode), **Firewall**.
 5. WSL, if set up: run `python tracker.py wsl-setup off`. Inside WSL, delete the `tracker.py hook` entries from
    `~/.claude/settings.json` as in step 3, then (bash):
    ```bash
@@ -986,6 +1030,7 @@ Check: `tracker.py hook` no longer appears in `settings.json`, and a new session
 | `docs/diff-provider.md` | What the **diff** button runs and reads: the contract any diff program must meet |
 | `sessions.cmd`, `install-shortcuts.ps1` | Start the server; create the sign-in and Start-menu shortcuts |
 | `install-backup-task.ps1` | Create the daily backup task |
+| `install-hub.ps1` | Windows, as administrator: the [hub mode](#hub-mode) firewall rule (`-Port`), new machines (`-AddMachine`), or removing the rule (`-Remove`) |
 | `notify.ps1` | Shows one Windows notification for the page server (Windows PowerShell 5.1) |
 | `HKCU\Software\Classes\AppUserModelId\ClaudeTracker.Sessions` | Windows registry: the notifications' app name, written by the page server on its first notification |
 | `HKCU\Software\Classes\claude-tracker` | Windows registry: the URL scheme a notification click launches (runs `pythonw tracker.py open-app`), written by the page server when a notification is due and the key is missing or different |
@@ -1076,7 +1121,8 @@ opening a browser.
     against the repos it finds in that folder; for a comment also its text, and for an edit or delete the comment's ID; the text is stored as text and
     never run);
   - child processes start with `CREATE_NO_WINDOW`, never detached; a notification starts one Windows
-    PowerShell (`notify.ps1`, run as `-EncodedCommand`, text in environment variables only), and only when a session is blocked;
+    PowerShell (`notify.ps1`, run as `-EncodedCommand`, text in environment variables only), and only when a session is blocked; `uninstall` starts one Windows
+    PowerShell for a read-only lookup of the hub's firewall rule (at most 5 s);
     **Restart server** starts one `tracker.py serve --no-browser` the same way, after the old server has closed its port;
   - the service worker caches nothing (the page holds a per-run token);
   - the diff button knows only [docs/diff-provider.md](docs/diff-provider.md); a change to what it runs or reads

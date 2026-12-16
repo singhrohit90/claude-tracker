@@ -4,11 +4,14 @@ Run: python -m unittest discover -s tests -p "test_install_profiles.py"
 Every test works in its own temp folder: TRACKER_HOME and CLAUDE_CONFIG_DIR are patched in every test and every
 subprocess (HOME and USERPROFILE too where ~ is expanded), and each test asserts its target folders are inside its temp
 folder before it installs or uninstalls anything. Nothing here reads or writes the real ~/.claude or ~/.claude-work.
+The hub firewall-rule lookup that uninstall runs is stubbed in every test (plan 04-02, HUB-15, HUB-17): no test starts
+PowerShell or looks at a real firewall rule.
 """
 import datetime as dt
 import io
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -24,7 +27,9 @@ import tracker  # noqa: E402
 tracker.PHONE_IMAGE = False  # backups in tests make no screenshot
 
 T0 = dt.datetime(2026, 11, 29, 10, 0, tzinfo=dt.timezone(dt.timedelta(hours=8)))
-MID = "a" * 32   # a machine id in test files (UUID-shaped ids are masked in tool output on this machine)
+RULE_HINT = "Firewall rule: run .\\install-hub.ps1 -Remove in PowerShell as administrator"
+KEPT = "Kept your data files, session-cost, tracker-machine.json and *.bak-* backups (README, Uninstall)."
+MID = "a" * 32  # a machine id in test files (UUID-shaped ids are masked in tool output on this machine)
 
 
 def at(minutes):
@@ -495,11 +500,71 @@ class InstallRefusals(unittest.TestCase):
 
     @unittest.skipIf(os.name == "nt", "Linux only")
     def test_off_windows_install_and_uninstall_read_no_profiles(self):
-        with unittest.mock.patch.object(tracker, "profiles") as m, unittest.mock.patch("sys.stdout", io.StringIO()):
+        with unittest.mock.patch.object(tracker, "profiles") as m, unittest.mock.patch("sys.stdout", io.StringIO()), \
+                unittest.mock.patch.object(tracker, "_hub_firewall_rule_exists", create=True) as rule:
             self.assertEqual(tracker.cmd_install([]), 1)
             self.assertEqual(tracker.cmd_uninstall([]), 1)
         m.assert_not_called()
+        rule.assert_not_called()
         self.assertFalse(os.path.exists(tracker.machine_path()))
+
+
+class FirewallRuleLookup(unittest.TestCase):
+    """_hub_firewall_rule_exists runs on every platform here with subprocess.run patched: no PowerShell starts."""
+
+    @staticmethod
+    def done(returncode, stdout):
+        return subprocess.CompletedProcess(["x"], returncode, stdout, "")
+
+    def lookup(self, **run):
+        with unittest.mock.patch.object(tracker.subprocess, "run", **run) as m:
+            return tracker._hub_firewall_rule_exists(), m
+
+    def test_rule_found(self):
+        with unittest.mock.patch.dict(os.environ, {"SystemRoot": "C:\\Win"}):
+            found, m = self.lookup(return_value=self.done(0, "yes\r\n"))
+        self.assertIs(found, True)
+        m.assert_called_once()
+        argv, kw = m.call_args.args[0], m.call_args.kwargs
+        self.assertEqual(argv[0], os.path.join("C:\\Win", "System32", "WindowsPowerShell", "v1.0", "powershell.exe"))
+        self.assertIn("-NoProfile", argv)
+        self.assertIn("-NonInteractive", argv)
+        self.assertIn("Get-NetFirewallRule -DisplayName claude-tracker-hub", argv[-1])
+        self.assertEqual(re.findall(r"[A-Za-z]+-NetFirewallRule", " ".join(argv)), ["Get-NetFirewallRule"])
+        self.assertEqual(kw["timeout"], 5)
+        self.assertEqual(kw["creationflags"], 0x08000000 if os.name == "nt" else 0)
+
+    def test_rule_missing(self):
+        found, m = self.lookup(return_value=self.done(0, ""))
+        self.assertIs(found, False)
+        m.assert_called_once()
+
+    def test_failed_exit(self):
+        found, m = self.lookup(return_value=self.done(1, "yes\r\n"))
+        self.assertIs(found, False)
+        m.assert_called_once()
+
+    def test_timeout(self):
+        found, m = self.lookup(side_effect=subprocess.TimeoutExpired("powershell.exe", 5))
+        self.assertIs(found, False)
+        m.assert_called_once()
+
+    def test_undecodable_output(self):
+        err = UnicodeDecodeError("utf-8", b"\xff", 0, 1, "invalid start byte")
+        found, m = self.lookup(side_effect=err)
+        self.assertIs(found, False)
+        m.assert_called_once()
+
+    def test_decodes_with_replace(self):
+        found, m = self.lookup(return_value=self.done(0, "yes\r\n"))
+        self.assertEqual(m.call_args.kwargs.get("errors"), "replace")
+
+    def test_no_powershell(self):
+        for err in (FileNotFoundError(2, "not found"), OSError(13, "denied")):
+            with self.subTest(err=type(err).__name__):
+                found, m = self.lookup(side_effect=err)
+                self.assertIs(found, False)
+                m.assert_called_once()
 
 
 @unittest.skipUnless(os.name == "nt", "uninstall removes the Windows setup; on Linux it refuses")
@@ -507,6 +572,49 @@ class Uninstall(ProfileFolders):
     """uninstall removes the tracker hook and the files install wrote from each profile folder, and keeps the rest."""
 
     ORIGINAL = {"hooks": {"SessionStart": [{"hooks": [{"type": "command", "command": "other"}]}]}, "x": 1}
+
+    def setUp(self):
+        super().setUp()
+        p = unittest.mock.patch.object(tracker, "_hub_firewall_rule_exists", return_value=False, create=True)
+        self.rule = p.start()
+        self.addCleanup(p.stop)
+
+    def test_firewall_rule_hint(self):
+        hub = os.path.join(tracker.default_home(), "tracker-hub.json")
+        write_json(hub, {"machines": []})
+        kept = read_bytes(hub)
+        self.rule.return_value = True
+        code, out = self.main("uninstall")
+        self.assertEqual(out.splitlines()[-1], RULE_HINT)
+        self.assertEqual(code, 0, out)
+        self.assertEqual(out.count(RULE_HINT), 1)
+        self.rule.assert_called_once_with()
+        self.assertEqual(read_bytes(hub), kept)
+
+    def test_no_rule_no_hint(self):
+        code, out = self.main("uninstall")
+        self.assertEqual(code, 0, out)
+        self.assertEqual(out.splitlines()[-1], KEPT)
+        self.assertNotIn("install-hub", out)
+        self.rule.assert_called_once_with()
+
+    def test_hint_keeps_the_exit_code(self):
+        self.rule.return_value = True
+        write_text(os.path.join(self.work, "settings.json"), "{")
+        code, out = self.main("uninstall")
+        self.assertEqual(code, 1)
+        self.assertEqual(out.splitlines()[-1], RULE_HINT)
+
+    def test_a_second_uninstall_prints_the_hint_again(self):
+        self.rule.return_value = True
+        self.assertEqual(self.main("install")[0], 0)
+        self.assertEqual(self.main("uninstall")[0], 0)
+        before = snapshot(self.root)
+        code, out = self.main("uninstall")
+        self.assertEqual(code, 0, out)
+        self.assertEqual(out.splitlines()[-1], RULE_HINT)
+        self.assertEqual(snapshot(self.root), before)
+        self.assertEqual(self.rule.call_count, 2)
 
     def test_install_then_uninstall_round_trip(self):
         write_json(os.path.join(self.personal, "settings.json"), self.ORIGINAL)
@@ -554,6 +662,7 @@ class Uninstall(ProfileFolders):
         before = snapshot(self.root)
         self.assertEqual(self.main("uninstall", "x")[0], 2)
         self.assertEqual(snapshot(self.root), before)
+        self.rule.assert_not_called()
 
     def test_an_unreadable_settings_file_leaves_that_profile_alone(self):
         self.config([{"dir": self.work, "label": "work"}, {"dir": self.personal, "label": "personal"}])

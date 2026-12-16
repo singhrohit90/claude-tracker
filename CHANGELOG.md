@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- `install-hub.ps1`: when another security product runs the firewall (the new rule reads back as not enforced,
+  `CategoryDisabled`), it names the product, prints the `Test-NetConnection` check for the other machine and
+  carries on instead of stopping with the policy message. Any other failed read-back still stops.
 - Page: the Project section, when split into Windows and WSL, is left-aligned like the other sidebar sections
   (it was centred).
 - Profiles: a `"profiles"` list in `tracker-config.json` names several Claude Code config folders (for example
@@ -81,6 +84,10 @@
   hub mode change waits for Restart server.
 - Rows sent to a hub carry `asks`, whether the session asks you something: yes or no, never the question. This changes
   every list once, so each hub gets one full list after the update.
+- Hub mode: `install-hub.ps1` (Windows, as administrator) adds the hub's firewall rule `claude-tracker-hub` (inbound
+  TCP on the hub's port or `-Port`, Domain and Private networks only), adds machines with `-AddMachine`, and warns
+  when a network is Public. `-Remove` removes the rule. `hub-serve --add-machine` and `uninstall` now point to it
+  instead of printing firewall commands.
 
 ## v1.10.0 (2026-12-12)
 
