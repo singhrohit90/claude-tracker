@@ -706,6 +706,9 @@ in `C:\Windows\System32`.) The script removes any older rule with that name firs
 earlier without `-Profile` would leave the port open on Public networks. It then adds one rule, inbound TCP on the
 hub's port, for Domain and Private networks only. It reads the rule back and prints
 `Firewall rule claude-tracker-hub: TCP 47321, Domain+Private, enabled`. Running it again is safe: it leaves one rule.
+If another security product runs the firewall on that machine, Windows keeps the rule but does not use it; the
+script then names the product, carries on and prints a `Test-NetConnection` line to run from the other machine,
+because only that check shows whether the port is open.
 
 Without `-AddMachine` it sets up only the rule. In place of step 1, the script can also add the machine:
 ```powershell

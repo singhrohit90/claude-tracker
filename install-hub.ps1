@@ -200,15 +200,33 @@ function Invoke-HubSteps {
         $script:HubExit = 1
         return
     }
+    # a rule kept but not enforced (EnforcementStatus CategoryDisabled) means another product runs the firewall
+    $notInForce = $false
     foreach ($r in $active) {
         if (([string]$r.PrimaryStatus) -ne 'OK' -or ([string]$r.Enabled) -ne 'True') {
+            if (([string]$r.Enabled) -eq 'True' -and ([string]$r.EnforcementStatus) -eq 'CategoryDisabled') {
+                $notInForce = $true
+                continue
+            }
             Write-HubLine "Firewall rule ${RuleName}: PrimaryStatus $($r.PrimaryStatus), Enabled $($r.Enabled) after adding it ($($r.Status))."
             Write-HubLine $PolicyLine
             $script:HubExit = 1
             return
         }
     }
-    Write-HubLine "Firewall rule ${RuleName}: TCP $portNumber, Domain+Private, enabled"
+    if ($notInForce) {
+        $products = @()
+        try {
+            $products = @(Get-CimInstance -Namespace root/SecurityCenter2 -ClassName FirewallProduct -ErrorAction SilentlyContinue |
+                ForEach-Object { [string]$_.displayName } | Where-Object { $_ } | Select-Object -Unique)
+        } catch { $products = @() }
+        $names = 'another security product'
+        if ($products.Count -gt 0) { $names = $products -join ', ' }
+        Write-HubLine "Windows Firewall is not the firewall in charge here ($names): the rule ${RuleName} is kept but not used. Whether other machines reach this hub depends on that product."
+        Write-HubLine "Check from another machine: Test-NetConnection $env:COMPUTERNAME -Port $portNumber"
+    } else {
+        Write-HubLine "Firewall rule ${RuleName}: TCP $portNumber, Domain+Private, enabled"
+    }
 
     # D-06: a Public network keeps other machines out; say how to change it, never change it
     $profiles = @()

@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- `install-hub.ps1`: when another security product runs the firewall (the new rule reads back as not enforced,
+  `CategoryDisabled`), it names the product, prints the `Test-NetConnection` check for the other machine and
+  carries on instead of stopping with the policy message. Any other failed read-back still stops.
 - Page: the Project section, when split into Windows and WSL, is left-aligned like the other sidebar sections
   (it was centred).
 - Profiles: a `"profiles"` list in `tracker-config.json` names several Claude Code config folders (for example

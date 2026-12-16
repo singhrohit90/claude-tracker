@@ -129,9 +129,14 @@ function global:Get-Process {
 }
 function global:Get-CimInstance {
     [CmdletBinding()]
-    param([string]$ClassName, [string]$Filter)
+    param([string]$Namespace, [string]$ClassName, [string]$Filter)
     HT-Log 'Get-CimInstance' $PSBoundParameters
     $s = HT-State
+    if ($ClassName -eq 'FirewallProduct') {
+        if ($s.products_throw) { throw 'Get-CimInstance FirewallProduct stub failure' }
+        foreach ($n in @($s.products)) { [pscustomobject]@{ displayName = $n } }
+        return
+    }
     if ($s.cim_throw) { throw 'Get-CimInstance stub failure' }
     if ($ClassName -eq 'Win32_Process') {
         if ($s.explorer_none) { return }
@@ -186,6 +191,8 @@ function global:New-NetFirewallRule {
     if ($mode -eq 'degraded') { $r['PrimaryStatus'] = 'Degraded'; $r['Status'] = 'The rule was parsed with errors.' }
     if ($mode -eq 'disabled') { $r['Enabled'] = 'False' }
     if ($mode -eq 'inactive') { $r['Active'] = 'False' }
+    if ($mode -eq 'category_disabled') { $r['PrimaryStatus'] = 'Inactive'; $r['EnforcementStatus'] = 'CategoryDisabled' }
+    if ($mode -eq 'inactive_other') { $r['PrimaryStatus'] = 'Inactive'; $r['EnforcementStatus'] = 'OtherReason' }
     $o = [pscustomobject]$r
     $s.rules = @($s.rules) + $o
     HT-Save $s
@@ -270,6 +277,8 @@ DEFAULT_STATE = {
     "owner_throw": False,
     "process_throw": False,
     "cim_throw": False,
+    "products": [],
+    "products_throw": False,
     "rules": [],
     "profiles": [{"Name": "HomeNet", "InterfaceAlias": "Ethernet", "NetworkCategory": "Private"}],
     "new_mode": "ok",
@@ -772,6 +781,48 @@ class PolicyFailure(HubScript):
         self.assertIn("Could not remove the firewall rule claude-tracker-hub: Access is denied.", r.lines)
         self.assertNotIn("New-NetFirewallRule", r.cmds)
         self.assertEqual([x["Name"] for x in self.ours(r.state)], ["old-1"])
+
+
+class OtherFirewallProduct(HubScript):
+    NOTE = ("Windows Firewall is not the firewall in charge here ({}): the rule claude-tracker-hub is kept but not "
+            "used. Whether other machines reach this hub depends on that product.")
+
+    def run_it(self, state):
+        return self.run_ps({"AddMachine": ["office laptop"], "Port": PORT}, state=state)
+
+    def check_goes_on(self, r, names):
+        self.assertEqual(r.code, 0)
+        self.assertNotIn("HARNESS:", r.err)
+        self.assertNotIn(POLICY_LINE, r.lines)
+        self.assertNotIn(SUCCESS(PORT), r.lines)
+        self.assertIn(self.NOTE.format(names), r.lines)
+        self.assertEqual(len([ln for ln in r.lines if "not the firewall in charge" in ln]), 1)
+        self.assertIn(f"Check from another machine: Test-NetConnection {os.environ['COMPUTERNAME']} -Port {PORT}",
+                      r.lines)
+        self.assertEqual(self.labels(), ["office laptop"])
+        self.assertEqual(len(SENDER.findall(r.out)), 1)
+
+    def test_names_the_product_once(self):
+        r = self.run_it({"new_mode": "category_disabled", "products": ["Other Product", "Other Product"]})
+        self.check_goes_on(r, "Other Product")
+        fp = [c for c in r.calls if c["cmd"] == "Get-CimInstance" and c["args"].get("ClassName") == "FirewallProduct"]
+        self.assertEqual(len(fp), 1)
+        self.assertEqual(fp[0]["args"]["Namespace"], "root/SecurityCenter2")
+
+    def test_query_fails(self):
+        r = self.run_it({"new_mode": "category_disabled", "products_throw": True})
+        self.check_goes_on(r, "another security product")
+
+    def test_query_empty(self):
+        r = self.run_it({"new_mode": "category_disabled"})
+        self.check_goes_on(r, "another security product")
+
+    def test_other_inactive_still_fails(self):
+        r = self.run_it({"new_mode": "inactive_other", "products": ["Other Product"]})
+        self.assertEqual(r.code, 1)
+        self.assertIn(POLICY_LINE, r.lines)
+        self.assertEqual([ln for ln in r.lines if "not the firewall in charge" in ln], [])
+        self.assertEqual(self.labels(), [])
 
 
 class RemoveRule(HubScript):
