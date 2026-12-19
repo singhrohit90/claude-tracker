@@ -2,8 +2,9 @@
 
 This is the only module of the tracker that opens a connection to another computer. It sends this machine's
 snapshot to each hub in the hub list that has a token on this machine, and to nothing else: a hub without a token
-gets nothing, and with no tokened hub no thread starts and no connection is opened. post() is the one function that
-connects; it uses urllib only, connects directly (no proxy) and follows no redirect. A hub that answers a heartbeat
+gets nothing, and with no tokened hub no push thread starts and no snapshot leaves. Besides the pushes, probe_hub
+(Join hub's reachability check) sends one POST with a throwaway token and the body {} to the address the owner typed.
+post() is the one function that connects; it uses urllib only, connects directly (no proxy) and follows no redirect. A hub that answers a heartbeat
 with 409 has an old or no snapshot of this machine, so the next send to it is a full push. check_now
 (Check connection) sends, on demand, a heartbeat or a full push to each tokened hub and reports one line per hub;
 it sends to nothing else.
@@ -13,7 +14,9 @@ the document only through a build() callable returning (doc, digest, problem). T
 are injectable for tests; the constants below are read at call time, so tests patch them.
 """
 import datetime
+import hashlib
 import json
+import secrets
 import threading
 import time
 import urllib.error
@@ -24,6 +27,7 @@ import tracker as t
 PUSH_EVERY = 30          # seconds between ticks
 HEARTBEAT_AFTER = 300    # seconds without contact before a heartbeat
 REQUEST_TIMEOUT = 10     # seconds per request
+PROBE_TIMEOUT = 5        # seconds Join hub's reachability check waits for the hub (read at call time)
 SYNC_WAIT = 12           # seconds Sync now answers within, counted from the call, the build included
 PUSH_JOIN = 15           # seconds a restart waits for the push thread and its sends
 PUSH_PATH = "/api/push"
@@ -121,6 +125,7 @@ class HubEntry:
         self.send_lock = threading.Lock()
         self.accepted = None     # digest of the last snapshot this hub answered 2xx
         self.contact = None      # time of the last 2xx answer (full push or heartbeat)
+        self.refused_at = None   # time (clock()) of the last 401 answer with this token, None after a 2xx; never output
         self.error = None        # short text of the last failure, None after a 2xx
         self.logged = None       # set of error texts logged since the last 2xx (None: none yet)
         self.token = token       # the token it was last used with; never output
@@ -165,7 +170,7 @@ def _adopt(entry, token):
     """A changed token is a new registration at that hub: forget what it accepted, so the next send is a full push.
     Runs only in the thread holding entry.send_lock, so an old-token send still in flight cannot overwrite it."""
     if entry.token != token:
-        entry.accepted = entry.contact = entry.error = entry.logged = None
+        entry.accepted = entry.contact = entry.refused_at = entry.error = entry.logged = None
         entry.token = token
 
 
@@ -183,18 +188,22 @@ def _record(entry, host, status, error, detail, digest, clock):
     """Store the outcome of one send. A 2xx: accepted = digest (a full push; None for a heartbeat keeps it),
     contact = clock(). A 409 to a heartbeat (digest None): the hub has an old or no snapshot of this machine, so
     accepted is cleared and the next send is a full push; no error, no log line, contact stays the last 2xx.
-    Anything else, a 409 to a full push included: accepted and contact unchanged, error set and logged once."""
+    Anything else, a 409 to a full push included: accepted and contact unchanged, error set and logged once. A 401
+    also sets refused_at = clock() (the latest refusal); a 2xx clears it, any other answer leaves it."""
     entry._problem = False
     if error is None and isinstance(status, int) and 200 <= status < 300:
         if digest is not None:
             entry.accepted = digest
         entry.contact = clock()
+        entry.refused_at = None
         entry.error = None
         entry.logged = None
         return
     if status == 409 and digest is None:
         entry.accepted = entry.error = entry.logged = None
         return
+    if status == 401:
+        entry.refused_at = clock()
     entry.error = error or f"HTTP {status}"
     _log_once(entry, host, entry.error, detail or "")
 
@@ -213,6 +222,22 @@ def heartbeat_body(doc, accepted, now):
             "sent": utc_iso(now)}
 
 
+def _digest(doc):
+    """tracker_snapshot.snapshot_hash, copied: this module must not import tracker_snapshot (a test checks)."""
+    return hashlib.sha256(json.dumps({k: v for k, v in doc.items() if k != "sent"}, sort_keys=True,
+                                     separators=(",", ":"), ensure_ascii=False).encode("utf-8")).hexdigest()
+
+
+def _shape(hub, doc, digest):
+    """(doc, digest) as this hub may get them. A hub marked "waiting" (a page join no hub has accepted: the typed
+    address is not yet known to be a tracker hub) gets the document with no session rows; the first 2xx ends the
+    wait and the next send is the full snapshot."""
+    if hub.get("waiting"):
+        bare = dict(doc, rows=[])
+        return bare, _digest(bare)
+    return doc, digest
+
+
 # ---------------------------------------------------------------- one tick
 
 def _push_hub(state, entry, hub, doc, digest, clock, send):
@@ -224,6 +249,7 @@ def _push_hub(state, entry, hub, doc, digest, clock, send):
             entry.error = None
             entry._problem = False
         now = clock()
+        doc, digest = _shape(hub, doc, digest)
         if entry.accepted is None or digest != entry.accepted:
             status, error, detail = _send(send, hub["url"], hub["token"], dict(doc, sent=utc_iso(now)))
             _record(entry, hub["host"], status, error, detail, digest, clock)
@@ -408,8 +434,9 @@ def sync_now(state, build, hubs, wait=None, clock=None, send=None):
                 sending.add(i)
             _adopt(entry, h["token"])
             now = clock()
-            status, error, detail = _send(send, h["url"], h["token"], dict(doc, sent=utc_iso(now)))
-            _record(entry, h["host"], status, error, detail, digest, clock)
+            shaped, shaped_digest = _shape(h, doc, digest)
+            status, error, detail = _send(send, h["url"], h["token"], dict(shaped, sent=utc_iso(now)))
+            _record(entry, h["host"], status, error, detail, shaped_digest, clock)
             ok = error is None and isinstance(status, int) and 200 <= status < 300
             res = _result(h["host"], ok, status if ok else (error or f"HTTP {status}"), utc_iso(clock()))
             with guard:
@@ -518,8 +545,9 @@ def check_now(state, build, hubs, wait=None, clock=None, send=None):
                 results[i] = res
 
     def full_push(h, entry, now):
-        status, error, detail = _send(send, h["url"], h["token"], dict(doc, sent=utc_iso(now)))
-        _record(entry, h["host"], status, error, detail, digest, clock)
+        shaped, shaped_digest = _shape(h, doc, digest)
+        status, error, detail = _send(send, h["url"], h["token"], dict(shaped, sent=utc_iso(now)))
+        _record(entry, h["host"], status, error, detail, shaped_digest, clock)
         return status, error
 
     def run(i, h, entry):
@@ -581,6 +609,39 @@ def hub_status(state, hubs):
             last_ok, error = utc_iso(e.contact), e.error or None
         out.append({"host": h.get("host"), "last_ok": last_ok, "error": error, "token": token})
     return out
+
+
+# ---------------------------------------------------------------- Join hub reachability
+
+def probe_hub(url, timeout=None):
+    """Join hub's reachability check (D-11): (ok, line) for the hub address the owner typed. One POST to url +
+    PUSH_PATH through post() (no proxy, no redirect, the answer read capped) with a throwaway token, made per call and
+    never stored, and the body {}: no machine data leaves this computer. A tracker hub refuses an unknown token with
+    401 before it reads the body, so only 401 is (True, "reachable"); a tracker that is not in hub mode does not
+    listen on the network. The lines: "reachable", "not reachable" (no answer, a timeout, not an http address) and
+    "answers HTTP <code>, not as a tracker hub" (any other HTTP answer). Never raises, logs nothing, writes no file;
+    the line never holds the token."""
+    try:
+        status, _, _ = post(url, secrets.token_urlsafe(32), {}, PROBE_TIMEOUT if timeout is None else timeout)
+        if status == 401:
+            return True, "reachable"
+        if isinstance(status, int):
+            return False, f"answers HTTP {status}, not as a tracker hub"
+    except Exception:
+        pass
+    return False, "not reachable"
+
+
+def token_answer(state, url, token):
+    """What this run's sends to url with this token got: {"accepted": a 2xx came, "refused_at": time of the latest 401
+    or None}. For a pending join (04.1-06): accepted clears it, a 401 at or after its deadline expires it. Only an
+    entry that holds this very token counts (an older token's contact never does). Reads under state.lock only:
+    takes no send lock, creates no entry."""
+    with state.lock:
+        e = state.hubs.get(url)
+        if e is None or e.token != token:
+            return {"accepted": False, "refused_at": None}
+        return {"accepted": e.contact is not None, "refused_at": e.refused_at}
 
 
 def join(state, thread, timeout=None):

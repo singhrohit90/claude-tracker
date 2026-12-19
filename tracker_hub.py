@@ -6,15 +6,33 @@ readable by the owner only on POSIX (0600):
 
 tracker-hub.json, the hub file (indent 1):
     {"machines": [{"sha256": "<64 hex>", "label": "<label>", "machine_id": null or "<id>", "created": "<UTC time>"}],
-     "viewer_key": "<key>"}
-  A machine's token is never stored, only its SHA-256. "viewer_key" is absent until viewer_key() first runs.
+     "viewer_key": "<key>", "hub": true}
+  A machine's token is never stored, only its SHA-256. "viewer_key" is absent until viewer_key() first runs. "hub" is
+  optional: Create hub writes it (set_hub_flag) and Stop being a hub removes it; hub mode is this flag or at least one
+  machine, decided by the page server at its start. Keys this module does not know are kept by every write.
+
+  A join code made on the hub (make_join_code) is a pending entry: {"sha256", "label": "<label>" or "", "machine_id":
+  null, "created", "pending": true, "ref": "<8 hex>"}. It is never a machine (not in machine_list, no hub mode). The
+  first push with its token binds the machine id, removes "pending" and "ref" and, with no label of its own, takes the
+  sender's label; the code works once. A pending entry older than PAIR_CODE_TTL (or dated more than PAIR_CODE_FUTURE
+  ahead) is refused and removed on the hub's clock at the next push, and cancel_join_code removes it by its ref. A file
+  with no pending entry reads exactly as before.
+
+Pairing codes: the joining machine makes a pairing code (make_pair_code: PAIR_CODE_PREFIX + base64url of compact JSON
+with the machine id, label, token and creation time) and the hub reads and accepts it (read_pair_code, accept_code).
+The code is never stored: the hub file gets the token's SHA-256 and the machine id of the code already bound, so the
+running hub takes that machine's push at its next request, with no restart. A code is valid for PAIR_CODE_TTL seconds
+on the hub's clock and works once. The join code is the hub's side of the same idea: the hub makes it (JOIN_CODE_PREFIX
++ token, or the whole line with the hub's addresses and port: make_join_line, read_join) and the joining machine uses it.
 
 tracker-hub-snapshots.json, the store: the latest snapshot of each machine, exactly as received:
     {"format": 1, "machines": {"<machine id>": {"doc": {...}, "hash": "<64 hex>", "received": "<UTC time>",
      "contact": "<UTC time>"}}}
 
-Who writes what: the functions behind the CLI write only the hub file. Hub writes the store, and in the hub file only
-the machine_id of one entry (a token's first full push binds it to that machine). The command line and the server are
+Who writes what: the functions behind the CLI write only the hub file, and so do the page server's setup actions
+(Create hub, Stop being a hub, Add a machine with a pairing code, Remove, Make a join code, Cancel). Hub writes the store,
+and in the hub file only the machine_id of one entry (a token's first full push binds it to that machine; a join code's
+entry also gets its label), and it removes an expired join code. The command line and the server are
 two processes, so every change of the hub file is made under a lock the operating system holds on a third file,
 tracker-hub.lock. That file is empty and is never deleted; the lock ends with the process that holds it, however it ends.
 
@@ -24,6 +42,7 @@ next start, the server knows that rows were hidden and shows none of its own (re
 
 Times in files are tracker_push.utc_iso. The constants are read at call time, so tests patch them.
 """
+import base64
 import contextlib
 import datetime
 import hashlib
@@ -73,6 +92,28 @@ _KEY_SAFE = re.compile(r"[\x21\x23-\x2b\x2d-\x3a\x3c-\x5b\x5d-\x7e]+")   # the c
 KEY_PROBLEM = (f"The viewer key in {HUB_FILE} has characters a cookie cannot hold, so it is not used. Make a new one: "
                "python tracker.py hub-serve --viewer-key --new")
 _LABEL_PROBLEM = "A label is 1 to 24 characters, no control characters."
+
+# Pairing code (made by the joining machine, read by the hub) and join code (made by the hub), phase 4.1.
+PAIR_CODE_VERSION = 1
+PAIR_CODE_PREFIX = "ctpair-"
+PAIR_CODE_MAX = 2048          # characters of a code after strip()
+PAIR_CODE_TTL = 15 * 60       # seconds a code is valid, on the hub's clock; also the life of a join code
+PAIR_CODE_FUTURE = 120        # seconds a code may be dated ahead of the hub's clock
+JOIN_CODE_PREFIX = "ctjoin-"  # a join code is this prefix and the token
+JOIN_LINE_PREFIX = "cthub-"   # the combined line: the hub's addresses, port and token in one text
+JOIN_LINE_VERSION = 1
+JOIN_LINE_MAX = 4096          # characters of a join line or code after strip()
+JOIN_HOSTS_MAX = 16           # addresses in one join line
+JOIN_FALLBACK_LABEL = "new machine"   # label of a join-code machine that sent none a label can hold
+PAIR_MALFORMED = ("This is not a whole pairing code: copy the full line from Hub setup on the joining machine and "
+                  "paste it here.")
+JOIN_MALFORMED = ("This join code is not whole: copy the code or the whole line again from Make a join code on the "
+                  "hub.")
+
+_B64URL = re.compile(r"[A-Za-z0-9_-]+")
+_TOKEN_FORM = re.compile(r"[A-Za-z0-9_-]{43,512}")   # as strong as secrets.token_urlsafe(32), which senders use
+_HOST_FORM = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,252}")
+_REF_FORM = re.compile(r"[0-9a-f]{8}")
 
 _hub_file_lock = threading.RLock()   # held for every read and write of the hub file in this process
 _skips_logged = set()                # (hub file path, entry number) already logged as skipped; under _hub_file_lock
@@ -208,8 +249,20 @@ def _text_or_none(v):
     return v if isinstance(v, str) and v else None
 
 
+def _is_pending(e):
+    return isinstance(e, dict) and e.get("pending") is True
+
+
 def _valid_entry(e):
-    return isinstance(e, dict) and _is_hash(e.get("sha256")) and t.valid_label(e.get("label"))
+    """A usable hub file entry. A pending join-code entry may have the label "" (the label comes from the machine that
+    uses the code), but only with no machine id and a ref of 8 lowercase hex digits."""
+    if not isinstance(e, dict) or not _is_hash(e.get("sha256")):
+        return False
+    if _is_pending(e):
+        ref = e.get("ref")
+        return (e.get("machine_id") is None and isinstance(ref, str) and _REF_FORM.fullmatch(ref) is not None
+                and (e.get("label") == "" or t.valid_label(e.get("label"))))
+    return t.valid_label(e.get("label"))
 
 
 def _raw_hub():
@@ -248,7 +301,8 @@ def _write_hub(obj):
 def read_hub():
     """(data, problem). data = {"machines": [{"sha256", "label", "machine_id", "created"}], "viewer_key"}, holding
     only the usable entries; a missing file reads as no machines and no key; (None, why) when the file cannot be used.
-    Never writes."""
+    A pending join-code entry also has "pending": True and "ref"; no other entry has those keys, so a file from before
+    join codes reads as it always did. The "hub" flag is never in the result (hub_flag reads it). Never writes."""
     obj, problem = _raw_hub()
     if problem:
         return None, problem
@@ -258,8 +312,12 @@ def read_hub():
             _log_skipped(n)
             continue
         created = e.get("created")
-        machines.append({"sha256": e["sha256"], "label": e["label"], "machine_id": _text_or_none(e.get("machine_id")),
-                         "created": created if isinstance(created, str) else None})
+        entry = {"sha256": e["sha256"], "label": e["label"], "machine_id": _text_or_none(e.get("machine_id")),
+                 "created": created if isinstance(created, str) else None}
+        if _is_pending(e):
+            entry["pending"] = True
+            entry["ref"] = e["ref"]
+        machines.append(entry)
     return {"machines": machines, "viewer_key": _text_or_none(obj.get("viewer_key"))}, ""
 
 
@@ -271,9 +329,19 @@ def _log_skipped(n):
 
 
 def hub_mode():
-    """True when the hub file lists at least one machine; a missing, empty or broken file is hub mode off."""
+    """True when the hub flag is set (Create hub) or the hub file lists at least one machine (a pending join code is
+    not one); a missing, empty or broken file is hub mode off."""
+    if hub_flag():
+        return True
     data, _ = read_hub()
-    return bool(data and data["machines"])
+    return bool(data and any(not e.get("pending") for e in data["machines"]))
+
+
+def hub_flag():
+    """True when the hub file has the top-level key "hub" set to true. A missing or broken file, and any other value, is
+    False. Never writes."""
+    obj, problem = _raw_hub()
+    return not problem and obj.get("hub") is True
 
 
 def _try_lock():
@@ -348,7 +416,7 @@ def _edit_hub(change, present):
 
 
 def _labelled(e, label):
-    return _valid_entry(e) and e["label"].strip().casefold() == label.strip().casefold()
+    return _valid_entry(e) and bool(e["label"].strip()) and e["label"].strip().casefold() == label.strip().casefold()
 
 
 def add_machine(label, now=None):
@@ -394,6 +462,30 @@ def remove_machine(label):
     return not (missing or problem), problem
 
 
+def set_hub_flag(on):
+    """"" or the problem text: set (Create hub) or clear (Stop being a hub) the "hub" flag, keeping every machine and
+    every other key. Writes nothing when the file already is that way; clearing it with no hub file leaves no file."""
+    on = bool(on)
+    if not on and not os.path.lexists(hub_path()):
+        return ""
+
+    def change(obj):
+        if on:
+            if obj.get("hub") is True:
+                return ""
+            obj["hub"] = True
+        else:
+            if "hub" not in obj:
+                return ""
+            del obj["hub"]
+
+    def present(obj):
+        return (obj.get("hub") is True) if on else ("hub" not in obj)
+
+    _, problem = _edit_hub(change, present)
+    return problem
+
+
 def machine_list():
     """(entries, problem): {"label", "machine_id", "created", "last_contact"} per hub file entry, in file order. The
     last contact comes from the store file. Never a token or its hash; writes neither file."""
@@ -408,6 +500,8 @@ def machine_list():
     stored = store.get("machines") if isinstance(store, dict) else None
     entries = []
     for e in data["machines"]:
+        if e.get("pending"):   # a join code nobody has used yet is not a machine
+            continue
         record = stored.get(e["machine_id"]) if isinstance(stored, dict) else None
         contact = record.get("contact") if isinstance(record, dict) else None
         entries.append({"label": e["label"], "machine_id": e["machine_id"], "created": e["created"],
@@ -447,6 +541,331 @@ def viewer_key(new=False):
 def _find(obj, sha256):
     """The hub file entry (the file's own object) of a token hash, or None."""
     return next((e for e in obj["machines"] if _valid_entry(e) and e["sha256"] == sha256), None)
+
+
+# ---------------------------------------------------------------- pairing codes
+
+def _utf8_ok(s):
+    try:
+        s.encode("utf-8")
+    except UnicodeEncodeError:   # a lone surrogate
+        return False
+    return True
+
+
+def _id_ok(v):
+    return isinstance(v, str) and 0 < len(v) <= _ID_MAX and _utf8_ok(v)
+
+
+def _label_ok(v):
+    return t.valid_label(v) and _utf8_ok(v)
+
+
+def _token_ok(v):
+    return isinstance(v, str) and _TOKEN_FORM.fullmatch(v) is not None
+
+
+def _int_ok(v):
+    return type(v) is int   # True and 1.0 are not
+
+
+def _encode(obj):
+    text = json.dumps(obj, ensure_ascii=False, separators=(",", ":"))
+    return base64.urlsafe_b64encode(text.encode("utf-8")).decode("ascii").rstrip("=")
+
+
+def _decode(body):
+    """The JSON value of a base64url body. Raises ValueError, RecursionError or TypeError. base64 skips characters
+    outside its alphabet without a word, so the body is checked first."""
+    if _B64URL.fullmatch(body) is None or len(body) % 4 == 1:
+        raise ValueError("not base64url")
+    raw = base64.urlsafe_b64decode(body + "=" * (-len(body) % 4))
+    return json.loads(raw.decode("utf-8"), parse_constant=_refuse_constant)
+
+
+def make_pair_code(machine_id, label, token, created):
+    """The pairing code the joining machine shows: PAIR_CODE_PREFIX + base64url (no padding) of compact JSON with the
+    keys v, m, l, k, c (version, machine id, label, token, creation time in whole UTC seconds). ValueError names only
+    the argument, never its value."""
+    if not _id_ok(machine_id):
+        raise ValueError("pairing code: bad machine id")
+    if not _label_ok(label):
+        raise ValueError("pairing code: bad label")
+    if not _token_ok(token):
+        raise ValueError("pairing code: bad token")
+    if not _int_ok(created) or created < 0:
+        raise ValueError("pairing code: bad creation time")
+    return PAIR_CODE_PREFIX + _encode({"v": PAIR_CODE_VERSION, "m": machine_id, "l": label.strip(), "k": token,
+                                       "c": created})
+
+
+def read_pair_code(text, now=None):
+    """(fields, ""), or (None, problem). fields = {"version", "machine_id", "label", "token", "created"}. A pasted
+    code is untrusted: this never raises, and no problem holds the code or its token. The age is judged on this
+    machine's clock: older than PAIR_CODE_TTL or more than PAIR_CODE_FUTURE ahead is refused."""
+    now = time.time() if now is None else now
+    try:
+        if not isinstance(text, str):
+            return None, PAIR_MALFORMED
+        text = text.strip()
+        if len(text) > PAIR_CODE_MAX or not text.startswith(PAIR_CODE_PREFIX):
+            return None, PAIR_MALFORMED
+        obj = _decode(text[len(PAIR_CODE_PREFIX):])
+        if not isinstance(obj, dict) or not _int_ok(obj.get("v")):
+            return None, PAIR_MALFORMED
+        if obj["v"] != PAIR_CODE_VERSION:
+            return None, PAIR_VERSION_PROBLEM
+        m, label, k, c = obj.get("m"), obj.get("l"), obj.get("k"), obj.get("c")
+        if not (_id_ok(m) and _label_ok(label) and _token_ok(k) and _int_ok(c)):
+            return None, PAIR_MALFORMED
+        if now - c > PAIR_CODE_TTL:
+            return None, _expired_problem()
+        if c - now > PAIR_CODE_FUTURE:
+            return None, PAIR_FUTURE_PROBLEM
+    except (ValueError, RecursionError, TypeError, OverflowError):
+        return None, PAIR_MALFORMED
+    return {"version": obj["v"], "machine_id": m, "label": label.strip(), "token": k, "created": c}, ""
+
+
+PAIR_VERSION_PROBLEM = ("This pairing code comes from another version of the tracker: update the tracker on both "
+                        "machines, then make a new code.")
+PAIR_FUTURE_PROBLEM = ("This pairing code is dated in the future: check the date and time on both machines, then make "
+                       "a new code.")
+PAIR_OWN_PROBLEM = ("This code was made on this machine: make it in Hub setup on the joining machine, then paste it "
+                    "here.")
+PAIR_REUSED = "This pairing code was already used: make a new code on the joining machine."
+PAIR_WRONG_BOX = ("This is a join code made by this hub: use it in Join hub on the joining machine, not in Add a "
+                  "machine.")
+
+
+def _expired_problem():
+    return (f"This pairing code has expired (a code is valid for {PAIR_CODE_TTL // 60} minutes): make a new code on "
+            "the joining machine.")
+
+
+def _label_taken(label):
+    return f'A machine labelled "{label}" already exists.'
+
+
+def _never_pushed(mid):
+    """True when the store file holds no snapshot for this machine id: the hub never heard from it."""
+    text, _ = _read_text(store_path())
+    try:
+        store = json.loads(text or "")
+    except (ValueError, RecursionError):
+        return True
+    stored = store.get("machines") if isinstance(store, dict) else None
+    return not (isinstance(stored, dict) and mid in stored)
+
+
+def accept_code(text, now=None):
+    """(label, ""), or (None, problem). Adds the machine a pairing code describes, as add_machine would, but with the
+    machine id of the code bound at once: the running hub reads the hub file at every push, so no restart is needed.
+    Only a hub's page server calls this (its route checks hub mode). A code works once: its token's hash stays in the
+    hub file."""
+    now = time.time() if now is None else now
+    if isinstance(text, str) and text.strip().startswith((JOIN_CODE_PREFIX, JOIN_LINE_PREFIX)):
+        return None, PAIR_WRONG_BOX
+    fields, problem = read_pair_code(text, now)
+    if problem:
+        return None, problem
+    mid, label = fields["machine_id"], fields["label"]
+    own = own_machine_id()
+    if own is not None and own == mid:
+        return None, PAIR_OWN_PROBLEM
+    entry = {"sha256": token_hash(fields["token"]), "label": label, "machine_id": mid, "created": tp.utc_iso(now)}
+    wrote = []   # set just before this call's append, so a retry after a failed read-back is not taken for a reuse
+
+    def change(obj):
+        found = _find(obj, entry["sha256"])
+        if found is not None:
+            return "" if wrote and found == entry else PAIR_REUSED
+        for e in list(obj["machines"]):
+            if _valid_entry(e) and e.get("machine_id") == mid:
+                if _never_pushed(mid):   # an earlier code of the same machine nobody used: this code replaces it
+                    obj["machines"].remove(e)
+                    continue
+                return (f'The joining machine is already on this hub as "{e["label"].strip()}": Remove it first, '
+                        "then make a new code.")
+        if any(_labelled(e, label) for e in obj["machines"]):
+            return _label_taken(label)
+        wrote.append(True)
+        obj["machines"].append(entry)
+
+    def present(obj):
+        found = _find(obj, entry["sha256"])
+        return found is not None and found.get("machine_id") == mid
+
+    refused, problem = _edit_hub(change, present)
+    problem = refused or problem
+    return (None, problem) if problem else (label, "")
+
+
+# ---------------------------------------------------------------- join codes made on the hub
+
+JOIN_NEED_ADDRESS = ("A join code needs the hub's address: paste the whole line from Make a join code, or type the "
+                     "hub's name and put the code in the Join code box.")
+JOIN_TWO_CODES = "The line already holds its join code: leave the Join code box empty."
+JOIN_WRONG_BOX = ("This is a pairing code made by Join hub: paste it into Add a machine on the hub, not into Join "
+                  "hub.")
+
+
+def valid_join_host(text):
+    """A host name or address a join line can hold: letters, digits, dot, hyphen, underscore, 1 to 253 characters."""
+    return isinstance(text, str) and _HOST_FORM.fullmatch(text) is not None
+
+
+def _hosts_ok(v):
+    return isinstance(v, list) and 0 < len(v) <= JOIN_HOSTS_MAX and all(valid_join_host(h) for h in v)
+
+
+def _port_ok(v):
+    return _int_ok(v) and 0 < v < 65536
+
+
+def make_join_line(hosts, port, token):
+    """The combined line: JOIN_LINE_PREFIX + base64url (no padding) of compact JSON {"v", "a" hosts, "p" port, "k"
+    token}. ValueError names only the argument."""
+    if not _hosts_ok(hosts):
+        raise ValueError("join line: bad hosts")
+    if not _port_ok(port):
+        raise ValueError("join line: bad port")
+    if not _token_ok(token):
+        raise ValueError("join line: bad token")
+    line = JOIN_LINE_PREFIX + _encode({"v": JOIN_LINE_VERSION, "a": hosts, "p": port, "k": token})
+    if len(line) > JOIN_LINE_MAX:
+        raise ValueError("join line: too long")
+    return line
+
+
+def _read_line(line):
+    """The fields of a join line, or None. Never raises."""
+    try:
+        if len(line) > JOIN_LINE_MAX:
+            return None
+        obj = _decode(line[len(JOIN_LINE_PREFIX):])
+        if not isinstance(obj, dict) or not _int_ok(obj.get("v")) or obj["v"] != JOIN_LINE_VERSION:
+            return None
+        hosts, port, token = obj.get("a"), obj.get("p"), obj.get("k")
+        if not (_hosts_ok(hosts) and _port_ok(port) and _token_ok(token)):
+            return None
+    except (ValueError, RecursionError, TypeError, OverflowError):
+        return None
+    return {"hosts": hosts, "port": port, "token": token}
+
+
+def read_join(address, code=""):
+    """What the joining machine's two boxes hold: (fields, "") for a join line (fields = {"hosts", "port", "token"}) or
+    an address with a join code (port None), (None, "") for a plain address with no code (the joining machine then makes
+    a pairing code), or (None, problem). Never raises; no problem holds the text or the token."""
+    code = "" if code is None else code
+    if not isinstance(address, str) or not isinstance(code, str):
+        return None, JOIN_MALFORMED
+    address, code = address.strip(), code.strip()
+    if not address and code.startswith(JOIN_LINE_PREFIX):   # the whole line pasted in the right box, the left one empty
+        address, code = code, ""
+    if address.startswith(PAIR_CODE_PREFIX) or code.startswith(PAIR_CODE_PREFIX):
+        return None, JOIN_WRONG_BOX
+    if address.startswith(JOIN_LINE_PREFIX):
+        fields = _read_line(address)
+        if fields is None or len(code) > JOIN_LINE_MAX:
+            return None, JOIN_MALFORMED
+        if code and code != JOIN_CODE_PREFIX + fields["token"]:
+            return None, JOIN_TWO_CODES
+        return fields, ""
+    if address.startswith(JOIN_CODE_PREFIX):
+        return None, JOIN_NEED_ADDRESS
+    if not code:
+        return None, ""
+    token = code[len(JOIN_CODE_PREFIX):]
+    if not code.startswith(JOIN_CODE_PREFIX) or not _token_ok(token):
+        return None, JOIN_MALFORMED
+    return {"hosts": [address], "port": None, "token": token}, ""
+
+
+def _join_expired(entry, now):
+    """Is this pending entry past its life on this machine's clock? An unreadable creation time counts as expired."""
+    try:
+        created = _epoch(entry.get("created"))
+    except ValueError:
+        return True
+    return now - created > PAIR_CODE_TTL or created - now > PAIR_CODE_FUTURE
+
+
+def make_join_code(hosts, port, label="", now=None):
+    """(made, ""), or (None, problem). Writes a pending entry (the token's SHA-256, the label or "", no machine id) and
+    returns {"code", "line", "ref", "label", "created", "valid_until"}; the code and the line hold the token and exist
+    only in this return value. The first push with the token binds the machine id and ends pending. Expired pending
+    entries are dropped in the same write."""
+    now = time.time() if now is None else now
+    token = secrets.token_urlsafe(32)
+    try:
+        line = make_join_line(hosts, port, token)
+    except ValueError as e:
+        return None, str(e)
+    if not isinstance(label, str) or (label != "" and not t.valid_label(label)):
+        return None, _LABEL_PROBLEM
+    label = label.strip()
+    entry = {"sha256": token_hash(token), "label": label, "machine_id": None, "created": tp.utc_iso(now),
+             "pending": True, "ref": secrets.token_hex(4)}
+
+    def change(obj):
+        if _find(obj, entry["sha256"]) is not None:   # written by the try before, whose read-back failed
+            return ""
+        obj["machines"] = [e for e in obj["machines"] if not (_is_pending(e) and _join_expired(e, now))]
+        if label and any(_labelled(e, label) for e in obj["machines"]):
+            return _label_taken(label)
+        refs = {e.get("ref") for e in obj["machines"] if _is_pending(e)}
+        while entry["ref"] in refs:
+            entry["ref"] = secrets.token_hex(4)
+        obj["machines"].append(entry)
+
+    def present(obj):
+        return _find(obj, entry["sha256"]) is not None
+
+    refused, problem = _edit_hub(change, present)
+    problem = refused or problem
+    if problem:
+        return None, problem
+    return {"code": JOIN_CODE_PREFIX + token, "line": line, "ref": entry["ref"], "label": label,
+            "created": entry["created"], "valid_until": tp.utc_iso(now + PAIR_CODE_TTL)}, ""
+
+
+def cancel_join_code(ref):
+    """(cancelled, problem): remove the join code with this ref while it is still pending. A used code (its machine is
+    on the hub), an unknown ref and a missing hub file are (False, ""), and a missing file gets no lock file."""
+    if not isinstance(ref, str) or not ref or not os.path.lexists(hub_path()):
+        return False, ""
+
+    def hit(e):
+        return _valid_entry(e) and _is_pending(e) and e.get("ref") == ref
+
+    def change(obj):
+        kept = [e for e in obj["machines"] if not hit(e)]
+        if len(kept) == len(obj["machines"]):
+            return "no such code"
+        obj["machines"] = kept
+
+    def present(obj):
+        return not any(hit(e) for e in obj["machines"])
+
+    missing, problem = _edit_hub(change, present)
+    return not (missing or problem), problem
+
+
+def pending_codes(now=None):
+    """([{"ref", "label", "created", "valid_until"}], problem): every join code not yet used or expired, in file order.
+    Never a token or a hash; writes nothing."""
+    now = time.time() if now is None else now
+    data, problem = read_hub()
+    if problem:
+        return [], problem
+    codes = []
+    for e in data["machines"]:
+        if e.get("pending") and not _join_expired(e, now):
+            codes.append({"ref": e["ref"], "label": e["label"], "created": e["created"],
+                          "valid_until": tp.utc_iso(_epoch(e["created"]) + PAIR_CODE_TTL)})
+    return codes, ""
 
 
 # ---------------------------------------------------------------- who may look
@@ -592,6 +1011,21 @@ def _epoch(s):
     return seconds
 
 
+def _free_label(obj, label):
+    """The label a join-code machine gets: the sender's own (stripped) when it is a valid label, else
+    JOIN_FALLBACK_LABEL; on a clash with a label on the hub (case-insensitive) the first free one of "<label> 2",
+    "<label> 3", ... with the label cut so that the whole fits t.LABEL_MAX."""
+    base = label.strip() if _label_ok(label) else JOIN_FALLBACK_LABEL
+    used = {e["label"].strip().casefold() for e in obj["machines"] if _valid_entry(e) and e["label"].strip()}
+    n = 1
+    while True:
+        suffix = f" {n}" if n > 1 else ""
+        candidate = base[:t.LABEL_MAX - len(suffix)].rstrip() + suffix
+        if candidate.casefold() not in used:
+            return candidate
+        n += 1
+
+
 class _Record:
     """The latest snapshot of one machine. doc is never changed after it is stored."""
 
@@ -735,9 +1169,32 @@ class Hub:
             self._load()
         machines = self._refresh(now)
         entry = _entry_for(auth, machines or [])
+        if entry is not None and _is_pending(entry) and _join_expired(entry, now):
+            self._drop_pending(entry["sha256"])
+            self._log_refused(client, now, "expired join code")   # never the token
+            return None, machines
         if entry is None:
             self._log_refused(client, now, "unknown token")
         return entry, machines
+
+    def _drop_pending(self, sha256):
+        """Remove an expired join-code entry, only while it is still pending. A failed write is logged once; the push
+        is refused either way."""
+        def change(obj):
+            entry = _find(obj, sha256)
+            if entry is None or not _is_pending(entry):
+                return "gone"
+            obj["machines"] = [e for e in obj["machines"] if e is not entry]
+
+        def present(obj):
+            entry = _find(obj, sha256)
+            return entry is None or not _is_pending(entry)
+
+        _, problem = _edit_hub(change, present)
+        if problem:
+            self._log_once("expiry write", f"hub: {problem}")
+        else:
+            self._logged.discard("expiry write")
 
     def receive(self, auth, raw, client, now=None):
         """Answer one push: (status, answer); answer is a dict, or None for 204. Never raises. The checks come in a
@@ -773,7 +1230,8 @@ class Hub:
         if digest is None:
             return self._heartbeat(entry, mid, body.get("hash"), now)
         if entry["machine_id"] is None:
-            refused = self._bind(entry["sha256"], mid)
+            machine = body["machine"]
+            refused = self._bind(entry["sha256"], mid, machine.get("label"))
             if refused:
                 return refused
         self._records[mid] = _Record(body, text, digest, now, now)
@@ -799,9 +1257,10 @@ class Hub:
             self._pending = True
         return 204, None
 
-    def _bind(self, sha256, mid):
+    def _bind(self, sha256, mid, label=None):
         """Bind this token's hub file entry to mid, judged on the file as it is now: None, or the answer that refuses
-        the push."""
+        the push. A pending join-code entry also ends pending and, with no label of its own, takes the sender's label
+        (label) in the same write."""
         def change(obj):
             entry = _find(obj, sha256)
             if entry is None:
@@ -813,10 +1272,16 @@ class Hub:
             if bound == mid:
                 return "bound"
             entry["machine_id"] = mid
+            if _is_pending(entry):
+                entry.pop("pending", None)
+                entry.pop("ref", None)
+                if not entry.get("label"):
+                    entry["label"] = _free_label(obj, label)
 
         def present(obj):
             entry = _find(obj, sha256)
-            return entry is not None and entry.get("machine_id") == mid
+            return (entry is not None and entry.get("machine_id") == mid and not _is_pending(entry)
+                    and bool(entry.get("label")))
 
         outcome, problem = _edit_hub(change, present)
         if problem:

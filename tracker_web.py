@@ -1,20 +1,30 @@
 """Browser view for tracker.py: python tracker.py serve
 
 Serves one page on http://127.0.0.1:<port> (default 47321, env TRACKER_PORT). It
-binds 127.0.0.1 unless hub mode is on: tracker-hub.json lists at least one machine when the server starts (`python
-tracker.py hub-serve`). Then it binds 0.0.0.0, and only /api/push and the read-only /all (with /api/all, its data) are
+binds 127.0.0.1 unless hub mode is on: tracker-hub.json has the hub flag ("hub": true, written by Hub setup > Create
+hub) or lists at least one machine when the server starts (`python tracker.py hub-serve`). Then it binds 0.0.0.0, and only /api/push and the read-only /all (with /api/all, its data) are
 reachable from the network: POST /api/push, where other machines send their snapshots, checked by its Bearer machine
 token; GET /all, the sessions of every machine, by the viewer key or the cookie it sets. Any other request from the
 network is answered 403, whatever its Host header. Requests from this machine are refused with another Host header, and
 their POSTs need the per-run token in the page (/api/push its machine token instead). See README "Hub mode" for
-set-up, the viewer key and the firewall.
+set-up, the viewer key and the firewall. GET /api/setup gives the Hub setup screen its state (hub mode, the hub flag,
+this machine's name, the Test-NetConnection check, the firewall line, the machines and the pending join codes; never a
+token, hash, pairing code or join code); POST /api/hub/create and /api/hub/stop set and clear the hub flag and then
+restart like Restart server; POST /api/hub/accept adds a machine from a pairing code, only while hub mode is on;
+POST /api/hub/remove removes one; POST /api/hub/code makes a join code, only while hub mode is on (this machine's
+name, its IPv4 addresses, the port and a one-time token, shown once in that answer and never logged; the joining
+machine's first push binds it within 15 minutes) and POST /api/hub/cancel cancels a pending one. Like every page action
+they answer only this machine, the POSTs with the page token.
 Reads the same files as `tracker.py list`, plus the sessions' transcripts for the links of artifacts they
 published (and, after `tracker.py wsl-setup`, the same files of one WSL user through \\wsl.localhost,
 unless the page's WSL box is unticked); the only writes are the Dismiss buttons, the row comments (POST /api/comment, tracker-comments.json), diff-warnings.json (warnings from watched Windows diff runs,
 until dismissed), tracker-machine.json (this machine's id, label and time zone: created once at start, after the
-port is bound, in the default Claude folder when it does not exist, never rewritten), in hub mode through
+port is bound, in the default Claude folder when it does not exist; Join hub, Leave hub, the pending-join upkeep and
+the first-run choice change its "hub_tokens", "hub_pending" and "setup_choice", and Join and Leave change "hubs" in
+tracker-config.json), in hub mode through
 tracker_hub the latest snapshot of each machine (tracker-hub-snapshots.json: read at start, flushed on stop and
-restart), the machine a token belongs to (machine_id in tracker-hub.json, under the lock file tracker-hub.lock) and the
+restart), the hub file tracker-hub.json (the hub flag, machines added or removed on the page, join codes, and the machine
+a token belongs to: machine_id, through tracker_hub under the lock file tracker-hub.lock) and the
 note that tracker-config.json hides rows from /all (tracker-hub-exclude.txt, own_config), and Back up now (POST
 /api/backup), which runs
 `tracker.py backup`: git commits and pushes to the private backup repo. Clicking a folder (POST /api/open) opens
@@ -37,18 +47,30 @@ service worker that caches nothing), whose taskbar icon shows how many sessions 
 (show_page). Restart server on the page (POST /api/restart) starts one new `tracker.py serve --no-browser` after
 this server has closed its port (restart_self, CREATE_NO_WINDOW, never detached). With hubs configured ("hubs" in
 tracker-config.json) and a token for a hub in tracker-machine.json ("hub_tokens"), the page server sends this
-machine's snapshot to each such hub: a push thread, started at server start only then, on every OS, and joined
-before a restart, sends it at start, when it changed (checked every 30 s) and as a small heartbeat every 5 minutes,
+machine's snapshot to each such hub: a push thread, started at server start when a hub has a token here, or later
+when Join hub (POST /api/hub/join) stores one (one per server run), on every OS, and joined before a restart, sends it at start, when it changed (checked every 30 s) and as a small heartbeat every 5 minutes,
 and Sync now (POST /api/sync) sends it at once. Check connection (POST /api/check) sends each such hub a heartbeat (the
 whole snapshot where the hub has none or an old one) and answers one line per hub within 12 s. GET /api/sessions then carries each hub's status ("hubs": host, last
 contact, error and the token flag, never the URL or the token). Every such send goes through tracker_push.post to
-that hub's URL and to nothing else. With no tokened hub there is no push thread and no connection. Nothing else
-calls out, starts or ends a process. Runs until log-off or the page's Stop server button (POST /api/stop). If a tracker page is already
+that hub's URL and to nothing else, except that Join hub first sends one request through tracker_push.probe_hub to the
+address the owner typed (a throwaway token, the body {}: no machine data). POST /api/hub/join stores the hub, a new
+token and the pending join ("hub_pending" in tracker-machine.json: the creation time of the code, never the token) and
+answers the pairing code, which no other answer, file or log line holds; every push tick and GET /api/setup clear the
+pending join once the hub accepts the token, and remove the hub and its token after the hub's 401 past the code's 15
+minutes plus the 2-minute clock allowance. Join hub also takes a join code made by the hub (the whole line, or the
+hub's address and the code): it probes the line's addresses at once, sends one check push with that token before it
+stores anything, and then stores the hub and token with no pending join and no code to paste back. POST /api/hub/leave
+removes a hub like `tracker.py hub --remove`; POST /api/setup-choice records the first-run choice ("setup_choice"),
+which /api/sessions offers ("first_run") on a new install's first start until it is answered. With no tokened hub (and
+no Join hub since the server started) there is no push thread and no connection. Nothing else
+calls out, starts or ends a process, except one read-only firewall product query (Windows PowerShell, Security Center,
+through tracker.firewall_line), run at most once per server run when the Hub setup screen of a hub is read. Runs until log-off or the page's Stop server button (POST /api/stop). If a tracker page is already
 running on the port, it just shows the page and exits.
 """
 import base64
 import datetime as dt
 import io
+import ipaddress
 import json
 import os
 import pathlib
@@ -72,12 +94,49 @@ import tracker_snapshot as ts
 import tracker_hub as th
 
 DEFAULT_PORT = 47321
+SETUP_ALREADY_HUB = "This machine is already a hub."
+SETUP_CODE_NOT_HUB = ("Only a hub makes a join code: press Create hub on this machine first (if you just did, wait "
+                      "for the restart).")
+SETUP_CODE_MADE = ("Paste the line into Join hub on the joining machine (or type one of these addresses there and paste "
+                   "the code): it starts sending at once, with nothing to paste back here. The code works once, "
+                   f"within {th.PAIR_CODE_TTL // 60} minutes.")
+SETUP_NOT_HUB = "This machine is not a hub."
+SETUP_STAYS_ON = "Hub mode stays on while machines are listed here: Remove them to stop being a hub."
+SETUP_CODE_CANCELLED = "Join code cancelled: it no longer works."
+SETUP_NO_CODE = "No such join code: it was used, cancelled or has expired."
+SETUP_NO_ADDRESS = ("This machine has no name or IPv4 address another machine could use: check its network "
+                    "connection, then try again.")
+SETUP_ACCEPT_NOT_HUB = ("Only a hub accepts a pairing code: press Create hub on this machine first (if you just did, "
+                        "wait for the restart), then paste the code again.")
+SETUP_TURN_OFF = " Restart the page server (Settings > Restart server) to turn hub mode off."
+SETUP_ERROR = "error, see tracker.log"
+SETUP_BAD_ADDRESS = "Not a hub address: type the computer name that Hub setup on the hub shows, or http://<name>:<port>."
+SETUP_NO_MACHINE = ("This machine has no usable tracker-machine.json: restart the page server (Settings > Restart "
+                    "server), then try again.")
+SETUP_PROBE_PROBLEM = ("Cannot use {host} as a hub ({line}): check the name, that Hub setup on that machine says it "
+                       "is a hub, and run the check it shows. Nothing was stored.")
+SETUP_ALREADY_SENDING = "Already sending to {host}: Leave hub first."
+SETUP_CODE_MESSAGE = ("Copy this code and paste it into Add a machine on {host} (Settings > Hub setup) within "
+                      "{minutes} minutes.")
+SETUP_LEFT = "Left {host}: this machine no longer sends to it."
+SETUP_NOT_SENDING = "This machine does not send to {host}."
+SETUP_JOINED = "Sending to {host}: this machine's sessions are on its /all now and are sent every {every} seconds."
+SETUP_CODE_SLOW = ("{host} has not answered yet. This machine keeps trying and Hub setup shows it as waiting: if the "
+                   "join code was meant for it, it connects by itself; otherwise press Leave hub.")
+SETUP_CODE_REFUSED = ("{host} did not accept this join code ({line}): make a new join code on the hub and try again. "
+                      "Nothing was stored.")
+RESTART_BUSY = {"error": "close the open diff viewer first (or press \u25a0 stop), then restart"}
 PORT = int(os.environ.get("TRACKER_PORT") or DEFAULT_PORT)
 TOKEN = secrets.token_urlsafe(16)
 RUN = secrets.token_hex(8)   # names this server run (not a secret): a page from an earlier run reloads itself
 PUSH = tp.PushState()   # the hubs' push state of this server process: a restart (a new process) starts empty
 HUB = th.Hub()          # what other machines pushed here (hub mode); reads nothing until it is loaded
 HUB_ON = False          # hub mode, decided once when the server starts: the bind address and the network routes
+FIRST_RUN = False       # True while a brand-new install's first run offers the setup choice (set per run in _serve)
+_pusher = {"thread": None, "stop": None}   # this run's push thread and its stop Event (replaced by each _serve)
+_pusher_lock = threading.Lock()
+_upkeep_lock = threading.Lock()   # pending_upkeep runs one call at a time (the push thread and a page GET)
+_upkeep_seen = set()              # pending_upkeep's log-once memory
 _NOREF = (("Referrer-Policy", "no-referrer"),)   # on every /all and /api/all answer: the address may hold ?key=
 _NET_TIMEOUT = 60       # seconds a socket read or write may take while hub mode is on: an idle client is dropped
 # Limits for a network client (never for one on this machine). A sender gives up on its own after 10 s without progress
@@ -240,6 +299,7 @@ def push_reader():
     box = [None]
 
     def hubs():
+        pending_upkeep()   # first: a hub whose pairing code expired is gone before this tick reads (and sends to) it
         box[0], got, _ = t.push_config()
         return got
 
@@ -248,6 +308,97 @@ def push_reader():
             return None, None, t.CONFIG_UNREADABLE
         return push_doc(box[0])
     return build, hubs
+
+
+def start_push():
+    """Start this run's push thread (D-11) unless it runs: True when one is running after the call, False when this
+    run is closing (its stop is set) or the start failed. At most one "tracker-push" thread per server run: the
+    holder _pusher is replaced by each _serve, and the restart joins its thread, whoever started it. Never raises."""
+    try:
+        with _pusher_lock:
+            if _pusher.get("stop") is None:
+                _pusher["stop"] = threading.Event()
+            if _pusher["stop"].is_set():
+                return False
+            running = _pusher.get("thread")
+            if running is not None and running.is_alive():
+                return True
+            thread = threading.Thread(target=tp.pusher, args=(_pusher["stop"], PUSH) + push_reader(),
+                                      name="tracker-push", daemon=True)
+            thread.start()
+            _pusher["thread"] = thread
+            return True
+    except Exception as e:
+        t.log(f"page server: push thread not started: {e!r}")
+        return False
+
+
+def _pending():
+    """t.pending_joins() for the screen and the join rules: {} when it cannot be read; never raises."""
+    try:
+        return t.pending_joins()
+    except Exception:
+        return {}
+
+
+def _upkeep_log(text):
+    """One tracker.log line per distinct text for the whole run: the upkeep runs every tick and every GET."""
+    if text not in _upkeep_seen:
+        _upkeep_seen.add(text)
+        t.log(text)
+
+
+def pending_upkeep():
+    """Settle the page joins the hub has not accepted yet (D-12), from what this run's pushes saw: a 2xx for the
+    pending token clears the join (the hub and token stay). Runs first in every push tick and on GET /api/setup, one
+    call at a time; the join itself lives in tracker-machine.json, so a restart keeps it. Never raises, never logs a
+    token."""
+    try:
+        with _upkeep_lock:
+            pending = t.pending_joins()
+            if not pending:
+                return None
+            tokens = t.hub_tokens()
+            for url, entry in pending.items():
+                token = tokens.get(url)
+                if entry["expired"] or not token:
+                    continue
+                host = t.hub_host(url)
+                # a half-finished expiry (or join): the hub left tracker-config.json but its token and waiting join
+                # stayed, and no push entry is left to expire them. Finish it; the marker offers a new code.
+                # Judged inside t.expire_pending, under the lock a join holds while it stores the hub.
+                if url not in {h["url"] for h in (t.push_config()[1] or [])}:
+                    before = t.pending_joins().get(url, {}).get("expired")
+                    problem = t.expire_pending(url, created=entry["created"], only_unlisted=True)
+                    if problem:
+                        _upkeep_log(f"hub: pending join for {host}: {problem}")
+                    elif before is False and t.pending_joins().get(url, {}).get("expired"):
+                        t.log(f"hub: {host} was no longer configured, so its token and waiting join were removed")
+                    continue
+                answer = tp.token_answer(PUSH, url, token)
+                if answer["accepted"]:
+                    problem = t.clear_pending(url, created=entry["created"], token=token)
+                    if problem:
+                        _upkeep_log(f"hub: pending join for {host}: {problem}")
+                    else:
+                        t.log(f"hub: {host} accepted this machine")
+                elif answer["refused_at"] is not None and \
+                        answer["refused_at"] >= entry["created"] + th.PAIR_CODE_TTL + th.PAIR_CODE_FUTURE:
+                    # the hub refuses a code older than PAIR_CODE_TTL on its own clock and PAIR_CODE_FUTURE covers
+                    # clock skew: a 401 after that deadline means the code can no longer be accepted. Never on
+                    # silence or any other answer: a hub that is switched off or restarting keeps the join.
+                    problem = t.expire_pending(url, created=entry["created"])
+                    if problem:
+                        _upkeep_log(f"hub: pending join for {host}: {problem}")
+                    else:
+                        t.log(f"hub: the pairing code for {host} expired unaccepted, so {host} and its token "
+                              "were removed")
+    except Exception as e:   # the type only: a token may be in the message
+        try:
+            _upkeep_log(f"hub: pending join upkeep failed: {type(e).__name__}")
+        except Exception:
+            pass
+    return None
 
 
 _all_seen = {}   # own_block's log-once memory
@@ -1675,12 +1826,296 @@ class Handler(BaseHTTPRequestHandler):
         if route == "/api/sessions":
             if HUB_ON:
                 own_config()   # only to remember that rows are hidden from /all
-            return self._send(200, json.dumps(snapshot("all=1" in query.split("&"), wsl), default=str))
+            snap = snapshot("all=1" in query.split("&"), wsl)
+            if FIRST_RUN and t.setup_choice() is None:   # a new install's first run offers the setup choice once
+                snap["first_run"] = True
+            return self._send(200, json.dumps(snap, default=str))
         if route == "/api/status":
             return self._send(200, json.dumps(t.live_status(wsl=wsl)))
         if self.path == "/ping":
             return self._send(200, json.dumps({"app": "claude-tracker", "run": RUN}))
+        if route == "/api/setup":   # the Hub setup screen's one state read (D-05): no token, never a secret
+            try:
+                return self._send(200, json.dumps(setup_state()))
+            except Exception as e:   # the type only
+                t.log(f"web /api/setup error: {type(e).__name__}")
+                return self._send(500, '{"error":"error, see tracker.log"}')
         self._send(404, '{"error":"not found"}')
+
+    # ---- Hub setup routes (04.1-05): behind the network, Host and page-token checks of do_POST
+    SETUP_POSTS = {"/api/hub/create": "_hub_create", "/api/hub/stop": "_hub_stop", "/api/hub/code": "_hub_code",
+                   "/api/hub/cancel": "_hub_cancel", "/api/hub/accept": "_hub_accept",
+                   "/api/hub/remove": "_hub_remove", "/api/hub/join": "_hub_join", "/api/hub/leave": "_hub_leave",
+                   "/api/setup-choice": "_setup_choice"}
+
+    def _restart(self, change=None, note=""):
+        """(code, answer) of a restart request, shared by Restart server and the hub flag routes. An open diff run
+        refuses first, before change() writes anything; change() returns (code, answer), and an answer without
+        "restart": true is the answer as it is (no restart). Otherwise the restart flag is set and the server is shut
+        down (before the reply is sent: a reply that fails to send must not leave the flag for a later Stop)."""
+        if _runs:   # open diff runs live only in this process: a new one would lose their stop and warnings
+            return 409, RESTART_BUSY
+        if change is not None:
+            code, answer = change()
+            if not (code == 200 and answer.get("restart") is True):
+                return code, answer
+        t.log("page server restarting from the page" + note)
+        self.server.restart = True
+        threading.Thread(target=self.server.shutdown, daemon=True).start()
+        return 200, {"ok": True, "message": "Restarting", "restart": True}
+
+    def _setup_post(self, raw):
+        try:
+            code, answer = getattr(self, self.SETUP_POSTS[self.path])(raw)
+        except Exception as e:   # the type only: the body may hold a code or a token
+            t.log(f"web {self.path} error: {type(e).__name__}")
+            code, answer = 400, {"ok": False, "message": SETUP_ERROR}
+        self._send(code, json.dumps(answer))
+
+    @staticmethod
+    def _body(raw, empty_ok=False):
+        """The JSON object of a body, or None."""
+        try:
+            body = json.loads(raw or (b"{}" if empty_ok else b""))
+        except (ValueError, RecursionError):   # RecursionError: a deeply nested body such as "[[[[..."
+            return None
+        return body if isinstance(body, dict) else None
+
+    def _hub_create(self, raw):
+        def change():
+            before = th.hub_flag()
+            problem = th.set_hub_flag(True)
+            if problem:
+                return 400, {"ok": False, "message": problem}
+            if not before or th.hub_mode() != HUB_ON:
+                return 200, {"ok": True, "message": "Restarting", "restart": True}
+            return 200, {"ok": True, "message": SETUP_ALREADY_HUB, "restart": False}
+        return self._restart(change, " (Create hub)")
+
+    def _hub_stop(self, raw):
+        def change():
+            before = th.hub_flag()
+            problem = th.set_hub_flag(False)
+            if problem:
+                return 400, {"ok": False, "message": problem}
+            if before or th.hub_mode() != HUB_ON:
+                return 200, {"ok": True, "message": "Restarting", "restart": True}
+            return 200, {"ok": True, "message": SETUP_STAYS_ON if th.hub_mode() else SETUP_NOT_HUB, "restart": False}
+        return self._restart(change, " (Stop being a hub)")
+
+    def _hub_code(self, raw):
+        """Make a join code (D-19): only while this run is a hub. The code and the line exist only in this answer."""
+        if not HUB_ON:
+            return 409, {"ok": False, "message": SETUP_CODE_NOT_HUB}
+        body = self._body(raw, True)
+        if body is None or not isinstance(body.get("label", ""), str):
+            return 400, {"error": "bad body"}
+        name, ipv4 = hub_addresses()
+        named = [name] if th.valid_join_host(name) else []
+        hosts = (named + ipv4)[:th.JOIN_HOSTS_MAX]
+        if not hosts:
+            return 400, {"ok": False, "message": SETUP_NO_ADDRESS}
+        ipv4 = hosts[len(named):]
+        made, problem = th.make_join_code(hosts, PORT, body.get("label", ""))
+        if problem:
+            return 400, {"ok": False, "message": problem}
+        t.log(f"hub: join code made on the page (ref {made['ref']})")
+        return 200, {"ok": True, "name": name, "ipv4": ipv4, "port": PORT, "code": made["code"], "line": made["line"],
+                     "ref": made["ref"], "label": made["label"], "valid_until": made["valid_until"],
+                     "message": SETUP_CODE_MADE}
+
+    def _hub_accept(self, raw):
+        """Add a machine from a pairing code (D-13, D-14): only a hub of this run. The body, the code and the token
+        are never logged or echoed; the running HUB reads the hub file at the next push, so no restart."""
+        if not HUB_ON:
+            return 409, {"ok": False, "message": SETUP_ACCEPT_NOT_HUB}
+        body = self._body(raw)
+        if body is None or not isinstance(body.get("code"), str):
+            return 400, {"error": "bad body"}
+        label, problem = th.accept_code(body["code"])
+        if problem:
+            return 400, {"ok": False, "message": problem}
+        t.log(f'hub: machine "{label}" added from a pairing code on the page')
+        return 200, {"ok": True, "label": label,
+                     "message": f'Added "{label}": its sessions show on /all within {tp.PUSH_EVERY} seconds.'}
+
+    def _hub_remove(self, raw):
+        """Remove a machine by label: the function `hub-serve --remove-machine` calls (D-16)."""
+        body = self._body(raw)
+        if body is None or not isinstance(body.get("label"), str):
+            return 400, {"error": "bad body"}
+        label = body["label"].strip()
+        removed, problem = th.remove_machine(body["label"])
+        if problem:
+            return 400, {"ok": False, "message": problem}
+        if not removed:
+            return 400, {"ok": False, "message": f'No machine labelled "{label}".'}
+        t.log(f'hub: machine "{label}" removed on the page')
+        return 200, {"ok": True, "message": f'Removed "{label}".' + (SETUP_TURN_OFF if HUB_ON and not th.hub_mode()
+                                                                    else "")}
+
+    def _hub_cancel(self, raw):
+        """Cancel a pending join code by its ref (D-21). Not tied to HUB_ON: a code left from an earlier run can
+        still be cancelled."""
+        body = self._body(raw)
+        if body is None or not isinstance(body.get("ref"), str):
+            return 400, {"error": "bad body"}
+        cancelled, problem = th.cancel_join_code(body["ref"])
+        if problem:
+            return 400, {"ok": False, "message": problem}
+        if not cancelled:
+            return 400, {"ok": False, "message": SETUP_NO_CODE}
+        t.log(f"hub: join code {body['ref']} cancelled on the page")
+        return 200, {"ok": True, "message": SETUP_CODE_CANCELLED}
+
+    # ---- Join hub (04.1-06): this machine becomes a sender
+    @staticmethod
+    def _sending_to(url):
+        """Does this machine send to url with an accepted token (a hub in the config, a token here, no waiting join)?"""
+        waiting = {u for u, e in _pending().items() if not e["expired"]}
+        return url in t.hubs_config()[0] and url in t.hub_tokens() and url not in waiting
+
+    def _hub_join(self, raw):
+        """Join hub (D-11, D-12, D-20). An address alone: probe it, make a pairing code, store the hub, a new token
+        and the pending join at once, start sending, answer the code (it exists only in this answer). A join line
+        made by the hub, or an address plus its join code: check the token with one push, then store and send."""
+        body = self._body(raw)
+        if body is None or not isinstance(body.get("address"), str) or not isinstance(body.get("code", ""), str):
+            return 400, {"error": "bad body"}
+        fields, problem = th.read_join(body["address"], body.get("code", ""))
+        if problem:
+            return 400, {"ok": False, "message": problem}
+        if fields is not None:
+            return self._join_with_code(fields)
+        url = t.hub_address(body["address"], DEFAULT_PORT)   # DEFAULT_PORT is read here, never copied
+        if url is None:
+            return 400, {"ok": False, "message": SETUP_BAD_ADDRESS}
+        host = t.hub_host(url)
+        pending_upkeep()   # a join the hub has accepted is cleared first: Make a new code never replaces its token
+        if self._sending_to(url):
+            return 400, {"ok": False, "message": SETUP_ALREADY_SENDING.format(host=host)}
+        info = t.read_machine()[0]
+        if info is None:
+            return 400, {"ok": False, "message": SETUP_NO_MACHINE}
+        ok, line = tp.probe_hub(url)
+        if not ok:
+            return 400, {"ok": False, "message": SETUP_PROBE_PROBLEM.format(host=host, line=line)}
+        token, created = secrets.token_urlsafe(32), int(time.time())
+        try:   # made before anything is stored, so a failure leaves nothing
+            code = th.make_pair_code(info["id"], t.machine_label(), token, created)
+        except ValueError:
+            return 400, {"ok": False, "message": SETUP_NO_MACHINE}
+        _, problem = t.hub_store(url, token, pending=created)
+        if problem:
+            return 400, {"ok": False, "message": problem}
+        start_push()   # False only while this run closes: the next run starts the thread, the hub has a token now
+        self._record_join()
+        valid_until = tp.utc_iso(created + th.PAIR_CODE_TTL)
+        t.log(f"hub: Join hub {host} from the page: pairing code made, valid until {valid_until}")
+        return 200, {"ok": True, "code": code, "host": host, "address": url, "valid_until": valid_until,
+                     "message": SETUP_CODE_MESSAGE.format(host=host, minutes=th.PAIR_CODE_TTL // 60)}
+
+    @staticmethod
+    def _probe_all(urls):
+        """(url, "reachable") for the first url, in the line's order, that answers like a hub, else (None, the first
+        url's probe line). All are probed at the same time within one shared deadline of about one probe timeout, so
+        a line of unreachable addresses cannot hold the request for one timeout each. Never raises."""
+        results = [None] * len(urls)
+
+        def probe(i, u):
+            try:
+                results[i] = tp.probe_hub(u)
+            except Exception:
+                results[i] = (False, "not reachable")
+        workers = [threading.Thread(target=probe, args=(i, u), name="tracker-probe", daemon=True)
+                   for i, u in enumerate(urls)]
+        for w in workers:
+            w.start()
+        deadline = time.monotonic() + tp.PROBE_TIMEOUT + 1
+        for w in workers:
+            w.join(max(0.0, deadline - time.monotonic()))
+        for u, r in zip(urls, list(results)):
+            if r is not None and r[0]:
+                return u, "reachable"
+        first = results[0]
+        return None, first[1] if first is not None else "no answer"
+
+    @staticmethod
+    def _record_join():
+        """A join answers the first-run choice: "join" is recorded when none is, so an expired join never brings the
+        choice back. A problem is logged once and never changes the join's answer."""
+        if t.setup_choice() is None:
+            problem = t.set_setup_choice("join")
+            if problem:
+                _upkeep_log(f"hub: setup choice not recorded: {problem}")
+
+    def _hub_leave(self, raw):
+        """Leave hub (D-16): what `tracker.py hub --remove` does, through the same function."""
+        body = self._body(raw)
+        if body is None or not isinstance(body.get("address"), str):
+            return 400, {"error": "bad body"}
+        url = t.hub_address(body["address"], DEFAULT_PORT)
+        if url is None:
+            return 400, {"ok": False, "message": SETUP_BAD_ADDRESS}
+        host = t.hub_host(url)
+        removed, problem = t.hub_unstore(url)
+        if problem:   # a problem is a failure even when removed is True
+            return 400, {"ok": False, "message": problem}
+        if not removed:
+            return 400, {"ok": False, "message": SETUP_NOT_SENDING.format(host=host)}
+        t.log(f"hub: left {host} from the page")
+        return 200, {"ok": True, "message": SETUP_LEFT.format(host=host)}
+
+    def _setup_choice(self, raw):
+        """Record the answer to the first-run choice (D-15): "single", "create" or "join"."""
+        body = self._body(raw)
+        if body is None or not isinstance(body.get("choice"), str):
+            return 400, {"error": "bad body"}
+        problem = t.set_setup_choice(body["choice"])
+        if problem:
+            return 400, {"ok": False, "message": problem}
+        return 200, {"ok": True}
+
+    def _join_with_code(self, fields):
+        """Direction A (D-20): the hub made the token. Candidates are the line's addresses; the check push runs BEFORE
+        anything is stored. The line, the code and the token go into no log line and no answer."""
+        urls = []
+        for h in fields["hosts"]:
+            u = t.hub_address(h, fields["port"] or DEFAULT_PORT)
+            if u is not None and u not in urls:
+                urls.append(u)
+        if not urls:
+            return 400, {"ok": False, "message": SETUP_BAD_ADDRESS}
+        pending_upkeep()
+        for u in urls:
+            if self._sending_to(u):
+                return 400, {"ok": False, "message": SETUP_ALREADY_SENDING.format(host=t.hub_host(u))}
+        if t.read_machine()[0] is None:
+            return 400, {"ok": False, "message": SETUP_NO_MACHINE}
+        url, line = self._probe_all(urls)
+        if url is None:
+            return 400, {"ok": False, "message": SETUP_PROBE_PROBLEM.format(host=t.hub_host(urls[0]), line=line)}
+        host, token = t.hub_host(url), fields["token"]
+        cfg, _, problem = t.push_config()
+        if cfg is None:
+            if problem != t.CONFIG_MISSING:
+                return 400, {"ok": False, "message": problem}
+            cfg = {}
+        [r] = tp.check_now(PUSH, lambda: push_doc(cfg), [{"url": url, "host": host, "token": token, "waiting": True}])   # no rows in the bind push
+        slow = not r.get("ok") and str(r.get("line", "")).startswith("no answer within")
+        if not r.get("ok") and not slow:
+            return 400, {"ok": False, "message": SETUP_CODE_REFUSED.format(host=host, line=r.get("line"))}
+        # a send that is still running can reach the hub after this answer and use up the code: store the hub and
+        # the token as a waiting join, so the late success is not lost (the upkeep settles it as for Join hub)
+        _, problem = t.hub_store(url, token, pending=int(time.time()) if slow else None)
+        if problem:
+            return 400, {"ok": False, "message": problem}
+        start_push()
+        self._record_join()
+        t.log(f"hub: joined {host} from the page with a join code" + (" (no answer yet, waiting)" if slow else ""))
+        return 200, {"ok": True, "host": host, "address": url,
+                     "message": (SETUP_CODE_SLOW.format(host=host) if slow
+                                 else SETUP_JOINED.format(host=host, every=tp.PUSH_EVERY))}
 
     def do_POST(self):
         network = th.is_network(self._client_ip())
@@ -1698,13 +2133,8 @@ class Handler(BaseHTTPRequestHandler):
         if not self._host_ok() or self.headers.get("X-Tracker-Token") != TOKEN:
             return self._send(403, '{"error":"forbidden"}')
         if self.path == "/api/restart":   # issue #25: _serve starts the new server once this one has closed its port
-            if _runs:   # open diff runs live only in this process: a new one would lose their stop and warnings
-                return self._send(409, json.dumps({"error": "close the open diff viewer first (or press ■ stop), "
-                                                   "then restart"}))
-            t.log("page server restarting from the page")
-            self.server.restart = True   # set and shut down first: a reply that fails to send must not leave the
-            threading.Thread(target=self.server.shutdown, daemon=True).start()   # flag for a later Stop
-            return self._send(200, '{"ok":true,"message":"Restarting"}')
+            code, answer = self._restart()
+            return self._send(code, '{"ok":true,"message":"Restarting"}' if code == 200 else json.dumps(answer))
         if self.path == "/api/stop":
             t.log("page server stopped from the page")
             self.server.restart = False
@@ -1762,6 +2192,8 @@ class Handler(BaseHTTPRequestHandler):
             except Exception as e:
                 t.log(f"web asks-test error: {e!r}")
                 return self._send(500, '{"error":"error, see tracker.log"}')
+        if self.path in self.SETUP_POSTS:
+            return self._setup_post(raw)
         actions = {"/api/dismiss": dismiss, "/api/open": open_folder, "/api/diff": show_diff,
                    "/api/diff-dismiss": dismiss_warning, "/api/diff-stop": stop_diff, "/api/comment": comment}
         if self.path not in actions:
@@ -1773,6 +2205,157 @@ class Handler(BaseHTTPRequestHandler):
             t.log(f"web {self.path} error: {e!r}")
             ok, msg = False, "error"
         self._send(200 if ok else 400, json.dumps({"ok": ok, **msg} if isinstance(msg, dict) else {"ok": ok, "message": msg}))
+
+
+# ---------------------------------------------------------------- Hub setup (04.1-05)
+
+def hub_addresses():
+    """(this machine's name, its IPv4 addresses): what another machine can use to reach this hub. Loopback,
+    link-local and unspecified addresses are left out, repeats too; the address of the default outbound route comes
+    first; on Windows the addresses of vEthernet adapters without a default gateway (WSL, Hyper-V internal switches)
+    are left out, but never the outbound one and never all of them; when the name gives none, the address a route to a documentation address would leave from;
+    never raises."""
+    try:
+        name = socket.gethostname()
+    except OSError:
+        return "", []
+    found = []
+    try:
+        for info in socket.getaddrinfo(name, None, socket.AF_INET):
+            try:
+                ip = ipaddress.ip_address(info[4][0])
+            except ValueError:
+                continue
+            if ip.version == 4 and not (ip.is_loopback or ip.is_link_local or ip.is_unspecified) \
+                    and str(ip) not in found:
+                found.append(str(ip))
+    except (OSError, UnicodeError):
+        pass
+    out = _outbound_ip()
+    if not found:   # many Linux hosts resolve their name to 127.0.1.1 only: ask the routing table instead
+        if out:
+            found.append(out)
+    else:
+        virtual = _virtual_ips()
+        real = [a for a in found if a == out or a not in virtual]
+        found = real or found
+        if out in found:
+            found.remove(out)
+            found.insert(0, out)
+    return name, found
+
+
+def _outbound_ip():
+    """The IPv4 address the default route leaves from, or None: a UDP connect to a documentation address sends no
+    packet, and getsockname then names the local side. Loopback, link-local and unspecified answers are None."""
+    try:
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as probe:
+            probe.connect(("192.0.2.1", 9))
+            own = probe.getsockname()[0]
+        ip = ipaddress.ip_address(own)
+    except (OSError, ValueError):
+        return None
+    if ip.version == 4 and not (ip.is_loopback or ip.is_link_local or ip.is_unspecified):
+        return str(ip)
+    return None
+
+
+def _vethernet_ips(text):
+    """The IPv4 addresses `ipconfig` lists under adapters named vEthernet (Hyper-V / WSL virtual switches) that have no
+    default gateway: internal and NAT switches (WSL, Default Switch) have none, while an external switch carries the
+    real LAN address and its gateway, so it is kept. An adapter heading is an unindented line ending in ":"; its
+    address lines hold "IPv4" (the word is not translated); a gateway is a "Default Gateway" line with a value, or the
+    address lines under it (English `ipconfig` is assumed: in another language no gateway is found and the adapter is
+    dropped as before)."""
+    out, ips, gateway, in_gw, virtual = set(), [], False, False, False
+    for line in text.splitlines() + ["end:"]:
+        if line.strip() and not line[0].isspace():
+            if virtual and not gateway:
+                out.update(ips)
+            virtual = line.rstrip().endswith(":") and re.search(r"\bvEthernet\b", line) is not None
+            ips, gateway, in_gw = [], False, False
+        elif virtual and "IPv4" in line:
+            in_gw = False
+            m = re.search(r"\b(\d{1,3}(?:\.\d{1,3}){3})\b", line.partition(":")[2])
+            if m:
+                ips.append(m.group(1))
+        elif virtual and "Default Gateway" in line:
+            in_gw = True
+            gateway = gateway or bool(line.partition(":")[2].strip())
+        elif virtual and in_gw and re.fullmatch(r"\s+[0-9A-Fa-f:.%]+\s*", line):
+            gateway = True
+        else:
+            in_gw = False
+    return out
+
+
+def _virtual_ips():
+    """The addresses of this machine's vEthernet adapters, read from `ipconfig` (Windows only); an empty set when it
+    cannot be read, so the list is then only ordered."""
+    if os.name != "nt":
+        return set()
+    try:
+        done = subprocess.run(["ipconfig"], capture_output=True, timeout=5, creationflags=NO_WINDOW)
+        return _vethernet_ips(done.stdout.decode("latin-1", "replace"))
+    except (OSError, subprocess.SubprocessError):
+        return set()
+
+
+_setup_firewall = {}   # port -> the firewall line: asked once per server run (emptied at each _serve start)
+_setup_lock = threading.Lock()
+
+
+def _setup_firewall_line():
+    """The firewall line of the hub screen (04.1-02's t.firewall_line), once per run and port: concurrent first GETs
+    start one query. A query that timed out stays cached until Restart server."""
+    with _setup_lock:
+        if PORT not in _setup_firewall:
+            _setup_firewall[PORT] = t.firewall_line(PORT)
+        return _setup_firewall[PORT]
+
+
+def setup_hubs():
+    """The "hubs" list of GET /api/setup (D-05, D-12): this machine as a sender. state is "sending" (a token here and
+    no waiting join), "waiting" (a waiting join: valid_until is when its code stops working), "no token" (listed with
+    no token here) or "expired" (a join the hub never accepted: the hub and token are already removed). Configured
+    hubs in config order, then expired joins by URL. Never a token or a code."""
+    hubs = t.hub_list()
+    pending = _pending()
+    out = []
+    for h, s in zip(hubs, tp.hub_status(PUSH, hubs)):
+        entry = pending.get(h["url"])
+        waiting = bool(h["token"]) and entry is not None and not entry["expired"]
+        out.append({"address": h["url"], "host": h["host"],
+                    "state": "no token" if not h["token"] else "waiting" if waiting else "sending",
+                    "last_ok": s["last_ok"], "error": s["error"],
+                    "valid_until": tp.utc_iso(entry["created"] + th.PAIR_CODE_TTL) if waiting else None})
+    configured = {h["url"] for h in hubs}
+    for url in sorted(pending):
+        if pending[url]["expired"] and url not in configured:
+            out.append({"address": url, "host": t.hub_host(url), "state": "expired", "last_ok": None, "error": None,
+                        "valid_until": tp.utc_iso(pending[url]["created"] + th.PAIR_CODE_TTL)})
+    return out
+
+
+def setup_state():
+    """The answer of GET /api/setup: never a token, a hash, a pairing code or the viewer key."""
+    pending_upkeep()
+    choice = t.setup_choice()
+    entries, problem = th.machine_list()
+    machines = [{"label": e["label"], "created": e["created"], "last_contact": e["last_contact"],
+                 "bound": e["machine_id"] is not None} for e in entries]
+    try:
+        name = socket.gethostname()
+    except OSError:
+        name = ""
+    on = HUB_ON or th.hub_mode()
+    return {"run": RUN,
+            "hub": {"on": HUB_ON, "flag": th.hub_flag(), "restart": th.hub_mode() != HUB_ON, "name": name,
+                    "port": PORT, "address": name if PORT == DEFAULT_PORT else f"http://{name}:{PORT}",
+                    "check": f"Test-NetConnection {name} -Port {PORT}",
+                    "firewall": _setup_firewall_line() if on else None, "machines": machines, "problem": problem},
+            "codes": th.pending_codes()[0], "hubs": setup_hubs(), "first_run": bool(FIRST_RUN and choice is None),
+            "choice": choice}
 
 
 # ---------------------------------------------------------------- notifications and the installable app (#15)
@@ -2378,7 +2961,8 @@ def serve(args):
 
 
 def _serve(args):
-    global HUB_ON
+    global HUB_ON, FIRST_RUN, _pusher
+    _setup_firewall.clear()   # the hub screen asks the firewall once per run
     HUB_ON = th.hub_mode()   # once, before the bind: a machine added or removed later needs a restart
     _hub_state["closed"] = False
     host = "0.0.0.0" if HUB_ON else "127.0.0.1"
@@ -2397,6 +2981,12 @@ def _serve(args):
             if attempt == 4:
                 raise
             time.sleep(1)
+    # this run's stop Event and push holder, made once the port is ours (an early return above must not replace the
+    # holder of a run that is live in this process); the notifier, Join hub's push thread and the restart share them
+    stop = threading.Event()
+    with _pusher_lock:
+        _pusher = {"thread": None, "stop": stop}
+        run = _pusher
     # only the server that owns the port creates the machine file (O_EXCL; an existing one is never rewritten)
     try:
         if t.ensure_machine() is None:
@@ -2416,28 +3006,31 @@ def _serve(args):
         " Settings > Restart server restarts it)")
     if "--no-browser" not in args:
         say(f"Opened in the {show_page(url)}.")
-    stop = threading.Event()
     state = load_sent()
     watcher = None
     if os.name == "nt":
         watcher = threading.Thread(target=notifier, args=(stop,), kwargs={"state": state}, daemon=True)
         watcher.start()
-    # the push thread (D-10), on every OS, only when a hub has a token here at start (D-09, D-25): none means no
-    # connection; a hub added later is used by Sync now at once and by the push thread after Restart server
-    pusher, push_state = None, PUSH
+    # the push thread (D-10), on every OS, at start only when a hub has a token here (D-09, D-25), and later when Join
+    # hub stores one (start_push): at most one per run, in this run's holder. A hub added by the command line is used
+    # by Sync now at once and by the push thread after Restart server.
+    push_state = PUSH
     try:
         if any(h.get("token") for h in t.hub_list()):
-            pusher = threading.Thread(target=tp.pusher, args=(stop, push_state) + push_reader(),
-                                      name="tracker-push", daemon=True)
-            pusher.start()
+            start_push()
     except Exception as e:
-        pusher = None
         t.log(f"page server: push thread not started: {e!r}")
+    try:   # the first-run choice (D-15) is decided once per run, after the machine file exists
+        FIRST_RUN = bool(t.first_run_due(HUB_ON))
+    except Exception as e:
+        FIRST_RUN = False
+        t.log(f"page server: first-run check failed: {type(e).__name__}")
     try:
         server.serve_forever()
     except KeyboardInterrupt:
         pass
     finally:
+        FIRST_RUN = False   # no later run or test inherits it
         stop.set()
         server.server_close()
         if HUB_ON:   # on every way out, and before restart_self: the new server reads the store at its start
@@ -2451,6 +3044,8 @@ def _serve(args):
             if watcher:
                 watcher.join(NOTIFY_JOIN)   # let a look (and a toast) in progress finish before its state is saved
             try:   # also with no push thread: Sync now sends may be in flight; bounded by PUSH_JOIN; nothing of the
+                with _pusher_lock:   # stop is set: no thread can start now; the one that did (at start or by Join hub)
+                    pusher = run["thread"]   # is the one joined
                 tp.join(push_state, pusher, tp.PUSH_JOIN)   # push state is handed over (the new run pushes in full)
             except Exception as e:
                 t.log(f"page server restart: push sends not joined: {e!r}")

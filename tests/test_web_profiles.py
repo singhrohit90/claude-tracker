@@ -667,7 +667,7 @@ class ServeMachineFile(InProcess):
         self.assertTrue(os.path.exists(self.file))
         with open(self.file, encoding="utf-8") as f:
             info = json.load(f)
-        self.assertEqual(set(info), {"id", "label", "timezone"})
+        self.assertEqual(set(info), {"id", "label", "timezone", "new_install"})
         self.assertRegex(info["id"], r"^[0-9a-f]{32}$")
         self.assertEqual(info["label"], tracker.default_label())
         self.assertTrue(tracker.valid_timezone(info["timezone"]))

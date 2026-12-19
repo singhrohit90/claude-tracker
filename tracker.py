@@ -41,10 +41,16 @@ Data (all in ~/.claude, override the folder with env TRACKER_HOME):
                          "hubs" (where to send this machine's sessions) and
                          "exclude_areas" (areas never sent)
   tracker-machine.json   this machine's id, label and time zone, and "hub_tokens" (one token per hub, never in
-                         tracker-config.json); created by serve, install, machine or hub --add; never backed up
+                         tracker-config.json) and "hub_pending" (a Join hub from the page that the hub has not
+                         accepted yet: hub address and code time, never the token), "setup_choice" (the answer to
+                         the page's one-time first-run choice: single, create or join) and "new_install" (written
+                         once when the file is created: true when none of the tracker's data files existed yet);
+                         created by serve, install,
+                         machine, hub --add or the page's Join hub; never backed up
   tracker-hub.json       hub mode only: one entry per machine that may send here (label, SHA-256 of its token, the
-                         machine id it is bound to) and the viewer key. Written by hub-serve; the bound id by the
-                         page server. Never backed up
+                         machine id it is bound to), the viewer key and the "hub" flag. Written by hub-serve and by the
+                         page's Hub setup (Create hub, Add a machine, Remove); the bound id by the page server. Never
+                         backed up
   tracker-hub-snapshots.json   hub mode only: the latest snapshot of each sending machine, written only by the page
                          server
   tracker-hub.lock       hub mode only: empty; hub-serve and the page server lock it to change tracker-hub.json
@@ -59,8 +65,8 @@ first line is "Owner: <session id> (...)".
 
 Standard library only. There is no network unless you configure a hub (README "Hubs (v2)"): then the page server
 sends this machine's snapshot to each hub in "hubs" that has a token here (tracker_push.py), and to nothing else.
-The page server listens on the network only in hub mode (README "Hub mode": at least one machine added with hub-serve,
-decided when the server starts). Then other machines reach only POST /api/push, and with the viewer key the read-only
+The page server listens on the network only in hub mode (README "Hub mode": Create hub on the page, or at least one
+machine added, decided when the server starts). Then other machines reach only POST /api/push, and with the viewer key the read-only
 /all and /api/all.
 The hook touches no other process and starts no child.
 Only `backup` (a daily scheduled task, install-backup-task.ps1, or the page's Back up now button) runs git, which pushes to
@@ -216,11 +222,17 @@ def read_machine():
     p = machine_path()
     if not os.path.exists(p):
         return None, ""
-    try:
-        with open(p, encoding="utf-8-sig") as f:
-            info = json.load(f)
-    except (OSError, ValueError) as e:
-        return None, f"{MACHINE_FILE} cannot be read: {e}"
+    for left in range(_IO_TRIES - 1, -1, -1):
+        try:
+            with open(p, encoding="utf-8-sig") as f:
+                info = json.load(f)
+            break
+        except PermissionError as e:   # a writer is replacing the file (Windows): wait a moment, as the writers do
+            if not left:
+                return None, f"{MACHINE_FILE} cannot be read: {e}"
+            time.sleep(_IO_WAIT)
+        except (OSError, ValueError) as e:
+            return None, f"{MACHINE_FILE} cannot be read: {e}"
     if not isinstance(info, dict):
         return None, f"{MACHINE_FILE} is not a JSON object"
     if not isinstance(info.get("id"), str) or not info["id"]:
@@ -241,7 +253,9 @@ def ensure_machine():
     created or read. An existing file is never rewritten, readable or not (its id stays). Called only by install,
     the machine command and the page server, never by a read path such as collect(), list or backup.
     The content is written to a temp file first and then linked to the final name, which fails when that name
-    exists; so a second process never sees an empty or half-written file while the first one creates it."""
+    exists; so a second process never sees an empty or half-written file while the first one creates it.
+    "new_install" is true when none of the tracker's data files (TRACKER_DATA_FILES) existed when this created the
+    file; it is written only at creation and never added to an existing file."""
     import uuid
     p = machine_path()
     folder = os.path.dirname(p)
@@ -252,7 +266,8 @@ def ensure_machine():
         return None
     if os.path.exists(p):
         return read_machine()[0]
-    info = {"id": uuid.uuid4().hex, "label": default_label(), "timezone": system_timezone()}
+    info = {"id": uuid.uuid4().hex, "label": default_label(), "timezone": system_timezone(),
+            "new_install": not _has_tracker_data()}
     tmp = os.path.join(folder, f".tracker-machine-{os.getpid()}-{uuid.uuid4().hex}.tmp")
     try:
         fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o644)
@@ -304,10 +319,94 @@ def _create_machine_in_place(p, info):
     return info
 
 
+# The tracker's own data files: one of them in the default folder or in home() means the tracker was used before
+# (D-03). install's own writes (settings.json, commands/, tracker/, session-cost/), tracker-config.json (it may be
+# written before install, for "profiles"), Claude Code's files and tracker.log are not counted.
+TRACKER_DATA_FILES = ("session-events.jsonl", "session-intent.jsonl", "tracker-legacy.json", "tracker-comments.json",
+                      "tracker-wsl.json", "tracker-hub.json")
+
+
+def _has_tracker_data():
+    """True when one of TRACKER_DATA_FILES exists in default_home() or home(). Only tests that a file exists; never
+    opens one and never raises."""
+    try:
+        folders = []
+        for d in (default_home(), home()):
+            if d not in folders:
+                folders.append(d)
+        return any(os.path.exists(os.path.join(d, n)) for d in folders for n in TRACKER_DATA_FILES)
+    except Exception:
+        return False
+
+
+def is_new_install(info):
+    """Whether the first-run choice may be offered for this machine file's content: the machine file says
+    "new_install": true (only JSON true), or FIRST_RUN_FOR_EXISTING_INSTALLS is True. A file without the key, or
+    with any other value, counts as an existing install. The only place that decides which installs see it (D-03)."""
+    if not isinstance(info, dict):
+        return False
+    return info.get("new_install") is True or FIRST_RUN_FOR_EXISTING_INSTALLS
+
+
+# The owner's choice D-03: True also offers the first-run choice to existing single-machine installs that never answered.
+FIRST_RUN_FOR_EXISTING_INSTALLS = False
+SETUP_CHOICES = ("single", "create", "join")
+
+
+def setup_choice():
+    """The recorded answer to the page's first-run choice (one of SETUP_CHOICES), else None: a missing or unusable
+    machine file, no answer or an unknown value. Reads the file on every call; never creates it; never raises."""
+    try:
+        info = read_machine()[0]
+        got = info.get("setup_choice") if isinstance(info, dict) else None
+        return got if isinstance(got, str) and got in SETUP_CHOICES else None
+    except Exception:
+        return None
+
+
+def set_setup_choice(choice):
+    """Record the answer in tracker-machine.json "setup_choice". Returns "" or a problem. Only a string of
+    SETUP_CHOICES is written; the problem never echoes the input. Never creates the machine file. Every other key
+    and its order stay; the value already stored writes nothing."""
+    if not isinstance(choice, str) or choice not in SETUP_CHOICES:
+        return f"The setup choice must be one of: {', '.join(SETUP_CHOICES)}."
+    p = machine_path()
+    with _machine_lock:   # the read-modify-write; calls nothing else that takes the lock
+        info, why = read_machine()
+        if info is None:
+            return f"Cannot read {p} ({why or 'it does not exist'})."
+        if info.get("setup_choice") == choice:
+            return ""
+        err = _write_machine(dict(info, setup_choice=choice))
+    return f"Cannot write {p}: {err}" if err else ""
+
+
+def first_run_due(hub_on, cfg=None):
+    """True when the page should offer the one-time first-run choice: hub mode off, no hub in tracker-config.json
+    (cfg, when given, is used instead of reading the file), a usable machine file with no recorded choice, and a
+    new install. Never raises; a choice that cannot be recorded is never offered."""
+    try:
+        if hub_on:
+            return False
+        if hubs_config(cfg)[0]:
+            return False
+        info, _ = read_machine()
+        if info is None:
+            return False
+        if setup_choice() is not None:
+            return False
+        return bool(is_new_install(info))
+    except Exception:
+        return False
+
+
 # ---------------------------------------------------------------- hubs (v2): where this machine sends its sessions
 # "hubs" (a list of {"url"}) lives in the shared tracker-config.json; the tokens only in tracker-machine.json under
 # "hub_tokens" ({url: token}), so a copied config never carries one. Nothing here opens a connection: the page server
 # sends (tracker_push.py); this file only reads and writes the two JSON files.
+# "hub_pending" in tracker-machine.json ({url: {"created": <UTC seconds>, "expired": <bool>}}) records a Join hub from
+# the page that the hub has not accepted yet; it never holds the token. hub_store and hub_unstore are the bodies of
+# `hub --add` and `hub --remove`, so the page and the CLI write the same files the same way.
 
 HUB_USAGE = "usage: python tracker.py hub [--add <url> --token <token> | --remove <url>]"
 HUB_TOKEN_MAX = 512
@@ -329,6 +428,35 @@ def hub_url(url):
             return None
         parts.port   # raises ValueError for a port that is not a number from 0 to 65535
         return f"{scheme}://{parts.netloc.lower()}{parts.path.rstrip('/')}"
+    except Exception:
+        return None
+
+
+_HOST_PORT = re.compile(r"((?:[A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?)|(?:\[[0-9A-Fa-f:.]+\]))(?::([0-9]{1,5}))?")
+
+
+def hub_address(text, default_port):
+    """The one function that turns what the owner types into a hub URL: a bare computer name (or IPv4 address, or
+    bracketed IPv6 address) gets default_port, `name:port` keeps its port, text with :// goes through hub_url as
+    given; None for anything else. default_port is a parameter (the page server's own), so no port is copied here.
+    Never raises."""
+    try:
+        if not isinstance(default_port, int) or isinstance(default_port, bool) or not 1 <= default_port <= 65535:
+            return None
+        if not isinstance(text, str):
+            return None
+        s = text.strip()
+        if not s:
+            return None
+        if "://" in s:
+            return hub_url(s)
+        m = _HOST_PORT.fullmatch(s)
+        if not m:
+            return None
+        port = default_port if m.group(2) is None else int(m.group(2))
+        if not 1 <= port <= 65535:
+            return None
+        return hub_url(f"http://{m.group(1)}:{port}")
     except Exception:
         return None
 
@@ -396,29 +524,41 @@ def hub_tokens():
     Keys that are not hub URLs and values that are not valid tokens are skipped; when two keys name one URL the
     first wins. Never creates or writes the file; never raises."""
     try:
-        info = read_machine()[0]
-        raw = info.get("hub_tokens") if isinstance(info, dict) else None
-        if not isinstance(raw, dict):
-            return {}
-        out = {}
-        for k, v in raw.items():
-            u = hub_url(k)
-            if u is not None and u not in out and valid_token(v):
-                out[u] = v
-        return out
+        return _tokens_of(read_machine()[0])
     except Exception:
         return {}
 
 
+def _tokens_of(info):
+    """hub_tokens() from a machine file's content already read."""
+    raw = info.get("hub_tokens") if isinstance(info, dict) else None
+    if not isinstance(raw, dict):
+        return {}
+    out = {}
+    for k, v in raw.items():
+        u = hub_url(k)
+        if u is not None and u not in out and valid_token(v):
+            out[u] = v
+    return out
+
+
 def hub_list(cfg=None):
     """[{"url", "host", "token"}] for each configured hub in config order; token None when this machine has none
-    for it. [] when no hub is configured (then the machine file is not read). Never raises."""
+    for it; "waiting": True is added for a page join no hub has accepted yet. [] when no hub is configured (then the machine file is not read). Never raises."""
     try:
         urls = hubs_config(cfg)[0]
         if not urls:
             return []
-        tokens = hub_tokens()
-        return [{"url": u, "host": hub_host(u), "token": tokens.get(u)} for u in urls]
+        info = read_machine()[0]   # one read for both: the tokens and the waiting joins come from the same file
+        tokens = _tokens_of(info)
+        waiting = {u for u, e in _pending_of(info).items() if not e["expired"]}
+        out = []
+        for u in urls:
+            h = {"url": u, "host": hub_host(u), "token": tokens.get(u)}
+            if hub_url(u) in waiting:
+                h["waiting"] = True   # no hub has accepted this join yet: the push sends no session rows to it
+            out.append(h)
+        return out
     except Exception:
         return []
 
@@ -455,6 +595,27 @@ def push_config():
     return None, None, problem
 
 
+_machine_lock = threading.Lock()   # one writer at a time in this process; not re-entrant: a function holding it
+# never calls another one that takes it (a second process, such as the hub command, can still race: as before)
+
+
+_IO_TRIES = 10    # Windows refuses os.replace while another open of the target exists (a reader, a scanner)
+_IO_WAIT = 0.05   # seconds between those tries
+
+
+def _replace_retry(tmp, dst):
+    """os.replace(tmp, dst), tried up to _IO_TRIES times while it is refused with PermissionError (Windows: another
+    reader has dst open for a moment). The last refusal is raised."""
+    for left in range(_IO_TRIES - 1, -1, -1):
+        try:
+            os.replace(tmp, dst)
+            return
+        except PermissionError:
+            if not left:
+                raise
+            time.sleep(_IO_WAIT)
+
+
 def _write_machine(info):
     """Write tracker-machine.json through a unique temp file and os.replace; 0600 on POSIX (it may hold hub
     tokens). Returns "" or the error text; the temp file never stays behind."""
@@ -466,7 +627,7 @@ def _write_machine(info):
         with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as f:
             json.dump(info, f, ensure_ascii=False, indent=1)
             f.write("\n")
-        os.replace(tmp, p)
+        _replace_retry(tmp, p)
         if os.name != "nt":
             os.chmod(p, 0o600)
     except OSError as e:
@@ -490,7 +651,7 @@ def _write_config(file, cfg, existed):
         with open(tmp, "x", encoding="utf-8", newline="\n") as f:
             json.dump(cfg, f, indent=2, ensure_ascii=False)
             f.write("\n")
-        os.replace(tmp, file)
+        _replace_retry(tmp, file)
     except OSError as e:
         try:
             os.remove(tmp)
@@ -544,22 +705,59 @@ def _hub_show():
     return 0
 
 
+def _bad_hub_text(url):
+    return f"Not a hub address: {url}. Use http://<host>:<port> or https://<host>, without a user name, a query or #."
+
+
 def _bad_hub_address(url):
-    print(f"Not a hub address: {url}. Use http://<host>:<port> or https://<host>, without a user name, a query or #.")
+    print(_bad_hub_text(url))
     return 2
 
 
-def _hub_add(raw, token):
-    u = hub_url(raw)
-    if u is None:
-        return _bad_hub_address(raw)
-    if not valid_token(token):
-        print(f"The token must be 1 to {HUB_TOKEN_MAX} visible ASCII characters (no spaces).")
-        return 2
+_BAD_TOKEN_TEXT = f"The token must be 1 to {HUB_TOKEN_MAX} visible ASCII characters (no spaces)."
+_BAD_PENDING_TEXT = "pending must be the code's creation time in UTC seconds"
+
+
+def _valid_created(n):
+    """A pending join's creation time: a non-negative int (a bool is refused)."""
+    return isinstance(n, int) and not isinstance(n, bool) and n >= 0
+
+
+def _pending_of(info):
+    """{normalised url: {"created", "expired"}} from a machine file's "hub_pending"; malformed entries skipped, the
+    first spelling of a URL wins. {} for anything else. Never raises."""
+    try:
+        raw = info.get("hub_pending") if isinstance(info, dict) else None
+        if not isinstance(raw, dict):
+            return {}
+        out = {}
+        for k, v in raw.items():
+            u = hub_url(k)
+            if u is None or u in out or not isinstance(v, dict):
+                continue
+            created, expired = v.get("created"), v.get("expired")
+            if _valid_created(created) and isinstance(expired, bool):
+                out[u] = {"created": created, "expired": expired}
+        return out
+    except Exception:
+        return {}
+
+
+def pending_joins():
+    """{url: {"created": int UTC seconds, "expired": bool}}: the page joins the hub has not accepted yet, from
+    tracker-machine.json "hub_pending" (never the token). {} when the file or the key is missing or unusable. Never
+    creates or writes the file; never raises."""
+    try:
+        return _pending_of(read_machine()[0])
+    except Exception:
+        return {}
+
+
+def _hub_store_core(u, token, pending):
+    """The body of `hub --add` for a normalised URL and a valid token: (outcome, problem) as hub_store."""
     file, cfg, existed, bad = _shared_config_for_write()
     if bad:
-        print(bad)
-        return 1
+        return None, bad
     p = machine_path()
     info = ensure_machine()
     why = ""
@@ -569,24 +767,37 @@ def _hub_add(raw, token):
         time.sleep(0.05)
         info, why = read_machine()
     if info is None:
-        print(f"Cannot read {p} ({why or 'cannot be created'}). Fix it, or delete it: python tracker.py machine "
-              "then creates a new file, which gives this machine a new id.")
-        return 1
+        return None, (f"Cannot read {p} ({why or 'cannot be created'}). Fix it, or delete it: python tracker.py "
+                      "machine then creates a new file, which gives this machine a new id.")
     tokens = info["hub_tokens"] if isinstance(info.get("hub_tokens"), dict) else {}
     same = [k for k in tokens if hub_url(k) == u]
+    raw_pending = info["hub_pending"] if isinstance(info.get("hub_pending"), dict) else {}
+    same_pending = [k for k in raw_pending if hub_url(k) == u]
     hubs = cfg["hubs"] if isinstance(cfg.get("hubs"), list) else []
     present = any(_hub_entry_url(e) == u for e in hubs)
     token_set = same == [u] and tokens[u] == token
-    if present and token_set:
-        print(f"Already configured: {u}")
-        return 0
-    if not token_set:   # one token per machine per hub: older keys for this URL go
+    want = None if pending is None else {"created": pending, "expired": False}
+    if want is None:
+        pending_ok = not same_pending
+    else:
+        pending_ok = same_pending == [u] and raw_pending[u] == want
+    if present and token_set and pending_ok:
+        return "already", ""
+    if not (token_set and pending_ok):   # one token per machine per hub: older keys for this URL go
         new = dict(info)
-        new["hub_tokens"] = dict({k: v for k, v in tokens.items() if k not in same}, **{u: token})
+        if not token_set:
+            new["hub_tokens"] = dict({k: v for k, v in tokens.items() if k not in same}, **{u: token})
+        if not pending_ok:
+            left = {k: v for k, v in raw_pending.items() if k not in same_pending}
+            if want is not None:
+                left[u] = want
+            if left:
+                new["hub_pending"] = left
+            else:
+                new.pop("hub_pending", None)
         err = _write_machine(new)
         if err:
-            print(f"Cannot write {p}: {err}")
-            return 1
+            return None, f"Cannot write {p}: {err}"
     if not present:
         hubs = list(hubs)
         for n, e in enumerate(hubs):
@@ -597,21 +808,53 @@ def _hub_add(raw, token):
             hubs.append({"url": u})
         err = _write_config(file, dict(cfg, hubs=hubs), existed)
         if err:
-            print(f"Cannot write {file}: {err}")
-            return 1
+            return None, f"Cannot write {file}: {err}"
+    return "added", ""
+
+
+def hub_store(url, token, pending=None):
+    """What `hub --add` writes, without printing: the URL into the shared config's "hubs", the token into
+    tracker-machine.json "hub_tokens". Returns ("added" | "already", "") or (None, problem); a bad URL, token or
+    pending writes nothing. With pending (the creation time of a join code, UTC seconds) a "hub_pending" entry
+    {"created", "expired": False} is set for the page's Join hub; without it any "hub_pending" entry of this URL is
+    dropped, so a token from a hub-made join code replaces a waiting page join. Never holds the token in a problem."""
+    u = hub_url(url)
+    if u is None:
+        return None, _bad_hub_text(url)
+    if not valid_token(token):
+        return None, _BAD_TOKEN_TEXT
+    if pending is not None and not _valid_created(pending):
+        return None, _BAD_PENDING_TEXT
+    with _machine_lock:
+        return _hub_store_core(u, token, pending)
+
+
+def _hub_add(raw, token):
+    u = hub_url(raw)
+    if u is None:
+        return _bad_hub_address(raw)
+    if not valid_token(token):
+        print(_BAD_TOKEN_TEXT)
+        return 2
+    outcome, problem = hub_store(u, token)
+    if outcome is None:
+        print(problem)
+        return 1
+    if outcome == "already":
+        print(f"Already configured: {u}")
+        return 0
     print(f"Added {u} (token {mask_token(token)}). Restart the page server (Settings > Restart server) so it starts "
           "sending.")
     return 0
 
 
-def _hub_remove(raw):
-    u = hub_url(raw)
-    if u is None:
-        return _bad_hub_address(raw)
+def _hub_remove_core(u, marker=None):
+    """The body of `hub --remove` for a normalised URL: (lines, code, removed), the lines `hub --remove` prints, in
+    order. marker None drops the URL's "hub_pending" entry; a dict sets it instead (an expired join)."""
+    lines = []
     file, cfg, existed, bad = _shared_config_for_write()
     if bad:
-        print(bad)
-        return 1
+        return [bad], 1, False
     removed, code = False, 0
     hubs = cfg.get("hubs")
     if isinstance(hubs, list):
@@ -619,27 +862,123 @@ def _hub_remove(raw):
         if len(kept) != len(hubs):
             err = _write_config(file, dict(cfg, hubs=kept), existed)
             if err:
-                print(f"Cannot write {file}: {err}")
-                return 1
-            print(f"Removed {u} from {file}.")
+                return [f"Cannot write {file}: {err}"], 1, False
+            lines.append(f"Removed {u} from {file}.")
             removed = True
     p = machine_path()
     info, why = read_machine()   # never ensure_machine: --remove creates no machine file
     if why:
-        print(f"Cannot read {p} ({why}): the token for {u} was not removed.")
+        lines.append(f"Cannot read {p} ({why}): the token for {u} was not removed.")
         code = 1
-    elif info is not None and isinstance(info.get("hub_tokens"), dict):
-        tokens = info["hub_tokens"]
-        rest = {k: v for k, v in tokens.items() if hub_url(k) != u}
-        if len(rest) != len(tokens):
-            err = _write_machine(dict(info, hub_tokens=rest))
+    elif info is not None:
+        tokens = info["hub_tokens"] if isinstance(info.get("hub_tokens"), dict) else None
+        rest = {k: v for k, v in tokens.items() if hub_url(k) != u} if tokens is not None else None
+        token_gone = rest is not None and len(rest) != len(tokens)
+        raw_pending = info["hub_pending"] if isinstance(info.get("hub_pending"), dict) else {}
+        same_pending = [k for k in raw_pending if hub_url(k) == u]
+        new = dict(info)
+        if token_gone:
+            new["hub_tokens"] = rest
+        if marker is not None or same_pending:
+            left = {k: v for k, v in raw_pending.items() if k not in same_pending}
+            if marker is not None:
+                left[u] = marker
+            if left:
+                new["hub_pending"] = left
+            else:
+                new.pop("hub_pending", None)
+        if token_gone or marker is not None or same_pending:
+            err = _write_machine(new)
             if err:
-                print(f"Cannot write {p}: {err}")
-                return 1
-            print(f"Removed the token for {u} from {p}.")
-            removed = True
+                return lines + [f"Cannot write {p}: {err}"], 1, removed
+            if token_gone:
+                lines.append(f"Removed the token for {u} from {p}.")
+                removed = True
+            elif marker is None:
+                lines.append(f"Removed the pending join for {u} from {p}.")
+                removed = True
     if not removed and not code:
-        print(f"Not configured: {u}")
+        lines.append(f"Not configured: {u}")
+    return lines, code, removed
+
+
+def hub_unstore(url):
+    """What `hub --remove` does, without printing: (removed, problem). A non-empty problem means the removal did not
+    finish, even when removed is True (the hub left the config but the machine file could not be read)."""
+    u = hub_url(url)
+    if u is None:
+        return False, _bad_hub_text(url)
+    with _machine_lock:
+        lines, code, removed = _hub_remove_core(u)
+    return removed, (lines[-1] if code else "")
+
+
+def clear_pending(url, created=None, token=None):
+    """Drop the pending join of a hub that accepted this machine (keeps the hub and its token): "" or a problem.
+    With created and token, only the join made at that time and still holding that token: a newer join stored
+    meanwhile (Make a new code) is left alone."""
+    u = hub_url(url)
+    if u is None:
+        return _bad_hub_text(url)
+    with _machine_lock:
+        p = machine_path()
+        info, why = read_machine()
+        if why:
+            return f"Cannot read {p} ({why})."
+        if info is None or not isinstance(info.get("hub_pending"), dict):
+            return ""
+        raw = info["hub_pending"]
+        if created is not None and _pending_of(info).get(u, {}).get("created") != created:
+            return ""
+        stored = info.get("hub_tokens")
+        if token is not None and not (isinstance(stored, dict)
+                                      and any(hub_url(k) == u and v == token for k, v in stored.items())):
+            return ""
+        left = {k: v for k, v in raw.items() if hub_url(k) != u}
+        if len(left) == len(raw):
+            return ""
+        new = dict(info)
+        if left:
+            new["hub_pending"] = left
+        else:
+            new.pop("hub_pending", None)
+        err = _write_machine(new)
+        return f"Cannot write {p}: {err}" if err else ""
+
+
+def expire_pending(url, created=None, only_unlisted=False):
+    """The hub never accepted a waiting join: remove the hub and its token (as `hub --remove`) and keep the marker
+    {"created", "expired": True}, so the page can offer Make a new code. Acts only on a waiting join, and with
+    created only on the code made at that time. only_unlisted: act only when a readable tracker-config.json does not
+    list the hub, judged inside the lock that a join holds while it stores the hub (so a join in the middle of
+    storing is never taken for a finished expiry). "" or a problem."""
+    u = hub_url(url)
+    if u is None:
+        return _bad_hub_text(url)
+    with _machine_lock:
+        p = machine_path()
+        info, why = read_machine()
+        if why:
+            return f"Cannot read {p} ({why})."
+        entry = _pending_of(info).get(u)
+        if entry is None or entry["expired"] or (created is not None and entry["created"] != created):
+            return ""
+        if only_unlisted:
+            cfg, listed, _ = push_config()
+            if cfg is None or any(h["url"] == u for h in listed):
+                return ""
+        lines, code, _ = _hub_remove_core(u, {"created": entry["created"], "expired": True})
+        return lines[-1] if code else ""
+
+
+def _hub_remove(raw):
+    u = hub_url(raw)
+    if u is None:
+        return _bad_hub_address(raw)
+    with _machine_lock:
+        lines, code, _ = _hub_remove_core(u)
+    for line in lines:
+        print(line)
     return code
 
 
@@ -668,7 +1007,8 @@ def cmd_hub(args):
 
 # hub-serve is the hub side: which machines may send their sessions to this one, and the viewer key of /all. It writes
 # only tracker-hub.json, and only through tracker_hub's functions; the page server alone writes the store and the
-# machine id a token is bound to. Nothing here opens a connection.
+# machine id a token is bound to. Nothing here opens a connection. firewall_products() (for the page's hub setup
+# screen) starts one Windows PowerShell for a read-only Security Center query; it also opens no connection.
 
 HUB_SERVE_USAGE = ("usage: python tracker.py hub-serve [--add-machine <label> | --remove-machine <label> | "
                    "--viewer-key [--new]]")
@@ -686,6 +1026,59 @@ def _hub_firewall_hint(port, windows):
     if windows:
         return "Firewall: run .\\install-hub.ps1 in PowerShell as administrator (once)"
     return f"Firewall: make TCP {port} reachable from the other machine (install-hub.ps1 is Windows only)"
+
+
+_FIREWALL_ON = 0x1000   # the bit of Security Center's productState that says the product is on
+_FIREWALL_QUERY = ("[Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false); "
+                   "Get-CimInstance -Namespace root/SecurityCenter2 -ClassName FirewallProduct -ErrorAction Stop | "
+                   "ForEach-Object { \"$($_.productState)`t$($_.displayName)\" }")
+
+
+def firewall_products():
+    """The firewall products Windows Security Center lists (other makers' firewalls, not Windows' own), at most 3,
+    from one read-only query in Windows PowerShell (5 s limit, no window): [] when none, None when the query failed.
+    Control characters and byte-order marks are removed, each name is cut to 80 characters, duplicates and names
+    starting with Windows are dropped, and so are products whose productState does not say they are on (a disabled
+    or expired firewall does not guard the port). Never raises."""
+    exe = os.path.join(os.environ.get("SystemRoot") or "C:\\Windows", "System32", "WindowsPowerShell", "v1.0",
+                       "powershell.exe")
+    try:
+        r = subprocess.run([exe, "-NoProfile", "-NonInteractive", "-Command", _FIREWALL_QUERY], capture_output=True,
+                           encoding="utf-8-sig", errors="replace", stdin=subprocess.DEVNULL, timeout=5,
+                           creationflags=0x08000000 if os.name == "nt" else 0)
+        if r.returncode != 0:
+            return None
+        names = []
+        for line in (r.stdout or "").splitlines():
+            state, tab, rest = line.replace("\ufeff", "").partition("\t")
+            if tab:   # "<productState>\t<name>": only a product Security Center says is on is in charge
+                try:
+                    if not int(state.strip()) & _FIREWALL_ON:
+                        continue
+                except ValueError:
+                    continue
+                line = rest
+            name = _CONTROL.sub("", line.replace("\ufeff", "")).strip()[:80].strip()
+            if name and name not in names and not name.casefold().startswith("windows"):
+                names.append(name)
+        return names[:3]
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return None
+    except Exception:
+        return None
+
+
+def firewall_line(port, windows=None):
+    """The firewall line of the hub's setup screen: on Windows the product that runs the firewall (then no Windows
+    rule is needed) or the install-hub.ps1 line; None elsewhere, where nothing is run."""
+    if windows is None:
+        windows = os.name == "nt"
+    if not windows:
+        return None
+    names = firewall_products()
+    if names:
+        return f"{', '.join(names)} runs the firewall here: no Windows rule is needed; run the check above"
+    return _hub_firewall_hint(port, True)
 
 
 def _hub_serve_add(th, label, name, port):
@@ -753,6 +1146,8 @@ def _hub_serve_list(th):
         return 1
     if entries:
         print(f"Hub mode: on ({len(entries)} machine{'' if len(entries) == 1 else 's'})")
+    elif th.hub_mode():
+        print("Hub mode: on (no machine added yet)")
     else:
         print("Hub mode: off (no machine added). Add one with: python tracker.py hub-serve --add-machine <label>")
     for e in entries:

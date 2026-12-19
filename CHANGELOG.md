@@ -2,6 +2,32 @@
 
 ## Unreleased
 
+- Page: **⚙ Settings ▾ > Hub setup** connects machines with no terminal. On the hub, **Create hub** turns hub mode on
+  and restarts the page server; on the other machine, **Join hub** with the hub's computer name checks that it
+  answers, adds it, starts sending at once and shows a one-line pairing code with **Copy**; pasted into **Add a
+  machine** on the hub, the code adds that machine with no restart, and its sessions show on `/all` within 30 s
+  (README "Hub mode", "Hubs (v2)").
+- The pairing code holds a new token of the joining machine, works once and expires after 15 minutes on the hub's
+  clock. A reused, expired, future-dated or malformed code is refused with a plain message. It is shown only in the
+  Join hub answer, never saved or logged, and the hub keeps only the token's SHA-256.
+- Hub setup on a hub shows the name to type, the `Test-NetConnection` check for the other machine and, on Windows,
+  one firewall line (a named security product, or the `install-hub.ps1` command), from a read-only PowerShell lookup
+  of the Windows Security Center firewall products, once per server run.
+- **Remove** (hub side) and **Leave hub** (sender side) do what `hub-serve --remove-machine` and `hub --remove` do,
+  either way round. **Stop being a hub** clears the hub flag. Hub mode is now on when `tracker-hub.json` has the hub
+  flag (`"hub": true`, written by Create hub) or lists a machine, and `hub-serve` then shows
+  `Hub mode: on (no machine added yet)` for a hub with no machine.
+- While a join waits, Hub setup shows the Waiting line, then Sending. A code the hub has not accepted when it expires
+  removes that hub and its token again and offers **Make a new code**. `tracker-machine.json` keeps the waiting join
+  under `hub_pending` (never the token), so a restart keeps it.
+- First start: a brand-new install asks once, **Just this machine**, **Create hub** or **Join hub**. The answer is kept
+  as `setup_choice` in `tracker-machine.json`, which also records `new_install` when it is created.
+- The other direction: on the hub, **Make a join code** shows the computer name, its IPv4 addresses, the port, a
+  one-time join code and one line holding all of them, each with Copy. Pasted into **Join hub** (the whole line, or an
+  address and the code in the Join code box), it checks the token with one push, then stores the hub and token and
+  sends at once, with nothing to paste back. The code works once, within 15 minutes on the hub's clock; pending codes
+  are listed with **Cancel**; the hub keeps only the token's SHA-256 in `tracker-hub.json`; an expired code is refused
+  and removed.
 - `install-hub.ps1`: when another security product runs the firewall (the new rule reads back as not enforced,
   `CategoryDisabled`), it names the product, prints the `Test-NetConnection` check for the other machine and
   carries on instead of stopping with the policy message. Any other failed read-back still stops.
@@ -31,8 +57,9 @@
   every 30 s), and a heartbeat every 5 minutes otherwise. With no hub nothing is sent. Never sent: comment text
   (only their number), the diff button's repo data, old Notion rows, and sessions the page does not show by
   default, such as headless runs.
-- The push thread starts only when a hub has a token when the page server starts; while it runs, hub changes
-  apply within 30 s. Otherwise a new hub needs Restart server (Sync now uses it at once).
+- The push thread starts when a hub has a token when the page server starts, or when Join hub on the page stores one;
+  while it runs, hub changes apply within 30 s. A hub added with `hub --add` while no push thread runs still needs
+  Restart server (Sync now uses it at once).
 - WSL sessions are read only while the page, with its WSL box ticked, asked in the last 3 minutes; otherwise they
   are sent as last read. Right after a start or Restart server no WSL rows are sent until the page asks again.
 - Page: **Sync now** (answers within 12 s of the click, the time to build the list included; a slower build
