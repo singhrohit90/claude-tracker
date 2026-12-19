@@ -1951,8 +1951,11 @@ class Handler(BaseHTTPRequestHandler):
         if not removed:
             return 400, {"ok": False, "message": f'No machine labelled "{label}".'}
         t.log(f'hub: machine "{label}" removed on the page')
-        return 200, {"ok": True, "message": f'Removed "{label}".' + (SETUP_TURN_OFF if HUB_ON and not th.hub_mode()
-                                                                    else "")}
+        note = ""
+        if HUB_ON and not th.hub_mode():   # the last machine of an old-style hub: Remove never ends hub mode
+            if th.set_hub_flag(True):
+                note = SETUP_TURN_OFF
+        return 200, {"ok": True, "message": f'Removed "{label}".' + note}
 
     def _hub_cancel(self, raw):
         """Cancel a pending join code by its ref (D-21). Not tied to HUB_ON: a code left from an earlier run can
@@ -2211,8 +2214,10 @@ class Handler(BaseHTTPRequestHandler):
 
 def hub_addresses():
     """(this machine's name, its IPv4 addresses): what another machine can use to reach this hub. Loopback,
-    link-local and unspecified addresses are left out, repeats too; when the name gives none, the address a
-    route to a documentation address would leave from; never raises."""
+    link-local and unspecified addresses are left out, repeats too; the address of the default outbound route comes
+    first; on Windows the addresses of vEthernet adapters (WSL, Hyper-V) are left out, but never the outbound one and
+    never all of them; when the name gives none, the address a route to a documentation address would leave from;
+    never raises."""
     try:
         name = socket.gethostname()
     except OSError:
@@ -2229,17 +2234,59 @@ def hub_addresses():
                 found.append(str(ip))
     except (OSError, UnicodeError):
         pass
+    out = _outbound_ip()
     if not found:   # many Linux hosts resolve their name to 127.0.1.1 only: ask the routing table instead
-        try:
-            with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as probe:
-                probe.connect(("192.0.2.1", 9))   # a documentation address; a UDP connect sends no packet
-                own = probe.getsockname()[0]
-            ip = ipaddress.ip_address(own)
-            if ip.version == 4 and not (ip.is_loopback or ip.is_link_local or ip.is_unspecified):
-                found.append(str(ip))
-        except (OSError, ValueError):
-            pass
+        if out:
+            found.append(out)
+    else:
+        virtual = _virtual_ips()
+        real = [a for a in found if a == out or a not in virtual]
+        found = real or found
+        if out in found:
+            found.remove(out)
+            found.insert(0, out)
     return name, found
+
+
+def _outbound_ip():
+    """The IPv4 address the default route leaves from, or None: a UDP connect to a documentation address sends no
+    packet, and getsockname then names the local side. Loopback, link-local and unspecified answers are None."""
+    try:
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as probe:
+            probe.connect(("192.0.2.1", 9))
+            own = probe.getsockname()[0]
+        ip = ipaddress.ip_address(own)
+    except (OSError, ValueError):
+        return None
+    if ip.version == 4 and not (ip.is_loopback or ip.is_link_local or ip.is_unspecified):
+        return str(ip)
+    return None
+
+
+def _vethernet_ips(text):
+    """The IPv4 addresses `ipconfig` lists under adapters named vEthernet (Hyper-V / WSL virtual switches). An adapter
+    heading is an unindented line ending in ":"; its address lines hold "IPv4" (the word is not translated)."""
+    out, virtual = set(), False
+    for line in text.splitlines():
+        if line.strip() and not line[0].isspace():
+            virtual = line.rstrip().endswith(":") and re.search(r"\bvEthernet\b", line) is not None
+        elif virtual and "IPv4" in line:
+            m = re.search(r"\b(\d{1,3}(?:\.\d{1,3}){3})\b", line.partition(":")[2])
+            if m:
+                out.add(m.group(1))
+    return out
+
+
+def _virtual_ips():
+    """The addresses of this machine's vEthernet adapters, read from `ipconfig` (Windows only); an empty set when it
+    cannot be read, so the list is then only ordered."""
+    if os.name != "nt":
+        return set()
+    try:
+        done = subprocess.run(["ipconfig"], capture_output=True, timeout=5, creationflags=NO_WINDOW)
+        return _vethernet_ips(done.stdout.decode("latin-1", "replace"))
+    except (OSError, subprocess.SubprocessError):
+        return set()
 
 
 _setup_firewall = {}   # port -> the firewall line: asked once per server run (emptied at each _serve start)

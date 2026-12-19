@@ -917,7 +917,8 @@ function dropMade(){if(!joinMade)return;const cs=Array.isArray(setupData.codes)?
  if(!cs.some(c=>sObj(c)&&c.ref===joinMade.ref))joinMade=null}
 // the pairing code Join hub showed goes once that hub is sending or the code expired, or the hub is no longer listed
 function dropCode(){if(!joinCode)return;const hs=Array.isArray(setupData.hubs)?setupData.hubs:[],e=hs.find(x=>sObj(x)&&x.address===joinCode.address);
- if(!e||e.state==="sending"||e.state==="expired")joinCode=null}
+// the pairing instruction (setupMsg) goes with it: the hub accepted, so nothing is waited for any more
+ if(!e||e.state==="sending"||e.state==="expired"){if(setupMsg&&setupMsg[0]===joinCode.msg)setupMsg=null;joinCode=null}}
 async function setupPost(path,body){try{const r=await fetch(path,{method:"POST",headers:{"Content-Type":"application/json","X-Tracker-Token":TOKEN},body:JSON.stringify(body||{})});
  let j={};try{j=await r.json()}catch(e){}return{status:r.status,j:sObj(j)?j:{}}}catch(e){return null}}
 // [text, ok] of an answer of setupPost: the server's message, else its error, else "error <status>"
@@ -944,7 +945,7 @@ function restoreFocus(){const e=setupFocus&&setupIn[setupFocus];if(e){e.focus({p
 function hhmm(iso){const t=Date.parse(iso);return isNaN(t)?"":new Date(t).toLocaleTimeString([],{hour:"2-digit",minute:"2-digit"})}
 const sl=(t,err)=>el("div","sl"+(err?" err":""),t);
 function sb(...xs){const r=el("div","sb");r.append(...xs);return r}
-function codeBox(label,value,where){const t=el("textarea");t.setAttribute("aria-label",label);t.readOnly=true;t.rows=3;t.value=value;
+function codeBox(label,value,where,rows){const t=el("textarea");t.setAttribute("aria-label",label);t.readOnly=true;t.rows=rows||3;t.value=value;
  return sb(t,sbtn("Copy",()=>copy(value,where)))}
 function renderSetup(){if(!setupOpen)return;keepInputs();const p=$("#setup");p.replaceChildren();
  const d=sObj(setupData)?setupData:{},h=sObj(d.hub)?d.hub:{},on=h.on===true,flag=h.flag===true,
@@ -952,7 +953,9 @@ function renderSetup(){if(!setupOpen)return;keepInputs();const p=$("#setup");p.r
  p.append(el("div","sh","Hub setup"),sl(on?"Hub with "+ms.length+(ms.length===1?" machine":" machines"):"Not a hub"));
  if(!on&&!flag)p.append(sl("Create hub: this machine collects the sessions of your other machines. The page server restarts and listens on the network."),
   sb(sbtn("Create hub",createHub,"create")));
- if(h.restart===true)p.append(sl("Hub mode changes after Settings > Restart server"),sb(sbtn("Restart server",restartServer)));
+ const lost=on&&!flag&&h.restart===true;   // running as a hub, but the saved state (no flag, no machines) would not keep hub mode
+ if(lost)p.append(sl("A restart turns hub mode off unless you press Create hub."),sb(sbtn("Create hub",createHub,"create")));
+ else if(h.restart===true)p.append(sl("Hub mode changes after Settings > Restart server"),sb(sbtn("Restart server",restartServer)));
  if(on&&!flag&&ms.length)p.append(sl("Hub mode stays on while machines are listed here: Remove them to stop being a hub."));
  if(typeof h.problem==="string"&&h.problem)p.append(sl(h.problem,true));
  if(flag)p.append(sb(sbtn("Stop being a hub",stopHub,"stop")));
@@ -962,14 +965,15 @@ function renderSetup(){if(!setupOpen)return;keepInputs();const p=$("#setup");p.r
   if(typeof h.check==="string"&&h.check)p.append(sb(el("span",null,"Check from the other machine (PowerShell): "+h.check),
    sbtn("Copy",()=>copy(h.check,"PowerShell on the other machine"))));
   if(typeof h.firewall==="string"&&h.firewall)p.append(sl(h.firewall));
-  p.append(el("div","sg","Add a machine"),sb(sinput("pair","Pairing code","Paste the pairing code from Join hub on the other machine",acceptCode),
+  p.append(el("div","sg","Add a machine"),sb(sinput("pair","Pairing code","Pairing code from Join hub on the other machine",acceptCode),
    sbtn("Add",acceptCode,"accept")));
   p.append(el("div","sg","Make a join code"),sb(sinput("label","Label for the joining machine (optional)","Label for the joining machine (optional)",makeJoinCode),
    sbtn("Make a join code",makeJoinCode,"code")));
   if(joinMade){const j=joinMade;
    p.append(sl("Computer name: "+j.name),sl("IPv4 addresses: "+(Array.isArray(j.ipv4)&&j.ipv4.length?j.ipv4.join(", "):"none found, use the computer name")),
-    sl("Port: "+j.port),codeBox("Join code to copy",j.code,"Join hub on the joining machine"),
-    codeBox("Join line to copy",j.line,"Join hub on the joining machine"),sl("Valid until "+hhmm(j.valid_until)+", works once"),sl(String(j.message||"")))}
+    sl("Port: "+j.port),sl("Paste this whole line into Join hub on the other machine (right box), leave the left box empty"),
+    codeBox("Join line to copy",j.line,"Join hub on the joining machine"),sl("Or type one of the addresses above in the left box and paste this code in the right box"),
+    codeBox("Join code to copy",j.code,"Join hub on the joining machine",2),sl("Valid until "+hhmm(j.valid_until)+", works once"),sl(String(j.message||"")))}
   for(const c of codes)if(sObj(c)&&typeof c.ref==="string")
    p.append(sb(el("span",null,"Join code for "+(typeof c.label==="string"&&c.label?c.label:"any machine")+" waiting, valid until "+hhmm(c.valid_until)),
     sbtn("Cancel",()=>cancelJoinCode(c.ref))))}
@@ -978,8 +982,8 @@ function renderSetup(){if(!setupOpen)return;keepInputs();const p=$("#setup");p.r
   for(const m of mach)p.append(sb(el("span",null,m.label+", "+(m.last_contact?"last contact "+ago(m.last_contact):"no contact yet")),
    sbtn("Remove",()=>removeMachine(m.label))))}
  const fromBox=()=>joinHub(setupIn.address?setupIn.address.value:"",setupIn.jcode?setupIn.jcode.value:"",true);
- p.append(el("div","sg","Join hub"),sb(sinput("address","Hub address","The hub's computer name, as Hub setup on the hub shows it",fromBox),
-  sinput("jcode","Join code","Only with a join code from the hub",fromBox),sbtn("Join hub",fromBox,"join")));
+ p.append(el("div","sg","Join hub"),sb(sinput("address","Hub address","Hub name or address, e.g. HUB-PC or 192.168.1.20",fromBox),
+  sinput("jcode","Join code","Code from the hub: cthub-... (whole line) or ctjoin-...",fromBox),sbtn("Join hub",fromBox,"join")));
  if(joinCode)p.append(codeBox("Pairing code to copy",joinCode.code,"Add a machine on "+joinCode.host));
  const lines=[];
  for(const e of Array.isArray(d.hubs)?d.hubs:[]){if(!sObj(e)||typeof e.address!=="string")continue;
@@ -996,11 +1000,12 @@ function renderSetup(){if(!setupOpen)return;keepInputs();const p=$("#setup");p.r
 // join code from the hub (or its whole line in the address box) the hub is joined at once and nothing is pasted back.
 let joinCode=null,firstRunDone=false,firstRunShown=false,firstBtns=[],firstMsg=null;
 async function joinHub(address,codeText,fromBox){address=String(address||"").trim();
+ if(!address&&/^cthub-/.test(String(codeText||"").trim())){address=String(codeText).trim();codeText=""}   // the whole line in the right box
  if(!address){setupMsg=["Type the hub's computer name first.",true];renderSetup();return}
  if(setupBusy.has("join"))return;const code=String(codeText||"").trim();
  const a=await setupAct("join","/api/hub/join",code?{address,code}:{address});
  if(a&&a.status===200&&a.j.ok!==false){
-  if(typeof a.j.code==="string")joinCode={address:a.j.address,host:a.j.host,code:a.j.code};
+  if(typeof a.j.code==="string")joinCode={address:a.j.address,host:a.j.host,code:a.j.code,msg:String(a.j.message||"")};
   else if(fromBox){for(const k of["address","jcode"]){if(setupIn[k])setupIn[k].value="";setupVals[k]=""}}}
  setupDone(a)}
 async function leaveHub(address,host){if(!confirm("Leave "+host+"?\nThis machine stops sending its sessions there."))return;

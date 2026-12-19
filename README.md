@@ -603,8 +603,9 @@ hub that never answers (switched off) keeps the Waiting line with the hub's erro
 **Leave hub**. **Leave hub** stops sending to that hub, the same as `hub --remove`, and either removes what the other
 added.
 
-**Or use a join code from the hub.** Paste the whole line from the hub's **Make a join code** into the Hub address box
-of Join hub (or type one of the addresses it shows and paste the code into the **Join code** box) and press **Join
+**Or use a join code from the hub.** Paste the whole `cthub-` line from the hub's **Make a join code** into the right
+box of Join hub (the **Join code** box) and leave the left box empty (the left box takes it too), or type one of the
+addresses it shows in the left box and paste the shorter `ctjoin-` code in the right box, and press **Join
 hub**. The page checks the hub, sends one push with that code's token before it stores anything, and answers
 `Sending to office-laptop: this machine's sessions are on its /all now and are sent every 30 seconds.` There is
 nothing to paste back on the hub. A code that is not whole is answered with
@@ -764,11 +765,17 @@ Hub setup lists the machines with their last contact, each with **Remove**: the 
 round. **Stop being a hub** clears the hub flag and restarts the page server the same way. The machines stay listed
 until you remove them, and while one is listed hub mode stays on:
 `Hub mode stays on while machines are listed here: Remove them to stop being a hub.`
+Removing the last machine of a running hub keeps hub mode on: Remove sets the hub flag first, so only **Stop being a
+hub** ends it. A machine that became a hub the old way (`hub-serve --add-machine`, no hub flag) and has no machines
+shows `A restart turns hub mode off unless you press Create hub.` with a **Create hub** button.
 
 **Or let the hub make the code.** On the hub, press **Make a join code** (with an optional label for the joining
 machine). Hub setup shows this computer's name, its IPv4 addresses (for example `192.0.2.10`, never written as a
-URL), the port, a one-time join code and one line that holds all of them, each with **Copy**, and until when the code
-works. It says
+URL; the address of the default route comes first, and on Windows the virtual `vEthernet` adapters of WSL and
+Hyper-V are left out), the port, and first, as the main item, the `cthub-` line that holds all of them, labelled
+`Paste this whole line into Join hub on the other machine (right box), leave the left box empty`; then, smaller, the
+`ctjoin-` code, labelled `Or type one of the addresses above in the left box and paste this code in the right box`.
+Each has **Copy**; Hub setup also says until when the code works. It says
 `Paste the line into Join hub on the joining machine (or type one of these addresses there and paste the code): it starts sending at once, with nothing to paste back here. The code works once, within 15 minutes.`
 The code works once, within 15 minutes on the hub's clock, and the hub keeps only its SHA-256. Pending codes are
 listed with their expiry and **Cancel**. Treat the line like a password until it is used, and **Cancel** a code you

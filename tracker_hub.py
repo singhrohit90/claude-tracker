@@ -762,6 +762,8 @@ def read_join(address, code=""):
     if not isinstance(address, str) or not isinstance(code, str):
         return None, JOIN_MALFORMED
     address, code = address.strip(), code.strip()
+    if not address and code.startswith(JOIN_LINE_PREFIX):   # the whole line pasted in the right box, the left one empty
+        address, code = code, ""
     if address.startswith(PAIR_CODE_PREFIX) or code.startswith(PAIR_CODE_PREFIX):
         return None, JOIN_WRONG_BOX
     if address.startswith(JOIN_LINE_PREFIX):

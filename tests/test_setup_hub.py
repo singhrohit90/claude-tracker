@@ -491,6 +491,8 @@ class JoinCodeRules(Home):
         self.assertEqual(th.read_join(line), want)
         self.assertEqual(th.read_join("  " + line + "\r\n"), want)
         self.assertEqual(th.read_join(line, code), want)
+        self.assertEqual(th.read_join("", line), want)   # the whole line in the right box, the left box empty
+        self.assertEqual(th.read_join("  ", "  " + line + "\r\n"), want)
         self.assertEqual(th.read_join(line, th.JOIN_CODE_PREFIX + other), (None, JOIN_TWO_CODES))
         self.assertEqual(th.read_join("office-laptop"), (None, ""))
         self.assertEqual(th.read_join("http://office-laptop:47400", "  "), (None, ""))

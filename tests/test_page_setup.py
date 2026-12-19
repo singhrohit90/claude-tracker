@@ -325,6 +325,7 @@ class SetupMarkup(unittest.TestCase):
 # ---------------------------------------------------------------- the hub half of the screen
 PRODUCT_LINE = "Acme Guard runs the firewall here: no Windows rule is needed; run the check above"
 NOTE = "Hub mode changes after Settings > Restart server"
+KEEP_WARNING = "A restart turns hub mode off unless you press Create hub."
 STAYS_ON = "Hub mode stays on while machines are listed here: Remove them to stop being a hub."
 ACCEPT_NOT_HUB = ("Only a hub accepts a pairing code: press Create hub on this machine first (if you just did, wait "
                   "for the restart), then paste the code again.")
@@ -513,6 +514,37 @@ return out;
         self.assertEqual(r["f"]["n"], 1)
         self.assertEqual(r["f"]["token"], r["f"]["tok"])
 
+    def test_input_placeholders_show_samples(self):
+        r = run_page(HUB_FX + r"""
+if (!await openScreen(setupOf(HUB2))) return { ok: false };
+const ph = label => { const f = field(label); return f ? f.attrs.placeholder : null; };
+return { ok: true, address: ph("Hub address"), code: ph("Join code"), pair: ph("Pairing code") };
+""")
+        self.assertIs(r["ok"], True)
+        self.assertEqual(r["address"], "Hub name or address, e.g. HUB-PC or 192.168.1.20")
+        self.assertEqual(r["code"], "Code from the hub: cthub-... (whole line) or ctjoin-...")
+        self.assertEqual(r["pair"], "Pairing code from Join hub on the other machine")
+        for v in (r["address"], r["code"], r["pair"]):
+            self.assertLessEqual(len(v), 60)
+
+    def test_old_style_hub_without_machines_offers_create_hub(self):
+        r = run_page(HUB_FX + r"""
+if (!await openScreen(setupOf({ on: true, flag: false, restart: true, machines: [] }))) return { ok: false };
+const out = { ok: true, text: screen(), names: names() };
+route("/api/hub/create", () => Promise.resolve(answer(200, { ok: true, message: "Restarting", restart: true })));
+const c = btn("Create hub"); if (c) await c.onclick(ev);
+await settle();
+out.posts = posts("/api/hub/create").length;
+return out;
+""")
+        self.assertIs(r["ok"], True)
+        self.assertIn("Hub with 0 machines", r["text"])
+        self.assertIn(KEEP_WARNING, r["text"])
+        self.assertIn("Create hub", r["names"])
+        self.assertNotIn("Restart server", r["names"])
+        self.assertNotIn(NOTE, r["text"])
+        self.assertEqual(r["posts"], 1)
+
     def test_text_only_refresh_and_run_change(self):
         r = run_page(HUB_FX + r"""
 const m = label => ({ label, created: T0, last_contact: null, bound: true });
@@ -562,7 +594,9 @@ CODE_NOT_HUB = "Only a hub makes a join code: press Create hub on this machine f
 CANCELLED = "Join code cancelled: it no longer works."
 NO_CODE = "No such join code: it was used, cancelled or has expired."
 COPIED_JOIN = "Copied - paste it in Join hub on the joining machine"
-JOIN_FX = HUB_FX + consts(CODE_MADE=CODE_MADE, CODE_NOT_HUB=CODE_NOT_HUB, CANCELLED=CANCELLED, NO_CODE=NO_CODE) + r"""
+LINE_LABEL = "Paste this whole line into Join hub on the other machine (right box), leave the left box empty"
+CODE_LABEL = "Or type one of the addresses above in the left box and paste this code in the right box"
+JOIN_FX = HUB_FX + consts(LINE_LABEL=LINE_LABEL, CODE_LABEL=CODE_LABEL,CODE_MADE=CODE_MADE, CODE_NOT_HUB=CODE_NOT_HUB, CANCELLED=CANCELLED, NO_CODE=NO_CODE) + r"""
 const JCODE = "ctjoin-" + "B".repeat(43), JLINE = "cthub-" + "C".repeat(120);
 const MADE = { ok: true, name: "office-laptop", ipv4: ["192.0.2.10", "198.51.100.7"], port: 47999, code: JCODE,
   line: JLINE, ref: "a1b2c3d4", label: "", valid_until: isoIn(900), message: CODE_MADE };
@@ -587,6 +621,8 @@ out.bodies = bodies("/api/hub/code"); const p0 = posts("/api/hub/code")[0];
 out.token = p0 ? p0[1].headers["X-Tracker-Token"] : null; out.tok = TOKEN; out.gets = gets() - g0; out.text = screen();
 const code = field("Join code to copy"), line = field("Join line to copy");
 out.code = code ? { value: code.value, ro: code.readOnly } : null; out.line = line ? { value: line.value, ro: line.readOnly } : null;
+out.order = [out.text.indexOf(LINE_LABEL), out.text.indexOf(CODE_LABEL)];
+out.rows = [line ? line.rows : null, code ? code.rows : null];
 const copies = buttons().filter(b => b.textContent.trim() === "Copy"); out.nCopy = copies.length;
 if (copies[1]) { await copies[1].onclick(ev); out.t1 = toastText(); }
 if (copies[2]) { await copies[2].onclick(ev); out.t2 = toastText(); }
@@ -628,6 +664,9 @@ return out;
         self.assertEqual(r["code"], {"value": "ctjoin-" + "B" * 43, "ro": True})
         self.assertEqual(r["line"], {"value": "cthub-" + "C" * 120, "ro": True})
         self.assertEqual(r["nCopy"], 3)
+        self.assertGreaterEqual(r["order"][0], 0)   # the whole line is the main item, first; the code second, smaller
+        self.assertGreater(r["order"][1], r["order"][0])
+        self.assertGreater(r["rows"][0], r["rows"][1])
         self.assertEqual((r["t1"], r["t2"]), (COPIED_JOIN, COPIED_JOIN))
         self.assertEqual(r["kept"], [True, True])
         self.assertIs(r["leak"], False)
@@ -746,6 +785,7 @@ return out;
         self.assertIs(r["leak"], False)
         self.assertIn("Sending to office-laptop, last contact just now", r["sending"]["text"])
         self.assertIs(r["sending"]["code"], False)
+        self.assertNotIn(JOIN_MSG, r["sending"]["text"])   # accepted: no longer waiting for the paste
         self.assertEqual(r["empty"]["sent"], 0)
         self.assertIn(EMPTY_ADDRESS, r["empty"]["text"])
         self.assertEqual(r["enter"], 1)
@@ -1023,6 +1063,10 @@ const out = { ok: true, body: bodies("/api/hub/join")[0], token: posts("/api/hub
 field("Hub address").value = JLINE; field("Join code").value = "";
 await btn("Join hub").onclick(ev); await settle();
 out.line = bodies("/api/hub/join")[1];
+field("Hub address").value = ""; field("Join code").value = JLINE;   // the line in the right box, the left one empty
+await btn("Join hub").onclick(ev); await settle();
+out.rightLine = bodies("/api/hub/join")[2];
+out.rightText = screen();
 field("Hub address").value = "office-laptop"; field("Join code").value = "ctjoin-x";
 const n0 = posts("/api/hub/join").length;
 await field("Join code").onkeydown(KEY); await settle(); out.enter = posts("/api/hub/join").length - n0;
@@ -1041,6 +1085,8 @@ return out;
         self.assertEqual(r["gets"], 1)
         self.assertIn("Sending to office-laptop, last contact just now", r["text"])
         self.assertEqual(r["line"], {"address": "cthub-" + "C" * 120})
+        self.assertEqual(r["rightLine"], {"address": "cthub-" + "C" * 120})
+        self.assertNotIn(EMPTY_ADDRESS, r["rightText"])
         self.assertEqual(r["enter"], 1)
         self.assertEqual(r["kept"], ["home-desktop", "ctjoin-x"])
         self.assertIs(r["leak"], False)

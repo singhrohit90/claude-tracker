@@ -756,8 +756,72 @@ class JoinCodeList(SetupCase):
         self.assertEqual(status, 200)
         self.assertEqual(th.read_join(answer["line"])[0]["hosts"], [HOST] + many[:th.JOIN_HOSTS_MAX - 1])
 
+    def test_hub_addresses_outbound_first_and_no_vethernet(self):
+        self.hub_patch.stop()
+        shown = [(socket.AF_INET, socket.SOCK_STREAM, 6, "", (a, 0))
+                 for a in ("172.22.96.1", "172.31.16.1", "10.0.0.5", "192.168.56.1")]
+        with unittest.mock.patch("socket.getaddrinfo", return_value=shown), \
+                unittest.mock.patch.object(tracker_web, "_virtual_ips", return_value=set()), \
+                unittest.mock.patch.object(tracker_web, "_outbound_ip", return_value="10.0.0.5"):
+            self.assertEqual(tracker_web.hub_addresses(), (HOST, ["10.0.0.5", "172.22.96.1", "172.31.16.1",
+                                                                  "192.168.56.1"]))
+        with unittest.mock.patch("socket.getaddrinfo", return_value=shown), \
+                unittest.mock.patch.object(tracker_web, "_virtual_ips", return_value={"172.22.96.1", "172.31.16.1"}), \
+                unittest.mock.patch.object(tracker_web, "_outbound_ip", return_value="10.0.0.5"):
+            self.assertEqual(tracker_web.hub_addresses(), (HOST, ["10.0.0.5", "192.168.56.1"]))
+        with unittest.mock.patch("socket.getaddrinfo", return_value=shown), \
+                unittest.mock.patch.object(tracker_web, "_virtual_ips", return_value={"172.22.96.1", "10.0.0.5"}), \
+                unittest.mock.patch.object(tracker_web, "_outbound_ip", return_value="172.22.96.1"):
+            self.assertEqual(tracker_web.hub_addresses()[1][0], "172.22.96.1")   # the outbound address is never dropped
+            self.assertIn("172.22.96.1", tracker_web.hub_addresses()[1])
+        with unittest.mock.patch("socket.getaddrinfo", return_value=shown), \
+                unittest.mock.patch.object(tracker_web, "_virtual_ips", return_value=set()), \
+                unittest.mock.patch.object(tracker_web, "_outbound_ip", return_value=None):
+            self.assertEqual(tracker_web.hub_addresses()[1][0], "172.22.96.1")   # no route known: the order stays
+        everything = {"172.22.96.1", "172.31.16.1", "10.0.0.5", "192.168.56.1"}
+        with unittest.mock.patch("socket.getaddrinfo", return_value=shown), \
+                unittest.mock.patch.object(tracker_web, "_virtual_ips", return_value=everything), \
+                unittest.mock.patch.object(tracker_web, "_outbound_ip", return_value=None):
+            self.assertEqual(len(tracker_web.hub_addresses()[1]), 4)   # never drop them all
+
+    def test_virtual_ips_from_ipconfig_text(self):
+        text = ("Windows IP Configuration\r\n\r\nEthernet adapter Ethernet:\r\n\r\n"
+                "   Connection-specific DNS Suffix  . :\r\n   IPv4 Address. . . . . . . . . . . : 10.0.0.5\r\n"
+                "   Subnet Mask . . . . . . . . . . . : 255.255.255.0\r\n"
+                "   Default Gateway . . . . . . . . . : 10.0.0.1\r\n\r\n"
+                "Ethernet adapter vEthernet (WSL (Hyper-V firewall)):\r\n\r\n"
+                "   IPv4 Address. . . . . . . . . . . : 172.22.96.1\r\n"
+                "   Subnet Mask . . . . . . . . . . . : 255.255.240.0\r\n\r\n"
+                "Ethernet adapter vEthernet (Default Switch):\r\n\r\n"
+                "   IPv4 Address. . . . . . . . . . . : 172.31.16.1(Preferred) \r\n\r\n"
+                "Wireless LAN adapter Wi-Fi:\r\n\r\n   IPv4 Address. . . . . . . . . . . : 192.168.1.20\r\n")
+        self.assertEqual(tracker_web._vethernet_ips(text), {"172.22.96.1", "172.31.16.1"})
+        self.assertEqual(tracker_web._vethernet_ips(""), set())
+        with unittest.mock.patch.object(tracker_web.os, "name", "posix"), \
+                unittest.mock.patch("subprocess.run", side_effect=AssertionError("ipconfig")):
+            self.assertEqual(tracker_web._virtual_ips(), set())   # only Windows asks
+        with unittest.mock.patch.object(tracker_web.os, "name", "nt"), \
+                unittest.mock.patch("subprocess.run", side_effect=OSError):
+            self.assertEqual(tracker_web._virtual_ips(), set())   # ipconfig failing leaves the list alone
+
+    def test_outbound_ip_sends_nothing(self):
+        probe = unittest.mock.MagicMock()
+        probe.__enter__.return_value = probe
+        probe.getsockname.return_value = ("10.0.0.5", 51000)
+        with unittest.mock.patch("socket.socket", return_value=probe):
+            self.assertEqual(tracker_web._outbound_ip(), "10.0.0.5")
+        probe.connect.assert_called_once_with(("192.0.2.1", 9))
+        self.assertFalse(probe.send.called or probe.sendto.called)
+        probe.getsockname.return_value = ("0.0.0.0", 0)
+        with unittest.mock.patch("socket.socket", return_value=probe):
+            self.assertIsNone(tracker_web._outbound_ip())
+        with unittest.mock.patch("socket.socket", side_effect=OSError):
+            self.assertIsNone(tracker_web._outbound_ip())
+
     def test_hub_addresses_without_loopback(self):
         self.hub_patch.stop()
+        self.patch(tracker_web, "_virtual_ips", lambda: set())   # no ipconfig and no probe in this test
+        self.patch(tracker_web, "_outbound_ip", lambda: None)
         def info(*addrs):
             return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", (a, 0)) for a in addrs]
         shown = info("127.0.0.1", "169.254.1.2", NET, NET, "198.51.100.7", "0.0.0.0")
@@ -884,7 +948,10 @@ class Remove(SetupCase):
         self.assertEqual(self.post("/api/hub/remove", {"label": "office laptop"}),
                          (400, {"ok": False, "message": NO_MACHINE("office laptop")}))
         self.assertEqual(self.post("/api/hub/remove", {"label": "work laptop"}),
-                         (200, {"ok": True, "message": REMOVED("work laptop") + TURN_OFF}))
+                         (200, {"ok": True, "message": REMOVED("work laptop")}))
+        self.assertIs(th.hub_flag(), True)   # Remove never ends hub mode: the last machine left, the flag was set
+        self.assertIs(th.hub_mode(), True)
+        self.assertEqual(self.setup()[1]["hub"]["restart"], False)
         for raw in (b"{}", b'{"label": 5}', b"[" * 5000):
             self.assertEqual(self.post("/api/hub/remove", raw), (400, BAD_BODY))
         self.assertIn('hub: machine "office laptop" removed on the page', self.log())
