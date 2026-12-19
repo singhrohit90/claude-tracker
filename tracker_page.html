@@ -119,6 +119,7 @@ border-radius:4px;color:var(--muted)}.cp:hover{color:var(--accent);background:va
 .actions{display:flex;gap:8px;flex-wrap:wrap;margin-top:4px}
 .empty{color:var(--muted);font-size:13px;padding:8px 12px}
 .foot{color:var(--muted);font-size:12px;margin-top:24px}
+.zonenote{overflow-wrap:anywhere}
 #pill{position:fixed;bottom:58px;left:50%;transform:translateX(-50%);z-index:60;background:var(--accent);color:#fff;border-color:var(--accent);box-shadow:0 4px 14px #0005}#pill[hidden]{display:none}
 #askpanel{margin:8px auto 0;width:calc(100% - 48px);padding:10px 12px;border:1px solid var(--line);border-radius:8px;background:var(--card);max-width:1552px;font-size:13px}
 #askpanel[hidden]{display:none}#askpanel .hd{color:var(--muted);font-size:12px;margin-bottom:6px}#askpanel code{font-family:var(--mono);font-size:12px;
@@ -126,11 +127,11 @@ background:var(--hover);border-radius:4px;padding:1px 5px;overflow-wrap:anywhere
 #asktext{display:block;width:100%;margin:8px 0 6px;font:12px/1.4 var(--mono);background:var(--bg);color:var(--ink);border:1px solid var(--line);
 border-radius:6px;padding:6px;resize:vertical}#askres b{display:block;margin-top:6px}#askres pre{margin:4px 0 0;white-space:pre-wrap;
 overflow-wrap:anywhere;font-family:var(--mono);font-size:12px;max-height:240px;overflow:auto}
-#firstrun,#setup{margin:8px auto 0;width:calc(100% - 48px);max-width:1552px;min-width:0;padding:10px 12px;border:1px solid var(--line);border-radius:8px;background:var(--card);font-size:13px;overflow-wrap:anywhere}
-#firstrun[hidden],#setup[hidden]{display:none}#firstrun .sh,#setup .sh{font-weight:600;font-size:14px;margin:0 0 6px}#setup .sg{font-weight:600;margin:12px 0 4px}
-#firstrun .sl,#setup .sl{margin:3px 0}#firstrun .sl.err,#setup .sl.err{color:var(--warn)}
-#firstrun .sb,#setup .sb{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:4px 0}
-#setup input,#setup textarea{box-sizing:border-box;width:100%;max-width:420px;font:12px/1.4 var(--mono);background:var(--bg);color:var(--ink);border:1px solid var(--line);border-radius:6px;padding:6px}
+#firstrun,#setup,#region{margin:8px auto 0;width:calc(100% - 48px);max-width:1552px;min-width:0;padding:10px 12px;border:1px solid var(--line);border-radius:8px;background:var(--card);font-size:13px;overflow-wrap:anywhere}
+#firstrun[hidden],#setup[hidden],#region[hidden]{display:none}#firstrun .sh,#setup .sh,#region .sh{font-weight:600;font-size:14px;margin:0 0 6px}#setup .sg{font-weight:600;margin:12px 0 4px}
+#firstrun .sl,#setup .sl,#region .sl{margin:3px 0}#firstrun .sl.err,#setup .sl.err,#region .sl.err{color:var(--warn)}
+#firstrun .sb,#setup .sb,#region .sb{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:4px 0}
+#setup input,#setup textarea,#region input{box-sizing:border-box;width:100%;max-width:420px;font:12px/1.4 var(--mono);background:var(--bg);color:var(--ink);border:1px solid var(--line);border-radius:6px;padding:6px}
 #setup textarea{max-width:640px;resize:vertical}#setup span.err{color:var(--warn)}
 #toast{position:fixed;bottom:18px;left:50%;transform:translateX(-50%);background:var(--ink);color:var(--bg);
 padding:8px 14px;border-radius:8px;opacity:0;transition:opacity .2s;pointer-events:none}#toast.show{opacity:1}
@@ -166,7 +167,7 @@ border-right:0;border-bottom:1px solid var(--line);flex-flow:row wrap;gap:8px 24
   <label class="small" title="Sessions closed with /close or dismissed"><input type="checkbox" id="done"> done</label>
   <label class="small" title="Automated runs (claude -p), and session IDs left behind by /clear"><input type="checkbox" id="headless"> headless</label>
   <label class="small" id="wslbox" hidden title="Show Claude sessions running in WSL. Reading them starts WSL if it has stopped, and keeps it running while this page is open."><input type="checkbox" id="wsl"> WSL</label>
-  <button class="btn" id="settings" aria-haspopup="menu" title="Colour theme, Hub setup, and Restart or Stop the local page server">⚙ Settings ▾</button>
+  <button class="btn" id="settings" aria-haspopup="menu" title="Colour theme, Hub setup, Region, and Restart or Stop the local page server">⚙ Settings ▾</button>
   </div></div>
 </header>
 <div id="askpanel" hidden><div class="hd">A reply counts as ❓ asks you when its last paragraph (the text after the last blank line; with <code>ask_paragraphs</code> set, any of the last N paragraphs) matches one of these <code>ask_patterns</code> from tracker-config.json (README, "Project areas"). Read-only: change them in that file; each test reads the file as it is now.</div>
@@ -176,6 +177,7 @@ border-right:0;border-bottom:1px solid var(--line);flex-flow:row wrap;gap:8px 24
 <div id="askres"></div></div>
 <div id="firstrun" hidden></div>
 <div id="setup" hidden></div>
+<div id="region" hidden></div>
 <div id="banner"></div>
 <div id="diffwarn"></div>
 <main id="main"></main>
@@ -353,15 +355,24 @@ const $=s=>document.querySelector(s);
 // The expand arrow: a drawn chevron, so it turns around its own centre (a text ▶ wobbles).
 function caret(){const c=el("span","caret");c.innerHTML='<svg viewBox="0 0 10 10" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3.5 1.8 6.8 5 3.5 8.2"/></svg>';return c}
 function el(tag,cls,text){const e=document.createElement(tag);if(cls)e.className=cls;if(text!=null)e.textContent=text;return e}
+// The shown zone (plan 05-03, v2 phase 5): every absolute time on this page is formatted in this machine's Region
+// (tracker-machine.json "timezone", sent by /api/sessions), or in UTC when it is empty or not a zone this browser
+// knows. setRegion() is the one writer; the footer note says which zone is shown and why (D-01..D-04).
+let region="",ZONE="UTC",zoneNote="times in UTC (no Region set)";
+let regionOpen=false,regionBusy=false,regionMsg=null,regionText=null,regionZones=[],regionFix=null,seedTried=false;
+function usableZone(z){if(typeof z!=="string"||!z)return false;try{new Intl.DateTimeFormat(undefined,{timeZone:z});return true}catch(e){return false}}
+function setRegion(raw){const s=typeof raw==="string"?raw:"",ok=usableZone(s),z=ok?s:"UTC",
+ n=ok?"times in "+s:s===""?"times in UTC (no Region set)":'times in UTC (Region "'+s+'" is not a known zone)',
+ changed=z!==ZONE||n!==zoneNote;region=s;ZONE=z;zoneNote=n;return changed}
 function ago(iso){if(!iso)return"";const d=new Date(iso),s=(Date.now()-d)/1000;
  if(s<90)return"just now";if(s<3600)return Math.round(s/60)+" min ago";if(s<86400)return Math.round(s/3600)+" h ago";
- return d.toLocaleDateString(undefined,{day:"numeric",month:"short"})+" "+d.toLocaleTimeString([],{hour:"2-digit",minute:"2-digit"})}
-function full(iso){return iso?new Date(iso).toLocaleString():""}
+ return d.toLocaleDateString(undefined,{day:"numeric",month:"short",timeZone:ZONE})+" "+d.toLocaleTimeString([],{hour:"2-digit",minute:"2-digit",timeZone:ZONE})}
+function full(iso){return iso?new Date(iso).toLocaleString(undefined,{timeZone:ZONE}):""}
 // Last active can show "2 h ago", the clock time, or both (Settings; localStorage "timefmt"). Clock time helps when
 // the age is hard to place; past a day, ago() already shows the date and time.
 const TIMEFMTS=[["ago","2 h ago","How long ago"],["clock","Clock time","Date and time"],["both","Both","How long ago, and the date and time under it"]];
 let timeFmt="ago";try{const f=localStorage.getItem("timefmt");if(TIMEFMTS.some(x=>x[0]===f))timeFmt=f}catch(e){}
-function clock(iso){const d=new Date(iso);return d.toLocaleDateString(undefined,{day:"numeric",month:"short"})+" "+d.toLocaleTimeString([],{hour:"2-digit",minute:"2-digit"})}
+function clock(iso){const d=new Date(iso);return d.toLocaleDateString(undefined,{day:"numeric",month:"short",timeZone:ZONE})+" "+d.toLocaleTimeString([],{hour:"2-digit",minute:"2-digit",timeZone:ZONE})}
 function when(iso){if(!iso)return"";const a=ago(iso);if(Date.now()-new Date(iso)>=86400000)return a;
  return timeFmt==="clock"?clock(iso):timeFmt==="both"?a+"\n"+clock(iso):a}
 function setTimeFmt(f){timeFmt=f;try{f==="ago"?localStorage.removeItem("timefmt"):localStorage.setItem("timefmt",f)}catch(e){}redraw()}
@@ -598,7 +609,7 @@ function typing(){return!!document.querySelector("#main textarea.cmtin:focus")&&
 function holding(){return pressing()||selecting()||typing()||!!document.querySelector(".repomenu")||!!document.querySelector("#pill:hover")||
  (!away()&&over()&&Date.now()-lastMove<STILL)}
 function later(){stale=true}
-function apply(d){keepStarted(d);data=d;setAreas(d.areas);$("#wslbox").hidden=!d.wsl;for(const id in leaving)fresh.add(id)}
+function apply(d){keepStarted(d);data=d;if(setRegion(d.timezone)){if(setupOpen)renderSetup();if(regionOpen)renderRegion()}maybeSeed(d);setAreas(d.areas);$("#wslbox").hidden=!d.wsl;for(const id in leaving)fresh.add(id)}
 // Rows on screen, as [key, top] pairs: compared before and after a rebuild to see whether anything moved.
 function onScreen(){const out=[];let n=0;for(const r of document.querySelectorAll("#main .row[data-k],#diffwarn .dw h3,header :is(label,button),#side :is(label,button)")){
  const b=r.getBoundingClientRect(),id=r.dataset.k||(r.tagName==="H3"?r.textContent:"h"+n++);   // header items by place: their counts change
@@ -741,9 +752,9 @@ function render(){if(!data)return;stale=false;const fa=document.activeElement,fr
   if(g[0]==="batch"&&items.length&&list.length===items.length&&!data.batch.some(isHidden)){const b=el("button","btn","Dismiss all batch rows");b.style.marginTop="8px";
    b.onclick=()=>dismiss({kind:"batch"},"all "+items.length+" batch rows");s.append(b)}
   m.append(s)}
- m.append(el("div","foot","Updated "+new Date(data.generated).toLocaleTimeString()+" · refreshes every 30 s"+
+ m.append(el("div","foot","Updated "+new Date(data.generated).toLocaleTimeString(undefined,{timeZone:ZONE})+" · refreshes every 30 s"+
   (data.bad_lines?" · "+data.bad_lines+" unreadable lines skipped":"")+(data.last_error?" · last hook error: "+data.last_error:"")));
- const n=el("span",null,liveNote);n.id="livenote";m.lastChild.append(n);showBackup();showHubs();patch();totals();expLabel();showFirstRun()}
+ const n=el("span",null,liveNote);n.id="livenote";m.lastChild.append(n);m.lastChild.append(el("span","zonenote"," · "+zoneNote));showBackup();showHubs();patch();totals();expLabel();showFirstRun()}
 // Column names above each group's rows: the same grid and cell classes, so the narrow-window rules hide a name
 // with its column. A click on Last active steps through ago / clock time / both.
 function colHead(){const l=el("div","line colhead");l.setAttribute("aria-hidden","true");
@@ -824,7 +835,7 @@ let loadSeq=0,newestSeq=0;   // replies can overlap: an older one never replaces
 let loadFails=0;   // one failed load is retried after 1 s before the banner shows: a window brought back to the
                    // front can lose its first request
 async function load(auto){if(stopped)return;const my=++loadSeq;try{const r=await fetch("/api/sessions"+q(),{cache:"no-store"});
- if(!r.ok)throw new Error(r.status);const d=await r.json();fixComments(d,my);loadFails=0;clearTimeout(retry);
+ if(!r.ok)throw new Error(r.status);const d=await r.json();fixComments(d,my);if(regionFix&&my<=regionFix[0])d.timezone=regionFix[2];loadFails=0;clearTimeout(retry);
  if(my<newestSeq){if(!auto&&pending)show();return}newestSeq=my;$("#banner").classList.remove("show");   // an older reply never replaces a newer one
  if(reloadFor(d.run))return;
  if(auto&&data&&holding()){pending=d;later();for(const id in leaving)fresh.add(id);data.backup=d.backup;showBackup();data.hub=d.hub;data.hubs=d.hubs;showHubs();takeDiff(d);takeStatus(d);patch();pill();return}
@@ -909,7 +920,8 @@ async function loadSetup(){if(!setupOpen||stopped)return;clearTimeout(setupTimer
  try{const r=await fetch("/api/setup",{cache:"no-store"});let j={};try{j=await r.json()}catch(e){}
   if(my<setupNewest)return;setupNewest=my;
   if(!r.ok)setupGetErr="Could not read the hub setup: "+(sObj(j)&&j.error||"error "+r.status);
-  else{if(sObj(j)&&typeof j.run==="string"&&j.run!==RUN&&reloadFor(j.run))return;setupData=sObj(j)?j:{};setupGetErr="";dropMade();dropCode()}}
+  else{if(sObj(j)&&typeof j.run==="string"&&j.run!==RUN&&reloadFor(j.run))return;if(regionFix&&my<=regionFix[1]&&sObj(j))j.timezone=regionFix[2];
+  if(!data&&sObj(j)&&"timezone"in j){setRegion(j.timezone);maybeSeed(j)}setupData=sObj(j)?j:{};setupGetErr="";dropMade();dropCode()}}
  catch(e){if(my<setupNewest)return;setupNewest=my;setupGetErr="Could not read the hub setup: page server not reachable"}
  renderSetup();clearTimeout(setupTimer);if(setupOpen&&!stopped)setupTimer=setTimeout(loadSetup,SETUP_POLL)}
 // a join code made here stays on screen only while the hub still lists it (not used, cancelled or expired)
@@ -942,7 +954,7 @@ function sinput(key,label,ph,onEnter){const i=el("input");i.type="text";i.setAtt
  i.onkeydown=e=>{if(e.key==="Enter"&&!e.isComposing){e.preventDefault();onEnter()}};setupIn[key]=i;return i}
 function restoreFocus(){const e=setupFocus&&setupIn[setupFocus];if(e){e.focus({preventScroll:true});try{if(setupSel)e.setSelectionRange(setupSel[0],setupSel[1])}catch(x){}}
  setupFocus="";setupSel=null}
-function hhmm(iso){const t=Date.parse(iso);return isNaN(t)?"":new Date(t).toLocaleTimeString([],{hour:"2-digit",minute:"2-digit"})}
+function hhmm(iso){const t=Date.parse(iso);return isNaN(t)?"":new Date(t).toLocaleTimeString([],{hour:"2-digit",minute:"2-digit",timeZone:ZONE})}
 const sl=(t,err)=>el("div","sl"+(err?" err":""),t);
 function sb(...xs){const r=el("div","sb");r.append(...xs);return r}
 function codeBox(label,value,where,rows){const t=el("textarea");t.setAttribute("aria-label",label);t.readOnly=true;t.rows=rows||3;t.value=value;
@@ -1049,6 +1061,52 @@ async function cancelJoinCode(ref){setupDone(await setupAct("cancel","/api/hub/c
 async function createHub(){if(setupBusy.has("create"))return;setupMsg=null;const a=await setupAct("create","/api/hub/create",{});
  if(a&&a.status===200&&a.j.restart===true){clearTimeout(setupTimer);waitForNewRun("Restarting as a hub… this page reloads when it is back.",20000);return}
  setupDone(a)}
+// Settings > Region (plan 05-03, D-16, D-17): a panel above the list, built only with el() / textContent / value / title
+// (the Region and the server's message are never HTML). Saving is a POST with the page token; on a 200 the page shows the
+// new zone at once (regionSaved), keeping filters, open rows and the Hub setup panel. regionFix stamps the save so a reply
+// requested before it cannot turn the zone back (like cmtFix). The panel's open state is not kept in pageState.
+function browserZone(){try{const z=Intl.DateTimeFormat().resolvedOptions().timeZone;return usableZone(z)?z:""}catch(e){return""}}
+function openRegion(){regionOpen=true;regionMsg=null;regionText=null;
+ try{regionZones=["UTC",...Intl.supportedValuesOf("timeZone").filter(z=>z!=="UTC")]}catch(e){regionZones=[]}
+ $("#region").hidden=false;renderRegion()}
+function closeRegion(){regionOpen=false;regionMsg=null;regionText=null;$("#region").hidden=true}
+function renderRegion(){if(!regionOpen)return;const p=$("#region"),old=p.querySelector("input"),had=!!old&&document.activeElement===old;let sel=null;
+ if(had)try{sel=[old.selectionStart,old.selectionEnd]}catch(e){}
+ p.replaceChildren();
+ const why=ZONE===region?"":region===""?" (no Region set)":' (Region "'+region+'" is not a known zone)';
+ p.append(el("div","sh","Region"),sl("Region of this machine: "+(region||"not set")),sl("Times on this page are in "+ZONE+why));
+ const i=el("input");i.type="text";i.setAttribute("aria-label","Region");i.setAttribute("placeholder","Area/City, e.g. Asia/Singapore, or UTC");
+ i.setAttribute("spellcheck","false");i.setAttribute("autocomplete","off");i.setAttribute("list","regionzones");
+ i.value=regionText!=null?regionText:region;i.oninput=()=>{regionText=i.value};
+ i.onkeydown=e=>{if(e.key==="Enter"&&!e.isComposing){e.preventDefault();saveRegion(i.value)}};
+ const dl=el("datalist");dl.id="regionzones";for(const z of regionZones){const o=el("option");o.value=z;dl.append(o)}
+ const save=el("button","btn","Save"),use=el("button","btn","Use this browser's zone"),close=el("button","btn","Close"),bz=browserZone();
+ save.onclick=()=>saveRegion(i.value);use.onclick=()=>useBrowserZone();close.onclick=closeRegion;
+ use.title="Set the Region to this browser's zone"+(bz?", "+bz:"");if(regionBusy)save.disabled=use.disabled=true;
+ p.append(sb(i,save),dl,sb(use,close));if(regionMsg)p.append(sl(regionMsg[0],regionMsg[1]));
+ if(had){i.focus({preventScroll:true});try{if(sel)i.setSelectionRange(sel[0],sel[1])}catch(e){}}}
+// The success path of a save and of the seed: the zone is set on the list (held copy too), stamped against older replies,
+// and shown at once (list, Hub setup times, this panel); a person's save or a seed also ends this page's chance to seed.
+function regionSaved(z){for(const src of[data,pending])if(src)src.timezone=z;regionFix=[loadSeq,setupSeq,z];seedTried=true;setRegion(z);
+ if(data)redraw();if(setupOpen)renderSetup();if(regionOpen)renderRegion()}
+async function saveRegion(raw){if(regionBusy)return;const zone=String(raw==null?"":raw).trim();
+ if(!zone){regionMsg=["Type or pick a Region first.",true];renderRegion();return}
+ if(!usableZone(zone)){regionMsg=["Not a time zone this browser knows: "+zone+".",true];renderRegion();return}
+ regionBusy=true;renderRegion();let a=null;try{a=await setupPost("/api/timezone",{timezone:zone})}finally{regionBusy=false}
+ if(a&&a.status===200&&a.j.ok===true){regionMsg=[String(a.j.message||""),false];regionText=null;regionSaved(typeof a.j.timezone==="string"?a.j.timezone:zone)}
+ else regionMsg=[setupText(a)[0],true];
+ renderRegion()}
+function useBrowserZone(){if(regionBusy)return;const z=browserZone();
+ if(!z){regionMsg=["This browser does not name its time zone: type the Region instead.",true];renderRegion();return}
+ return saveRegion(z)}
+// The seed (D-23): once per page load, when an applied answer says nobody chose the Region (timezone_set strictly false)
+// and the browser names a usable zone, post that zone with "seed": true. The server refuses it (409) once a person, the
+// command line or an earlier seed chose the Region. seedTried is set before the POST; a 409, 400, 403 or failed fetch
+// changes nothing on screen (no banner, toast or message) and is not retried; a 200 shows at once, without a message.
+function maybeSeed(a){if(seedTried||!sObj(a)||a.timezone_set!==false)return;const z=browserZone();if(!z)return;seedTried=true;seedRegion(z)}
+async function seedRegion(z){regionBusy=true;if(regionOpen)renderRegion();let a=null;
+ try{a=await setupPost("/api/timezone",{timezone:z,seed:true})}finally{regionBusy=false}
+ if(a&&a.status===200&&a.j.ok===true)regionSaved(typeof a.j.timezone==="string"?a.j.timezone:z);else if(regionOpen)renderRegion()}
 // ⚙ Settings: one menu with the colour theme (current choice ticked) and the Server items (issue #25). Built like
 // repoMenu: a click elsewhere, scroll or blur closes it.
 const THEMES=[["light","Light","Light theme"],["system","System","Follow the Windows light or dark setting"],["dark","Dark","Dark theme"]];
@@ -1067,6 +1125,9 @@ $("#settings").onclick=e=>{e.stopPropagation();const open=document.querySelector
  m.append(el("div","hd","Hubs"));
  {const x=el("button","btn"," Hub setup");x.title="Connect this machine to a hub, or make it one";x.setAttribute("role","menuitem");
   x.onclick=ev=>{ev.stopPropagation();closeMenu();openSetup()};m.append(x)}
+ m.append(el("div","hd","This machine"));
+ {const x=el("button","btn","\u2003Region");x.title="This machine's time zone: every time on this page is shown in it";x.setAttribute("role","menuitem");
+  x.onclick=ev=>{ev.stopPropagation();closeMenu();openRegion()};m.append(x)}
  m.append(el("div","hd","Server"));
  for(const[label,fn,tip]of SERVER_ITEMS){const x=el("button","btn","\u2003"+label);x.title=tip;x.setAttribute("role","menuitem");
   x.onclick=ev=>{ev.stopPropagation();closeMenu();fn()};m.append(x)}

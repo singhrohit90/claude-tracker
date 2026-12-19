@@ -175,7 +175,8 @@ def run_page(body, page=None):
             f.write(page if page is not None else page_text())
         with open(s, "w", encoding="utf-8") as f:
             f.write("(async()=>{\n" + PRELUDE_JS + "\n" + body + "\n})()")
-        r = subprocess.run(["node", h, p, s], capture_output=True, text=True, encoding="utf-8", timeout=60)
+        r = subprocess.run(["node", h, p, s], capture_output=True, text=True, encoding="utf-8", timeout=60,
+                           env=dict(os.environ, TZ="UTC"))
     if r.returncode != 0:
         raise AssertionError("node failed: " + r.stderr[-3000:])
     if not r.stdout:

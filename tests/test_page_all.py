@@ -592,8 +592,11 @@ class Robustness(unittest.TestCase):
 
     def test_missing_generated_time(self):
         r = run2("""route("/api/all", async () => answer(200, { generated: 5, machines: three() })); await load();
-          const foot = texts("main", "foot"); route("/api/all", async () => answer(500)); await load(); return [foot, banner(), names().length]""")
-        self.assertEqual(r, [["refreshes every 30 s"], [False, "Hub not reachable"], 4])
+          const foot = texts("main", "foot"); route("/api/all", async () => answer(500)); await load();
+          return [foot, banner(), names().length, Intl.DateTimeFormat().resolvedOptions().timeZone]""")
+        zone = r[3]
+        self.assertEqual(r[:3], [["times in " + (zone or "this browser's zone") + " · refreshes every 30 s"],
+                                 [False, "Hub not reachable"], 4])
 
 
 @unittest.skipUnless(NODE, "node not installed")
