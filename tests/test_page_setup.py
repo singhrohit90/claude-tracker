@@ -541,7 +541,7 @@ return out;
         self.assertIn("Hub with 0 machines", r["text"])
         self.assertIn(KEEP_WARNING, r["text"])
         self.assertIn("Create hub", r["names"])
-        self.assertNotIn("Restart server", r["names"])
+        self.assertIn("Restart server", r["names"])   # next to Create hub: a user who wants hub mode off can restart
         self.assertNotIn(NOTE, r["text"])
         self.assertEqual(r["posts"], 1)
 

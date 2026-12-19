@@ -765,14 +765,15 @@ Hub setup lists the machines with their last contact, each with **Remove**: the 
 round. **Stop being a hub** clears the hub flag and restarts the page server the same way. The machines stay listed
 until you remove them, and while one is listed hub mode stays on:
 `Hub mode stays on while machines are listed here: Remove them to stop being a hub.`
-Removing the last machine of a running hub keeps hub mode on: Remove sets the hub flag first, so only **Stop being a
-hub** ends it. A machine that became a hub the old way (`hub-serve --add-machine`, no hub flag) and has no machines
-shows `A restart turns hub mode off unless you press Create hub.` with a **Create hub** button.
+Remove never sets the hub flag, so it cannot undo an earlier **Stop being a hub**: removing the last machine of a
+running hub answers with `Restart the page server (Settings > Restart server) to turn hub mode off.` A machine that
+became a hub the old way (`hub-serve --add-machine`, no hub flag) and has no machines shows
+`A restart turns hub mode off unless you press Create hub.` with **Create hub** and **Restart server** buttons.
 
 **Or let the hub make the code.** On the hub, press **Make a join code** (with an optional label for the joining
 machine). Hub setup shows this computer's name, its IPv4 addresses (for example `192.0.2.10`, never written as a
-URL; the address of the default route comes first, and on Windows the virtual `vEthernet` adapters of WSL and
-Hyper-V are left out), the port, and first, as the main item, the `cthub-` line that holds all of them, labelled
+URL; the address of the default route comes first, and on Windows the virtual `vEthernet` adapters without a default gateway (WSL, Hyper-V internal switches) are left out; an
+external Hyper-V switch with a gateway stays), the port, and first, as the main item, the `cthub-` line that holds all of them, labelled
 `Paste this whole line into Join hub on the other machine (right box), leave the left box empty`; then, smaller, the
 `ctjoin-` code, labelled `Or type one of the addresses above in the left box and paste this code in the right box`.
 Each has **Copy**; Hub setup also says until when the code works. It says

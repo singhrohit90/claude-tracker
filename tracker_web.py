@@ -1951,11 +1951,8 @@ class Handler(BaseHTTPRequestHandler):
         if not removed:
             return 400, {"ok": False, "message": f'No machine labelled "{label}".'}
         t.log(f'hub: machine "{label}" removed on the page')
-        note = ""
-        if HUB_ON and not th.hub_mode():   # the last machine of an old-style hub: Remove never ends hub mode
-            if th.set_hub_flag(True):
-                note = SETUP_TURN_OFF
-        return 200, {"ok": True, "message": f'Removed "{label}".' + note}
+        return 200, {"ok": True, "message": f'Removed "{label}".' + (SETUP_TURN_OFF if HUB_ON and not th.hub_mode()
+                                                                    else "")}
 
     def _hub_cancel(self, raw):
         """Cancel a pending join code by its ref (D-21). Not tied to HUB_ON: a code left from an earlier run can
@@ -2215,8 +2212,8 @@ class Handler(BaseHTTPRequestHandler):
 def hub_addresses():
     """(this machine's name, its IPv4 addresses): what another machine can use to reach this hub. Loopback,
     link-local and unspecified addresses are left out, repeats too; the address of the default outbound route comes
-    first; on Windows the addresses of vEthernet adapters (WSL, Hyper-V) are left out, but never the outbound one and
-    never all of them; when the name gives none, the address a route to a documentation address would leave from;
+    first; on Windows the addresses of vEthernet adapters without a default gateway (WSL, Hyper-V internal switches)
+    are left out, but never the outbound one and never all of them; when the name gives none, the address a route to a documentation address would leave from;
     never raises."""
     try:
         name = socket.gethostname()
@@ -2264,16 +2261,31 @@ def _outbound_ip():
 
 
 def _vethernet_ips(text):
-    """The IPv4 addresses `ipconfig` lists under adapters named vEthernet (Hyper-V / WSL virtual switches). An adapter
-    heading is an unindented line ending in ":"; its address lines hold "IPv4" (the word is not translated)."""
-    out, virtual = set(), False
-    for line in text.splitlines():
+    """The IPv4 addresses `ipconfig` lists under adapters named vEthernet (Hyper-V / WSL virtual switches) that have no
+    default gateway: internal and NAT switches (WSL, Default Switch) have none, while an external switch carries the
+    real LAN address and its gateway, so it is kept. An adapter heading is an unindented line ending in ":"; its
+    address lines hold "IPv4" (the word is not translated); a gateway is a "Default Gateway" line with a value, or the
+    address lines under it (English `ipconfig` is assumed: in another language no gateway is found and the adapter is
+    dropped as before)."""
+    out, ips, gateway, in_gw, virtual = set(), [], False, False, False
+    for line in text.splitlines() + ["end:"]:
         if line.strip() and not line[0].isspace():
+            if virtual and not gateway:
+                out.update(ips)
             virtual = line.rstrip().endswith(":") and re.search(r"\bvEthernet\b", line) is not None
+            ips, gateway, in_gw = [], False, False
         elif virtual and "IPv4" in line:
+            in_gw = False
             m = re.search(r"\b(\d{1,3}(?:\.\d{1,3}){3})\b", line.partition(":")[2])
             if m:
-                out.add(m.group(1))
+                ips.append(m.group(1))
+        elif virtual and "Default Gateway" in line:
+            in_gw = True
+            gateway = gateway or bool(line.partition(":")[2].strip())
+        elif virtual and in_gw and re.fullmatch(r"\s+[0-9A-Fa-f:.%]+\s*", line):
+            gateway = True
+        else:
+            in_gw = False
     return out
 
 

@@ -804,6 +804,23 @@ class JoinCodeList(SetupCase):
                 unittest.mock.patch("subprocess.run", side_effect=OSError):
             self.assertEqual(tracker_web._virtual_ips(), set())   # ipconfig failing leaves the list alone
 
+    def test_vethernet_with_default_gateway_is_kept(self):
+        text = ("Ethernet adapter vEthernet (External Switch):\r\n\r\n"
+                "   IPv4 Address. . . . . . . . . . . : 10.0.0.5\r\n"
+                "   Default Gateway . . . . . . . . . : 10.0.0.1\r\n\r\n"
+                "Ethernet adapter vEthernet (Both Gateways):\r\n\r\n"
+                "   IPv4 Address. . . . . . . . . . . : 10.0.1.5\r\n"
+                "   Default Gateway . . . . . . . . . : fe80::1%12\r\n"
+                "                                       10.0.1.1\r\n\r\n"
+                "Ethernet adapter vEthernet (Default Switch):\r\n\r\n"
+                "   IPv4 Address. . . . . . . . . . . : 172.31.16.1\r\n"
+                "   Default Gateway . . . . . . . . . :\r\n\r\n"
+                "Ethernet adapter vEthernet (WSL):\r\n\r\n"
+                "   IPv4 Address. . . . . . . . . . . : 172.22.96.1\r\n\r\n"
+                "Wireless LAN adapter Wi-Fi:\r\n\r\n   IPv4 Address. . . . . . . . . . . : 192.168.1.20\r\n"
+                "   Default Gateway . . . . . . . . . : 192.168.1.1\r\n")
+        self.assertEqual(tracker_web._vethernet_ips(text), {"172.31.16.1", "172.22.96.1"})
+
     def test_outbound_ip_sends_nothing(self):
         probe = unittest.mock.MagicMock()
         probe.__enter__.return_value = probe
@@ -938,6 +955,19 @@ class Accept(SetupCase):
 class Remove(SetupCase):
     hub_on = True
 
+    def test_stop_then_remove_last_machine_keeps_the_stop(self):
+        th.add_machine("work laptop")
+        self.assertEqual(th.set_hub_flag(True), "")
+        self.server()
+        with unittest.mock.patch.object(self.srv, "shutdown"):   # the restart Stop asks for must not end this server
+            self.assertEqual(self.post("/api/hub/stop"), (200, RESTARTING))
+            time.sleep(0.2)
+        self.assertIs(th.hub_flag(), False)
+        self.assertEqual(self.post("/api/hub/remove", {"label": "work laptop"}),
+                         (200, {"ok": True, "message": REMOVED("work laptop") + TURN_OFF}))
+        self.assertIs(th.hub_flag(), False)   # Remove never sets the flag: the earlier Stop stands
+        self.assertIs(th.hub_mode(), False)
+
     def test_remove_route(self):
         t1 = th.add_machine("office laptop")[0]
         th.add_machine("work laptop")
@@ -948,10 +978,7 @@ class Remove(SetupCase):
         self.assertEqual(self.post("/api/hub/remove", {"label": "office laptop"}),
                          (400, {"ok": False, "message": NO_MACHINE("office laptop")}))
         self.assertEqual(self.post("/api/hub/remove", {"label": "work laptop"}),
-                         (200, {"ok": True, "message": REMOVED("work laptop")}))
-        self.assertIs(th.hub_flag(), True)   # Remove never ends hub mode: the last machine left, the flag was set
-        self.assertIs(th.hub_mode(), True)
-        self.assertEqual(self.setup()[1]["hub"]["restart"], False)
+                         (200, {"ok": True, "message": REMOVED("work laptop") + TURN_OFF}))
         for raw in (b"{}", b'{"label": 5}', b"[" * 5000):
             self.assertEqual(self.post("/api/hub/remove", raw), (400, BAD_BODY))
         self.assertIn('hub: machine "office laptop" removed on the page', self.log())

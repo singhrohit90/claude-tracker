@@ -954,7 +954,7 @@ function renderSetup(){if(!setupOpen)return;keepInputs();const p=$("#setup");p.r
  if(!on&&!flag)p.append(sl("Create hub: this machine collects the sessions of your other machines. The page server restarts and listens on the network."),
   sb(sbtn("Create hub",createHub,"create")));
  const lost=on&&!flag&&h.restart===true;   // running as a hub, but the saved state (no flag, no machines) would not keep hub mode
- if(lost)p.append(sl("A restart turns hub mode off unless you press Create hub."),sb(sbtn("Create hub",createHub,"create")));
+ if(lost)p.append(sl("A restart turns hub mode off unless you press Create hub."),sb(sbtn("Create hub",createHub,"create"),sbtn("Restart server",restartServer)));
  else if(h.restart===true)p.append(sl("Hub mode changes after Settings > Restart server"),sb(sbtn("Restart server",restartServer)));
  if(on&&!flag&&ms.length)p.append(sl("Hub mode stays on while machines are listed here: Remove them to stop being a hub."));
  if(typeof h.problem==="string"&&h.problem)p.append(sl(h.problem,true));
