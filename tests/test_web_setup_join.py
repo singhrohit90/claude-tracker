@@ -518,7 +518,7 @@ class Tracer(JoinCase):
         self.assertEqual(answer["valid_until"], tp.utc_iso(created + th.PAIR_CODE_TTL))
         self.assertEqual(answer["message"], "Copy this code and paste it into Add a machine on 127.0.0.1 "
                          f"(Settings > Hub setup) within {th.PAIR_CODE_TTL // 60} minutes.")
-        self.assertEqual(read_json(self.config_file())["hubs"], [{"url": hub.url}])
+        self.assertEqual(read_json(self.machine_file())["hubs"], [{"url": hub.url}])
         machine = read_json(self.machine_file())
         self.assertEqual(machine["hub_tokens"], {hub.url: token})
         self.assertEqual(machine["hub_pending"], {hub.url: {"created": created, "expired": False}})
@@ -595,7 +595,7 @@ class SendsAtOnce(JoinCase):
         self.assertNotEqual(first["auth"], "Bearer " + T)
         self.assertEqual((second["path"], second["auth"]), ("/api/push", "Bearer " + T))
         self.assertEqual(second["body"]["rows"], [])   # the bind push carries no session rows
-        self.assertEqual(read_json(self.config_file())["hubs"], [{"url": hub.url}])
+        self.assertEqual(read_json(self.machine_file())["hubs"], [{"url": hub.url}])
         machine = read_json(self.machine_file())
         self.assertEqual(machine["hub_tokens"], {hub.url: T})
         self.assertNotIn("hub_pending", machine)
@@ -623,7 +623,7 @@ class SendsAtOnce(JoinCase):
         status, answer = self.post("/api/hub/join", {"address": line})
         self.assertEqual(status, 200, answer)   # the late bind is not lost: the hub and token are stored, waiting
         url = "http://127.0.0.1:47999"
-        self.assertEqual(read_json(self.config_file())["hubs"], [{"url": url}])
+        self.assertEqual(read_json(self.machine_file())["hubs"], [{"url": url}])
         machine = read_json(self.machine_file())
         self.assertEqual(machine["hub_tokens"], {url: T})
         self.assertIs(machine["hub_pending"][url]["expired"], False)
@@ -749,7 +749,7 @@ class PushHolder(JoinCase):
         self.assertTrue(poll(lambda: len(self.recorded) == 1, 5))
         time.sleep(0.2)
         self.assertEqual(len(self.recorded), 1)
-        self.assertEqual({h["url"] for h in read_json(self.config_file())["hubs"]}, {U, V})
+        self.assertEqual({h["url"] for h in read_json(self.machine_file())["hubs"]}, {U, V})
         machine = read_json(self.machine_file())
         self.assertEqual(set(machine["hub_tokens"]), {U, V})
         self.assertEqual(set(machine["hub_pending"]), {U, V})
@@ -827,7 +827,7 @@ class Expiry(JoinCase):
         tick(U, T1, D, REFUSED)   # exactly at the deadline
         tracker_web.pending_upkeep()
         self.assertEqual(wrapped.call_args_list, [unittest.mock.call(U, created=C)])
-        self.assertEqual(read_json(self.config_file())["hubs"], [])
+        self.assertEqual(read_json(self.machine_file())["hubs"], [])
         self.assertEqual(read_json(self.machine_file())["hub_tokens"], {})
         self.assertEqual(tracker.pending_joins(), {U: {"created": C, "expired": True}})
         self.assertEqual(self.hubs(), [{"address": U, "host": "office-laptop", "state": "expired", "last_ok": None,
@@ -905,14 +905,14 @@ class Expiry(JoinCase):
         self.run_serve(lambda stub: seen.append(poll(
             lambda: tracker.pending_joins().get(hub.url, {}).get("expired") is True, 10)))
         self.assertEqual(seen, [True])
-        self.assertEqual(read_json(self.config_file())["hubs"], [])
+        self.assertEqual(read_json(self.machine_file())["hubs"], [])
         self.assertEqual(self.hubs(), [{"address": hub.url, "host": "127.0.0.1", "state": "expired", "last_ok": None,
                                         "error": None, "valid_until": tp.utc_iso(created + 2)}])
         status, again = self.post("/api/hub/join", {"address": hub.url})   # Make a new code
         self.assertEqual(status, 200, again)
         self.assertNotEqual(again["code"], answer["code"])
         self.assertEqual([h["state"] for h in self.hubs()], ["waiting"])
-        self.assertEqual(read_json(self.config_file())["hubs"], [{"url": hub.url}])
+        self.assertEqual(read_json(self.machine_file())["hubs"], [{"url": hub.url}])
 
 
 class HubDeniesCode(JoinCase):
@@ -988,7 +988,7 @@ class HubDeniesCode(JoinCase):
                          ["http://127.0.0.1:47999", "http://office-laptop:47999"])
         self.assertEqual(check.call_args[0][2], [{"url": "http://127.0.0.1:47999", "host": "127.0.0.1", "token": T,
                                                     "waiting": True}])
-        self.assertEqual(read_json(self.config_file())["hubs"], [{"url": "http://127.0.0.1:47999"}])
+        self.assertEqual(read_json(self.machine_file())["hubs"], [{"url": "http://127.0.0.1:47999"}])
         self.assertEqual(tracker.hub_unstore("http://127.0.0.1:47999"), (True, ""))
         mock.side_effect = lambda url, timeout=None: (True, "reachable")   # both reachable: the line's first wins
         check.reset_mock()
@@ -1020,7 +1020,7 @@ class Leave(JoinCase):
         token = tracker.hub_tokens()[U]
         self.assertEqual(self.post("/api/hub/leave", {"address": U}),
                          (200, {"ok": True, "message": LEFT("office-laptop")}))
-        self.assertEqual(read_json(self.config_file())["hubs"], [])
+        self.assertEqual(read_json(self.machine_file())["hubs"], [])
         machine = read_json(self.machine_file())
         self.assertEqual(machine["hub_tokens"], {})
         self.assertNotIn("hub_pending", machine)
@@ -1110,7 +1110,7 @@ class JoinRules(JoinCase):
         self.assertEqual(status, 200, first)
         self.assertEqual(first["address"], U)
         probe.assert_called_once_with(U)
-        self.assertEqual(read_json(self.config_file())["hubs"], [{"url": U}])
+        self.assertEqual(read_json(self.machine_file())["hubs"], [{"url": U}])
         old, _ = th.read_pair_code(first["code"])
         status, second = self.post("/api/hub/join", {"address": U})   # Make a new code while the first one waits
         self.assertEqual(status, 200, second)
@@ -1349,7 +1349,7 @@ class BothDirections(JoinCase):
         self.assertEqual(entry["machine_id"], SEND_ID)
         self.assertNotIn("pending", entry)
         self.assertTrue(poll(lambda: (self.hubs() or [{}])[0].get("state") == "sending", 5))
-        self.assertEqual(read_json(self.config_file())["hubs"], [{"url": self.hub_url}])
+        self.assertEqual(read_json(self.machine_file())["hubs"], [{"url": self.hub_url}])
         self.assertNotIn("hub_pending", read_json(self.machine_file()))
         self.assertEqual(tracker.setup_choice(), "join", self.log()[-500:])
         self.no_secret_in_logs(made["code"], made["line"], made["code"][len(th.JOIN_CODE_PREFIX):])
@@ -1385,12 +1385,12 @@ class BothDirections(JoinCase):
             self.assertTrue(answer["message"].endswith("Nothing was stored."), answer)
 
         def nothing_stored():
-            self.assertEqual(read_json(self.config_file()).get("hubs"), [])
+            self.assertEqual(read_json(self.machine_file()).get("hubs", []), [])
             self.assertEqual(read_json(self.machine_file()).get("hub_tokens", {}), {})
         refused(old["line"])   # expired: the hub removes it from its file at that push
         self.assertNotIn(old["ref"], [e.get("ref") for e in self.hub_file()["machines"]])
         self.assertIn("hub: push refused from 127.0.0.1: expired join code", self.hub_log())
-        self.assertFalse(os.path.exists(self.config_file()) and read_json(self.config_file()).get("hubs"))
+        self.assertFalse(os.path.exists(self.machine_file()) and read_json(self.machine_file()).get("hubs"))
         _, used = self.hub_post("/api/hub/code", {})   # used: another machine now holds the line
         self.assertEqual(self.post("/api/hub/join", {"address": used["line"]})[0], 200)
         self.assertEqual(self.post("/api/hub/leave", {"address": self.hub_url})[0], 200)

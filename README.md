@@ -269,7 +269,11 @@ python tracker.py uninstall            # remove the hook and the session command
   hidden rows, greyed, with 👁 to unhide one; **Unhide all** (in the **⋯** menu; asks first) shows them all again. Hidden rows are kept
   in this browser, like pins, and the tick is not saved, so a reload hides them again. It only hides them on this
   screen: the page still receives them, the phone view and other browsers show them, and a hidden session that
-  waits for you still counts in ✋ Waiting for me, is listed when that is ticked, and still notifies.
+  waits for you still counts in ✋ Waiting for me, is listed when that is ticked, and still notifies (mute it with
+  🔕 to stop that).
+- **Mute (🔕).** Point at a session row and click the 🔕 after its name (tooltip **No notifications for this
+  session**) to stop its Windows notifications; click it again to unmute. See
+  [Notifications](#notifications-and-the-taskbar-app-windows).
 - **Comments (💬).** Notes of your own on a session, for example what you were testing in it. Expand the row (click it) and
   click **💬 Add comment** (or **💬 Comments (N)**): type in the box and press Enter (Shift+Enter for a new line) or click **Add comment**;
   each comment shows when it was added, with small **edit** and **delete** links: edit changes the text in
@@ -315,7 +319,8 @@ python tracker.py uninstall            # remove the hook and the session command
   On Windows the page watches each diff until its viewer closes: if the repo changed meanwhile (git-pushdiff
   then exits 3), a red box at the top of the page shows its warning until you dismiss it.
 - **⚙ Settings ▾** (in the bar above the list, after the checkboxes) opens one menu with the colour theme (Light,
-  System or Dark; the current one is ticked), what **Last active** shows, **Hub setup** (connect machines:
+  System or Dark; the current one is ticked), what **Last active** shows, **Settings** (every setting of this
+  machine, see [Settings screen](#settings-screen)), **Hub setup** (connect machines:
   [Hub mode](#hub-mode), [Hubs (v2)](#hubs-v2)), **Region** (this machine's time zone, see
   [This machine](#this-machine)), and the server's **Restart server** and
   **Stop server**. **System** (the
@@ -330,6 +335,69 @@ python tracker.py uninstall            # remove the hook and the session command
   the read-only `/all`. Its buttons send a token that changes each time the server starts,
   so a page left open reloads itself once it sees the restarted server (within 30 s, or 1 s after **Stop
   server**; at once when you switch back to it).
+
+### Settings screen
+
+- **The panel.** **⚙ Settings ▾ > Settings** opens a panel above the list with every setting of this machine's
+  `tracker-config.json` ([Project areas](#project-areas-optional)), so the file need not be edited by hand. It says
+  **Nothing here is sent to a hub.**: each machine has its own settings.
+- **Notifications**: the switches and mutes of [Notifications](#notifications-and-the-taskbar-app-windows).
+- **Region**: this machine's time zone and **Change Region**, which opens the Region control
+  ([This machine](#this-machine)). The Region is kept in `tracker-machine.json`, which neither Reset changes.
+- **Every other key** shows its value, its default (from `tracker-config.default.json`) and when a change takes
+  effect: **at the next refresh**, or **Not used by the tracker** for a key the tracker does not know, which is kept
+  as it is. True or false and numbers have plain controls; lists and objects are edited as JSON in a box, with
+  **Save**. **Remove** takes a key out of the file, so its default applies.
+- **Connections (never reset)**: `hubs` and `profiles`, kept in `tracker-machine.json`; see [Hubs (v2)](#hubs-v2)
+  (Connections) and [Profiles](#profiles-optional). They are not among the keys above, and a `hubs` or `profiles`
+  typed there is refused. Hub tokens are never shown on this screen.
+- **A refused value.** A value the tracker does not accept is refused with a message that names the key and the
+  rule, for example `ask_paragraphs must be a whole number from 1 to 5; nothing saved.` Nothing is written, and what
+  was typed stays in the box. The page and `python tracker.py selftest` check with the same rules.
+- **Reset to last** puts back the settings from before the tracker's last change, from `tracker-config.json.last`
+  ([Files](#files)), and keeps the replaced file as the new last copy, so a second **Reset to last** undoes the
+  first: `Restored the last settings. Reset to last again undoes this.` With no last copy yet the button is off and
+  the panel says **No last backup yet: the first change makes one.** Only one last copy is kept, replaced at each
+  change from the page or the CLI; the CLI's `areas --suggest --write` also keeps its dated `.bak-<time>` copies.
+  While tracker-config.json still holds `hubs` or `profiles` that `tracker-machine.json` lacks, it stops with
+  nothing changed (`Reset to last stopped, so the hub link and the work profiles are not lost: tracker-config.json
+  still holds them and tracker-machine.json does not. Nothing changed.`), since the swap would leave their only copy
+  in the last backup; Reset to default stops the same way.
+- **Reset to default** writes `tracker-config.default.json` as the whole file:
+  `Replaced the settings with the defaults. Reset to last undoes this.` It removes every key without a default,
+  such as `areas`, and every mute. While `exclude_areas` names an area or `ignore` holds a pattern, `areas`,
+  `exclude_areas` and `ignore` are kept as they are, so the projects and folders they exclude are still not sent to a
+  hub: `Replaced the settings with the defaults, but kept areas, exclude_areas and ignore, so the projects and
+  folders they exclude are still not sent to a hub. Reset to last undoes this.`
+  **The hub link and the work profiles (Connections) are kept.**: when `hubs` or `profiles` are still in
+  tracker-config.json it moves them first ([Hubs (v2)](#hubs-v2), Moved once), and when that move cannot finish it
+  stops with nothing changed.
+- **Asking first.** Each Reset asks first. **Replace the settings with the defaults?** names the keys Reset to
+  default removes and says the Connections are kept (and `areas`, `exclude_areas` and `ignore`, while
+  `exclude_areas` names an area or `ignore` holds a pattern); Cancel changes nothing.
+- **A broken file.** If `tracker-config.json` does not parse, the panel shows why, ending with
+  `Saves are refused until it is fixed; Reset to last or Reset to default replaces it.` Saves are refused, both
+  Resets still work, and **The text that cannot be read becomes the last backup when you use a Reset.** It is also
+  kept as `tracker-config.json.bak-<time>`, since the next change replaces the last backup. The Region and
+  Connections sections still show. Two cases stop a Reset, with nothing changed (a file that does not parse is never
+  moved, so the tracker looks only for the quoted key names in its text, reading `\uXXXX` escapes; a file that is not
+  UTF-8, such as one saved as UTF-16 by Windows PowerShell 5.1, counts as naming every key):
+  - The text names `"hubs"` or `"profiles"` and `tracker-machine.json` does not hold that key (for example
+    `profiles` on a machine that never moved one): the file may hold the only copy, so the panel ends with
+    `Saves and both Resets are refused until it is fixed by hand, since it may still hold hubs or profiles that
+    tracker-machine.json does not have.` and both Resets stop, starting
+    `Reset to last stopped, so the hub link and the work profiles are not lost:` (or
+    `Reset to default stopped, ...`). Fix the file by hand (`python tracker.py selftest` says where). A key already
+    in `tracker-machine.json`, such as `hubs` after the move, stops nothing.
+  - The text names `"exclude_areas"` or `"ignore"`: the defaults would send the projects and folders it may exclude
+    to a hub, so the panel ends with `Saves are refused until it is fixed; Reset to last replaces it. Reset to
+    default is refused, since the file may name exclude_areas or ignore.` Reset to default stops with `Reset to
+    default stopped, so the projects in exclude_areas and the folders in ignore are not sent to a hub:
+    tracker-config.json does not parse and may name exclude_areas or ignore. Fix it by hand (python tracker.py
+    selftest says where), or use Reset to last. Nothing changed.` Reset to last still works.
+
+  If a Reset cannot write the file after it kept the `.bak-<time>` copy, its message names that copy:
+  `...; the old file was kept as tracker-config.json.bak-<time>.`
 
 ## Notifications and the taskbar app (Windows)
 
@@ -377,10 +445,32 @@ One-time Windows setup (Windows 11 names; on Windows 10 these are Focus assist a
    apps** > claude-session-tracker. The notifications are sent as important ones, which then come through.
 3. Settings > System > Notifications must be on, with claude-session-tracker allowed.
 
-To turn notifications off, put `"notify": false` in `tracker-config.json` (see
-[Project areas](#project-areas-optional) for the file). To change the delay, put `"notify_after": <seconds>` there
-(0 to 3600, default 5; the server checks every second, so `0` notifies within a second). The page server picks up
-both within a second, without a restart.
+**Choose what notifies you.** These settings belong to this machine: each machine decides for itself, and they are
+never sent to a hub or taken from one. On the page, **⚙ Settings ▾ > Settings** shows them in its **Notifications**
+section ([Settings screen](#settings-screen)), which says **Takes effect at once**: every change counts within a
+second, with no restart.
+- **Windows notifications**: all on or off (`notify`). Off: nothing notifies.
+- **Notify when**: **✋ a permission prompt** and **❓ a question**, each on or off (`notify_kinds`).
+- **After** n **seconds** (`notify_after`: 0 to 3600, default 5; the server checks every second, so `0` notifies
+  within a second).
+- **Projects**: every project area, then **Others** and **Others (WSL)** (the sessions in no area), each with
+  **Mute** / **Muted**. A muted project's sessions never notify, also a session that is not muted itself
+  (`notify_mute`).
+- **Muted sessions**: the sessions muted on their row, each with **Unmute**.
+
+More about these:
+- **The row mute.** To mute one session, point at its row and click the 🔕 after its name (tooltip **No
+  notifications for this session**). A muted row keeps its 🔕 shown, and a click unmutes it.
+- **After `/clear`.** A mute stays on the row after `/clear`, like a pin: the row's earlier session ids count too,
+  and **Unmute** clears all of them. Old Notion rows and skill batch rows have no 🔕.
+- **No replay.** A session that starts waiting while it or its project is muted, or while its kind is off, is not
+  notified later, not even after you unmute it or switch the kind back on. The next time it waits, it is.
+- **Off Windows** the section says **Notifications show on Windows only** and still saves.
+- **Upgrades.** A `tracker-config.json` from before this version, with no `notify_kinds` and no `notify_mute`,
+  notifies exactly as before.
+- **In the file instead:** `"notify": false`, `"notify_after": <seconds>`, and `notify_kinds` / `notify_mute` as in
+  [Project areas](#project-areas-optional). Mutes live in this file, so a copy of it carries them, and Reset to
+  default clears them.
 
 ## Add WSL (optional)
 
@@ -424,11 +514,15 @@ Notes:
 
 A profile is a Claude Code config folder that you use by setting `CLAUDE_CONFIG_DIR`, for example a work login
 in `$env:USERPROFILE\.claude-work` next to your personal `$env:USERPROFILE\.claude`. To track several, list them
-in `~/.claude/tracker-config.json` (always the default folder, also when `CLAUDE_CONFIG_DIR` is set):
+on the page under **⚙ Settings ▾ > Settings**, in the section **Connections (never reset)**, which keeps them in
+`~/.claude/tracker-machine.json` (always the default folder, also when `CLAUDE_CONFIG_DIR` is set):
 
 ```json
 "profiles": [{"dir": "~/.claude", "label": "personal"}, {"dir": "~/.claude-work", "label": "work"}]
 ```
+
+They may also be listed in `~/.claude/tracker-config.json`, in the same form, before the first install, when there
+is no page yet; `install` moves them to `tracker-machine.json` (see [Hubs (v2)](#hubs-v2), **Moved once**).
 
 - No `"profiles"`, or `[]`, keeps the single folder as before.
 - Each entry needs an absolute or `~` folder and a label of 1 to 24 characters. Labels must differ (letter case
@@ -437,7 +531,7 @@ in `~/.claude/tracker-config.json` (always the default folder, also when `CLAUDE
 - The list is complete: leave `~/.claude` out and its sessions are not shown (`selftest` says so).
 - WSL stays one source; its rows have no profile label.
 - The shared files stay in the default folder `~/.claude`: `tracker-config.json` (with `"ignore"` and `"areas"`),
-  `tracker-wsl.json`, `tracker-legacy.json` and `tracker-comments.json`. The list, the page server and the hook
+  `tracker-machine.json` (with `"profiles"` and `"hubs"`), `tracker-wsl.json`, `tracker-legacy.json` and `tracker-comments.json`. The list, the page server and the hook
   read them there also when they run inside a work session (`CLAUDE_CONFIG_DIR` set). Each profile folder keeps
   its own session files, `session-cost`, transcripts and `tracker.log`.
 - Each profile's hook logs its errors in that profile's own `tracker.log`; the "last hook error" under the list and
@@ -454,10 +548,13 @@ wide, as Where is today). Dismiss writes into the row's own folder; comments and
 
 ### This machine
 
-`~/.claude/tracker-machine.json` holds this machine's id, label and time zone. The page server, `install` or
+`~/.claude/tracker-machine.json` holds this machine's id, label and time zone, and also the hub list `hubs` and the
+work profiles `profiles` ([Hubs (v2)](#hubs-v2)). The page server, `install` or
 `python tracker.py machine` create it; the id never changes. The label starts as the computer name, and the time
 zone as `"UTC"` on Windows (the system zone on Linux). `python tracker.py machine --label "office laptop"` and
 `--timezone Asia/Singapore` change them. Backup never copies this file. Deleting it gives this machine a new id.
+Deleting it also drops `hubs` and `profiles`, and the backup does not hold them: copy them out first from
+**⚙ Settings ▾ > Settings**, **Connections (never reset)**, and save them there again afterwards.
 
 On the page, **⚙ Settings ▾ > Region** shows and changes the time zone (the Region): pick a zone from the list, type a
 name such as `Europe/London`, or press **Use this browser's zone**. A name that is not a zone, or one this browser cannot show, is
@@ -504,9 +601,17 @@ Your own settings go in one file, `$env:USERPROFILE\.claude\tracker-config.json`
 - **ignore**: folders whose sessions are never tracked, for example throwaway test folders.
 - **diff**: which program the **diff** button runs (default `git pushdiff`; `""` turns the button off), see
   [docs/diff-provider.md](docs/diff-provider.md).
-- **notify**: `false` turns the Windows notifications off (see Notifications and the taskbar app).
+- **notify**: `true` (the default) or `false` switches every Windows notification on or off (see
+  [Notifications](#notifications-and-the-taskbar-app-windows)); the Settings screen saves `true` or `false`.
 - **notify_after**: seconds a session must need you before it is notified (0 to 3600, default 5, `0` at once;
   any other value uses 5 and `selftest` says FAIL).
+- **notify_kinds**: which kinds of waiting notify, each `true` or `false`; a missing member is on. Example:
+  `"notify_kinds": {"prompt": true, "question": false}`: ✋ permission prompts still notify, ❓ questions do not.
+- **notify_mute**: the projects and sessions that never notify. Example:
+  `"notify_mute": {"areas": [{"env": "windows", "name": "work"}, {"env": "wsl", "name": ""}], "sessions": ["<session id>"]}`
+  mutes the project `work`, every WSL session in no area (`"name": ""` is that env's **Others**) and one session.
+  It holds at most 500 sessions. It is usually set with the 🔕 on a row and the **Projects** list of the
+  [Settings screen](#settings-screen), not by hand.
 - **ask_patterns**: when a reply counts as asking you (❓ on the page, and a notification). A list of regular
   expressions, tried on the last paragraph (the text after the last blank line) of the session's last reply only (a `?` in earlier text or in code
   above it does not count; see **ask_paragraphs** below to test more), case-insensitive, with `^` and `$` at the start and end of each line. Without
@@ -530,7 +635,8 @@ Your own settings go in one file, `$env:USERPROFILE\.claude\tracker-config.json`
   page; with WSL set up it reads WSL too, which starts the distro if it is stopped).
   On the page, **❓ patterns** in the **⋯** menu after VIEWS opens a panel with the same information:
   the patterns in use, the skipped ones with the reason, and a box to paste a reply and test it, with the same
-  result as `asks --test`. The panel only reads; change the patterns in `tracker-config.json`.
+  result as `asks --test`. The panel only reads; change the patterns in `tracker-config.json` or on the
+  [Settings screen](#settings-screen).
 - **ask_paragraphs**: how many of the last paragraphs of a reply are tested, each on its own, newest first: a
   whole number from 1 to 5, default 1. Claude often asks and then adds a short list ("Files changed: ...",
   "Not done yet: ..."); each such block is a paragraph of its own, so `"ask_paragraphs": 3` still finds a question
@@ -538,14 +644,19 @@ Your own settings go in one file, `$env:USERPROFILE\.claude\tracker-config.json`
   a question and then answers it can be marked ❓ too. Another value uses 1 and `selftest` says FAIL.
   To try several paragraphs, paste the reply into the **❓ patterns** panel on the page, or in PowerShell write a
   blank line as `` `n`n ``: `python tracker.py asks --test "Shall I push?`n`nFiles changed: a.py"`.
-- **hubs**: where this machine sends its sessions; see [Hubs (v2)](#hubs-v2).
 - **exclude_areas**: areas whose sessions are never sent to a hub; see [Hubs (v2)](#hubs-v2).
+
+**Not in this file any more: `hubs` and `profiles`.** The hub list (`hubs`, where this machine sends its sessions,
+see [Hubs (v2)](#hubs-v2)) and the work profiles (`profiles`, see [Profiles](#profiles-optional)) are no longer keys
+of this file: they live in this machine's `tracker-machine.json` and are changed under **⚙ Settings ▾ > Settings**,
+in the section **Connections (never reset)**. An older file that still holds them is moved once (see
+[Hubs (v2)](#hubs-v2)).
 
 **Let the tracker propose the areas.** It looks at the folders your past sessions ran in and proposes one area
 per folder used two or more times:
 ```powershell
 python tracker.py areas --suggest            # shows the proposal, changes nothing
-python tracker.py areas --suggest --write    # saves it (an existing file is kept as .bak-<time>)
+python tracker.py areas --suggest --write    # saves it (the old file is kept as .bak-<time> and as tracker-config.json.last)
 ```
 Then rename, merge or delete areas by editing the file. You can also ask Claude in any session, for example
 "set up my tracker areas, one for work and one for my own projects": it can run the command and edit the file
@@ -583,6 +694,16 @@ file that does not parse is ignored as a whole, and `python tracker.py selftest`
   writing them, put the same `ignore` in the WSL user's `~/.claude/tracker-config.json`.
 - An entry without a name, a valid `env` or a `folders` list is ignored. If the file is not valid JSON, the
   page shows no areas, `selftest` says so, and `tracker.log` says why. Changes show at the next refresh.
+
+**Defaults.** A key that is not in the file uses its default. The clone's `tracker-config.default.json` holds every
+key that has one:
+`{"notify": true, "notify_after": 5, "notify_kinds": {"prompt": true, "question": true}, "notify_mute": {"areas": [], "sessions": []}, "ask_patterns": ["default"], "ask_paragraphs": 1}`.
+It is what **Reset to default** on the [Settings screen](#settings-screen) writes as the whole file. The other keys,
+`areas`, `exclude_areas`, `ignore` and `diff`, are not in it, so Reset to default removes them, except that it keeps
+`areas`, `exclude_areas` and `ignore` unchanged while `exclude_areas` names an area or `ignore` holds a pattern (so
+the excluded projects and folders are still not sent to a hub); it also clears every mute. `hubs` and `profiles` are never in it and Reset to default keeps them, because
+they live in `tracker-machine.json`. The settings can also be changed on the page, in **⚙ Settings ▾ > Settings**,
+and the tracker keeps the file as it was before its last change as `tracker-config.json.last` ([Files](#files)).
 
 ## Hubs (v2)
 
@@ -653,13 +774,40 @@ why. `python tracker.py hub --remove http://office-laptop:47321` removes the hub
 ### How sending works
 
 **Where it is stored.**
-- `"hubs": [{"url": "http://office-laptop:47321"}]` in `~/.claude/tracker-config.json`. That file is shared and may
-  be copied to another laptop.
+- The hub list, `"hubs": [{"url": "http://office-laptop:47321"}]`, in `~/.claude/tracker-machine.json`. There is
+  one hub list per machine, in the default folder's file, also when the page server runs inside a work profile
+  (`CLAUDE_CONFIG_DIR` set).
 - A join made on the page also keeps the waiting join under `"hub_pending"` in `tracker-machine.json` (the hub
   address, the code's creation time and whether it expired; never the token) until the hub accepts it.
 - The token only in `~/.claude/tracker-machine.json`, under `"hub_tokens"`. That file belongs to this laptop, is
-  never backed up, and on Linux / WSL is readable only by you. So a copied config shows the hub as `no token`, and
-  nothing is sent to it until you add a token on that laptop.
+  never backed up, and on Linux / WSL is readable only by you. A hub listed without a token here (one typed under
+  Connections, or one that came with an older `tracker-config.json` copied from another laptop and was moved here)
+  shows as `no token`, and nothing is sent to it until you add a token on this machine.
+
+**Moved once.** Older versions kept `hubs` and `profiles` in `tracker-config.json`. They are moved once to
+`tracker-machine.json`, with the same values: at the next page server start, at `install`, or at the first change of
+either (Join hub, Leave hub, `hub --add`, `hub --remove`, a Connections save, Reset to default). The file from before
+the move is kept as `tracker-config.json.bak-<time>` and as `tracker-config.json.last` ([Files](#files)).
+- Until the move they are read from `tracker-config.json`, so the hub link keeps working. Claude Code's hooks only
+  read them and never move them.
+- While `tracker-config.json` does not parse, nothing is moved and the file is not changed: fix it first
+  (`python tracker.py selftest` says why). A change of the hub list (Join hub, Leave hub, `hub --add`,
+  `hub --remove`, a Connections save) still works meanwhile once `hubs` is in `tracker-machine.json` (a `profiles`
+  save once `profiles` is), and `hub --add` and `hub --remove` print the move problem; before that the change is
+  refused, since the broken file may still hold the value.
+- A copy left in `tracker-config.json` after the move (for example when Reset to last puts back a file from before
+  it) is ignored: the value in `tracker-machine.json` counts, and `python tracker.py selftest` names the ignored copy.
+- `python tracker.py selftest` also says where each of the two is read from.
+
+**Connections (never reset).** **⚙ Settings ▾ > Settings** on the page has a section **Connections (never reset)**
+with `hubs` and `profiles` as JSON, each with **Save** and the line saying when a change counts: for `hubs`
+**Takes effect at the next push** (with no push thread running, **Restart server**, as after `hub --add`), for
+`profiles` **Takes effect after Restart server**.
+- Each shows where it is read from. One still in tracker-config.json says **Still read from tracker-config.json**
+  until the next save there or the next page server start moves it.
+- Neither Reset changes them: they are this machine's latest values only, with no backup copy.
+- **Removing a hub here keeps its token**; **Leave hub in Hub setup removes both**. Hub tokens are kept in
+  `tracker-machine.json` and **never shown here**. **Hub setup** stays the guided way to join or leave a hub.
 
 **Rules.**
 - A hub address is `http://` or `https://`, with no user name, query or `#`. A trailing `/` is dropped, and the
@@ -709,7 +857,7 @@ Nothing is sent while `tracker-machine.json` is missing or unreadable.
 shows by default (Running, Parked, Not parked, Done). So session names, folders and resume commands go to the hub,
 plus each row's state, times, next step, pending tasks, HANDOFF, artifact links, cost, Windows / WSL, profile and
 the number of comments, and whether the session asks you something, as yes or no only, never the question. (The
-version that added this yes or no sends each hub one full list after the update.) Never sent: comment text, the diff button's repo data, old Notion rows (legacy and batch
+version that added this yes or no sends each hub one full list after the update.) Never sent: this machine's settings (`tracker-config.json`, with the notification switches and mutes), comment text, the diff button's repo data, old Notion rows (legacy and batch
 rows), and the sessions the page does not show by default (for example headless runs). WSL sessions are read only
 while the page, with its WSL box ticked, asked for the list in the last 3 minutes, the same rule the notifications
 follow, so a closed page never wakes the WSL distro; otherwise the hub gets the WSL rows as last read. Right after
@@ -721,13 +869,15 @@ those [project areas](#project-areas-optional) (the page's own area match) off e
 count as a change. Names compare ignoring upper and lower case. A name that matches no area, or a value that is not
 a list of names, stops all sending until it is fixed; each hub's status line says why.
 
-Each send (every 30 s check, and each Sync now) reads `tracker-config.json` once, and takes the hub list, the
-areas and `exclude_areas` from that one read, so a save in between (an editor that saves by deleting and renaming
-the file) cannot turn `exclude_areas` off. When that read finds the file missing, blank, half-saved or not valid
+Each send (every 30 s check, and each Sync now) reads `tracker-config.json` once, and takes the areas and
+`exclude_areas` from that one read, so a save in between (an editor that saves by deleting and renaming the file)
+cannot turn `exclude_areas` off. It takes the hub list from `tracker-machine.json` (or from that same read while the
+list is still in tracker-config.json). When that read finds the file missing, blank, half-saved or not valid
 JSON, nothing is sent to any hub, and each hub keeps its last contact and push state; `tracker.log` gets
 `push: tracker-config.json is missing, so exclude_areas cannot be applied` (or `... cannot be read, ...`) once
-until a read works again, and Sync now answers with that text. The page cannot read the hub list either, so it
-hides Sync now and the hub status lines until the file is back. Outside sending (the page's areas,
+until a read works again, and Sync now answers with that text. Once the hub list is in `tracker-machine.json`, the
+page still shows Sync now and the hub status lines, and Sync now answers with that text; while the list is still in
+`tracker-config.json`, the page cannot read it either and hides them until the file is back. Outside sending (the page's areas,
 `python tracker.py hub`) a missing file still means "no settings".
 
 ## Hub mode
@@ -1122,7 +1272,7 @@ To use another port than 47321, set it for your user:
    ```
 6. Delete the clone. If you want no trace, also delete these from `$env:USERPROFILE\.claude`:
    `session-events.jsonl`, `session-intent.jsonl`, `tracker-legacy.json`, `tracker.log`, `tracker-config.json`,
-   `tracker-comments.json`, `tracker-wsl.json`, `tracker-machine.json`, `tracker-hub.json`, `tracker-hub.lock`, `tracker-hub-exclude.txt`, `tracker-hub-snapshots.json`, `diff-warnings.json`, `toast-icon.png`, `restart.log`, `notify-sent.json`, `tracker-backup\` and `settings.json.bak-*`. With profiles, the same data
+   `tracker-config.json.last`, `tracker-config.json.bak-*`, `tracker-comments.json`, `tracker-wsl.json`, `tracker-machine.json`, `tracker-hub.json`, `tracker-hub.lock`, `tracker-hub-exclude.txt`, `tracker-hub-snapshots.json`, `diff-warnings.json`, `toast-icon.png`, `restart.log`, `notify-sent.json`, `tracker-backup\` and `settings.json.bak-*`. With profiles, the same data
    files (`session-events.jsonl`, `session-intent.jsonl`, `session-cost\`) also exist in each profile folder.
    Do **not** delete `sessions\` or `projects\`: they are Claude Code's own (your session history).
 
@@ -1147,8 +1297,9 @@ Check: `tracker.py hook` no longer appears in `settings.json`, and a new session
 | `~/.claude/restart.log` | Errors of the server that **Restart server** started (empty when it started fine) |
 | `~/.claude/notify-sent.json` | The notifications' state (what was shown, what is waiting), handed to the next run during a restart, then removed |
 | `~/.claude/session-cost/<id>.json` | Each session's cost, saved by the status-line script (created empty by `install` / `wsl-setup`) |
-| `~/.claude/tracker-config.json` | Your settings: `areas`, `ignore`, `diff`, `notify`, `notify_after`, `ask_patterns`, `ask_paragraphs`, `profiles`, `hubs`, `exclude_areas` (all optional) |
-| `~/.claude/tracker-machine.json` | This machine's id, label and time zone ([This machine](#this-machine)), and `hub_tokens` ([Hubs (v2)](#hubs-v2)); also `hub_pending` (a Join hub waiting for the hub: hub address, code creation time, expired; never the token), `setup_choice` (the first-start answer: single, create or join) and `new_install` (written once when the file is created: true when no tracker data file existed yet); created by the page server, `install`, `python tracker.py machine` or `hub --add`; never backed up |
+| `~/.claude/tracker-config.json` | Your settings: `areas`, `ignore`, `diff`, `notify`, `notify_after`, `notify_kinds`, `notify_mute`, `ask_patterns`, `ask_paragraphs`, `exclude_areas` (all optional; shown and changed in **⚙ Settings ▾ > Settings**) |
+| `~/.claude/tracker-config.json.last` | The settings as they were before the tracker's last change of `tracker-config.json`: a save, a mute or a Reset on the page, the one-time move of `hubs` and `profiles`, or `areas --suggest --write`. One copy, replaced at each change and only when something changed. **Reset to last** swaps the two files, so a second Reset to last undoes the first. The one-time move and the CLI's `areas --suggest --write` also keep a dated `tracker-config.json.bak-<time>` copy |
+| `~/.claude/tracker-machine.json` | This machine's id, label and time zone ([This machine](#this-machine)), `hub_tokens` ([Hubs (v2)](#hubs-v2)), the hub list `hubs` and the work profiles `profiles`; also `hub_pending` (a Join hub waiting for the hub: hub address, code creation time, expired; never the token), `setup_choice` (the first-start answer: single, create or join) and `new_install` (written once when the file is created: true when no tracker data file existed yet); created by the page server, `install`, `python tracker.py machine` or `hub --add`; never backed up, so deleting it also drops `hubs` and `profiles` (copy them from Connections (never reset) first) |
 | `~/.claude/tracker-hub.json` | [Hub mode](#hub-mode) only: the machines that may send here (label, SHA-256 of the token, the machine id it is bound to), the viewer key, the hub flag (`"hub": true`, set by Create hub, cleared by Stop being a hub) and pending join codes (label, SHA-256, creation time and a short ref, never the token; removed when used, cancelled or expired); written by `python tracker.py hub-serve` and by the page server (Create hub, Stop being a hub, Add a machine, Remove, Make a join code, Cancel and the bound id); never backed up; on Linux / WSL readable only by you |
 | `~/.claude/tracker-hub.lock` | [Hub mode](#hub-mode) only: an empty file that `hub-serve` and the page server lock while they change `tracker-hub.json`; never deleted by the tracker, and no harm when it stays |
 | `~/.claude/tracker-hub-exclude.txt` | [Hub mode](#hub-mode) only, while `exclude_areas` or `ignore` is in use: the path of the `tracker-config.json` that hides rows, so that `/all` shows none of this machine's rows when that file is missing; written and removed by the page server |
@@ -1159,6 +1310,7 @@ Check: `tracker.py hook` no longer appears in `settings.json`, and a new session
 | `~/.claude/sessions/<pid>.json` | Claude Code's own live status (read only; the `.key` files are never opened) |
 | `~/.claude/projects/*/<id>.jsonl` | Claude Code's transcripts: read for titles and artifact links; `/park` and `/close` append the title lines `/rename` writes |
 | `tracker.py` | Hook, installer, session list, the commands' helper (`status`, `mark`, `intents`, `exclude`) |
+| `tracker-config.default.json` | The default settings: what **Reset to default** writes as the whole `tracker-config.json` ([Project areas](#project-areas-optional), Defaults); it never holds `hubs` or `profiles` |
 | `tracker_web.py`, `tracker_page.html`, `tracker_all.html` | Page server, the page, and the merged page `/all` of [hub mode](#hub-mode) |
 | `tracker_snapshot.py` | Builds the snapshot sent to hubs ([Hubs (v2)](#hubs-v2)); no network |
 | `tracker_push.py` | Sends the snapshot to each hub with a token: the only code that connects to a hub, with Join hub's one reachability check |
@@ -1217,7 +1369,10 @@ opening a browser.
   hub's own files, which would make that machine a second hub that accepts the real hub's tokens and viewer key. On
   that machine delete `tracker-machine.json`, `tracker-hub.json`, `tracker-hub-snapshots.json`, `tracker-hub.lock` and
   `tracker-hub-exclude.txt` in `~/.claude` (the last three may not be there), then press **⚙ Settings ▾ > Restart
-  server** on its page so it stops being a hub. Then run the `python tracker.py hub --add ... --token ...` command from
+  server** on its page so it stops being a hub. `tracker-machine.json` also holds this machine's `hubs` and `profiles`,
+  and the backup does not hold them: copy them from **⚙ Settings ▾ > Settings**, **Connections (never reset)**, first,
+  and save the profiles there again afterwards (the hub comes back with the `hub --add` or Join hub that follows).
+  Then run the `python tracker.py hub --add ... --token ...` command from
   the hub again (or Join hub again on the page): it creates `tracker-machine.json` with a new id. The hub has not used up the token; if you no longer have it, remove the
   machine on the hub and add it again (`hub-serve`). If the message is on the hub itself, the hub is in its own hub
   list: `python tracker.py hub --remove <its address>`.

@@ -167,6 +167,35 @@ def drop_zone_note(node):
     return out, n
 
 
+def drop_row_mute(node):
+    """(a copy of a dump without every kid whose cls holds the class "mutebtn", how many were removed): the row 🔕
+    is the one control plan 05.1-02 adds to each session row (D-19, D-21)."""
+    if not isinstance(node, dict):
+        return node, 0
+    out, n = dict(node), 0
+    if "kids" in node:
+        kids = []
+        for k in node["kids"]:
+            if isinstance(k, dict) and "mutebtn" in str(k.get("cls") or "").split():
+                n += 1
+                continue
+            c, m = drop_row_mute(k)
+            kids.append(c)
+            n += m
+        out["kids"] = kids
+    return out, n
+
+
+def session_rows(node):
+    """How many session rows a dump holds: a dataset.k starting with "session:" and a cls whose first word is "row"."""
+    if not isinstance(node, dict):
+        return 0
+    cls = str(node.get("cls") or "").split()
+    k = str((node.get("dataset") or {}).get("k", ""))
+    n = 1 if cls[:1] == ["row"] and k.startswith("session:") else 0
+    return n + sum(session_rows(c) for c in node.get("kids", []))
+
+
 def merge_base():
     """The commit this branch grew from (main, else origin/main); None when git or the ref is missing, or when it is
     HEAD itself (then the page would be compared with itself)."""
@@ -220,6 +249,9 @@ class PageGolden(unittest.TestCase):
         new_dump, old_dump = run_page(body), run_page(body, old)
         new_dump[0], removed = drop_zone_note(new_dump[0])
         self.assertEqual(removed, 1, "the footer zone note is not in #main exactly once")
+        new_dump[0], removed = drop_row_mute(new_dump[0])
+        self.assertGreater(removed, 0, "the row mute control is not on every session row exactly once")
+        self.assertEqual(removed, session_rows(new_dump[0]), "the row mute control is not on every session row exactly once")
         for n, name in enumerate(("#main", "#counts", "#envs", "#areas")):
             self.assertEqual(new_dump[n], old_dump[n], name + " differs from the merge-base page")
         self.assertEqual(new_dump[4]["kids"], [])          # #profiles stays empty
@@ -569,14 +601,14 @@ class ProfilesSection(unittest.TestCase):
           d.legacy = [{ kind: "legacy", name: "old row", cwd: "C:\\\\demo\\\\old", id: "", artifacts: [], resume: "", batch: false, repos: [] }];
           showSnap(d); return [dump(nameCell("session:a3")), dump(nameCell("session:w1")), dump(nameCell("legacy:old row"))];""")
         tagged, wsl, legacy = r
-        self.assertEqual([k["cls"] for k in tagged["kids"]], ["pin", "nmw", "hidebtn"])
+        self.assertEqual([k["cls"] for k in tagged["kids"]], ["pin", "nmw", "hidebtn", "mutebtn"])
         nmw = tagged["kids"][1]
         self.assertEqual([k["cls"] for k in nmw["kids"]], ["name", "ptag"])
         self.assertEqual(nmw["kids"][0]["kids"], ["session a3"])
         self.assertEqual(nmw["kids"][1]["kids"], ["work"])
         self.assertEqual(nmw["kids"][1]["title"], "work")
-        for cell in (wsl, legacy):
-            self.assertEqual([k["cls"] for k in cell["kids"]], ["pin", "name", "hidebtn"])
+        self.assertEqual([k["cls"] for k in wsl["kids"]], ["pin", "name", "hidebtn", "mutebtn"])
+        self.assertEqual([k["cls"] for k in legacy["kids"]], ["pin", "name", "hidebtn"])
 
     def test_no_profile_tag_without_two_profiles(self):
         r = self.run_js("""const out = [];

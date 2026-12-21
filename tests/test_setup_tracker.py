@@ -138,13 +138,13 @@ class Tracer(Home):
         self.assertEqual(code, 0)
         self.assertNotIn("hub_pending", self.read(self.mfile))
         self.assertEqual(self.read(self.mfile)["hub_tokens"], {A: TB})
-        removed = [f"Removed {A} from {self.cfile}.", f"Removed the token for {A} from {self.mfile}."]
+        removed = [f"Removed {A} from {self.mfile}.", f"Removed the token for {A} from {self.mfile}."]
         self.machine(hub_tokens={A: TJ}, hub_pending=pending)
         self.config({"hubs": [{"url": A}]})
         code, out = self.call("hub", "--remove", A)
         self.assertEqual(code, 0)
         self.assertEqual(out.splitlines(), removed)
-        self.assertEqual(self.read(self.cfile)["hubs"], [])
+        self.assertEqual(self.read(self.mfile)["hubs"], [])
         self.assertEqual(self.read(self.mfile)["hub_tokens"], {})
         self.assertNotIn("hub_pending", self.read(self.mfile))
         # a join made from the page
@@ -154,8 +154,9 @@ class Tracer(Home):
         self.assertEqual(u, A)
         self.assertEqual(self.need("hub_store")(u, TJ, pending=C1), ("added", ""))
         self.assertEqual(self.read(self.mfile), {"id": MID, "label": "office laptop", "timezone": "UTC",
-                                                 "hub_tokens": {A: TJ}, "hub_pending": pending})
-        self.assertEqual(self.read(self.cfile)["hubs"], [{"url": A}])
+                                                 "hub_tokens": {A: TJ}, "hub_pending": pending,
+                                                 "hubs": [{"url": A}]})
+        self.assertEqual(self.read(self.mfile)["hubs"], [{"url": A}])
         self.assertEqual(read_bytes(self.mfile).decode("utf-8").count(TJ), 1)
         self.assertNotIn(TJ, read_bytes(self.cfile).decode("utf-8"))
         code, out = self.call("hub")
@@ -165,7 +166,7 @@ class Tracer(Home):
         code, out = self.call("hub", "--remove", A)
         self.assertEqual(code, 0)
         self.assertEqual(out.splitlines(), removed)
-        self.assertEqual(self.read(self.cfile)["hubs"], [])
+        self.assertEqual(self.read(self.mfile)["hubs"], [])
         self.assertEqual(self.read(self.mfile)["hub_tokens"], {})
         self.assertNotIn("hub_pending", self.read(self.mfile))
         self.assertNotIn(TJ, self.log_text())
@@ -175,7 +176,7 @@ class Tracer(Home):
         self.assertEqual(self.call("hub", "--add", A, "--token", TA)[0], 0)
         unstore, store = self.need("hub_unstore"), self.need("hub_store")
         self.assertEqual(unstore(A), (True, ""))
-        self.assertEqual(self.read(self.cfile)["hubs"], [])
+        self.assertEqual(self.read(self.mfile)["hubs"], [])
         self.assertEqual(self.read(self.mfile)["hub_tokens"], {})
         before = self.state()
         self.assertEqual(unstore(A), (False, ""))
@@ -192,11 +193,11 @@ class Tracer(Home):
         outcome, problem = store(A, TA)
         self.assertEqual(problem, "")
         self.assertIn(outcome, ("added", "already"))
-        self.assertEqual(self.read(self.cfile)["hubs"], [{"url": A}])
+        self.assertEqual(self.read(self.mfile)["hubs"], [{"url": A}])
         self.assertEqual(self.read(self.mfile)["hub_tokens"], {A: TA})
         self.assertNotIn("hub_pending", self.read(self.mfile))
         self.assertEqual(unstore(A), (True, ""))
-        self.assertEqual(self.read(self.cfile)["hubs"], [])
+        self.assertEqual(self.read(self.mfile)["hubs"], [])
         self.assertEqual(self.read(self.mfile)["hub_tokens"], {})
 
     def test_cli_lines_unchanged(self):
@@ -208,7 +209,7 @@ class Tracer(Home):
             return code, out.splitlines()
         self.assertEqual(run("hub", "--add", A, "--token", TA), (0, [ADD_LINE(A, "0001")]))
         self.assertEqual(run("hub", "--add", A, "--token", TA), (0, [f"Already configured: {A}"]))
-        self.assertEqual(run("hub", "--remove", A), (0, [f"Removed {A} from {self.cfile}.",
+        self.assertEqual(run("hub", "--remove", A), (0, [f"Removed {A} from {self.mfile}.",
                                                         f"Removed the token for {A} from {self.mfile}."]))
         self.assertEqual(run("hub", "--remove", A), (0, [f"Not configured: {A}"]))
         os.remove(self.mfile)
@@ -284,7 +285,7 @@ class MachineLock(SlowWrite):
         self.assertEqual(info["hub_tokens"], {A: TA, B: TB})
         self.assertEqual(info["hub_pending"], {A: {"created": C1, "expired": False},
                                                B: {"created": C2, "expired": False}})
-        self.assertEqual(sorted(h["url"] for h in self.read(self.cfile)["hubs"]), sorted([A, B]))
+        self.assertEqual(sorted(h["url"] for h in self.read(self.mfile)["hubs"]), sorted([A, B]))
         self.assertEqual(r, [("added", ""), ("added", "")])
         self.assertEqual([n for n in self.files() if n.endswith(".tmp")], [])
 
@@ -325,7 +326,7 @@ class PendingJoin(Home):
         info = self.read(self.mfile)
         self.assertEqual(info["hub_pending"], {B: {"created": C2, "expired": False}})
         self.assertEqual(info["hub_tokens"], {A: TJ, B: TB})
-        self.assertEqual([h["url"] for h in self.read(self.cfile)["hubs"]], [A, B])
+        self.assertEqual([h["url"] for h in self.read(self.mfile)["hubs"]], [A, B])
         self.assertEqual(clear(B), "")
         self.assertNotIn("hub_pending", self.read(self.mfile))
         self.assertEqual(pend(), {})
@@ -339,7 +340,7 @@ class PendingJoin(Home):
         self.config({"hubs": [{"url": B}]})
         store(A, TJ, pending=C1)
         self.assertEqual(expire(A), "")
-        self.assertEqual(self.read(self.cfile)["hubs"], [{"url": B}])
+        self.assertEqual(self.read(self.mfile)["hubs"], [{"url": B}])
         info = self.read(self.mfile)
         self.assertEqual(info["hub_tokens"], {B: TB})
         self.assertEqual(info["hub_pending"], {A: {"created": C1, "expired": True}})
@@ -372,7 +373,7 @@ class PendingJoin(Home):
         before = self.state()
         self.assertEqual(expire(A), "")
         self.assertEqual(self.state(), before)
-        self.assertEqual(self.read(self.cfile)["hubs"], [{"url": A}])
+        self.assertEqual(self.read(self.mfile)["hubs"], [{"url": A}])
         self.assertEqual(self.read(self.mfile)["hub_tokens"], {A: TA})
 
     def test_new_code_and_leave_after_expiry(self):
@@ -382,7 +383,7 @@ class PendingJoin(Home):
         store(A, TJ, pending=C1)
         expire(A)
         self.assertEqual(store(A, TA, pending=C2), ("added", ""))
-        self.assertEqual(self.read(self.cfile)["hubs"], [{"url": A}])
+        self.assertEqual(self.read(self.mfile)["hubs"], [{"url": A}])
         info = self.read(self.mfile)
         self.assertEqual(info["hub_tokens"], {A: TA})
         self.assertEqual(info["hub_pending"], {A: {"created": C2, "expired": False}})

@@ -367,12 +367,12 @@ class HubConfig(HubHome):
         self.assertEqual(tracker.hub_list({"hubs": [{"url": B}]}),
                          [{"url": B, "host": "office-laptop", "token": None}])
 
-    def test_hub_list_without_hubs_reads_no_machine_file(self):
+    def test_hub_list_without_hubs_reads_the_machine_file(self):
         self.config({"areas": []})
         m = unittest.mock.Mock(return_value=({"id": MID, "hub_tokens": {A: TA}}, ""))
         with unittest.mock.patch.object(tracker, "read_machine", m):
             self.assertEqual(tracker.hub_list(), [])
-        m.assert_not_called()
+        m.assert_called()
 
 
 class HubCommand(HubHome):
@@ -384,7 +384,8 @@ class HubCommand(HubHome):
         self.assertIn("No hubs configured", r.stdout)
         r = self.run_cli("hub", "--add", "HTTP://Office-Laptop:47321/", "--token", TA)
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-        self.assertEqual(self.read(self.cfile)["hubs"], [{"url": A}])
+        self.assertEqual(self.read(self.mfile)["hubs"], [{"url": A}])
+        self.assertEqual(self.read(self.cfile), {})
         info = self.read(self.mfile)
         self.assertEqual(info["hub_tokens"], {A: TA})
         self.assertRegex(info["id"], "^[0-9a-f]{32}$")
@@ -401,7 +402,8 @@ class HubCommand(HubHome):
         self.assertEqual(tracker.hub_list(), [{"url": A, "host": "office-laptop", "token": TA}])
         r = self.run_cli("hub", "--remove", A)
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-        self.assertEqual(self.read(self.cfile)["hubs"], [])
+        self.assertEqual(self.read(self.mfile)["hubs"], [])
+        self.assertEqual(self.read(self.cfile), {})
         after = self.read(self.mfile)
         self.assertFalse(any(tracker.hub_url(k) == A for k in after.get("hub_tokens", {})))
         self.assertEqual([after[k] for k in ("id", "label", "timezone")],
@@ -492,9 +494,11 @@ class HubCommand(HubHome):
 
     def test_add_accepts_an_empty_object_config(self):
         self.config({})
+        before = read_bytes(self.cfile)
         code, _ = self.call("hub", "--add", A, "--token", TA)
         self.assertEqual(code, 0)
-        self.assertEqual(self.read(self.cfile)["hubs"], [{"url": A}])
+        self.assertEqual(self.read(self.mfile)["hubs"], [{"url": A}])
+        self.assertEqual(read_bytes(self.cfile), before)
 
     def test_add_creates_the_machine_file(self):
         code, _ = self.call("hub", "--add", A, "--token", TA)
@@ -510,7 +514,7 @@ class HubCommand(HubHome):
         code, _ = self.call("hub", "--add", A, "--token", TA)
         self.assertEqual(code, 0)
         info = self.read(self.mfile)
-        self.assertEqual(list(info), ["id", "label", "timezone", "x2", "hub_tokens"])
+        self.assertEqual(list(info), ["id", "label", "timezone", "x2", "hub_tokens", "hubs"])
         self.assertEqual((info["id"], info["label"], info["timezone"], info["x2"]), (MID, "office laptop", "UTC", 1))
         self.assertEqual(info["hub_tokens"], {B: TB, A: TA})
 
@@ -522,20 +526,22 @@ class HubCommand(HubHome):
         code, _ = self.call("hub", "--add", A, "--token", TA)
         self.assertEqual(code, 0)
         new = self.read(self.cfile)
-        self.assertEqual(new["hubs"], [{"url": B, "note": "keep"}, "junk", {"url": A}])
-        self.assertEqual({k: v for k, v in new.items() if k != "hubs"}, {k: v for k, v in old.items() if k != "hubs"})
+        self.assertEqual(self.read(self.mfile)["hubs"], [{"url": B, "note": "keep"}, "junk", {"url": A}])
+        self.assertEqual(new, {k: v for k, v in old.items() if k != "hubs"})
         self.assertEqual(len(self.baks()), 1)
         self.assertEqual(read_bytes(os.path.join(self.home, self.baks()[0])), before)
 
     def test_add_replaces_a_hubs_value_that_is_not_a_list(self):
         self.config({"hubs": 5})
         self.assertEqual(self.call("hub", "--add", A, "--token", TA)[0], 0)
-        self.assertEqual(self.read(self.cfile)["hubs"], [{"url": A}])
+        self.assertEqual(self.read(self.mfile)["hubs"], [{"url": A}])
+        self.assertNotIn("hubs", self.read(self.cfile))
 
     def test_add_converts_a_bare_string_entry_in_place(self):
         self.config({"hubs": ["HTTP://Office-Laptop:47321"]})
         self.assertEqual(self.call("hub", "--add", A, "--token", TA)[0], 0)
-        self.assertEqual(self.read(self.cfile)["hubs"], [{"url": A}])
+        self.assertEqual(self.read(self.mfile)["hubs"], [{"url": A}])
+        self.assertNotIn("hubs", self.read(self.cfile))
 
     # ---- idempotency
 
@@ -552,7 +558,7 @@ class HubCommand(HubHome):
         cfg_before = read_bytes(self.cfile)
         code, text = self.call("hub", "--add", "HTTP://OFFICE-LAPTOP:47321/", "--token", TB)
         self.assertEqual(code, 0, text)
-        self.assertEqual(self.read(self.cfile)["hubs"], [{"url": A}])
+        self.assertEqual(self.read(self.mfile)["hubs"], [{"url": A}])
         self.assertEqual(read_bytes(self.cfile), cfg_before)
         self.assertEqual(self.read(self.mfile)["hub_tokens"], {A: TB})
 
@@ -578,12 +584,12 @@ class HubCommand(HubHome):
         self.machine(hub_tokens={A: TA, B: TB})
         code, text = self.call("hub", "--remove", A)
         self.assertEqual(code, 0, text)
-        self.assertEqual(self.read(self.cfile)["hubs"], [{"url": B}])
+        self.assertEqual(self.read(self.mfile)["hubs"], [{"url": B}])
         info = self.read(self.mfile)
         self.assertEqual(info["hub_tokens"], {B: TB})
         self.assertEqual((info["id"], info["label"], info["timezone"]), (MID, "office laptop", "UTC"))
         lines = text.splitlines()
-        self.assertTrue(any(self.cfile in l for l in lines), text)
+        self.assertFalse(any(self.cfile in l for l in lines), text)
         self.assertTrue(any(self.mfile in l for l in lines), text)
         self.assertNotIn(TA, text)
 
@@ -593,14 +599,15 @@ class HubCommand(HubHome):
         before = read_bytes(self.cfile)
         self.assertEqual(self.call("hub", "--remove", A)[0], 0)
         self.assertEqual(self.read(self.mfile)["hub_tokens"], {})
-        self.assertEqual(read_bytes(self.cfile), before)
-        self.assertEqual(self.baks(), [])
+        self.assertEqual(self.read(self.mfile)["hubs"], [])
+        self.assertEqual(self.read(self.cfile), {})
+        self.assertEqual(len(self.baks()), 1)
+        self.assertEqual(read_bytes(os.path.join(self.home, self.baks()[0])), before)
 
-    def test_remove_only_a_hub_entry_creates_no_machine_file(self):
+    def test_remove_only_a_hub_entry_moves_it_first(self):
         self.config({"hubs": [{"url": A}]})
         self.assertEqual(self.call("hub", "--remove", A)[0], 0)
-        self.assertEqual(self.read(self.cfile)["hubs"], [])
-        self.assertFalse(os.path.exists(self.mfile))
+        self.assertEqual(self.read(self.mfile)["hubs"], [])
 
     def test_remove_with_unreadable_machine_file(self):
         self.config({"hubs": [{"url": A}]})
@@ -608,7 +615,7 @@ class HubCommand(HubHome):
         before = read_bytes(self.mfile)
         code, text = self.call("hub", "--remove", A)
         self.assertEqual(code, 1)
-        self.assertEqual(self.read(self.cfile)["hubs"], [])
+        self.assertEqual(self.read(self.cfile)["hubs"], [{"url": A}])
         self.assertTrue(any("Cannot read" in l and self.mfile in l for l in text.splitlines()), text)
         self.assertEqual(read_bytes(self.mfile), before)
 
@@ -643,7 +650,8 @@ class HubCommand(HubHome):
         self.assertEqual(self.call("hub", "--remove", A)[0], 0)
         cfg = tracker.read_config()
         self.assertEqual(cfg["areas"][0]["name"], "w\u00f6rk")
-        self.assertEqual(cfg["hubs"], [])
+        self.assertNotIn("hubs", cfg)
+        self.assertEqual(self.read(self.mfile)["hubs"], [])
 
     def test_importing_tracker_loads_no_other_tracker_module(self):
         code = ("import sys; sys.path.insert(0, sys.argv[1]); import tracker; "
@@ -688,7 +696,7 @@ class HubCommand(HubHome):
         cfg, info = self.read(self.cfile), self.read(self.mfile)
         self.assertIsInstance(cfg, dict)
         self.assertEqual((info["id"], info["label"], info["timezone"]), (MID, "office laptop", "UTC"))
-        for h in cfg.get("hubs", []):
+        for h in info.get("hubs", []):
             self.assertIn(h, ({"url": A}, {"url": B}))
         self.assertFalse(any(n.endswith(".tmp") for n in self.files()))
         tracker.hub_list()
