@@ -316,7 +316,8 @@ python tracker.py uninstall            # remove the hook and the session command
   then exits 3), a red box at the top of the page shows its warning until you dismiss it.
 - **⚙ Settings ▾** (in the bar above the list, after the checkboxes) opens one menu with the colour theme (Light,
   System or Dark; the current one is ticked), what **Last active** shows, **Hub setup** (connect machines:
-  [Hub mode](#hub-mode), [Hubs (v2)](#hubs-v2)), and the server's **Restart server** and
+  [Hub mode](#hub-mode), [Hubs (v2)](#hubs-v2)), **Region** (this machine's time zone, see
+  [This machine](#this-machine)), and the server's **Restart server** and
   **Stop server**. **System** (the
   default) follows the browser's light/dark mode, which by default is the Windows setting; Light or Dark is saved
   in this browser only. Opening or closing a row slides its details, with no animation when Windows animation
@@ -457,6 +458,19 @@ wide, as Where is today). Dismiss writes into the row's own folder; comments and
 `python tracker.py machine` create it; the id never changes. The label starts as the computer name, and the time
 zone as `"UTC"` on Windows (the system zone on Linux). `python tracker.py machine --label "office laptop"` and
 `--timezone Asia/Singapore` change them. Backup never copies this file. Deleting it gives this machine a new id.
+
+On the page, **⚙ Settings ▾ > Region** shows and changes the time zone (the Region): pick a zone from the list, type a
+name such as `Europe/London`, or press **Use this browser's zone**. A name that is not a zone, or one this browser cannot show, is
+refused and nothing is written. Every time on the page is shown in the Region, and the footer names it (`times in Asia/Singapore`); an empty
+or unknown Region shows UTC, and the footer says why.
+
+The first page load sets the Region from the browser's zone when nobody chose one, so a Windows machine does not
+switch to UTC after this update. From this version on, a save in Settings ▾ > Region or `python tracker.py machine
+--timezone` counts as a choice, and the browser never changes the Region after that. A machine file with no such
+mark (from before this version, or new) counts as chosen when it holds a zone other than `UTC` and other than the
+system's own zone (Linux and WSL start from it), so the first page load never replaces a zone set with `machine
+--timezone`. A file holding `UTC` or the system zone with no mark is filled from the browser once. The Region
+stays changeable in **⚙ Settings ▾ > Region**.
 
 ### Check a work profile
 
@@ -917,7 +931,9 @@ opens it.
 - The page is read-only. Its only button copies a row's resume command, and names the machine to run it on:
   `Copy resume (home desktop)`. A command that holds a control character or a line break shows `Not copyable: it has a
   control character` instead, because many terminals run a pasted line break at once; point at it to see the command.
-- The list reloads every 30 s. Times are in the browser's time zone.
+- The list reloads every 30 s. Times are in the viewing browser's time zone; the footer names it and the hub's Region
+  (`Hub: Asia/Singapore`). A row from a machine whose clock shows another time also shows that machine's time and city
+  (`14:05 London`), with its full zone and UTC offset when you point at it.
 
 **Viewer key.** To open `/all` from another machine, print the key on the hub:
 ```powershell

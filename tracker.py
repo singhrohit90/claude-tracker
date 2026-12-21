@@ -381,6 +381,50 @@ def set_setup_choice(choice):
     return f"Cannot write {p}: {err}" if err else ""
 
 
+TIMEZONE_PROBLEM = "The time zone must be an IANA name such as Asia/Singapore or UTC."
+
+
+def region_chosen(info):
+    """True when the Region of a machine file (a dict) counts as chosen: "timezone_set" is the boolean true, or the
+    file has no "timezone_set" entry (written before this version or by a new install) and holds a valid zone other
+    than a first-run default: "UTC" (Windows) or this system's own zone (Linux/WSL, e.g. Etc/UTC), which ensure_machine
+    writes. Only a person could have set any other zone. An entry that is present and not true is never chosen."""
+    if not isinstance(info, dict):
+        return False
+    if "timezone_set" in info:
+        return info["timezone_set"] is True
+    zone = info.get("timezone")
+    if not isinstance(zone, str) or zone == "UTC" or not valid_timezone(zone):
+        return False
+    try:
+        return zone != system_timezone()
+    except Exception:
+        return True
+
+
+def set_timezone(zone, seed=False):
+    """Set the Region: tracker-machine.json "timezone". Returns (outcome, problem): outcome "written", "same",
+    "chosen" or "" (a problem). A write also sets "timezone_set" to true, the mark that the Region was chosen. A seed
+    (the page's first-load fill from the browser's zone) writes only while the Region was not chosen and returns
+    "chosen" otherwise (see region_chosen: the mark is true, or a file without the mark holds a zone other than
+    "UTC" and the system zone); the value already stored with the mark already true writes nothing ("same"). It is read inside the lock
+    that guards the write. Never creates the machine file.
+    Every other key and its order stay; the problem never echoes the input."""
+    if not valid_timezone(zone):
+        return "", TIMEZONE_PROBLEM
+    p = machine_path()
+    with _machine_lock:   # the read-modify-write; calls nothing else that takes the lock
+        info, why = read_machine()
+        if info is None:
+            return "", f"Cannot read {p} ({why or 'it does not exist'})."
+        if seed and region_chosen(info):
+            return "chosen", ""
+        if not seed and info.get("timezone_set") is True and info.get("timezone") == zone:
+            return "same", ""
+        err = _write_machine(dict(info, timezone=zone, timezone_set=True))
+    return ("", f"Cannot write {p}: {err}") if err else ("written", "")
+
+
 def first_run_due(hub_on, cfg=None):
     """True when the page should offer the one-time first-run choice: hub mode off, no hub in tracker-config.json
     (cfg, when given, is used instead of reading the file), a usable machine file with no recorded choice, and a
@@ -1790,7 +1834,8 @@ MACHINE_USAGE = "usage: python tracker.py machine [--label <name>] [--timezone <
 
 def cmd_machine(args):
     """machine [--label L] [--timezone Z]: show this machine's id, label and time zone (tracker-machine.json in the
-    default folder, created here once if missing), or change the label and the time zone. The id never changes."""
+    default folder, created here once if missing), or change the label and the time zone. The id never changes.
+    --timezone also marks the Region as chosen ("timezone_set"), so the page never seeds over it."""
     want = {}
     i = 0
     while i < len(args):
@@ -1825,6 +1870,7 @@ def cmd_machine(args):
         new["label"] = want["--label"]
     if "--timezone" in want:
         new["timezone"] = want["--timezone"]
+        new["timezone_set"] = True   # a chosen Region: the page's first-load seed never replaces it
     if new != info:
         err = _write_machine(new)   # same bytes as before; unique temp file, 0600 on POSIX (it may hold hub tokens)
         if err:

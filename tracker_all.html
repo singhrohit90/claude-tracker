@@ -41,6 +41,8 @@ gap:6px;align-items:center;padding:8px 8px}
 .sig{min-width:0;white-space:normal;overflow-wrap:anywhere;font-size:12px;color:var(--muted)}
 .dir{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:12px;color:var(--muted);font-family:var(--mono)}
 .when{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:12px;color:var(--muted)}
+/* The sender's time sits on a second line of the Last active cell and is cut there, so the shown time keeps its whole line. */
+.sender{display:block;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .copy{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .nocopy{display:block;white-space:normal;overflow-wrap:anywhere;font-size:12px;color:var(--warn)}
 .line>.dir{display:none}
@@ -74,10 +76,27 @@ const off=new Set();                   // keys of the machines whose chip is unt
 const $=s=>document.querySelector(s);
 const str=v=>typeof v==="string"?v:"",isObj=v=>v!==null&&typeof v==="object"&&!Array.isArray(v);
 function el(tag,cls,text){const e=document.createElement(tag);if(cls)e.className=cls;if(text!=null)e.textContent=text;return e}
-// Times in this browser's zone; "" for a missing or unreadable one.
+// Times in this browser's zone, or in the zone given as the second argument; "" for a missing or unreadable time.
 function date(iso){const d=new Date(str(iso)||NaN);return isNaN(d)?null:d}
-function clock(iso){const d=date(iso);return d?d.toLocaleDateString(undefined,{day:"numeric",month:"short"})+" "+d.toLocaleTimeString([],{hour:"2-digit",minute:"2-digit"}):""}
-function full(iso){const d=date(iso);return d?d.toLocaleString():""}
+function clock(iso,zone){const d=date(iso),z=zone?{timeZone:zone}:{};
+ return d?d.toLocaleDateString(undefined,{day:"numeric",month:"short",...z})+" "+d.toLocaleTimeString([],{hour:"2-digit",minute:"2-digit",...z}):""}
+function full(iso,zone){const d=date(iso);return d?d.toLocaleString(undefined,zone?{timeZone:zone}:undefined):""}
+// The zone this browser shows times in, read on every render and never kept; "" when it names none.
+function viewerZone(){try{return str(Intl.DateTimeFormat().resolvedOptions().timeZone)}catch(e){return ""}}
+// Europe/London -> London, America/Argentina/Buenos_Aires -> Buenos Aires
+function cityOf(zone){return zone.split("/").pop().replace(/_/g," ")}
+// UTC+0, UTC+5:30, UTC-10: the fixed locale en-US keeps the label the same in every browser; "" when it cannot be read.
+function utcOffset(d,zone){try{const p=new Intl.DateTimeFormat("en-US",{timeZone:zone,timeZoneName:"shortOffset"}).formatToParts(d)
+  .find(x=>x.type==="timeZoneName");const v=p?p.value.replace(/^GMT/,"UTC"):"";return v==="UTC"?"UTC+0":v}catch(e){return ""}}
+// Whether this browser can format in `zone`; each distinct zone is tried once per render (the cache is made in render).
+function zoneUsable(zone,cache){if(typeof zone!=="string"||!zone)return false;if(cache.has(zone))return cache.get(zone);
+ let ok=true;try{new Intl.DateTimeFormat(undefined,{timeZone:zone})}catch(e){ok=false}cache.set(zone,ok);return ok}
+// What the clock of the sending machine read: null for a missing or unusable zone, and when it reads the same as the
+// shown time (the two formatted strings are compared, never the zone names): one time is shown then.
+function senderTime(iso,zone,cache){const d=date(iso);if(!d||!zoneUsable(zone,cache))return null;
+ try{if(clock(iso,zone)===clock(iso))return null;const city=cityOf(zone),off=utcOffset(d,zone);
+  return{text:" · "+d.toLocaleTimeString([],{hour:"2-digit",minute:"2-digit",timeZone:zone})+" "+city,
+   tip:city+": "+full(iso,zone)+" ("+zone+(off?", "+off:"")+")"}}catch(e){return null}}
 let toastT;function toast(m){const t=$("#toast");t.textContent=m;t.classList.add("show");clearTimeout(toastT);toastT=setTimeout(()=>t.classList.remove("show"),Math.max(1800,Math.min(12000,m.length*70)))}
 // A control character or a line or paragraph separator: many terminals run a pasted line break at once, so a resume text
 // holding one gets no copy button. spell() makes such a character visible.
@@ -94,11 +113,12 @@ function key(b,n){return typeof b.id==="string"?"id:"+b.id:"pos:"+n}
 // The usable blocks of an answer, each with its filter key, a label to show and its usable rows.
 function blocks(d){return d.machines.filter(isObj).map((b,n)=>({...b,key:key(b,n),label:str(b.label)||"(unnamed machine)",
  rows:Array.isArray(b.rows)?b.rows.filter(isObj):[]}))}
-function rowLine(b,r){const l=el("div","line"+(b.stale===true?" stale":"")),cell=(cls,text,title)=>{const c=el("span",cls,text);if(title)c.title=title;l.append(c);return c};
+function rowLine(b,r,zc){const l=el("div","line"+(b.stale===true?" stale":"")),cell=(cls,text,title)=>{const c=el("span",cls,text);if(title)c.title=title;l.append(c);return c};
  const mach=b.label+(str(r.profile)?" · "+r.profile:""),name=str(r.name)||"(no name)",at=lastActive(r);
  cell("mach",mach,mach);cell("name",name,name);
  const sig=cell("sig");if(r.asks===true)sig.append(el("span","ask","❓ asks you")," · ");sig.append(stateText(r));sig.title=sig.textContent;
- cell("dir",str(r.cwd),str(r.cwd));cell("when",clock(at),full(at));
+ cell("dir",str(r.cwd),str(r.cwd));const w=cell("when",clock(at),full(at)),sn=senderTime(at,b.timezone,zc);
+ if(sn){w.title=full(at)+"\n"+sn.tip;w.append(el("span","sender",sn.text))}
  const c=cell("copy"),resume=str(r.resume);
  if(CONTROL.test(resume)){const x=el("span","nocopy","Not copyable: it has a control character");
   x.title="The resume command from "+b.label+" holds a control character, such as a line break, which a terminal could run: "+spell(resume);c.append(x)}
@@ -117,7 +137,7 @@ function renderChips(list){const bar=$("#machines"),was=bar.contains(document.ac
   c.append(i,m,el("b",null,b.rows.length));
   if(stale)c.append(el("span","lc","last contact "+(clock(b.last_contact)||"unknown")));return c}));
  if(focus)focus.focus()}   // the bar is rebuilt on every tick and poll: keep the keyboard where it was
-function render(){const list=blocks(data),out=[];renderChips(list);
+function render(){const list=blocks(data),out=[],zc=new Map();renderChips(list);
  for(const b of list)if(str(b.problem))out.push(el("div","problem",b.label+": "+b.problem));
  // The hub reads its own WSL sessions only while its main page is open with the WSL box ticked (approved as is).
  const me=list.find(b=>b.own===true);
@@ -125,10 +145,12 @@ function render(){const list=blocks(data),out=[];renderChips(list);
   +" read only while the main sessions page on that machine is open with its WSL box ticked, and leave this list about"
   +" 3 minutes after it closes."));
  for(const[g,head]of GROUPS){const s=el("section"),box=el("div","list"),found=[];let total=0;
-  for(const b of list)for(const r of b.rows)if(r.group===g){total++;if(!off.has(b.key))found.push(rowLine(b,r))}
+  for(const b of list)for(const r of b.rows)if(r.group===g){total++;if(!off.has(b.key))found.push(rowLine(b,r,zc))}
   if(found.length)box.append(colHead(),...found);else box.append(el("div","empty",total?"No match for the filter.":"None."));
   s.append(el("h2",null,head+" ("+(found.length<total?found.length+" of ":"")+total+")"),box);out.push(s)}
- const at=date(data.generated);out.push(el("div","foot",(at?"Updated "+at.toLocaleTimeString()+" · ":"")+"refreshes every 30 s"));
+ const at=date(data.generated),hub=me?str(me.timezone):"";
+ out.push(el("div","foot",(at?"Updated "+at.toLocaleTimeString()+" · ":"")+"times in "+(viewerZone()||"this browser's zone")
+  +(hub?" · Hub: "+hub:"")+" · refreshes every 30 s"));
  $("#main").replaceChildren(...out)}
 // The viewer key was turned into a cookie when this page was served: take it out of the address bar.
 function dropKey(){const p=new URLSearchParams(location.search);if(!p.has("key"))return;p.delete("key");const rest=p.toString();

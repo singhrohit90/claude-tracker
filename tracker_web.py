@@ -21,7 +21,8 @@ unless the page's WSL box is unticked); the only writes are the Dismiss buttons,
 until dismissed), tracker-machine.json (this machine's id, label and time zone: created once at start, after the
 port is bound, in the default Claude folder when it does not exist; Join hub, Leave hub, the pending-join upkeep and
 the first-run choice change its "hub_tokens", "hub_pending" and "setup_choice", and Join and Leave change "hubs" in
-tracker-config.json), in hub mode through
+tracker-config.json; Settings > Region (POST /api/timezone, like `tracker.py machine --timezone`) changes its
+"timezone", the Region, and sets its "timezone_set" (chosen)), in hub mode through
 tracker_hub the latest snapshot of each machine (tracker-hub-snapshots.json: read at start, flushed on stop and
 restart), the hub file tracker-hub.json (the hub flag, machines added or removed on the page, join codes, and the machine
 a token belongs to: machine_id, through tracker_hub under the lock file tracker-hub.lock) and the
@@ -61,7 +62,11 @@ minutes plus the 2-minute clock allowance. Join hub also takes a join code made 
 hub's address and the code): it probes the line's addresses at once, sends one check push with that token before it
 stores anything, and then stores the hub and token with no pending join and no code to paste back. POST /api/hub/leave
 removes a hub like `tracker.py hub --remove`; POST /api/setup-choice records the first-run choice ("setup_choice"),
-which /api/sessions offers ("first_run") on a new install's first start until it is answered. With no tokened hub (and
+which /api/sessions offers ("first_run") on a new install's first start until it is answered. GET /api/sessions and GET /api/setup carry the Region as stored ("timezone", "" when
+there is none) and "timezone_set" (true only when a person, or the one seed, chose it); POST /api/timezone writes it
+after tracker.valid_timezone accepts the name, never creates the file, needs the page token like every page action,
+and with "seed": true writes only while the Region was not chosen (409 otherwise), which the page uses once on its
+first load. With no tokened hub (and
 no Join hub since the server started) there is no push thread and no connection. Nothing else
 calls out, starts or ends a process, except one read-only firewall product query (Windows PowerShell, Security Center,
 through tracker.firewall_line), run at most once per server run when the Hub setup screen of a hub is read. Runs until log-off or the page's Stop server button (POST /api/stop). If a tracker page is already
@@ -110,6 +115,10 @@ SETUP_ACCEPT_NOT_HUB = ("Only a hub accepts a pairing code: press Create hub on 
                         "wait for the restart), then paste the code again.")
 SETUP_TURN_OFF = " Restart the page server (Settings > Restart server) to turn hub mode off."
 SETUP_ERROR = "error, see tracker.log"
+REGION_BAD_BODY = 'The request must be {"timezone": "<Area/City or UTC>"}.'
+REGION_SET = "Region set to {zone}."
+REGION_SAME = "Region is already {zone}."
+REGION_CHOSEN = "The Region was already chosen, so this browser's zone was not saved."
 SETUP_BAD_ADDRESS = "Not a hub address: type the computer name that Hub setup on the hub shows, or http://<name>:<port>."
 SETUP_NO_MACHINE = ("This machine has no usable tracker-machine.json: restart the page server (Settings > Restart "
                     "server), then try again.")
@@ -1829,6 +1838,7 @@ class Handler(BaseHTTPRequestHandler):
             snap = snapshot("all=1" in query.split("&"), wsl)
             if FIRST_RUN and t.setup_choice() is None:   # a new install's first run offers the setup choice once
                 snap["first_run"] = True
+            snap.update(region())   # the Region as stored and whether it was chosen (D-06, D-23): not in snapshot()
             return self._send(200, json.dumps(snap, default=str))
         if route == "/api/status":
             return self._send(200, json.dumps(t.live_status(wsl=wsl)))
@@ -1846,7 +1856,7 @@ class Handler(BaseHTTPRequestHandler):
     SETUP_POSTS = {"/api/hub/create": "_hub_create", "/api/hub/stop": "_hub_stop", "/api/hub/code": "_hub_code",
                    "/api/hub/cancel": "_hub_cancel", "/api/hub/accept": "_hub_accept",
                    "/api/hub/remove": "_hub_remove", "/api/hub/join": "_hub_join", "/api/hub/leave": "_hub_leave",
-                   "/api/setup-choice": "_setup_choice"}
+                   "/api/setup-choice": "_setup_choice", "/api/timezone": "_set_timezone"}
 
     def _restart(self, change=None, note=""):
         """(code, answer) of a restart request, shared by Restart server and the hub flag routes. An open diff run
@@ -2075,6 +2085,29 @@ class Handler(BaseHTTPRequestHandler):
         if problem:
             return 400, {"ok": False, "message": problem}
         return 200, {"ok": True}
+
+    def _set_timezone(self, raw):
+        """Set the Region (D-07): {"timezone": "<Area/City or UTC>"}, plus "seed": true for the page's first-load fill
+        (D-23: refused with 409 once the Region was chosen); answers carry only a zone that passed."""
+        body = self._body(raw)
+        if body is None or not isinstance(body.get("timezone"), str):
+            return 400, {"ok": False, "message": REGION_BAD_BODY}
+        if "seed" in body and body["seed"] is not True:   # only the boolean true is a seed
+            return 400, {"ok": False, "message": REGION_BAD_BODY}
+        zone = body["timezone"]
+        seed = body.get("seed") is True
+        outcome, problem = t.set_timezone(zone, seed=seed)
+        if problem:
+            return 400, {"ok": False, "message": problem}
+        if outcome == "chosen":
+            return 409, {"ok": False, "message": REGION_CHOSEN}
+        if outcome == "written":   # one plain line per change; the zone passed valid_timezone, so it is safe to log
+            if seed:
+                t.log(f"page server: Region set to {zone} from the browser's zone (first page load)")
+            else:
+                t.log(f"page server: Region set to {zone} from the page")
+        text = REGION_SAME if outcome == "same" else REGION_SET
+        return 200, {"ok": True, "timezone": zone, "message": text.format(zone=zone)}
 
     def _join_with_code(self, fields):
         """Direction A (D-20): the hub made the token. Candidates are the line's addresses; the check push runs BEFORE
@@ -2337,6 +2370,19 @@ def setup_hubs():
     return out
 
 
+def region():
+    """{"timezone", "timezone_set"} for the page GETs (D-06, D-23): the machine file's "timezone" exactly as stored
+    when it is a str, else ""; "timezone_set" true when t.region_chosen(info) (the boolean true, or a file with no mark and a zone other than UTC and the system zone). Never raises, never
+    writes."""
+    try:
+        info = t.read_machine()[0]
+        zone = info.get("timezone") if isinstance(info, dict) else None
+        chosen = t.region_chosen(info)
+        return {"timezone": zone if isinstance(zone, str) else "", "timezone_set": chosen}
+    except Exception:
+        return {"timezone": "", "timezone_set": False}
+
+
 def setup_state():
     """The answer of GET /api/setup: never a token, a hash, a pairing code or the viewer key."""
     pending_upkeep()
@@ -2355,7 +2401,7 @@ def setup_state():
                     "check": f"Test-NetConnection {name} -Port {PORT}",
                     "firewall": _setup_firewall_line() if on else None, "machines": machines, "problem": problem},
             "codes": th.pending_codes()[0], "hubs": setup_hubs(), "first_run": bool(FIRST_RUN and choice is None),
-            "choice": choice}
+            "choice": choice, **region()}
 
 
 # ---------------------------------------------------------------- notifications and the installable app (#15)

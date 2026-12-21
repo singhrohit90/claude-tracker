@@ -153,12 +153,32 @@ def run_page(body, page=None):
             f.write(page if page is not None else page_text())
         with open(s, "w", encoding="utf-8") as f:
             f.write("(async()=>{\n" + PRELUDE_JS + "\n" + body + "\n})()")
-        r = subprocess.run(["node", h, p, s], capture_output=True, text=True, encoding="utf-8", timeout=60)
+        r = subprocess.run(["node", h, p, s], capture_output=True, text=True, encoding="utf-8", timeout=60,
+                           env=dict(os.environ, TZ="UTC"))
     if r.returncode != 0:
         raise AssertionError("node failed: " + r.stderr[-3000:])
     if not r.stdout:
         raise AssertionError("scenario produced no value (a promise that never settles?)")
     return json.loads(r.stdout)
+
+
+def drop_zone_note(node):
+    """(a copy of a dump without every kid whose cls is "zonenote", how many were removed): the footer zone note is
+    the one element the new page adds to #main (plan 05-03, D-19)."""
+    if not isinstance(node, dict):
+        return node, 0
+    out, n = dict(node), 0
+    if "kids" in node:
+        kids = []
+        for k in node["kids"]:
+            if isinstance(k, dict) and k.get("cls") == "zonenote":
+                n += 1
+                continue
+            c, m = drop_zone_note(k)
+            kids.append(c)
+            n += m
+        out["kids"] = kids
+    return out, n
 
 
 # ---------------------------------------------------------------- Check connection (HUB-10)
@@ -785,6 +805,8 @@ class NoHubGolden(unittest.TestCase):
             self.skipTest("merge-base has no tracker_page.html")
         body = GOLDEN_FIXTURE.replace("__V2__", "true" if v2 else "false")
         new, was = run_page(body), run_page(body, old)
+        new["#main"], removed = drop_zone_note(new["#main"])
+        self.assertEqual(removed, 1, "the footer zone note is not in #main exactly once")
         self.assertIn("#bkinfo", was)
         self.assertIn("#main", was)
         for k, v in was.items():

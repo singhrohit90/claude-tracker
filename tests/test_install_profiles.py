@@ -208,7 +208,8 @@ class MachineCommand(TempHome):
         self.assertEqual(self.machine_file()["label"], "y" * 24)
 
     def test_the_same_value_writes_nothing_and_case_is_a_change(self):
-        write_text(self.mfile, json.dumps({"id": MID, "label": "office laptop", "timezone": "UTC"}))
+        write_text(self.mfile, json.dumps({"id": MID, "label": "office laptop", "timezone": "UTC",
+                                           "timezone_set": True}))
         before, mtime = read_bytes(self.mfile), os.stat(self.mfile).st_mtime_ns
         time.sleep(0.05)
         for a in (["--label", "office laptop"], ["--label", " office laptop "], ["--timezone", "UTC"]):
@@ -231,7 +232,7 @@ class MachineCommand(TempHome):
             files.append(read_bytes(f))
         self.assertEqual(files[0], files[1])
         got = json.loads(files[0].decode("utf-8"))
-        self.assertEqual(list(got), ["id", "label", "timezone", "x2"])
+        self.assertEqual(list(got), ["id", "label", "timezone", "x2", "timezone_set"])
         self.assertEqual((got["id"], got["label"], got["x2"]), (MID, "office laptop", 1))
 
     def test_a_failed_replace_keeps_the_file_and_leaves_no_tmp(self):
