@@ -1,0 +1,16 @@
+{
+  "notify": true,
+  "notify_after": 5,
+  "notify_kinds": {
+    "prompt": true,
+    "question": true
+  },
+  "notify_mute": {
+    "areas": [],
+    "sessions": []
+  },
+  "ask_patterns": [
+    "default"
+  ],
+  "ask_paragraphs": 1
+}

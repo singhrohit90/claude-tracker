@@ -20,9 +20,17 @@ published (and, after `tracker.py wsl-setup`, the same files of one WSL user thr
 unless the page's WSL box is unticked); the only writes are the Dismiss buttons, the row comments (POST /api/comment, tracker-comments.json), diff-warnings.json (warnings from watched Windows diff runs,
 until dismissed), tracker-machine.json (this machine's id, label and time zone: created once at start, after the
 port is bound, in the default Claude folder when it does not exist; Join hub, Leave hub, the pending-join upkeep and
-the first-run choice change its "hub_tokens", "hub_pending" and "setup_choice", and Join and Leave change "hubs" in
-tracker-config.json; Settings > Region (POST /api/timezone, like `tracker.py machine --timezone`) changes its
-"timezone", the Region, and sets its "timezone_set" (chosen)), in hub mode through
+the first-run choice change its "hubs", "hub_tokens", "hub_pending" and "setup_choice";
+"hubs" and "profiles" are kept in tracker-machine.json, and tracker.py moves them there from tracker-config.json once;
+Settings > Region (POST /api/timezone, like `tracker.py machine --timezone`) changes its
+"timezone", the Region, and sets its "timezone_set" (chosen)), tracker-config.json through Settings on the page (read by
+GET /api/config: the file's keys, a problem line, whether tracker-config.json.last exists, the defaults and the
+Connections block, refused from the network also in hub mode; POST /api/config saves or removes one key;
+POST /api/notify/mute mutes or unmutes one session or one project in "notify_mute", the server adding the row's
+earlier ids after /clear; POST /api/config/reset: Reset to last swaps the file with tracker-config.json.last,
+Reset to default writes tracker-config.default.json and keeps the Connections; POST /api/connections saves "hubs" or
+"profiles" into tracker-machine.json, never showing or changing a hub token; each change keeps the file before it as
+tracker-config.json.last), in hub mode through
 tracker_hub the latest snapshot of each machine (tracker-hub-snapshots.json: read at start, flushed on stop and
 restart), the hub file tracker-hub.json (the hub flag, machines added or removed on the page, join codes, and the machine
 a token belongs to: machine_id, through tracker_hub under the lock file tracker-hub.lock) and the
@@ -42,12 +50,15 @@ Windows notification through notify.ps1 (Windows PowerShell, CREATE_NO_WINDOW); 
 HKCU\\Software\\Classes\\AppUserModelId\\ClaudeTracker.Sessions, and each due one checks the per-user URL scheme
 HKCU\\Software\\Classes\\claude-tracker (rewritten when missing or different), whose command `tracker.py open-app`
 (open_app, a separate process) starts the installed app's Start-menu shortcut. "notify": false in tracker-config.json turns this off.
+GET /api/sessions carries "notify" for the page (the switch, notify_kinds, notify_mute and whether this is Windows); it
+is never pushed.
 It reads WSL only while the page's WSL box is ticked. The page is also an installable app (manifest, icons and a
 service worker that caches nothing), whose taskbar icon shows how many sessions wait. Showing the page at start
 (serve without --no-browser) starts that app's Start-menu shortcut when it is installed, else opens the browser
 (show_page). Restart server on the page (POST /api/restart) starts one new `tracker.py serve --no-browser` after
 this server has closed its port (restart_self, CREATE_NO_WINDOW, never detached). With hubs configured ("hubs" in
-tracker-config.json) and a token for a hub in tracker-machine.json ("hub_tokens"), the page server sends this
+tracker-machine.json, or in tracker-config.json until the one-time move) and a token for a hub in tracker-machine.json
+("hub_tokens"), the page server sends this
 machine's snapshot to each such hub: a push thread, started at server start when a hub has a token here, or later
 when Join hub (POST /api/hub/join) stores one (one per server run), on every OS, and joined before a restart, sends it at start, when it changed (checked every 30 s) and as a small heartbeat every 5 minutes,
 and Sync now (POST /api/sync) sends it at once. Check connection (POST /api/check) sends each such hub a heartbeat (the
@@ -116,6 +127,14 @@ SETUP_ACCEPT_NOT_HUB = ("Only a hub accepts a pairing code: press Create hub on 
 SETUP_TURN_OFF = " Restart the page server (Settings > Restart server) to turn hub mode off."
 SETUP_ERROR = "error, see tracker.log"
 REGION_BAD_BODY = 'The request must be {"timezone": "<Area/City or UTC>"}.'
+# the Settings routes' bad-body answers (05.1-04): fixed texts that quote nothing from the request
+CONFIG_BAD_BODY = ('The request must be {"key": "<setting>", "value": <JSON>} or {"key": "<setting>", "remove": '
+                   'true}, at most 10,000 bytes; nothing saved.')
+MUTE_BAD_BODY = ('The request must be {"session": "<id>", "muted": true or false} or {"area": {"env": "windows" or '
+                 '"wsl", "name": "<project>"}, "muted": true or false}; nothing saved.')
+RESET_BAD_BODY = 'The request must be {"to": "last"} or {"to": "default"}; nothing changed.'
+CONN_BAD_BODY = ('The request must be {"key": "hubs" or "profiles", "value": <JSON list>}, at most 10,000 bytes; '
+                 'nothing saved.')
 REGION_SET = "Region set to {zone}."
 REGION_SAME = "Region is already {zone}."
 REGION_CHOSEN = "The Region was already chosen, so this browser's zone was not saved."
@@ -530,7 +549,7 @@ _areas_seen = {}
 
 def areas(cfg=None):
     """The page's project-area filters, from ~/.claude/tracker-config.json (optional, never committed):
-    {"areas": [{"name": "pma", "env": "windows" | "wsl", "folders": ["C:/work/pma", "~/github"]}, ...]}.
+    {"areas": [{"name": "work", "env": "windows" | "wsl", "folders": ["C:/work/app", "~/github"]}, ...]}.
     A session belongs to the first area with a folder that is its folder or a parent of it; "~/" is any user's
     home folder. Without the file the page groups only by Windows / WSL ("Others"). With cfg (a config already
     read, such as a push's one read) the file is not read."""
@@ -1839,6 +1858,7 @@ class Handler(BaseHTTPRequestHandler):
             if FIRST_RUN and t.setup_choice() is None:   # a new install's first run offers the setup choice once
                 snap["first_run"] = True
             snap.update(region())   # the Region as stored and whether it was chosen (D-06, D-23): not in snapshot()
+            snap["notify"] = notify_state(t.read_config())   # per machine: not in snapshot(), so never in the push (D-02)
             return self._send(200, json.dumps(snap, default=str))
         if route == "/api/status":
             return self._send(200, json.dumps(t.live_status(wsl=wsl)))
@@ -1850,13 +1870,21 @@ class Handler(BaseHTTPRequestHandler):
             except Exception as e:   # the type only
                 t.log(f"web /api/setup error: {type(e).__name__}")
                 return self._send(500, '{"error":"error, see tracker.log"}')
+        if route == "/api/config":   # the Settings screen's read (D-08, D-39): loopback only, also in hub mode
+            try:
+                return self._send(200, json.dumps(dict(t.config_state(), connections=t.connection_state())))
+            except Exception as e:   # the type only
+                t.log(f"web /api/config error: {type(e).__name__}")
+                return self._send(500, '{"error":"error, see tracker.log"}')
         self._send(404, '{"error":"not found"}')
 
     # ---- Hub setup routes (04.1-05): behind the network, Host and page-token checks of do_POST
     SETUP_POSTS = {"/api/hub/create": "_hub_create", "/api/hub/stop": "_hub_stop", "/api/hub/code": "_hub_code",
                    "/api/hub/cancel": "_hub_cancel", "/api/hub/accept": "_hub_accept",
                    "/api/hub/remove": "_hub_remove", "/api/hub/join": "_hub_join", "/api/hub/leave": "_hub_leave",
-                   "/api/setup-choice": "_setup_choice", "/api/timezone": "_set_timezone"}
+                   "/api/setup-choice": "_setup_choice", "/api/timezone": "_set_timezone",
+                   "/api/config": "_set_config", "/api/notify/mute": "_set_mute",
+                   "/api/config/reset": "_reset_config", "/api/connections": "_set_connection"}
 
     def _restart(self, change=None, note=""):
         """(code, answer) of a restart request, shared by Restart server and the hub flag routes. An open diff run
@@ -2108,6 +2136,58 @@ class Handler(BaseHTTPRequestHandler):
                 t.log(f"page server: Region set to {zone} from the page")
         text = REGION_SAME if outcome == "same" else REGION_SET
         return 200, {"ok": True, "timezone": zone, "message": text.format(zone=zone)}
+
+    # ---- Settings (05.1-04): every write goes through the tracker function that owns the file and its lock
+    def _set_config(self, raw):
+        """Save or remove one key of tracker-config.json (D-09): {"key": <setting>, "value": <JSON>} or {"key":
+        <setting>, "remove": true}. The answer is set_config_key's own message; nothing is logged (P4-4)."""
+        body = self._body(raw)
+        if (body is None or not isinstance(body.get("key"), str) or not body["key"].strip()
+                or ("value" in body) == ("remove" in body) or ("remove" in body and body["remove"] is not True)):
+            return 400, {"ok": False, "message": CONFIG_BAD_BODY}
+        if "remove" in body:
+            ok, msg = t.set_config_key(body["key"], remove=True)
+        else:
+            ok, msg = t.set_config_key(body["key"], value=body["value"])
+        return (200 if ok else 400), {"ok": ok, "message": msg}
+
+    def _set_mute(self, raw):
+        """Mute or unmute one session or one project (D-10): {"session": <row id>, "muted": bool} or {"area": {"env",
+        "name"}, "muted": bool}. A session's earlier ids after /clear come from the server's rows (_row_prev),
+        never from the body (D-06); a project gets none. The answer is set_notify_mute's own message."""
+        body = self._body(raw)
+        if (body is None or not isinstance(body.get("muted"), bool) or ("session" in body) == ("area" in body)
+                or ("session" in body and not (isinstance(body["session"], str) and body["session"]))
+                or ("area" in body and not isinstance(body["area"], dict))):
+            return 400, {"ok": False, "message": MUTE_BAD_BODY}
+        if "session" in body:
+            s = body["session"]
+            ok, msg = t.set_notify_mute(session=s, muted=body["muted"], prev=_row_prev(s))
+        else:
+            ok, msg = t.set_notify_mute(area=body["area"], muted=body["muted"])
+        return (200 if ok else 400), {"ok": ok, "message": msg}
+
+    def _reset_config(self, raw):
+        """Reset to last or Reset to default (D-11): {"to": "last"} or {"to": "default"}. One fixed log line when it
+        was done; the answer is reset_config's own message."""
+        body = self._body(raw)
+        to = body.get("to") if body is not None else None
+        if not isinstance(to, str) or to not in ("last", "default"):
+            return 400, {"ok": False, "message": RESET_BAD_BODY}
+        ok, msg = t.reset_config(to)
+        if ok:
+            t.log(f"page server: Reset to {to} from the page: {msg}")
+        return (200 if ok else 400), {"ok": ok, "message": msg}
+
+    def _set_connection(self, raw):
+        """Save "hubs" or "profiles" into tracker-machine.json (D-39): {"key": <text>, "value": <JSON>}, no "remove".
+        set_connection checks the key and the value, runs the one-time move first and never touches the hub tokens
+        (A-7); the answer is its own message."""
+        body = self._body(raw)
+        if body is None or not isinstance(body.get("key"), str) or "value" not in body or "remove" in body:
+            return 400, {"ok": False, "message": CONN_BAD_BODY}
+        ok, msg = t.set_connection(body["key"], body["value"])
+        return (200 if ok else 400), {"ok": ok, "message": msg}
 
     def _join_with_code(self, fields):
         """Direction A (D-20): the hub made the token. Candidates are the line's addresses; the check push runs BEFORE
@@ -2423,11 +2503,18 @@ _page_wsl = [0.0]      # time of the page's last request with the WSL box ticked
 NOTIFY_OFF = (False, 0, "false", "off", "no", "0")
 
 
+def notify_switch(cfg=None):
+    """The "notify" switch of tracker-config.json without the OS check: on unless it says false (also 0, "false",
+    "off", "no"; any case, spaces ignored). cfg None reads the file; a cfg that is not an object counts as {}."""
+    cfg = t.read_config() if cfg is None else cfg
+    v = (cfg if isinstance(cfg, dict) else {}).get("notify", True)
+    return (v.strip().lower() if isinstance(v, str) else v) not in NOTIFY_OFF
+
+
 def notify_on(cfg=None):
     """Notifications are on unless tracker-config.json says "notify": false (also 0, "false", "off", "no"; any
     case). Windows only."""
-    v = (t.read_config() if cfg is None else cfg).get("notify", True)
-    return os.name == "nt" and (v.strip().lower() if isinstance(v, str) else v) not in NOTIFY_OFF
+    return os.name == "nt" and notify_switch(cfg)
 
 
 def notify_after(cfg=None):
@@ -2435,6 +2522,30 @@ def notify_after(cfg=None):
     0 to t.NOTIFY_AFTER_MAX; NOTIFY_AFTER when missing or invalid (selftest names an invalid one)."""
     v = (t.read_config() if cfg is None else cfg).get("notify_after", NOTIFY_AFTER)
     return v if t.notify_after_ok(v) else NOTIFY_AFTER
+
+
+def notify_state(cfg):
+    """The "notify" block of GET /api/sessions (D-12): the page's copy of the switch, the kinds and the mutes of
+    this machine, and whether it is Windows; never in snapshot() or the push (D-02)."""
+    return {"on": notify_switch(cfg), "kinds": t.notify_kinds(cfg), "mute": t.notify_mute(cfg),
+            "windows": os.name == "nt"}
+
+
+def _row_prev(session):
+    """The ids the row `session` continued after /clear (D-06): the record "prev" of the first shown row with that
+    id among this request's own t.collect rows, else t._prev (the last collect's memory). Only non-empty texts, in
+    order. Never read from a request; a collect error logs its type only and uses t._prev."""
+    prev = None
+    try:
+        rows = t.collect(show_all=True, wsl=time.time() - _page_wsl[0] < PAGE_WSL_FRESH)[0]
+        row = next((r for r in rows if r.get("id") == session and not r.get("hidden")), None)
+        if row is not None:
+            prev = row.get("prev")
+    except Exception as e:
+        t.log(f"web /api/notify/mute: rows not read: {type(e).__name__}")
+    if prev is None:
+        prev = t._prev.get(session, []) if isinstance(t._prev, dict) else []
+    return [i for i in (prev if isinstance(prev, (list, tuple)) else []) if isinstance(i, str) and i]
 
 
 def register_app():
@@ -2792,6 +2903,35 @@ def notify_due(blocked, now, state, after=NOTIFY_AFTER, wsl_read=True):
     return due
 
 
+def _notify_filter(due, cfg, wsl):
+    """The due entries ([(key, entry)] of notify_due) that may be shown, in due order (D-04): t.notify_wanted with
+    this look's config, the page's project areas (areas(cfg)) and the tracker's /clear ids (t._alias, t._prev, read
+    now). The ones held back were already marked sent by notify_due, so they are never shown later, also after an
+    unmute (D-05, A-1), while the session's next blocking is notified as usual. A session muted before /clear is
+    held back at once: when an entry would be shown while a session is muted, one t.collect (the page's own, with
+    this look's WSL rule) refreshes t._alias and t._prev, so the row's newest id and the ids it continued come from
+    the same collect, without waiting for the notifier's 30-second collect or a page refresh (D-06); it runs at most
+    once per look, and when it fails one type-only line is logged and the first pass stands. On any other error the
+    whole due list is returned and one type-only line is logged, so an error never hides a notification."""
+    try:
+        zones = areas(cfg)
+
+        def wanted(entries):
+            return [(key, e) for key, e in entries if t.notify_wanted(e, key[0], cfg, zones, t._alias, t._prev)]
+        kept = wanted(due)
+        if kept and t.notify_mute(cfg)["sessions"]:
+            try:
+                t.collect(show_all=True, wsl=wsl is not None)
+            except Exception as x:
+                t.log(f"notifications: /clear ids not refreshed: {type(x).__name__}")
+            else:
+                kept = wanted(kept)
+        return kept
+    except Exception as x:
+        t.log(f"notifications: filter error: {type(x).__name__}")
+        return due
+
+
 def _notify_once(state, send=toast, now=None):
     """One look: notify the sessions that are due. Returns how many notifications were shown. A notification that
     fails is logged and tried again after NOTIFY_RETRY seconds (notify_after if longer), up to NOTIFY_TRIES times; it never stops the
@@ -2805,6 +2945,10 @@ def _notify_once(state, send=toast, now=None):
     after = notify_after(cfg)
     wsl = t.wsl_config() if now - _page_wsl[0] < PAGE_WSL_FRESH else None
     due = notify_due(t.needs_you(wsl=wsl), now, state, after, wsl_read=bool(wsl))
+    # after notify_due, so what is held back stays handled (D-05); before the registry calls, so a look with nothing to
+    # show touches no registry key
+    if due:
+        due = _notify_filter(due, cfg, wsl)
     if due and not state.get("registered"):
         try:
             if register_app():
@@ -3041,6 +3185,14 @@ def _serve(args):
                 t.log(f"page server: {why} (left as it is; see `tracker.py selftest`)")
     except Exception as e:
         t.log(f"page server: cannot create {t.MACHINE_FILE}: {e!r}")
+    # the one-time move of "hubs" and "profiles" from tracker-config.json into tracker-machine.json (D-34), before the
+    # push thread starts so the hub link keeps working (every push reads through the fallback before, during and after
+    # it, D-33). It logs its own lines, does nothing when there is nothing to move, takes its own lock and never stops
+    # the server.
+    try:
+        t.migrate_connections()
+    except Exception as e:
+        t.log(f"page server: connections not moved: {type(e).__name__}")
     sweep_temp()
     if HUB_ON:
         HUB.load()

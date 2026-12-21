@@ -1038,6 +1038,9 @@ class ServeLifecycle(InProc):
                 th.join(5)
         tick(1000.0)
         self.assertEqual(sent, [url])
+        with open(os.path.join(self.personal, "tracker-machine.json"), encoding="utf-8") as f:
+            # the server start moved the hub list into tracker-machine.json (CFG-03)
+            self.assertEqual(json.load(f).get("hubs"), [{"url": url}])
         cfg = os.path.join(self.personal, "tracker-config.json")
         for broken in ('{"hubs": [{"url": "http://127.0', "", "  \n"):
             with open(cfg, "w", encoding="utf-8") as f:
@@ -1048,7 +1051,9 @@ class ServeLifecycle(InProc):
         self.config(hubs=[{"url": url}])
         tick(1020.0)
         self.assertEqual(sent, [url])   # unchanged snapshot, recent contact: nothing sent again
-        self.config(hubs=[])
+        # the hub list lives in tracker-machine.json now: a config write no longer removes it (D-35)
+        ok, msg = tracker.set_connection("hubs", [])
+        self.assertTrue(ok, msg)
         tick(1030.0)
         self.assertNotIn(url, state.hubs)   # a config read fine with the hub removed still prunes
 

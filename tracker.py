@@ -36,11 +36,19 @@ Data (all in ~/.claude, override the folder with env TRACKER_HOME):
   tracker-config.json    your settings (optional): "areas" (page filters), "ignore" (folders never tracked),
                          "diff" (the diff button's command), "notify" (false: no Windows notifications),
                          "notify_after" (seconds before a notification),
-                         "ask_patterns" (when a reply counts as asking you),
-                         "profiles" (several Claude config folders, README "Profiles"),
-                         "hubs" (where to send this machine's sessions) and
+                         "notify_kinds" (which kinds notify: a permission prompt, a question),
+                         "notify_mute" (projects and sessions that never notify),
+                         "ask_patterns" (when a reply counts as asking you) and
                          "exclude_areas" (areas never sent)
-  tracker-machine.json   this machine's id, label and time zone, and "hub_tokens" (one token per hub, never in
+  tracker-config.json.last   the one last backup of the settings: the file's bytes before its latest change
+                         (.bak-<time> copies are still made by the CLI writes and the one-time move); the page's
+                         Reset to last swaps it back
+  tracker-config.default.json   in the clone, beside tracker.py: what Reset to default on the page writes; it never
+                         holds "hubs" or "profiles", which Reset to default keeps in tracker-machine.json
+  tracker-machine.json   this machine's id, label and time zone, "hubs" (where to send this machine's sessions),
+                         "profiles" (several Claude config folders, README "Profiles"); both read from
+                         tracker-config.json until the one-time move at the next page server start, install or
+                         hub change; and "hub_tokens" (one token per hub, never in
                          tracker-config.json) and "hub_pending" (a Join hub from the page that the hub has not
                          accepted yet: hub address and code time, never the token), "setup_choice" (the answer to
                          the page's one-time first-run choice: single, create or join) and "new_install" (written
@@ -144,14 +152,12 @@ def valid_label(s):
 
 
 def profiles(cfg=None):
-    """The Claude folders to read: ([{"dir", "label", "home"}, ...], problems). Never raises. Without a usable
-    "profiles" list in the default folder's tracker-config.json, one source: home() with label "" (today)."""
-    if cfg is None:
-        cfg = read_config(os.path.join(default_home(), "tracker-config.json"))
-    if not isinstance(cfg, dict):
-        cfg = {}
+    """The Claude folders to read: ([{"dir", "label", "home"}, ...], problems). Never raises. "profiles" is read from
+    tracker-machine.json, else (until the one-time move, migrate_connections) from cfg or the default folder's
+    tracker-config.json (connection). Without a usable list, one source: home() with label "" (today); a machine
+    file "profiles": [] wins over a list in the config."""
+    raw = connection("profiles", cfg)[0]
     fallback = [{"dir": home(), "label": "", "home": True}]
-    raw = cfg.get("profiles")
     if raw is None or raw == []:
         return fallback, []
     if not isinstance(raw, list):
@@ -426,9 +432,10 @@ def set_timezone(zone, seed=False):
 
 
 def first_run_due(hub_on, cfg=None):
-    """True when the page should offer the one-time first-run choice: hub mode off, no hub in tracker-config.json
-    (cfg, when given, is used instead of reading the file), a usable machine file with no recorded choice, and a
-    new install. Never raises; a choice that cannot be recorded is never offered."""
+    """True when the page should offer the one-time first-run choice: hub mode off, no hub in tracker-machine.json
+    (else, until the one-time move, in tracker-config.json; cfg, when given, is used instead of reading that file), a
+    usable machine file with no recorded choice, and a new install. Never raises; a choice that cannot be recorded
+    is never offered."""
     try:
         if hub_on:
             return False
@@ -445,14 +452,62 @@ def first_run_due(hub_on, cfg=None):
 
 
 # ---------------------------------------------------------------- hubs (v2): where this machine sends its sessions
-# "hubs" (a list of {"url"}) lives in the shared tracker-config.json; the tokens only in tracker-machine.json under
-# "hub_tokens" ({url: token}), so a copied config never carries one. Nothing here opens a connection: the page server
-# sends (tracker_push.py); this file only reads and writes the two JSON files.
+# "hubs" (a list of {"url"}) and "profiles" are kept in tracker-machine.json (CONNECTION_KEYS); until the one-time move
+# (migrate_connections: at the next page server start, install or hub change) they are read from tracker-config.json
+# (connection). The tokens live only in tracker-machine.json under "hub_tokens" ({url: token}), so a copied config
+# never carries one. Nothing here opens a connection: the page server sends (tracker_push.py); this file only reads
+# and writes the two JSON files.
 # "hub_pending" in tracker-machine.json ({url: {"created": <UTC seconds>, "expired": <bool>}}) records a Join hub from
 # the page that the hub has not accepted yet; it never holds the token. hub_store and hub_unstore are the bodies of
 # `hub --add` and `hub --remove`, so the page and the CLI write the same files the same way.
 
-HUB_USAGE = "usage: python tracker.py hub [--add <url> --token <token> | --remove <url>]"
+CONNECTION_KEYS = ("hubs", "profiles")   # this order everywhere (selftest, the page's Connections block)
+_UNREAD = object()   # connection()'s "info not given": None means "read, and no usable machine file"
+
+
+def _connection_file(key):
+    """The file a connection key is read from until the one-time move: "profiles" from the default folder's
+    tracker-config.json, "hubs" from the shared one (the same file unless a run from a non-default home has no
+    profiles). Never shared_path for "profiles": shared_path -> shared_home -> configured_profiles -> profiles ->
+    connection would recurse."""
+    if key == "profiles":
+        return os.path.join(default_home(), "tracker-config.json")
+    return shared_path("tracker-config.json")
+
+
+def _same_connection(a, b):
+    """True when two stored values are the same JSON (types strict, the order of an object's members free)."""
+    try:
+        return (json.dumps(a, sort_keys=True, ensure_ascii=False)
+                == json.dumps(b, sort_keys=True, ensure_ascii=False))
+    except Exception:
+        return False
+
+
+def connection(key, cfg=None, info=_UNREAD):
+    """(value, source) of a connection key ("hubs" or "profiles"): from tracker-machine.json when it holds the key
+    (any value, [] and null included: source "machine"), else from the config (source "config"): cfg when given,
+    else the key's file (_connection_file); (None, "") when neither holds it. info is the machine file content a
+    caller already read (read_machine()[0], may be None); not given, the file is read once here. Never raises, never
+    writes and never creates a file."""
+    try:
+        if info is _UNREAD:
+            try:
+                info = read_machine()[0]
+            except Exception:   # a file nested too deep, for example: no usable machine file
+                info = None
+        if isinstance(info, dict) and key in info:
+            return info[key], "machine"
+        if cfg is None:
+            cfg = read_config(_connection_file(key))
+        if isinstance(cfg, dict) and key in cfg:
+            return cfg[key], "config"
+        return None, ""
+    except Exception:
+        return None, ""
+
+
+HUB_USAGE ="usage: python tracker.py hub [--add <url> --token <token> | --remove <url>]"
 HUB_TOKEN_MAX = 512
 
 
@@ -533,15 +588,12 @@ def _hub_entry_url(entry, bare=False):
     return None
 
 
-def hubs_config(cfg=None):
-    """(urls, problems): the normalised URLs of the shared config's "hubs" in config order, and why each skipped
-    entry was skipped. Never raises."""
+def hubs_config(cfg=None, info=_UNREAD):
+    """(urls, problems): the normalised URLs of "hubs" in list order, and why each skipped entry was skipped. "hubs"
+    is read from tracker-machine.json (info: its content when the caller already read it), else, until the one-time
+    move, from cfg or the shared tracker-config.json (connection). Never raises."""
     try:
-        if cfg is None:
-            cfg = read_config()
-        if not isinstance(cfg, dict):
-            cfg = {}
-        raw = cfg.get("hubs")
+        raw = connection("hubs", cfg, info)[0]
         if raw is None or raw == []:
             return [], []
         if not isinstance(raw, list):
@@ -587,13 +639,18 @@ def _tokens_of(info):
 
 
 def hub_list(cfg=None):
-    """[{"url", "host", "token"}] for each configured hub in config order; token None when this machine has none
-    for it; "waiting": True is added for a page join no hub has accepted yet. [] when no hub is configured (then the machine file is not read). Never raises."""
+    """[{"url", "host", "token"}] for each configured hub in list order; token None when this machine has none
+    for it; "waiting": True is added for a page join no hub has accepted yet. [] when no hub is configured. The hubs
+    come from tracker-machine.json, else (until the one-time move) from cfg or the shared tracker-config.json; the
+    machine file is read exactly once here, for the hubs, the tokens and the waiting joins. Never raises."""
     try:
-        urls = hubs_config(cfg)[0]
+        try:
+            info = read_machine()[0]   # one read for all three: hubs, tokens and waiting joins come from one file
+        except Exception:
+            info = None
+        urls = hubs_config(cfg, info)[0]
         if not urls:
             return []
-        info = read_machine()[0]   # one read for both: the tokens and the waiting joins come from the same file
         tokens = _tokens_of(info)
         waiting = {u for u, e in _pending_of(info).items() if not e["expired"]}
         out = []
@@ -641,6 +698,10 @@ def push_config():
 
 _machine_lock = threading.Lock()   # one writer at a time in this process; not re-entrant: a function holding it
 # never calls another one that takes it (a second process, such as the hub command, can still race: as before)
+_config_lock = threading.Lock()    # one writer of tracker-config.json at a time in this process. Lock order:
+# _machine_lock before _config_lock, never the reverse; neither is re-entrant, so a function holding one never calls
+# another that takes the same lock; readers take no lock. A CLI write (areas --suggest --write) racing a page save
+# runs in another process, so one of the two can be lost (last write wins).
 
 
 _IO_TRIES = 10    # Windows refuses os.replace while another open of the target exists (a reader, a scanner)
@@ -683,32 +744,69 @@ def _write_machine(info):
     return ""
 
 
-def _write_config(file, cfg, existed):
-    """Write the shared config (UTF-8, indent 2) through a unique temp file and os.replace, after a .bak-<time>
-    copy of the old file when there was one. Returns "" or the error text."""
+def _write_config(file, cfg, existed, dated=True):
+    """Write a config file (UTF-8 without BOM, indent 2, LF) through a unique temp file and os.replace. The new
+    content's temp file is written first. When there was an old file (existed), its bytes then become <file>.last, the
+    one last backup, through a temp file and os.replace (replacing the previous .last); a failure there stops the write
+    with the config unchanged. With dated (every CLI write and the move) a <file>.bak-<time> copy is made before that;
+    the page's writes pass dated=False. When the config itself then cannot be replaced, the previous .last is put back
+    (or removed when there was none), so Reset to last still restores the file from before the last change that
+    happened. Takes no lock; callers never call it when nothing changed (that would destroy the one real .last). Returns
+    "" or the error text; no temp file stays behind."""
     import uuid
-    tmp = os.path.join(os.path.dirname(file), f".tracker-config-{os.getpid()}-{uuid.uuid4().hex}.tmp")
+    folder = os.path.dirname(file)
+    last = f"{file}.last"
+    tag = f"{os.getpid()}-{uuid.uuid4().hex}"
+    tmp = os.path.join(folder, f".tracker-config-{tag}.tmp")
+    last_tmp = os.path.join(folder, f".tracker-config-last-{tag}.tmp")
+    back_tmp = os.path.join(folder, f".tracker-config-lastback-{tag}.tmp")
+    old_last, last_was = b"", False   # the previous .last bytes, and whether there was one
     try:
-        os.makedirs(os.path.dirname(file), exist_ok=True)
-        if existed:
-            shutil.copyfile(file, f"{file}.bak-{now_local():%Y%m%d-%H%M%S}")
-        with open(tmp, "x", encoding="utf-8", newline="\n") as f:
-            json.dump(cfg, f, indent=2, ensure_ascii=False)
-            f.write("\n")
-        _replace_retry(tmp, file)
-    except OSError as e:
         try:
-            os.remove(tmp)
-        except OSError:
-            pass
-        return str(e)
-    return ""
+            os.makedirs(folder, exist_ok=True)
+            with open(tmp, "x", encoding="utf-8", newline="\n") as f:
+                json.dump(cfg, f, indent=2, ensure_ascii=False)
+                f.write("\n")
+            if existed:
+                shutil.copyfile(file, last_tmp)
+                try:
+                    with open(last, "rb") as f:
+                        old_last, last_was = f.read(), True
+                except FileNotFoundError:
+                    pass
+                if dated:
+                    shutil.copyfile(file, f"{file}.bak-{now_local():%Y%m%d-%H%M%S}")
+                _replace_retry(last_tmp, last)
+        except OSError as e:
+            return str(e)
+        try:
+            _replace_retry(tmp, file)
+        except OSError as e:
+            if existed:   # the config is unchanged: give .last back the bytes it had
+                try:
+                    if last_was:
+                        with open(back_tmp, "xb") as f:
+                            f.write(old_last)
+                        _replace_retry(back_tmp, last)
+                    else:
+                        os.remove(last)
+                except OSError:
+                    pass
+            return str(e)
+        return ""
+    finally:
+        for t in (tmp, last_tmp, back_tmp):
+            try:
+                os.remove(t)
+            except OSError:
+                pass
 
 
-def _shared_config_for_write():
-    """(file, cfg, existed, problem) for a command that changes the shared config: a missing or blank file is {};
-    a file that does not parse as a JSON object is a problem (nothing may be written over it)."""
-    file = shared_path("tracker-config.json")
+def _shared_config_for_write(file=None):
+    """(file, cfg, existed, problem) for a command that changes a config (file, default the shared
+    tracker-config.json): a missing or blank file is {}; a file that does not parse as a JSON object (nesting too
+    deep included) is a problem (nothing may be written over it)."""
+    file = file or shared_path("tracker-config.json")
     existed = os.path.exists(file)
     bad = (f"{file} is not valid JSON (python tracker.py selftest says why). Fix it first, so its other settings "
            "are not lost; nothing written.")
@@ -720,30 +818,240 @@ def _shared_config_for_write():
         if not text.strip():
             return file, {}, True, ""
         cfg = json.loads(text)
-    except (OSError, ValueError):
+    except (OSError, ValueError, RecursionError):
         return file, None, True, bad
     if not isinstance(cfg, dict):
         return file, None, True, bad
     return file, cfg, True, ""
 
 
+def _read_machine_safe():
+    """read_machine(), with an exception (a file nested too deep, for example) as an unusable file."""
+    try:
+        return read_machine()
+    except Exception as e:
+        return None, f"{MACHINE_FILE} cannot be read: {type(e).__name__}"
+
+
+def _usable_machine():
+    """(info, "") from ensure_machine(), waiting a moment for a file another process is still writing; else
+    (None, MACHINE_UNUSABLE text)."""
+    p = machine_path()
+    try:
+        info = ensure_machine()
+    except Exception:
+        info = None
+    why = ""
+    for _ in range(5):   # another process may have created the file a moment ago and not finished writing it
+        if info is not None:
+            break
+        time.sleep(0.05)
+        info, why = _read_machine_safe()
+    if info is None:
+        return None, _machine_unusable(p, why)
+    return info, ""
+
+
+def _machine_unusable(p, why):
+    return (f"Cannot read {p} ({why or 'cannot be created'}). Fix it, or delete it: python tracker.py machine then "
+            "creates a new file, which gives this machine a new id.")
+
+
+def _migrate_core(check=False):
+    """The one-time move of "hubs" and "profiles" (CONNECTION_KEYS) from tracker-config.json into tracker-machine.json:
+    (moved keys, problem). The caller holds _machine_lock. With check (no lock needed), nothing is written or created:
+    ([], the problem the move would stop on before its first write, or ""). A key the machine file holds is never copied
+    again and its config copy is never removed (the machine file wins). Nothing to move: nothing at all happens (no
+    machine file created, no log line). The machine file is written first, in one write, values copied unchanged and new
+    keys after the existing ones; only then, under _config_lock, each source config loses exactly the moved keys whose
+    value is still the copied one (a dated write: .bak-<time> and .last). Never writes over a config that does not
+    parse. Logs the moved key names and files only. Never raises."""
+    moved = []
+    try:
+        info = _read_machine_safe()[0]
+        need = [k for k in CONNECTION_KEYS if not (isinstance(info, dict) and k in info)]
+        if not need:
+            return [], ""
+        sources, of = {}, {}   # norm(file) -> (file, cfg); key -> norm(file)
+        for k in need:
+            f = _connection_file(k)
+            n = norm(f)
+            if n not in sources:
+                file, cfg, _, bad = _shared_config_for_write(f)
+                if bad:
+                    return [], bad
+                sources[n] = (file, cfg)
+            of[k] = n
+        if not any(k in sources[of[k]][1] for k in need):
+            return [], ""
+        p = machine_path()
+        if check:
+            info, why = _read_machine_safe()
+            return [], (_machine_unusable(p, why) if why else "")
+        info, why = _usable_machine()
+        if info is None:
+            return [], why
+        copy = [k for k in CONNECTION_KEYS if k in of and k not in info and k in sources[of[k]][1]]
+        if not copy:
+            return [], ""
+        new = dict(info)
+        for k in copy:
+            new[k] = sources[of[k]][1][k]
+        err = _write_machine(new)
+        if err:
+            return [], f"Cannot write {p}: {err}"
+        moved = copy
+        with _config_lock:
+            for n, (file, _) in sources.items():
+                keys = [k for k in moved if of[k] == n]
+                if not keys:
+                    continue
+                _, cfg, existed, bad = _shared_config_for_write(file)
+                if bad:
+                    return moved, bad
+                drop = [k for k in keys if k in cfg and _same_connection(cfg[k], new[k])]
+                if not drop:
+                    continue
+                err = _write_config(file, {k: v for k, v in cfg.items() if k not in drop}, existed)
+                if err:
+                    return moved, f"Cannot write {file}: {err}"
+        for k in moved:
+            log(f'connections: moved "{k}" from {sources[of[k]][0]} to {p}')
+        return moved, ""
+    except Exception as e:
+        return moved, f"Cannot move hubs and profiles: {type(e).__name__}"
+
+
+def migrate_connections():
+    """The one-time move (_migrate_core) under _machine_lock: (moved keys, problem). Run by install, the page server
+    start and every hubs/profiles writer; never by a hook, selftest or a reader. A problem is logged as
+    "connections: not moved: <problem>" (key names and paths only). Never raises."""
+    with _machine_lock:
+        moved, problem = _migrate_core()
+    if problem:
+        log(f"connections: not moved: {problem}")
+    return moved, problem
+
+
+def _move_before(key):
+    """The one-time move (_migrate_core; the caller holds _machine_lock) before a write of tracker-machine.json that
+    needs the connection key ("hubs" for a hub change): (stop, problem). A move problem stops the write only while the
+    machine file lacks key, because the config that was not moved (one that does not parse, say) may still hold it;
+    otherwise the write goes on, stop is "" and problem is still returned for a caller that prints it. Logs nothing:
+    only migrate_connections logs a move problem."""
+    problem = _migrate_core()[1]
+    if not problem:
+        return "", ""
+    info = _read_machine_safe()[0]
+    return ("" if isinstance(info, dict) and key in info else problem), problem
+
+
+# The page's Connections block (Settings > Connections): its state, the check of a value, and the save.
+CONNECTIONS_ONLY = "Connections holds only hubs and profiles"
+_CONNECTION_RULES = {
+    "hubs": ('hubs must be a list of {"url": "http://<host>:<port>"} entries with http:// or https:// addresses, '
+             'each hub listed once'),
+    "profiles": ('profiles must be a list of {"dir": a full folder path, "label": 1 to 24 characters}, each label '
+                 'and folder listed once'),
+}
+
+
+def connection_state():
+    """{"hubs", "profiles", "from": {"hubs", "profiles"}, "problem"}: the two connection values (None when neither
+    file holds one), where each is read from ("machine", "config" or ""), and why the machine file cannot be used
+    (read_machine's text, or ""). Built from those values only, so no token, pending join, id, label or time zone
+    of the machine file can be in it. One machine read; never writes; never raises."""
+    try:
+        info, why = _read_machine_safe()
+        out = {"hubs": None, "profiles": None, "from": {"hubs": "", "profiles": ""}, "problem": why or ""}
+        for key in CONNECTION_KEYS:
+            out[key], out["from"][key] = connection(key, info=info)
+        return out
+    except Exception as e:
+        return {"hubs": None, "profiles": None, "from": {"hubs": "", "profiles": ""}, "problem": type(e).__name__}
+
+
+def connection_problem(key, value):
+    """"" when value may be saved as the connection key, else the key's rule text (never the value). hubs: a list of
+    {"url": <text hub_url accepts>} (other members such as "note" allowed), each hub once after normalising; a bare
+    string entry is refused, since the hub list skips it. profiles: a list whose every entry _profile_problem
+    accepts, labels and folders each listed once. [] is allowed for both; a value plain JSON cannot hold (NaN,
+    Infinity, nesting too deep) is refused. Another key: CONNECTIONS_ONLY. Never raises."""
+    if not isinstance(key, str) or key not in CONNECTION_KEYS:
+        return CONNECTIONS_ONLY
+    rule = _CONNECTION_RULES[key]
+    try:
+        json.dumps(value, allow_nan=False)
+        if not isinstance(value, list):
+            return rule
+        if key == "hubs":
+            seen = set()
+            for e in value:
+                u = hub_url(e["url"]) if isinstance(e, dict) and isinstance(e.get("url"), str) else None
+                if u is None or u in seen:
+                    return rule
+                seen.add(u)
+            return ""
+        labels, dirs = set(), set()
+        for p in value:
+            if _profile_problem(p, labels, dirs):
+                return rule
+            labels.add(p["label"].strip().casefold())
+            dirs.add(norm(os.path.abspath(os.path.expanduser(p["dir"]))))
+        return ""
+    except Exception:
+        return rule
+
+
+def set_connection(key, value):
+    """Save one connection value ("hubs" or "profiles") into tracker-machine.json: (ok, message). Checks first (nothing
+    written on a refusal), then, under _machine_lock, the one-time move (_move_before: its problem refuses only while
+    the machine file lacks key); the stored value already equal writes nothing. Only that key changes (a new key goes
+    last): "hub_tokens" and "hub_pending" are never touched, so removing a hub keeps its token. A non-empty hubs list on
+    a fresh install first creates tracker-config.json as {}. Never prints and never logs a value."""
+    if not isinstance(key, str) or key not in CONNECTION_KEYS:
+        return False, CONNECTIONS_ONLY + "; nothing saved."
+    bad = connection_problem(key, value)
+    if bad:
+        return False, bad + "; nothing saved."
+    p = machine_path()
+    with _machine_lock:
+        stop = _move_before(key)[0]
+        if stop:
+            return False, stop
+        info, why = _usable_machine()
+        if info is None:
+            return False, why
+        if key in info and _same_connection(info[key], value):
+            return True, f"{key} already has that value; nothing changed."
+        if key == "hubs" and value:
+            err = _create_empty_config()
+            if err:
+                return False, err
+        err = _write_machine(dict(info, **{key: value}))
+    if err:
+        return False, f"Cannot write {p}: {err}"
+    return True, f"{key} saved."
+
+
 def _hub_show():
     file = shared_path("tracker-config.json")
-    urls, problems = hubs_config()
-    tokens = hub_tokens()
+    info, why = _read_machine_safe()   # one read: the hubs (machine first), the tokens and the problem line
+    source = connection("hubs", info=info)[1]
+    urls, problems = hubs_config(info=info)
+    tokens = _tokens_of(info)
     for u in urls:
         print(f"{u}  token {mask_token(tokens[u])}" if u in tokens else f"{u}  no token")
     if not urls:
         print("No hubs configured. Add one with: python tracker.py hub --add <url> --token <token>")
     for p in problems:
         print(f"skipped: {p}")
+    name = "tracker-config.json" if source == "config" else MACHINE_FILE
     for u in tokens:
         if u not in urls:
-            print(f"token without a hub in tracker-config.json: {u} (remove it with: python tracker.py hub --remove "
-                  f"{u})")
-    if _shared_config_for_write()[3]:
+            print(f"token without a hub in {name}: {u} (remove it with: python tracker.py hub --remove {u})")
+    if source != "machine" and _shared_config_for_write()[3]:
         print(f"{file} is not valid JSON (python tracker.py selftest says why): no hubs are read from it.")
-    why = read_machine()[1]
     if why:
         print(f"Cannot read {machine_path()} ({why}): hub tokens are not shown and nothing is sent.")
     return 0
@@ -798,26 +1106,19 @@ def pending_joins():
 
 
 def _hub_store_core(u, token, pending):
-    """The body of `hub --add` for a normalised URL and a valid token: (outcome, problem) as hub_store."""
-    file, cfg, existed, bad = _shared_config_for_write()
-    if bad:
-        return None, bad
+    """The body of `hub --add` for a normalised URL and a valid token: (outcome, problem) as hub_store. The caller
+    holds _machine_lock and has run the move. Writes only tracker-machine.json, in one write ("hubs", "hub_tokens"
+    and "hub_pending" together); a first add on a fresh install first creates tracker-config.json as {} so the page
+    server has a config to push with."""
     p = machine_path()
-    info = ensure_machine()
-    why = ""
-    for _ in range(5):   # another process may have created the file a moment ago and not finished writing it
-        if info is not None:
-            break
-        time.sleep(0.05)
-        info, why = read_machine()
+    info, why = _usable_machine()
     if info is None:
-        return None, (f"Cannot read {p} ({why or 'cannot be created'}). Fix it, or delete it: python tracker.py "
-                      "machine then creates a new file, which gives this machine a new id.")
+        return None, why
     tokens = info["hub_tokens"] if isinstance(info.get("hub_tokens"), dict) else {}
     same = [k for k in tokens if hub_url(k) == u]
     raw_pending = info["hub_pending"] if isinstance(info.get("hub_pending"), dict) else {}
     same_pending = [k for k in raw_pending if hub_url(k) == u]
-    hubs = cfg["hubs"] if isinstance(cfg.get("hubs"), list) else []
+    hubs = info["hubs"] if isinstance(info.get("hubs"), list) else []
     present = any(_hub_entry_url(e) == u for e in hubs)
     token_set = same == [u] and tokens[u] == token
     want = None if pending is None else {"created": pending, "expired": False}
@@ -827,21 +1128,17 @@ def _hub_store_core(u, token, pending):
         pending_ok = same_pending == [u] and raw_pending[u] == want
     if present and token_set and pending_ok:
         return "already", ""
-    if not (token_set and pending_ok):   # one token per machine per hub: older keys for this URL go
-        new = dict(info)
-        if not token_set:
-            new["hub_tokens"] = dict({k: v for k, v in tokens.items() if k not in same}, **{u: token})
-        if not pending_ok:
-            left = {k: v for k, v in raw_pending.items() if k not in same_pending}
-            if want is not None:
-                left[u] = want
-            if left:
-                new["hub_pending"] = left
-            else:
-                new.pop("hub_pending", None)
-        err = _write_machine(new)
-        if err:
-            return None, f"Cannot write {p}: {err}"
+    new = dict(info)
+    if not token_set:   # one token per machine per hub: older spellings of this URL go
+        new["hub_tokens"] = dict({k: v for k, v in tokens.items() if k not in same}, **{u: token})
+    if not pending_ok:
+        left = {k: v for k, v in raw_pending.items() if k not in same_pending}
+        if want is not None:
+            left[u] = want
+        if left:
+            new["hub_pending"] = left
+        else:
+            new.pop("hub_pending", None)
     if not present:
         hubs = list(hubs)
         for n, e in enumerate(hubs):
@@ -850,18 +1147,37 @@ def _hub_store_core(u, token, pending):
                 break
         else:
             hubs.append({"url": u})
-        err = _write_config(file, dict(cfg, hubs=hubs), existed)
+        new["hubs"] = hubs   # a new entry of the file goes after the existing ones
+        err = _create_empty_config()
         if err:
-            return None, f"Cannot write {file}: {err}"
+            return None, err
+    err = _write_machine(new)
+    if err:
+        return None, f"Cannot write {p}: {err}"
     return "added", ""
 
 
+def _create_empty_config():
+    """A hub add on a fresh install: create the shared tracker-config.json as {} (no backup) when it does not exist,
+    so push_config() finds a config and the page server sends. "" or "Cannot write <file>: <error>"."""
+    file = shared_path("tracker-config.json")
+    if os.path.exists(file):
+        return ""
+    with _config_lock:
+        if os.path.exists(file):
+            return ""
+        err = _write_config(file, {}, False)
+    return f"Cannot write {file}: {err}" if err else ""
+
+
 def hub_store(url, token, pending=None):
-    """What `hub --add` writes, without printing: the URL into the shared config's "hubs", the token into
-    tracker-machine.json "hub_tokens". Returns ("added" | "already", "") or (None, problem); a bad URL, token or
-    pending writes nothing. With pending (the creation time of a join code, UTC seconds) a "hub_pending" entry
-    {"created", "expired": False} is set for the page's Join hub; without it any "hub_pending" entry of this URL is
-    dropped, so a token from a hub-made join code replaces a waiting page join. Never holds the token in a problem."""
+    """What `hub --add` writes, without printing: the URL into "hubs" and the token into "hub_tokens", both in
+    tracker-machine.json (after the one-time move of "hubs" and "profiles" there; _move_before: a move problem
+    refuses only while the machine file has no "hubs"). Returns ("added" | "already", "")
+    or (None, problem); a bad URL, token or pending writes nothing (checked before the move). With pending (the
+    creation time of a join code, UTC seconds) a "hub_pending" entry {"created", "expired": False} is set for the
+    page's Join hub; without it any "hub_pending" entry of this URL is dropped, so a token from a hub-made join code
+    replaces a waiting page join. Never holds the token in a problem."""
     u = hub_url(url)
     if u is None:
         return None, _bad_hub_text(url)
@@ -870,6 +1186,9 @@ def hub_store(url, token, pending=None):
     if pending is not None and not _valid_created(pending):
         return None, _BAD_PENDING_TEXT
     with _machine_lock:
+        stop = _move_before("hubs")[0]
+        if stop:
+            return None, stop
         return _hub_store_core(u, token, pending)
 
 
@@ -884,6 +1203,9 @@ def _hub_add(raw, token):
     if outcome is None:
         print(problem)
         return 1
+    note = _migrate_core(check=True)[1]   # a move problem that did not stop the add (hubs already moved)
+    if note:
+        print(f"hubs and profiles are not all moved yet: {note}")
     if outcome == "already":
         print(f"Already configured: {u}")
         return 0
@@ -894,65 +1216,68 @@ def _hub_add(raw, token):
 
 def _hub_remove_core(u, marker=None):
     """The body of `hub --remove` for a normalised URL: (lines, code, removed), the lines `hub --remove` prints, in
-    order. marker None drops the URL's "hub_pending" entry; a dict sets it instead (an expired join)."""
-    lines = []
-    file, cfg, existed, bad = _shared_config_for_write()
-    if bad:
-        return [bad], 1, False
-    removed, code = False, 0
-    hubs = cfg.get("hubs")
-    if isinstance(hubs, list):
-        kept = [e for e in hubs if _hub_entry_url(e, bare=True) != u]
-        if len(kept) != len(hubs):
-            err = _write_config(file, dict(cfg, hubs=kept), existed)
-            if err:
-                return [f"Cannot write {file}: {err}"], 1, False
-            lines.append(f"Removed {u} from {file}.")
-            removed = True
+    order. The caller holds _machine_lock and has run the move. One write of tracker-machine.json drops the URL's
+    "hubs" entries (bare strings too; "hubs" is touched only when it is a list naming the URL), its token and, with
+    marker None, its "hub_pending" entry; a marker dict is set instead (an expired join). Never creates the file."""
     p = machine_path()
-    info, why = read_machine()   # never ensure_machine: --remove creates no machine file
+    info, why = _read_machine_safe()
     if why:
-        lines.append(f"Cannot read {p} ({why}): the token for {u} was not removed.")
-        code = 1
-    elif info is not None:
-        tokens = info["hub_tokens"] if isinstance(info.get("hub_tokens"), dict) else None
-        rest = {k: v for k, v in tokens.items() if hub_url(k) != u} if tokens is not None else None
-        token_gone = rest is not None and len(rest) != len(tokens)
-        raw_pending = info["hub_pending"] if isinstance(info.get("hub_pending"), dict) else {}
-        same_pending = [k for k in raw_pending if hub_url(k) == u]
-        new = dict(info)
+        return [f"Cannot read {p} ({why}): nothing was removed for {u}."], 1, False
+    if info is None:
+        return [f"Not configured: {u}"], 0, False
+    lines, removed = [], False
+    hubs = info.get("hubs")
+    kept = None
+    if isinstance(hubs, list):
+        left_hubs = [e for e in hubs if _hub_entry_url(e, bare=True) != u]
+        if len(left_hubs) != len(hubs):
+            kept = left_hubs
+    tokens = info["hub_tokens"] if isinstance(info.get("hub_tokens"), dict) else None
+    rest = {k: v for k, v in tokens.items() if hub_url(k) != u} if tokens is not None else None
+    token_gone = rest is not None and len(rest) != len(tokens)
+    raw_pending = info["hub_pending"] if isinstance(info.get("hub_pending"), dict) else {}
+    same_pending = [k for k in raw_pending if hub_url(k) == u]
+    new = dict(info)
+    if kept is not None:
+        new["hubs"] = kept
+    if token_gone:
+        new["hub_tokens"] = rest
+    if marker is not None or same_pending:
+        left = {k: v for k, v in raw_pending.items() if k not in same_pending}
+        if marker is not None:
+            left[u] = marker
+        if left:
+            new["hub_pending"] = left
+        else:
+            new.pop("hub_pending", None)
+    if kept is not None or token_gone or marker is not None or same_pending:
+        err = _write_machine(new)
+        if err:
+            return [f"Cannot write {p}: {err}"], 1, False
+        if kept is not None:
+            lines.append(f"Removed {u} from {p}.")
+            removed = True
         if token_gone:
-            new["hub_tokens"] = rest
-        if marker is not None or same_pending:
-            left = {k: v for k, v in raw_pending.items() if k not in same_pending}
-            if marker is not None:
-                left[u] = marker
-            if left:
-                new["hub_pending"] = left
-            else:
-                new.pop("hub_pending", None)
-        if token_gone or marker is not None or same_pending:
-            err = _write_machine(new)
-            if err:
-                return lines + [f"Cannot write {p}: {err}"], 1, removed
-            if token_gone:
-                lines.append(f"Removed the token for {u} from {p}.")
-                removed = True
-            elif marker is None:
-                lines.append(f"Removed the pending join for {u} from {p}.")
-                removed = True
-    if not removed and not code:
+            lines.append(f"Removed the token for {u} from {p}.")
+            removed = True
+        elif marker is None and same_pending:
+            lines.append(f"Removed the pending join for {u} from {p}.")
+            removed = True
+    if not removed:
         lines.append(f"Not configured: {u}")
-    return lines, code, removed
+    return lines, 0, removed
 
 
 def hub_unstore(url):
-    """What `hub --remove` does, without printing: (removed, problem). A non-empty problem means the removal did not
-    finish, even when removed is True (the hub left the config but the machine file could not be read)."""
+    """What `hub --remove` does, without printing: (removed, problem), after the one-time move (_move_before("hubs")).
+    A non-empty problem means the removal did not finish."""
     u = hub_url(url)
     if u is None:
         return False, _bad_hub_text(url)
     with _machine_lock:
+        stop = _move_before("hubs")[0]
+        if stop:
+            return False, stop
         lines, code, removed = _hub_remove_core(u)
     return removed, (lines[-1] if code else "")
 
@@ -993,20 +1318,24 @@ def clear_pending(url, created=None, token=None):
 def expire_pending(url, created=None, only_unlisted=False):
     """The hub never accepted a waiting join: remove the hub and its token (as `hub --remove`) and keep the marker
     {"created", "expired": True}, so the page can offer Make a new code. Acts only on a waiting join, and with
-    created only on the code made at that time. only_unlisted: act only when a readable tracker-config.json does not
-    list the hub, judged inside the lock that a join holds while it stores the hub (so a join in the middle of
-    storing is never taken for a finished expiry). "" or a problem."""
+    created only on the code made at that time. only_unlisted: act only when a readable tracker-config.json is there
+    and the hub list (push_config) does not list the hub, judged inside the lock that a join holds while it stores
+    the hub (so a join in the middle of storing is never taken for a finished expiry). The one-time move runs after
+    the early returns and before that check (_move_before("hubs")). "" or a problem."""
     u = hub_url(url)
     if u is None:
         return _bad_hub_text(url)
     with _machine_lock:
         p = machine_path()
-        info, why = read_machine()
+        info, why = _read_machine_safe()
         if why:
             return f"Cannot read {p} ({why})."
         entry = _pending_of(info).get(u)
         if entry is None or entry["expired"] or (created is not None and entry["created"] != created):
             return ""
+        stop = _move_before("hubs")[0]
+        if stop:
+            return stop
         if only_unlisted:
             cfg, listed, _ = push_config()
             if cfg is None or any(h["url"] == u for h in listed):
@@ -1020,7 +1349,10 @@ def _hub_remove(raw):
     if u is None:
         return _bad_hub_address(raw)
     with _machine_lock:
-        lines, code, _ = _hub_remove_core(u)
+        stop, problem = _move_before("hubs")
+        lines, code, _ = ([stop], 1, False) if stop else _hub_remove_core(u)
+        if problem and not stop:
+            lines.insert(0, f"hubs and profiles are not all moved yet: {problem}")
     for line in lines:
         print(line)
     return code
@@ -1028,8 +1360,9 @@ def _hub_remove(raw):
 
 def cmd_hub(args):
     """hub [--add <url> --token <token> | --remove <url>]: list the hubs this machine sends its sessions to (tokens
-    masked), add one (URL to the shared config's "hubs", token to tracker-machine.json "hub_tokens") or remove one.
-    Every value is checked before any file is written or created."""
+    masked), add one (URL to "hubs", token to "hub_tokens", both in tracker-machine.json) or remove one. Adding or
+    removing first moves "hubs" and "profiles" from tracker-config.json into tracker-machine.json once
+    (migrate_connections); the list never moves. Every value is checked before any file is written or created."""
     want = {}
     i = 0
     while i < len(args):
@@ -1397,6 +1730,598 @@ def ignored(cwd, pats):
     return bool(p) and any(r.match(p) for r in pats)
 
 
+# ---------------------------------------------------------------- settings from the page (Settings screen)
+# The model behind the page's config routes: config_state (what the screen shows), set_config_key (one key saved or
+# removed), set_notify_mute (the mute toggles) and reset_config (Reset to last, Reset to default). Every answer is
+# (ok, message) with a fixed text that never quotes a value. Page writes hold _config_lock and write with
+# _write_config(..., dated=False): the one .last backup is kept, no .bak-<time> copy is made. "hubs" and "profiles"
+# are kept in tracker-machine.json (Settings > Connections), never saved here.
+
+CONFIG_KEYS = ("notify", "notify_after", "notify_kinds", "notify_mute", "areas", "exclude_areas", "ignore",
+               "ask_patterns", "ask_paragraphs", "diff")   # display order; never "hubs" or "profiles"
+CONFIG_DEFAULT_FILE = "tracker-config.default.json"   # beside tracker.py: what Reset to default writes
+CONFIG_RULES = {
+    "notify": "notify must be true or false",
+    "notify_after": "notify_after must be a number from 0 to 3600",
+    "notify_kinds": 'notify_kinds must be an object with only "prompt" and "question", each true or false',
+    "notify_mute": ('notify_mute must be an object with only "areas" (a list of {"env": "windows" or "wsl", '
+                    '"name": text}) and "sessions" (a list of at most 500 session ids)'),
+    "areas": 'areas must be a list of {"name": text, "env": "windows" or "wsl", "folders": a list of folder texts}',
+    "exclude_areas": "exclude_areas must be a list of names of areas in areas",
+    "ignore": "ignore must be a list of texts",
+    "ask_patterns": 'ask_patterns must be a list of regular expressions that compile, or "default"',
+    "ask_paragraphs": "ask_paragraphs must be a whole number from 1 to 5",
+    "diff": 'diff must be an object whose "command" is a text with only letters, digits, spaces and _ . : / -',
+}
+AREAS_EXCLUDE = ("areas would no longer hold every area exclude_areas names, so sending to hubs would stop; change "
+                 "exclude_areas first")
+CONFIG_PROBLEM = ("tracker-config.json {}. Saves are refused until it is fixed; Reset to last or Reset to default "
+                  "replaces it.")
+CONFIG_PROBLEM_HELD = ("tracker-config.json {}. Saves and both Resets are refused until it is fixed by hand, since it "
+                       "may still hold hubs or profiles that tracker-machine.json does not have.")
+CONFIG_PROBLEM_EXCLUDE = ("tracker-config.json {}. Saves are refused until it is fixed; Reset to last replaces it. "
+                          "Reset to default is refused, since the file may name exclude_areas or ignore.")
+CONFIG_BROKEN = ("tracker-config.json is not valid, so nothing was saved. Fix the file, or use Reset to last or Reset "
+                 "to default.")
+_MISSING = object()   # set_config_key's "no value given"
+MUTE_SESSIONS_MAX = 500   # notify_mute "sessions" holds at most this many ids
+
+
+def _kept_in_machine(key):
+    """The answer for a config save of "hubs" or "profiles" (D-40)."""
+    return f"{key} is kept in {MACHINE_FILE}; change it under Connections; nothing saved."
+
+
+def _no_constant(name):
+    raise ValueError(f"{name} is not plain JSON")
+
+
+def _parse_config_text(text):
+    """(object, "") or (None, why) for a config file's text: blank is {}; NaN, Infinity and nesting too deep do not
+    parse; anything but an object is refused."""
+    if not text.strip():
+        return {}, ""
+    try:
+        cfg = json.loads(text, parse_constant=_no_constant)
+    except json.JSONDecodeError as e:
+        return None, f"does not parse (line {e.lineno}, column {e.colno})"
+    except (ValueError, RecursionError):
+        return None, "does not parse"
+    if not isinstance(cfg, dict):
+        return None, "is not a JSON object"
+    return cfg, ""
+
+
+def _config_for_page():
+    """(file, cfg, existed, why) of the shared tracker-config.json for the page: a missing file is {} (not existed),
+    a blank one {}; a file that cannot be read or does not parse as a plain JSON object gives cfg None and why. The
+    file the Settings screen calls broken is exactly the file the page's saves refuse. Takes no lock."""
+    file = shared_path("tracker-config.json")
+    try:
+        with open(file, "rb") as f:
+            raw = f.read()
+    except FileNotFoundError:
+        return file, {}, False, ""
+    except OSError:
+        return file, None, True, "cannot be read"
+    try:
+        text = raw.decode("utf-8-sig")
+    except ValueError:
+        return file, None, True, "does not parse"
+    cfg, why = _parse_config_text(text)
+    return file, cfg, True, why
+
+
+def config_defaults():
+    """(defaults, "") from tracker-config.default.json beside tracker.py, read now; ({}, problem) when it is
+    missing, does not parse, is not an object or holds a value its key does not allow ("hubs" and "profiles"
+    included). Never raises; takes no lock."""
+    file = os.path.join(_repo(), CONFIG_DEFAULT_FILE)
+    name = "tracker-config.default.json"   # the problems name the file, never the path (tests patch the path)
+    try:
+        with open(file, "rb") as f:
+            raw = f.read()
+    except OSError:
+        return {}, f"{name} is missing beside tracker.py"
+    try:
+        text = raw.decode("utf-8-sig")
+        obj = json.loads(text, parse_constant=_no_constant)
+    except (ValueError, RecursionError):
+        return {}, f"{name} does not parse"
+    if not isinstance(obj, dict):
+        return {}, f"{name} is not a JSON object"
+    try:
+        if any(validate_config_key(k, v, obj) for k, v in obj.items()):
+            return {}, f"{name} holds a value its key does not allow"
+    except Exception:
+        return {}, f"{name} holds a value its key does not allow"
+    return obj, ""
+
+
+def _config_rule(key, value, cfg):
+    """The CONFIG_RULES text when value is refused for key, else "" (also for a key without a rule). Never the text
+    of the check it calls, which may quote the value. May raise ImportError (a single-file copy of tracker.py);
+    never anything else."""
+    rule = CONFIG_RULES.get(key) if isinstance(key, str) else None
+    if rule is None:
+        return ""
+    cfg = cfg if isinstance(cfg, dict) else {}
+    try:
+        return "" if _rule_ok(key, value, cfg) else rule
+    except ImportError:
+        raise
+    except Exception:
+        return rule
+
+
+def _text_list(v, blank_ok=True):
+    return isinstance(v, list) and all(isinstance(x, str) and (blank_ok or x.strip()) for x in v)
+
+
+def _rule_ok(key, v, cfg):
+    """True when v passes key's rule (a key of CONFIG_RULES). exclude_areas and diff import tracker_snapshot and
+    tracker_web here, never at module level (tracker_snapshot imports tracker)."""
+    if key == "notify":
+        return isinstance(v, bool)
+    if key == "notify_after":
+        return notify_after_ok(v)
+    if key == "notify_kinds":
+        return (isinstance(v, dict) and set(v) <= {"prompt", "question"}
+                and all(isinstance(x, bool) for x in v.values()))
+    if key == "notify_mute":
+        if not isinstance(v, dict) or not set(v) <= {"areas", "sessions"}:
+            return False
+        areas, sessions = v.get("areas", []), v.get("sessions", [])
+        return (isinstance(areas, list)
+                and all(isinstance(a, dict) and set(a) == {"env", "name"} and a["env"] in ("windows", "wsl")
+                        and isinstance(a["name"], str) for a in areas)
+                and _text_list(sessions, blank_ok=False) and len(sessions) <= MUTE_SESSIONS_MAX)
+    if key == "areas":
+        return isinstance(v, list) and all(
+            isinstance(a, dict) and isinstance(a.get("name"), str) and a["name"].strip()
+            and a.get("env") in ("windows", "wsl") and _text_list(a.get("folders"), blank_ok=False)
+            and len(a["folders"]) > 0 for a in v)
+    if key == "exclude_areas":
+        import tracker_snapshot   # first: a single-file copy then names tracker_snapshot.py
+        import tracker_web
+        return not tracker_snapshot.exclude_set(v, tracker_web.areas({"areas": cfg.get("areas")}))[1]
+    if key == "ignore":
+        return _text_list(v)
+    if key == "ask_patterns":
+        return isinstance(v, list) and not ask_patterns({"ask_patterns": v})[1]
+    if key == "ask_paragraphs":
+        return ask_paragraphs_ok(v)
+    if key == "diff":
+        import tracker_web
+        cmd = v.get("command", "") if isinstance(v, dict) else None
+        return isinstance(cmd, str) and (not cmd.strip() or bool(tracker_web.SAFE_CMD.fullmatch(cmd)))
+    return True
+
+
+def _areas_exclude_problem(areas, cfg):
+    """True when areas would no longer hold every area the stored exclude_areas names (the push would stop).
+    May raise ImportError."""
+    ex = cfg.get("exclude_areas")
+    if ex is None or ex == []:
+        return False
+    import tracker_snapshot
+    import tracker_web
+    return bool(tracker_snapshot.exclude_set(ex, tracker_web.areas({"areas": areas}))[1])
+
+
+def validate_config_key(key, value, cfg):
+    """"" when value may be saved as key, else "<rule>; nothing saved." (never the value). cfg is the current
+    config (exclude_areas is checked against its areas, and a save of areas against its exclude_areas). "hubs" and
+    "profiles" are answered with the pointer to Connections (D-40). An unknown key accepts any plain JSON value; NaN
+    and Infinity are refused for every key."""
+    if key in CONNECTION_KEYS:
+        return _kept_in_machine(key)
+    cfg = cfg if isinstance(cfg, dict) else {}
+    try:
+        rule = _config_rule(key, value, cfg)
+        if rule:
+            return rule + "; nothing saved."
+        if key == "areas" and _areas_exclude_problem(value, cfg):
+            return AREAS_EXCLUDE + "; nothing saved."
+    except ImportError:
+        return f"{key} cannot be checked by this copy of tracker.py; nothing saved."
+    try:
+        json.dumps(value, allow_nan=False)
+    except (ValueError, RecursionError):
+        return f"{key} must be plain JSON, without NaN or Infinity; nothing saved."
+    except Exception:
+        return f"{key} must be plain JSON, without NaN or Infinity; nothing saved."
+    return ""
+
+
+def config_state():
+    """{"config", "problem", "has_last", "defaults", "keys"} for the Settings screen: the shared config (None when
+    it is broken, with the problem), whether tracker-config.json.last exists, the defaults file's object and the
+    keys to show (CONFIG_KEYS, then the file's other keys in file order; never "hubs" or "profiles"). One read;
+    takes no lock and never writes. Only for a broken file are its bytes read once more and tracker-machine.json
+    read, so the problem says which Resets will run (_broken_stops: the same rule reset_config applies)."""
+    file, cfg, _, why = _config_for_page()
+    keys = list(CONFIG_KEYS)
+    problem = ""
+    if cfg is not None:
+        keys += [k for k in cfg if k not in CONFIG_KEYS and k not in CONNECTION_KEYS]
+    else:
+        held, excl = _broken_stops(_file_bytes(file)[0] or b"")
+        problem = (CONFIG_PROBLEM_HELD if held else CONFIG_PROBLEM_EXCLUDE if excl else CONFIG_PROBLEM).format(why)
+    return {"config": cfg, "problem": problem,
+            "has_last": os.path.isfile(file + ".last"), "defaults": config_defaults()[0], "keys": keys}
+
+
+def set_config_key(key, value=_MISSING, remove=False):
+    """Save (value) or remove (remove=True) one key of the shared tracker-config.json from the page: (ok, message).
+    Every other key keeps its value and place; a new key goes last. A refused value, "hubs" or "profiles", a broken
+    file, the stored value again or the removal of an absent key write nothing. Read-modify-write under
+    _config_lock; never runs the one-time move. Messages name the key, never the value."""
+    if not isinstance(key, str) or not key.strip():
+        return False, "The setting name must be a non-empty text; nothing saved."
+    if (value is not _MISSING) == bool(remove):
+        return False, "Give a value or remove, not both; nothing saved."
+    if key in CONNECTION_KEYS:
+        return False, _kept_in_machine(key)
+    with _config_lock:
+        file, cfg, existed, _ = _config_for_page()
+        if cfg is None:
+            return False, CONFIG_BROKEN
+        if remove:
+            if key not in cfg:
+                return True, f"{key} is not set; nothing changed."
+            if key == "areas":   # no areas at all breaks the push just like a bad save
+                try:
+                    if _areas_exclude_problem([], cfg):
+                        return False, AREAS_EXCLUDE + "; nothing saved."
+                except ImportError:
+                    return False, f"{key} cannot be checked by this copy of tracker.py; nothing saved."
+            new = {k: v for k, v in cfg.items() if k != key}
+            done = f"{key} removed; its default applies."
+        else:
+            bad = validate_config_key(key, value, cfg)
+            if bad:
+                return False, bad
+            if key in cfg and _same_connection(cfg[key], value):
+                return True, f"{key} already has that value; nothing changed."
+            new = dict(cfg)
+            new[key] = value
+            done = f"{key} saved."
+        err = _write_config(file, new, existed, dated=False)
+    if err:
+        return False, f"Cannot write {file}: {err}"
+    return True, done
+
+
+# Which notifications the page server sends (05.1-06 applies notify_wanted after notify_due). Missing or malformed
+# settings read as "every kind on, nothing muted", so a config from before these keys notifies as before.
+
+def notify_kinds(cfg):
+    """{"prompt": bool, "question": bool} from "notify_kinds": a member that is not a boolean reads True."""
+    raw = cfg.get("notify_kinds") if isinstance(cfg, dict) else None
+    raw = raw if isinstance(raw, dict) else {}
+    return {k: raw[k] if isinstance(raw.get(k), bool) else True for k in ("prompt", "question")}
+
+
+def notify_mute(cfg):
+    """{"areas": [{"env", "name"}], "sessions": [id]} from "notify_mute", in stored order; malformed items are
+    dropped (an area item needs env "windows" or "wsl" and a text name; a session a non-empty text)."""
+    raw = cfg.get("notify_mute") if isinstance(cfg, dict) else None
+    raw = raw if isinstance(raw, dict) else {}
+    areas = raw.get("areas") if isinstance(raw.get("areas"), list) else []
+    sessions = raw.get("sessions") if isinstance(raw.get("sessions"), list) else []
+    return {"areas": [{"env": a["env"], "name": a["name"]} for a in areas
+                      if isinstance(a, dict) and a.get("env") in ("windows", "wsl") and isinstance(a.get("name"), str)],
+            "sessions": [s for s in sessions if isinstance(s, str) and s]}
+
+
+def notify_wanted(entry, live_id, cfg, areas, alias, prev):
+    """False when the notification of one needs_you() entry is switched off: its kind ("question" when it has an
+    "episode", else "prompt") is off in notify_kinds; its project (the area of areas, tracker_web.areas(cfg), its
+    cwd falls in, "" for Others, env from "host") is muted; or the session is muted: live_id, the row it shows on
+    (alias, tracker._alias) or an id that row continued after /clear (prev, tracker._prev) is in notify_mute.
+    Pure: reads no file, clock, os.name or module state, and changes none of its arguments."""
+    import tracker_snapshot
+    kind = "question" if entry.get("episode") is not None else "prompt"
+    if not notify_kinds(cfg)[kind]:
+        return False
+    mute = notify_mute(cfg)
+    env = "wsl" if entry.get("host") == "wsl" else "windows"
+    key = tracker_snapshot.area_key(tracker_snapshot.area_of(entry, areas if isinstance(areas, list) else []) or "")
+    if any(a["env"] == env and tracker_snapshot.area_key(a["name"]) == key for a in mute["areas"]):
+        return False
+    try:
+        row = alias.get(live_id, live_id) if isinstance(alias, dict) else live_id
+        earlier = prev.get(row) if isinstance(prev, dict) else None
+    except TypeError:   # an id that cannot be a dict key
+        row, earlier = live_id, None
+    ids = [live_id, row] + [i for i in (earlier if isinstance(earlier, (list, tuple)) else ()) if isinstance(i, str)]
+    return not any(i in mute["sessions"] for i in ids)
+
+
+MUTE_BAD = "Name one session or one project, and muted true or false; nothing saved."
+MUTE_STORED_BAD = ("notify_mute in tracker-config.json is not valid, so nothing was saved. Fix it on the Settings "
+                   "screen, or use a Reset.")
+MUTE_FULL = f"notify_mute can hold at most {MUTE_SESSIONS_MAX} sessions; unmute one first; nothing saved."
+
+
+def set_notify_mute(session=None, area=None, muted=True, prev=()):
+    """Mute (muted=True) or unmute one session (its row id) or one project ({"env": "windows" or "wsl", "name":
+    area name, "" for that env's Others}) in "notify_mute": (ok, message). prev: the ids the row continued after
+    /clear (tracker._prev, only with session): a mute is a no-op when the row id or one of them is already muted;
+    an unmute removes the row id and every one of them. Project names compare as tracker_snapshot.area_key. A mute
+    appends; an unmute keeps the rest in order; every other key keeps its value and place. Nothing is written when
+    nothing changes, the file is broken or its notify_mute fails its rule. Under _config_lock, dated=False; never
+    runs the one-time move. Messages never hold the id or the name."""
+    if ((session is None) == (area is None) or not isinstance(muted, bool) or not isinstance(prev, (list, tuple))
+            or not all(isinstance(i, str) and i for i in prev)):
+        return False, MUTE_BAD
+    if session is not None and not (isinstance(session, str) and session):
+        return False, MUTE_BAD
+    if area is not None and (prev or not isinstance(area, dict) or area.get("env") not in ("windows", "wsl")
+                             or not isinstance(area.get("name"), str)):
+        return False, MUTE_BAD
+    try:
+        import tracker_snapshot
+        area_key = tracker_snapshot.area_key
+    except ImportError:
+        return False, "notify_mute cannot be checked by this copy of tracker.py; nothing saved."
+    with _config_lock:
+        file, cfg, existed, _ = _config_for_page()
+        if cfg is None:
+            return False, CONFIG_BROKEN
+        stored = cfg.get("notify_mute", {})
+        if "notify_mute" in cfg and _config_rule("notify_mute", stored, cfg):
+            return False, MUTE_STORED_BAD
+        areas, sessions = list(stored.get("areas", [])), list(stored.get("sessions", []))
+        if session is not None:
+            ids = [session] + list(prev)
+            hit = [s for s in sessions if s in ids]
+            what = "Session"
+        else:
+            env, name = area["env"], area["name"]
+            hit = [a for a in areas if a["env"] == env and area_key(a["name"]) == area_key(name)]
+            what = "Project"
+        if muted:
+            if hit:
+                return True, f"{what} already muted; nothing changed."
+            if session is not None:
+                if len(sessions) >= MUTE_SESSIONS_MAX:
+                    return False, MUTE_FULL
+                sessions.append(session)
+            else:
+                areas.append({"env": env, "name": name})
+        else:
+            if not hit:
+                return True, f"{what} not muted; nothing changed."
+            if session is not None:
+                sessions = [s for s in sessions if s not in ids]
+            else:
+                areas = [a for a in areas if a not in hit]
+        new = dict(cfg)
+        new["notify_mute"] = {"areas": areas, "sessions": sessions}
+        err = _write_config(file, new, existed, dated=False)
+    if err:
+        return False, f"Cannot write {file}: {err}"
+    if what == "Session":
+        return True, "Session muted: no notifications for it." if muted else "Session unmuted."
+    return True, "Project muted: no notifications for its sessions." if muted else "Project unmuted."
+
+
+RESET_BAD_TO = 'Reset needs "last" or "default"; nothing changed.'
+RESET_NO_LAST = "There is no last backup (tracker-config.json.last) yet; nothing changed."
+RESET_LAST_DONE = "Restored the last settings. Reset to last again undoes this."
+RESET_DEFAULT_DONE = "Replaced the settings with the defaults. Reset to last undoes this."
+RESET_DEFAULT_KEPT = ("Replaced the settings with the defaults, but kept areas, exclude_areas and ignore, so the "
+                      "projects and folders they exclude are still not sent to a hub. Reset to last undoes this.")
+# kept by Reset to default while exclude_areas or ignore is in use: both keep rows off the hub (privacy)
+RESET_KEEPS = ("areas", "exclude_areas", "ignore")
+RESET_SAME = "The settings already are the defaults; nothing changed."
+RESET_STOPPED = "Reset to default stopped, so the hub link and the work profiles are not lost: "
+RESET_LAST_STOPPED = "Reset to last stopped, so the hub link and the work profiles are not lost: "
+RESET_STILL = "tracker-config.json still holds them and tracker-machine.json does not."
+RESET_HELD = ("tracker-config.json does not parse and may still hold them, and tracker-machine.json does not. Fix it "
+              "by hand first (python tracker.py selftest says where). Nothing changed.")
+RESET_EXCLUDE_STOPPED = ("Reset to default stopped, so the projects in exclude_areas and the folders in ignore are "
+                         "not sent to a hub: tracker-config.json does not parse and may name exclude_areas or "
+                         "ignore. Fix it by hand (python tracker.py selftest says where), or use Reset to last. "
+                         "Nothing changed.")
+
+
+def _file_bytes(file):
+    """(bytes, "") of a file, (None, "") when it does not exist, (None, error) when it cannot be read."""
+    try:
+        with open(file, "rb") as f:
+            return f.read(), ""
+    except FileNotFoundError:
+        return None, ""
+    except OSError as e:
+        return None, str(e) or type(e).__name__
+
+
+def _reset_write(file, new_bytes, last, last_bytes):
+    """A reset's write: new_bytes become the config and last_bytes (the old config's bytes, or None when there was
+    no config: then .last stays as it is) become .last. Both temp files are written first; the config is replaced,
+    then .last; when .last fails the old config is put back, so the reset fails as a whole. (ok, error text or "");
+    no temp file stays behind."""
+    import uuid
+    folder = os.path.dirname(file)
+    tag = f"{os.getpid()}-{uuid.uuid4().hex}"
+    tmp = os.path.join(folder, f".tracker-config-{tag}.tmp")
+    last_tmp = os.path.join(folder, f".tracker-config-last-{tag}.tmp")
+    back_tmp = os.path.join(folder, f".tracker-config-back-{tag}.tmp")
+
+    def put(p, data):
+        with open(p, "xb") as f:
+            f.write(data)
+    try:
+        try:
+            os.makedirs(folder, exist_ok=True)
+            put(tmp, new_bytes)
+            if last_bytes is not None:
+                put(last_tmp, last_bytes)
+            _replace_retry(tmp, file)
+        except OSError as e:
+            return False, f"Cannot write {file}: {e}; nothing changed."
+        if last_bytes is None:
+            return True, ""
+        try:
+            _replace_retry(last_tmp, last)
+        except OSError as e:
+            try:
+                put(back_tmp, last_bytes)   # the old config's bytes
+                _replace_retry(back_tmp, file)
+            except OSError:
+                return False, ("tracker-config.json was reset, but the old settings could not be kept in "
+                               f"tracker-config.json.last: {e}")
+            return False, f"Cannot write {last}: {e}; nothing changed."
+        return True, ""
+    finally:
+        for t in (tmp, last_tmp, back_tmp):
+            try:
+                os.remove(t)
+            except OSError:
+                pass
+
+
+def _old_config(old):
+    """(cfg, broken) of a config's bytes (None: no file): cfg the parsed object or None; broken True only for bytes
+    that are there, not blank, and do not parse as a JSON object."""
+    if old is None:
+        return None, False
+    try:
+        cfg = _parse_config_text(old.decode("utf-8-sig"))[0]
+    except ValueError:
+        cfg = None
+    return cfg, not isinstance(cfg, dict)
+
+
+def _unmoved(names):
+    """The connection keys among names that tracker-machine.json does not hold (an unreadable machine file holds
+    none), so the config may hold their only copy."""
+    info = _read_machine_safe()[0]
+    return [k for k in CONNECTION_KEYS if k in names and not (isinstance(info, dict) and k in info)]
+
+
+def _broken_stops(raw):
+    """What a config text that does not parse stops: (held, excl). held: the connection keys the text names (the
+    quoted key name anywhere in the text, JSON \\uXXXX escapes read as their character) that tracker-machine.json
+    does not hold: both Resets stop. excl: the text names "exclude_areas" or "ignore", so the defaults could send
+    excluded rows to a hub: Reset to default stops. Bytes with a NUL or that are not UTF-8 (a UTF-16 file from
+    Windows PowerShell 5.1) cannot be searched, so they count as naming every key. Never raises."""
+    try:
+        try:
+            text = None if b"\x00" in raw else raw.decode("utf-8-sig")
+        except ValueError:
+            text = None
+        if text is None:
+            return _unmoved(CONNECTION_KEYS), True
+        text = re.sub(r"\\u([0-9a-fA-F]{4})", lambda m: chr(int(m.group(1), 16)), text)
+        return (_unmoved([k for k in CONNECTION_KEYS if f'"{k}"' in text]),
+                '"exclude_areas"' in text or '"ignore"' in text)
+    except Exception:
+        return list(CONNECTION_KEYS), True
+
+
+def _one_ending(why):
+    """A move problem followed by " Nothing changed.": its own "; nothing written." ending dropped, so the answer
+    has one ending."""
+    w = why.rstrip()
+    if w.endswith("; nothing written."):
+        w = w[:-len("; nothing written.")] + "."
+    return w + " Nothing changed."
+
+
+def _keep_broken(file, old):
+    """A reset is about to replace a config that does not parse: keep its bytes as <file>.bak-<time> too, since the
+    next change replaces the one .last. (name of the copy, "") or ("", the refusal text)."""
+    name = f"{os.path.basename(file)}.bak-{now_local():%Y%m%d-%H%M%S}"
+    try:
+        with open(os.path.join(os.path.dirname(file), name), "wb") as f:
+            f.write(old)
+    except OSError as e:
+        return "", f"Cannot keep a copy of {file} that does not parse: {e}; nothing changed."
+    return name, ""
+
+
+def _kept_as(err, bak):
+    """A reset write's error after the broken file was kept as bak: the answer names the copy instead of saying that
+    nothing changed."""
+    if not bak:
+        return err
+    if err.endswith("; nothing changed."):
+        return err[:-len("; nothing changed.")] + f"; the old file was kept as {bak}."
+    return err + f" The old file was kept as {bak}."
+
+
+def reset_config(to):
+    """The page's resets: (ok, message). "last" swaps tracker-config.json and tracker-config.json.last byte for byte
+    (a second press undoes the first; with no config the .last bytes become it and .last stays). "default" first
+    runs the one-time move (migrate_connections, no lock held), then replaces the config with
+    tracker-config.default.json's settings, keeping the old bytes as .last. Both are refused, with nothing written,
+    while the config still holds "hubs" or "profiles" that tracker-machine.json lacks (_unmoved), so the hub link
+    and the work profiles are never lost (for "last" the swap would leave their only copy in .last, which the next
+    change replaces). While "exclude_areas" or "ignore" is in use, "areas", "exclude_areas" and "ignore" are kept
+    unchanged (RESET_KEEPS), so a reset never starts sending the excluded rows to a hub. Both are refused, with
+    nothing written, while the move has a problem (for "last" only checked, never run: a move would replace .last),
+    except for a config that does not parse: that one is reset, its bytes kept in .last and in a .bak-<time> copy,
+    unless its text names "hubs" or "profiles" that tracker-machine.json lacks (both refused) or "exclude_areas" or
+    "ignore" (Reset to default refused); text that is not UTF-8 counts as naming every key (_broken_stops). Equal
+    to the defaults: nothing written. Besides the move, never writes tracker-machine.json."""
+    if not isinstance(to, str) or to not in ("last", "default"):
+        return False, RESET_BAD_TO
+    if to == "default":
+        defaults, problem = config_defaults()
+        if problem:
+            return False, problem + "; nothing changed."
+        why = migrate_connections()[1]   # takes and releases _machine_lock; never called under _config_lock
+    else:
+        why = _migrate_core(check=True)[1]   # reads only, so no lock (a page writer never waits for _machine_lock)
+    stopped = RESET_STOPPED if to == "default" else RESET_LAST_STOPPED
+    with _config_lock:
+        file = shared_path("tracker-config.json")
+        last = file + ".last"
+        old, err = _file_bytes(file)
+        if err:
+            return False, f"Cannot read {file}: {err}; nothing changed."
+        cfg, broken = _old_config(old)
+        if broken:   # the move cannot read it either: judged by what the text may hold (_broken_stops)
+            held, excl = _broken_stops(old)
+            if held:
+                return False, stopped + RESET_HELD
+            if excl and to == "default":
+                return False, RESET_EXCLUDE_STOPPED
+        elif why:
+            return False, stopped + _one_ending(why)
+        elif isinstance(cfg, dict) and _unmoved(cfg):   # for "last" too: the swap would leave the only copy in .last
+            return False, stopped + RESET_STILL + " Nothing changed."
+        if to == "last":
+            saved, err = _file_bytes(last)
+            if err:
+                return False, f"Cannot read {last}: {err}; nothing changed."
+            if saved is None:
+                return False, RESET_NO_LAST
+            bak, err = _keep_broken(file, old) if broken else ("", "")
+            if err:
+                return False, err
+            ok, err = _reset_write(file, saved, last, old)
+            return (True, RESET_LAST_DONE) if ok else (False, _kept_as(err, bak))
+        target = defaults
+        if isinstance(cfg, dict):
+            if cfg.get("exclude_areas") or cfg.get("ignore"):   # never send excluded rows to a hub after a reset
+                target = dict(defaults, **{k: cfg[k] for k in RESET_KEEPS if k in cfg})
+            if old is not None and _same_connection(cfg, target):
+                return True, RESET_SAME
+        bak, err = _keep_broken(file, old) if broken else ("", "")
+        if err:
+            return False, err
+        new = (json.dumps(target, indent=2, ensure_ascii=False) + "\n").encode("utf-8")
+        ok, err = _reset_write(file, new, last, old)
+        if not ok:
+            return False, _kept_as(err, bak)
+        return True, RESET_DEFAULT_KEPT if target is not defaults else RESET_DEFAULT_DONE
+
+
 # ---------------------------------------------------------------- hook
 
 def hook_line(hook, env, t=None, ignore=()):
@@ -1634,13 +2559,16 @@ def _setup_folders(label=None):
     """The Claude folders install, uninstall and selftest work on: (folders, problems, refusal). With no "profiles"
     configured one folder, claude_dir() (TRACKER_HOME does not move the setup), with label ""; otherwise the
     configured profiles in config order, or only the one whose label matches `label` (letter case ignored).
-    refusal is a message for exit 2 (an unknown label, or a label with no profiles); the label is never a path."""
+    refusal is a message for exit 2 (an unknown label, or a label with no profiles); the label is never a path.
+    "profiles" is read from tracker-machine.json, else (until the one-time move) from the default folder's
+    tracker-config.json."""
     sources, problems = profiles()
     configured = [s for s in sources if s["label"]]
     if not configured:
         if label is not None:
-            return [], problems, (f'install --profile needs "profiles" in '
-                                  f'{os.path.join(default_home(), "tracker-config.json")} (README, Profiles)')
+            return [], problems, (f'install --profile needs "profiles" in {machine_path()} (Settings > Connections), '
+                                  f'or in {os.path.join(default_home(), "tracker-config.json")} before the first '
+                                  "install (README, Profiles)")
         return [{"dir": claude_dir(), "label": "", "home": True}], problems, ""
     if label is None:
         return configured, problems, ""
@@ -1650,6 +2578,11 @@ def _setup_folders(label=None):
         return [], problems, (f'unknown profile "{label.strip()}"; configured: '
                               + ", ".join(s["label"] for s in configured))
     return hit, problems, ""
+
+
+def _profiles_source():
+    """The file name the profile problems of install and selftest start with: where "profiles" is read from."""
+    return MACHINE_FILE if connection("profiles")[1] == "machine" else "tracker-config.json"
 
 
 def _hook_command(repo):
@@ -1663,8 +2596,9 @@ def _hook_command(repo):
 def cmd_install(args):
     """install [--profile <label>]: set this Windows machine up: the start/end hook in settings.json and the session
     commands (/park, /close, /done, /can-close, /handoff, /sessions) in commands/, filled in with this clone's path,
-    in ~/.claude, or in every profile folder of "profiles" (or the one named). Also creates tracker-machine.json.
-    Run it again after moving the clone or pulling a new version."""
+    in ~/.claude, or in every profile folder of "profiles" (or the one named). Also creates tracker-machine.json and
+    moves "hubs" and "profiles" from tracker-config.json into it once (migrate_connections; a move problem is printed
+    and keeps the exit code). Run it again after moving the clone or pulling a new version."""
     if not (args == [] or (len(args) == 2 and args[0] == "--profile" and args[1].strip())):
         print("usage: python tracker.py install [--profile <label>]")
         return 2
@@ -1681,8 +2615,9 @@ def cmd_install(args):
         print(refusal)
         return 2
     failed = bool(problems)
+    source = _profiles_source()
     for p in problems:
-        print(f"tracker-config.json: {p}")
+        print(f"{source}: {p}")
     hook = _hook_command(repo)
     with_profiles = bool(folders[0]["label"])
     for src in folders:
@@ -1714,6 +2649,11 @@ def cmd_install(args):
     else:
         print(f'Machine "{info.get("label")}", time zone {info.get("timezone")} ({machine_path()}); '
               "change them with python tracker.py machine")
+    moved, problem = migrate_connections()
+    if moved:
+        print(f"Moved {', '.join(moved)} from tracker-config.json to {machine_path()}.")
+    if problem:
+        print(f"Not moved to {machine_path()}: {problem}")
     if with_profiles:
         print("New Claude Code sessions are tracked from now on; restart open ones to include them.")
     return 1 if failed else 0
@@ -2017,34 +2957,37 @@ def cmd_areas(args):
         w, _ = read_jsonl(os.path.join(cfg_w["home"], "session-events.jsonl"))
         events += [dict(e, host="wsl") for e in w]
     file = shared_path("tracker-config.json")
-    cfg = read_config(file)
-    existed = os.path.exists(file)
-    if existed and not cfg and args[1:] == ["--write"]:
-        with open(file, encoding="utf-8-sig", errors="replace") as f:
-            if f.read().strip():
-                print(f"{file} is not valid JSON (python tracker.py selftest says why). Fix it first, so its other "
-                      "settings are not lost; nothing written.")
-                return 1
-    ignore = ignore_patterns(cfg)
-    found = suggest_areas([e for e in events if not ignored(e.get("cwd"), ignore)])
-    if not found:
-        print("No folder has 2 or more recorded sessions yet. Use Claude Code for a while, or write the areas "
-              f"by hand in {file} (README, Project areas).")
-        return 0
-    new = dict(cfg, areas=[{k: a[k] for k in ("name", "env", "folders")} for a in found])
-    for a in found:
-        print(f"  {a['name']:<24} {a['env']:<8} {a['folders'][0]}   ({a['sessions']} sessions)")
-    if args[1:] != ["--write"]:
-        print(f"\nProposed {file}:\n" + json.dumps(new, indent=2)
-              + "\n\nSave it with: python tracker.py areas --suggest --write   (or edit the file by hand; rename or"
-              " merge areas freely)")
-        return 0
-    err = _write_config(file, new, existed)   # temp file + os.replace: a reader never sees it blank or half-written
-    if err:
-        print(f"\nCould not write {file}: {err}. The old file is unchanged.")
-        return 1
-    print(f"\nWrote {file}" + (" (the old one is kept as .bak-<time>)" if existed else "")
-          + ". The page shows the areas at its next refresh.")
+    # _config_lock serialises config writes inside one process only (D-27). The page server is another process, so
+    # a page save racing this write can lose one of the two (last write wins); no cross-process lock, by choice.
+    with _config_lock:
+        cfg = read_config(file)
+        existed = os.path.exists(file)
+        if existed and not cfg and args[1:] == ["--write"]:
+            with open(file, encoding="utf-8-sig", errors="replace") as f:
+                if f.read().strip():
+                    print(f"{file} is not valid JSON (python tracker.py selftest says why). Fix it first, so its "
+                          "other settings are not lost; nothing written.")
+                    return 1
+        ignore = ignore_patterns(cfg)
+        found = suggest_areas([e for e in events if not ignored(e.get("cwd"), ignore)])
+        if not found:
+            print("No folder has 2 or more recorded sessions yet. Use Claude Code for a while, or write the areas "
+                  f"by hand in {file} (README, Project areas).")
+            return 0
+        new = dict(cfg, areas=[{k: a[k] for k in ("name", "env", "folders")} for a in found])
+        for a in found:
+            print(f"  {a['name']:<24} {a['env']:<8} {a['folders'][0]}   ({a['sessions']} sessions)")
+        if args[1:] != ["--write"]:
+            print(f"\nProposed {file}:\n" + json.dumps(new, indent=2)
+                  + "\n\nSave it with: python tracker.py areas --suggest --write   (or edit the file by hand; rename "
+                  "or merge areas freely)")
+            return 0
+        err = _write_config(file, new, existed)   # temp file + os.replace: never seen blank or half-written
+        if err:
+            print(f"\nCould not write {file}: {err}. The old file is unchanged.")
+            return 1
+        print(f"\nWrote {file}" + (" (the old one is kept as .bak-<time>)" if existed else "")
+              + ". The page shows the areas at its next refresh.")
     return 0
 
 
@@ -2573,6 +3516,8 @@ _last_good = {}  # status file -> last readable content, used for one unreadable
                  # WSL each keep their own: the page and the notifier read at the same time)
 _last_good_by = {}
 _alias = {}      # session ID in a status file -> ID of the row that shows it (after /clear)
+_prev = {}       # row ID -> the IDs that row continued after /clear (its "prev"), set by collect beside _alias; a
+                 # muted row stays muted after /clear (notify_wanted)
 
 
 def from_ms(v):
@@ -3160,7 +4105,7 @@ def collect(show_all=False, wsl=True):
     """(rows, legacy rows, unreadable lines) of every profile folder (profiles()), source by source in config order.
     Each row also gets "machine", "profile" ("" with one source and for WSL rows) and "source_dir" (the folder
     whose files it came from; WSL rows: the folder WSL is folded with)."""
-    global _wsl_projects, _profile_projects, _alias
+    global _wsl_projects, _profile_projects, _alias, _prev
     sources, _ = profiles()
     cfg = wsl_config() if wsl else None
     _wsl_projects = [os.path.join(cfg["home"], "projects")] if cfg else []
@@ -3188,6 +4133,7 @@ def collect(show_all=False, wsl=True):
             r["source_dir"] = src["dir"]
         rows += got
     _alias = aliases
+    _prev = {r["id"]: list(r["prev"]) for s in folded for r in s.values() if not r["hidden"] and r["prev"]}
     # an old Notion row is replaced as soon as the tracker has seen the same session (name + folder)
     marked = {(norm(r["cwd"]), base_name(n)) for s in folded for r in s.values() for n in r["names"] + [r["name"]]}
     legacy = [l for l in old
@@ -3500,8 +4446,9 @@ def cmd_selftest():
               + hint)
 
     folders, problems, _ = _setup_folders()
+    source = _profiles_source() if problems else ""
     for p in problems:
-        check(False, "", "tracker-config.json: " + p)
+        check(False, "", f"{source}: " + p)
     if not folders[0]["label"]:
         setup_checks(claude_dir(), "", "run python tracker.py install")
     else:
@@ -3537,6 +4484,20 @@ def cmd_selftest():
         check(valid_label(label) and valid_timezone(zone), f'machine "{label}", time zone {zone}',
               f"machine file {mp}: label or time zone not valid: run python tracker.py machine "
               '--label "<name>" --timezone <Area/City>')
+    for key in CONNECTION_KEYS:   # where "hubs" and "profiles" are read from; never moves, never writes
+        value, src = connection(key, info=info)
+        if src == "machine" and value not in ([], None):
+            print(f"INFO  {key}: read from {MACHINE_FILE}")
+        elif src == "config" and value not in ([], None):
+            print(f"INFO  {key}: read from tracker-config.json (moved to {MACHINE_FILE} at the next page server "
+                  "start or install)")
+        try:
+            copy = read_config(_connection_file(key)).get(key) if src == "machine" else None
+        except Exception:   # a config nested too deep: the settings check below reports it
+            copy = None
+        if copy not in ([], None):
+            print(f"INFO  {key} in tracker-config.json is ignored: {MACHINE_FILE} holds {key} (Reset to default "
+                  "removes the copy)")
     cfile = shared_path("tracker-config.json")
     if os.path.exists(cfile):
         try:
@@ -3561,6 +4522,23 @@ def cmd_selftest():
                 pats, bad = ask_patterns(c)
                 check(not bad, f"ask_patterns: {len(pats)} patterns",
                       "ask_patterns: skipped " + "; ".join(f"{p}: {why}" for p, why in bad))
+            for key in ("notify", "notify_kinds", "notify_mute", "exclude_areas", "diff"):   # the page's rules
+                if not obj or key not in c:
+                    continue
+                v = c[key]
+                if key == "notify":   # any other value is still honoured by the reader: not a fault
+                    if isinstance(v, bool):
+                        check(True, f"notify: {'on' if v else 'off'}", "")
+                    else:
+                        print("INFO  notify is not true or false; the page saves true or false")
+                    continue
+                try:
+                    rule = _config_rule(key, v, c)
+                except ImportError as e:   # the single-file WSL copy has no tracker_snapshot.py / tracker_web.py
+                    mod = e.name or ("tracker_snapshot" if key == "exclude_areas" else "tracker_web")
+                    print(f"INFO  {key}: not checked by this copy of tracker.py ({mod}.py is not beside it)")
+                    continue
+                check(not rule, f"{key}: valid", rule)
         except (OSError, ValueError) as e:
             check(False, "", f"{cfile} not readable, so no areas and nothing ignored: {e}")
     else:

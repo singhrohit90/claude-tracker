@@ -2,6 +2,24 @@
 
 ## Unreleased
 
+- Page: **⚙ Settings ▾ > Settings** shows every setting of this machine's `tracker-config.json`, with its value, its
+  default and when a change takes effect, and saves one key at a time; a value the tracker does not accept is refused
+  with a plain message and nothing is written. Its Notifications section switches Windows notifications, each kind
+  (✋ a permission prompt, ❓ a question; `notify_kinds`) and the delay, and mutes projects (Others and Others (WSL)
+  included) and sessions (`notify_mute`); each session row has a 🔕 that mutes it, and a mute stays on the row after
+  `/clear`. These settings are per machine and never sent to a hub. **Reset to last** puts back
+  `tracker-config.json.last`, the one copy the tracker keeps of the file before each change (the CLI also keeps its
+  dated `.bak-<time>` copies); **Reset to default** writes the clone's `tracker-config.default.json`, keeping
+  `areas`, `exclude_areas` and `ignore` while `exclude_areas` or `ignore` is in use, so a reset never sends the
+  excluded projects or folders to a hub. Each asks first. Both Resets stop while tracker-config.json holds `hubs` or
+  `profiles` that `tracker-machine.json` lacks. A file that does not parse is also kept as `.bak-<time>` by a Reset;
+  both Resets stop while such a file names `hubs` or `profiles` that `tracker-machine.json` lacks, and Reset to
+  default while it names `exclude_areas` or `ignore` (a file that is not UTF-8, such as UTF-16, counts as naming
+  every key).
+  `hubs` (the hub list) and `profiles` (the work profiles) now live in `tracker-machine.json`, shown in the section
+  **Connections (never reset)**: moved once from `tracker-config.json` (at the next page server start, `install` or
+  change of either, keeping the old file as `.bak-<time>` and `.last`), and never changed by either Reset (README
+  "The page", "Notifications and the taskbar app", "Hubs (v2)").
 - Page: **⚙ Settings ▾ > Region** sets this machine's time zone (`timezone` in `tracker-machine.json`, the value
   `python tracker.py machine --timezone` sets) from a list, a typed name or **Use this browser's zone**. Every time on
   `/` is shown in it, with daylight saving per date; the footer names it, and shows UTC with the reason when it is
@@ -41,7 +59,7 @@
   carries on instead of stopping with the policy message. Any other failed read-back still stops.
 - Page: the Project section, when split into Windows and WSL, is left-aligned like the other sidebar sections
   (it was centred).
-- Profiles: a `"profiles"` list in `tracker-config.json` names several Claude Code config folders (for example
+- Profiles: a `"profiles"` list (in `tracker-machine.json`, see the Settings bullet above) names several Claude Code config folders (for example
   personal and work). The list, the page, notifications and "asks you" read every profile folder, and rows carry
   their profile label. Without `"profiles"` nothing changes. With profiles, the shared settings and data
   (`tracker-config.json`, `tracker-wsl.json`, old Notion rows, comments) are always read from `~/.claude`, also
@@ -58,7 +76,7 @@
   checks each profile and prints one line about the machine file.
 - `python tracker.py areas --suggest` (and `--write`) counts the sessions of every profile, also when run from a
   work session, and `--write` keeps your other settings.
-- Hubs (README "Hubs (v2)"): `"hubs"` in `tracker-config.json` lists where this machine sends its sessions; each
+- Hubs (README "Hubs (v2)"): `"hubs"` (in `tracker-machine.json`, see the Settings bullet above) lists where this machine sends its sessions; each
   hub's token is kept only in `tracker-machine.json` under `"hub_tokens"`. `python tracker.py hub` lists them
   (tokens masked), `python tracker.py hub --add <url> --token <token>` adds one and `hub --remove <url>` removes one.
 - The page server sends this machine's sessions to each hub with a token: at start, when the list changed (checked

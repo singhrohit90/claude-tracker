@@ -181,6 +181,35 @@ def drop_zone_note(node):
     return out, n
 
 
+def drop_row_mute(node):
+    """(a copy of a dump without every kid whose cls holds the class "mutebtn", how many were removed): the row 🔕
+    is the one control plan 05.1-02 adds to each session row (D-19, D-21)."""
+    if not isinstance(node, dict):
+        return node, 0
+    out, n = dict(node), 0
+    if "kids" in node:
+        kids = []
+        for k in node["kids"]:
+            if isinstance(k, dict) and "mutebtn" in str(k.get("cls") or "").split():
+                n += 1
+                continue
+            c, m = drop_row_mute(k)
+            kids.append(c)
+            n += m
+        out["kids"] = kids
+    return out, n
+
+
+def session_rows(node):
+    """How many session rows a dump holds: a dataset.k starting with "session:" and a cls whose first word is "row"."""
+    if not isinstance(node, dict):
+        return 0
+    cls = str(node.get("cls") or "").split()
+    k = str((node.get("dataset") or {}).get("k", ""))
+    n = 1 if cls[:1] == ["row"] and k.startswith("session:") else 0
+    return n + sum(session_rows(c) for c in node.get("kids", []))
+
+
 # ---------------------------------------------------------------- Check connection (HUB-10)
 # A snapshot with status lines, a /api/check route answering `ans` and a click; the click is awaited.
 CHECK_SETUP = r"""
@@ -807,6 +836,9 @@ class NoHubGolden(unittest.TestCase):
         new, was = run_page(body), run_page(body, old)
         new["#main"], removed = drop_zone_note(new["#main"])
         self.assertEqual(removed, 1, "the footer zone note is not in #main exactly once")
+        new["#main"], removed = drop_row_mute(new["#main"])
+        self.assertGreater(removed, 0, "the row mute control is not on every session row exactly once")
+        self.assertEqual(removed, session_rows(new["#main"]), "the row mute control is not on every session row exactly once")
         self.assertIn("#bkinfo", was)
         self.assertIn("#main", was)
         for k, v in was.items():

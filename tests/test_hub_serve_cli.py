@@ -192,8 +192,9 @@ class Tracer(Home):
         self.assertEqual(r3.returncode, 0)
         self.assertTrue(read_json(os.path.join(sender, "tracker-machine.json"))["hub_tokens"]
                         == {"http://office-laptop:47999": token})
-        self.assertEqual(read_json(os.path.join(sender, "tracker-config.json"))["hubs"],
+        self.assertEqual(read_json(os.path.join(sender, "tracker-machine.json"))["hubs"],
                          [{"url": "http://office-laptop:47999"}])
+        self.assertEqual(read_json(os.path.join(sender, "tracker-config.json")), {})
         self.assertEqual(self.data_files(), ["tracker-hub.json"])
 
 

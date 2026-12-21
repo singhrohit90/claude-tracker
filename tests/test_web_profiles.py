@@ -183,7 +183,11 @@ class TracerServer(unittest.TestCase):
             return e.code, json.loads(e.read().decode("utf-8") or "{}")
 
     def test_snapshot_and_dismiss_reach_the_work_folder(self):
-        self.serve()
+        # 05.1-06 (pitfall 16): the profiles are in tracker-machine.json, where the server start would move them
+        write_json(self.machine, {"id": self.MACHINE_ID, "label": self.MACHINE, "timezone": "UTC",
+                                  "profiles": self.two()["profiles"]})
+        self.machine_bytes = read_bytes(self.machine)
+        self.serve({"diff": {"command": ""}})
         snap = self.sessions()
         got = {i["id"]: i for i in items_of(snap)}
         self.assertTrue({"webp-p1", "webp-w1"} <= set(got), sorted(got))
