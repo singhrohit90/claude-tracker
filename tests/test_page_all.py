@@ -241,7 +241,7 @@ class AllPageTracer(unittest.TestCase):
         self.assertIn("office laptop", toast)
 
     def test_copy_resume_is_the_only_control_on_a_row(self):
-        ctl, none, handlers = run_page("""give([own("home desktop", [row("a"), row("b", { resume: "" })]),
+        ctl, none, handlers = run_page("""give([own("home desktop", [row("a"), row("b", { resume: null })]),
             block("m2", "office laptop", [row("c")])]); await load();
           const on = lines().flatMap(l => [l, ...l.walk()].filter(e => e.tagName !== "BUTTON" &&
             Object.keys(e).some(k => /^on/.test(k))));

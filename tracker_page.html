@@ -103,7 +103,7 @@ button.diff,button.stopdiff{padding:1px 7px;font-size:11px;flex:none}button.diff
 .cp{all:unset;cursor:pointer;display:inline-grid;place-items:center;width:18px;height:18px;margin-left:4px;vertical-align:-4px;
 border-radius:4px;color:var(--muted)}.cp:hover{color:var(--accent);background:var(--hover)}.cp:focus-visible{outline:2px solid var(--accent)}
 .cp svg{width:13px;height:13px;display:block}
-.when{font-size:12px;color:var(--muted);white-space:pre-line;line-height:1.35}.line.colhead{cursor:default;padding-top:6px;padding-bottom:6px}.colhead>span{font-size:11px;font-weight:600;color:var(--muted);text-transform:uppercase;letter-spacing:.04em;white-space:nowrap;font-style:normal}.colhead>.when{cursor:pointer}.colhead>.when:hover{color:var(--accent)}button.rcp{all:unset;cursor:pointer;flex:none;width:16px;height:16px;color:var(--muted);border-radius:4px;display:inline-flex}button.rcp:hover{color:var(--accent)}button.rcp svg{width:14px;height:14px;margin:1px}button.hidebtn{all:unset;cursor:pointer;flex:none;font-size:12px;line-height:1;opacity:0;border-radius:4px;padding:0 2px}.line:hover button.hidebtn,button.hidebtn:focus-visible{opacity:.7}.row.hid .line{opacity:.55}.pend{font-size:12px;color:var(--muted);text-align:right}
+.when{font-size:12px;color:var(--muted);white-space:pre-line;line-height:1.35}.line.colhead{cursor:default;padding-top:6px;padding-bottom:6px}.colhead>span{font-size:11px;font-weight:600;color:var(--muted);text-transform:uppercase;letter-spacing:.04em;white-space:nowrap;font-style:normal}.colhead>.when{cursor:pointer}.colhead>.when:hover{color:var(--accent)}button.rcp{all:unset;cursor:pointer;flex:none;width:16px;height:16px;color:var(--muted);border-radius:4px;display:inline-flex}button.rcp:hover{color:var(--accent)}.norc{flex:none;width:16px;height:16px;color:var(--muted);font-size:12px;line-height:16px;text-align:center;cursor:help}button.rcp svg{width:14px;height:14px;margin:1px}button.hidebtn{all:unset;cursor:pointer;flex:none;font-size:12px;line-height:1;opacity:0;border-radius:4px;padding:0 2px}.line:hover button.hidebtn,button.hidebtn:focus-visible{opacity:.7}.row.hid .line{opacity:.55}.pend{font-size:12px;color:var(--muted);text-align:right}
 /* The row 🔕 (plan 05.1-02): a fixed 18px inside the name cell after the 🙈; shown on hover or focus, always when muted. */
 button.mutebtn{all:unset;cursor:pointer;flex:none;width:18px;text-align:center;font-size:12px;line-height:1;opacity:0;border-radius:4px}
 .line:hover button.mutebtn,button.mutebtn:focus-visible{opacity:.7}button.mutebtn.on,.line:hover button.mutebtn.on{opacity:1}button.mutebtn:disabled{cursor:default}
@@ -516,6 +516,8 @@ function status(i){if(i.kind==="legacy")return"old Notion row";switch(i.state){c
  case"parked":return"parked "+when(i.marked);case"done":return"done "+when(i.marked);
  case"exited":return"exited "+when(i.end);default:return"no exit (crash/reboot)"}}
 function key(i){return i.kind+":"+(i.id||i.name)}
+const NO_CONVO="not resumable (no saved conversation)";   // RES-01: a row with no transcript (as tracker.NO_CONVERSATION)
+const NO_CONVO_WHY="Claude Code has no saved conversation for this session: it ended before its first message, or its conversation was deleted (cleanupPeriodDays).";
 function kv(box,k,v,mono){if(!v&&v!==0)return;box.append(el("div","k",k));box.append(el("div","v"+(mono?" mono":""),v))}
 // ---- live status (polled every 2 s; patches the rows in place, never rebuilds the list) ----
 let shownRunning=new Set();   // ids shown in the Running group by the last render
@@ -655,7 +657,9 @@ function row(i){const r=el("div","row "+(i.state||"legacy")+(open.has(key(i))?" 
  if(i.cwd){d.classList.add("link");d.title="Open in File Explorer: "+i.cwd;let pend;d.onclick=e=>{e.stopPropagation();clearTimeout(pend);if(e.detail===1)pend=setTimeout(()=>{if(!selecting())openDir(i)},300)}}
  // Show diff sits next to the folder, outside .dir (a click inside .dir opens File Explorer).
  const dc=el("span","dirc");if(i.resume&&i.state!=="running"){const b=copyLink(i.resume);b.className="rcp";b.title="Copy resume command: "+i.resume;
-  b.setAttribute("aria-label","Copy resume command");b.onclick=e=>{e.stopPropagation();copy(i.resume)};dc.append(b)}dc.append(d);
+  b.setAttribute("aria-label","Copy resume command");b.onclick=e=>{e.stopPropagation();copy(i.resume)};dc.append(b)}
+ else if(i.no_conversation){const x=el("span","norc","⊘");x.title=NO_CONVO+". "+NO_CONVO_WHY;
+  x.setAttribute("aria-label",NO_CONVO);dc.append(x)}dc.append(d);
  dc.append(...rowDiff(i));l.append(dc);
  l.append(el("span","when",status(i)));{const c=el("span","cmt");if(i.kind==="session")fillBubble(c,i);l.append(c)}l.append(el("span","pend",i.pending!=null?i.pending+" pending":""));
  {const c=el("span","cost",usd(i.cost));c.title="Claude Code's cost estimate for this session at list price, as the status line shows it (saved by the status line; blank where it never ran)";l.append(c)}
@@ -668,7 +672,7 @@ function row(i){const r=el("div","row "+(i.state||"legacy")+(open.has(key(i))?" 
  l.onclick=e=>{if(!selecting()&&i.id)look(i.id);if(e.detail===2){if(l.flipped)flip();l.flipped=false}
   else if(e.detail<2){l.flipped=!selecting();if(l.flipped)flip()}};r.append(l);
  const det=el("div","detin");const box=el("div","kv");
- kv(box,"Next step",i.next);kv(box,"Folder",i.cwd,true);if(i.cwd){const v=box.lastChild;v.prepend(folderIcon(i,true))}kv(box,"Resume",i.resume,true);kv(box,"Session id",i.id,true);
+ kv(box,"Next step",i.next);kv(box,"Folder",i.cwd,true);if(i.cwd){const v=box.lastChild;v.prepend(folderIcon(i,true))}kv(box,"Resume",i.no_conversation&&!i.resume?NO_CONVO:i.resume,!!i.resume);kv(box,"Session id",i.id,true);
  kv(box,"HANDOFF",i.handoff,true);kv(box,"Started",full(i.start));
  kv(box,"Ended",i.end?full(i.end)+(i.end_reason?" ("+i.end_reason+")":""):"");
  kv(box,"Marked",i.marked?(i.state==="done"?"done ":"parked ")+full(i.marked):"");
@@ -677,7 +681,7 @@ function row(i){const r=el("div","row "+(i.state||"legacy")+(open.has(key(i))?" 
    d.append(n,copyLink(x.url),el("span",null," "+ago(x.at)));v.append(d)}box.append(v)}
  det.append(box);
  const a=el("div","actions");
- if(i.state!=="running"){const b=el("button","btn primary","Copy resume command");b.onclick=()=>copy(i.resume);a.append(b)}
+ if(i.state!=="running"&&!(i.no_conversation&&!i.resume)){const b=el("button","btn primary","Copy resume command");b.onclick=()=>copy(i.resume);a.append(b)}
  if(i.state==="running"&&i.name&&!/^done - /i.test(i.name)){const b=el("button","btn primary","Copy rename to Done");
   b.title="Paste in the session's window, then /close and /exit";b.onclick=()=>copy("/rename Done - "+i.name,"the session's window");a.append(b)}
  if(i.id){const b=el("button","btn","Copy session id");b.onclick=()=>copy(i.id);a.append(b)}

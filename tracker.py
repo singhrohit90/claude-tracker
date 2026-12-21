@@ -20,7 +20,8 @@ Commands:
   python tracker.py open            open that page in the browser (when the server is running)
   python tracker.py open-app        open the installed app "Claude sessions" (else like open); run by a
                                     notification click through the claude-tracker: URL scheme
-  python tracker.py backup          copy the three data files below into the backup clone, commit, push
+  python tracker.py backup          copy this machine's data files below into machines/<id>/ of the backup clone,
+                                    commit, push (README "Back up")
   python tracker.py wsl-setup <distro> <user>   also track the Claude sessions of that WSL user (README)
   python tracker.py areas --suggest [--write]   propose project areas for the page from your past sessions
   python tracker.py asks [--test "<text>"]      sessions whose last reply asks you something; try a pattern
@@ -54,7 +55,9 @@ Data (all in ~/.claude, override the folder with env TRACKER_HOME):
                          the page's one-time first-run choice: single, create or join) and "new_install" (written
                          once when the file is created: true when none of the tracker's data files existed yet);
                          created by serve, install,
-                         machine, hub --add or the page's Join hub; never backed up
+                         machine, hub --add or the page's Join hub. A backup keeps only its id, label, time zone,
+                         "hubs" (address and label) and "profiles", as machines/<id>/machine-settings.json;
+                         "hub_tokens", "hub_pending", "setup_choice" and "new_install" are never backed up
   tracker-hub.json       hub mode only: one entry per machine that may send here (label, SHA-256 of its token, the
                          machine id it is bound to), the viewer key and the "hub" flag. Written by hub-serve and by the
                          page's Hub setup (Create hub, Add a machine, Remove); the bound id by the page server. Never
@@ -3909,25 +3912,58 @@ TAIL_BYTES = 1024
 _artifacts_lock = threading.Lock()
 
 
-_found = {}  # session ID -> (transcript or "", when searched); a search looks in every project folder
-_wsl_projects = []  # the WSL projects folder while WSL is read (set by collect)
+# session ID -> (transcript or "", when searched, the projects folders searched); a search looks in every one
+_found = {}
+_wsl_projects = []  # the WSL projects folder while WSL is read and that folder can be read (set by collect)
 FIND_AGAIN_SECONDS = 300
 
 
-def transcript_of(sid, known):
-    """The transcript of a session: the path its start event gave, else found by ID."""
+def transcript_of(sid, known, dirs=None):
+    """The transcript of a session: the path its start event gave, else found by ID in dirs (default: the projects
+    folders the last collect saw; collect passes its own, so a concurrent collect cannot change them). A miss is
+    looked up again after FIND_AGAIN_SECONDS, or at once when a projects folder is searched that was not then (WSL
+    back, RES-01)."""
     if known and os.path.isfile(known):
         return known
     if not isinstance(sid, str) or not _SID.fullmatch(sid):
         return ""
-    f, when_found = _found.get(sid, ("", None))
+    if dirs is None:
+        dirs = [path("projects")] + _profile_projects + _wsl_projects
+    e = _found.get(sid) or ("", None)
+    f, when_found = e[0], e[1]
+    searched = e[2] if len(e) > 2 else None
     if when_found is None or (f and not os.path.isfile(f)) or \
-            (not f and time.monotonic() - when_found > FIND_AGAIN_SECONDS):
-        hits = [h for p in [path("projects")] + _profile_projects + _wsl_projects
-                for h in glob.glob(os.path.join(glob.escape(p), "*", sid + ".jsonl"))]
+            (not f and (time.monotonic() - when_found > FIND_AGAIN_SECONDS
+                        or (searched is not None and any(d not in searched for d in dirs)))):
+        hits = [h for p in dirs for h in glob.glob(os.path.join(glob.escape(p), "*", sid + ".jsonl"))]
         f = hits[0] if hits else ""
-        _found[sid] = (f, time.monotonic())
+        _found[sid] = (f, time.monotonic(), tuple(dirs))
     return f
+
+
+# tracker_page.html and tracker_all.html (/all) repeat both texts as plain JavaScript strings, so the files still work
+# when opened as they are; tests/test_backup_review2_fixes.py checks that the three copies stay equal.
+NO_CONVERSATION = "not resumable (no saved conversation)"
+NO_CONVERSATION_WHY = ("Claude Code has no saved conversation for this session: it ended before its first message, "
+                       "or its conversation was deleted (cleanupPeriodDays).")
+_seen_running = set()   # ids a collect saw running: their remembered transcript miss is dropped once they stop
+
+
+def resume_target(r, known, dirs, wsl_readable):
+    """(the id to resume, no_conversation) of a row. The id is the row's own when it has a transcript, else the
+    newest id of r["prev"] (the ids it had before /clear) that has one. no_conversation is True when none of them
+    has one: `claude --resume` would say the session does not exist (an id with only an end line, a session closed
+    before its first message, or a conversation Claude Code deleted after cleanupPeriodDays). Never for a running row
+    (its transcript is written with the first message) nor for a WSL row while WSL's projects folder cannot be read
+    (wsl_readable False); those keep their own id. known: {id: the transcript path its start event gave}; dirs: the
+    projects folders to search."""
+    if r.get("state") == "running" or (r.get("host") == "wsl" and not wsl_readable):
+        return r.get("id"), False
+    earlier = [i for i in reversed(r.get("prev") or []) if isinstance(i, str) and _SID.fullmatch(i)]
+    for i in [r.get("id")] + earlier:   # an earlier id goes into a command line: only a plain id
+        if transcript_of(i, known.get(i) or "", dirs):
+            return i, False
+    return r.get("id"), True
 
 
 def _read_artifacts(file):
@@ -4108,12 +4144,20 @@ def collect(show_all=False, wsl=True):
     global _wsl_projects, _profile_projects, _alias, _prev
     sources, _ = profiles()
     cfg = wsl_config() if wsl else None
-    _wsl_projects = [os.path.join(cfg["home"], "projects")] if cfg else []
+    # A glob of an unreachable \\wsl.localhost folder finds nothing without an error: the WSL projects folder is
+    # searched, and WSL rows are labelled NO_CONVERSATION, only while it can be read; a miss remembered while it
+    # could not is looked up again once it can (transcript_of compares the folders searched). The folders are this
+    # call's own values, passed down: the page, the notifier and a backup can collect at the same time.
+    wp = os.path.join(cfg["home"], "projects") if cfg else ""
+    wsl_projects = [wp] if wp and os.path.isdir(wp) else []
+    _wsl_projects = wsl_projects
     if len(sources) == 1 and not sources[0]["label"]:   # no profiles configured: today's call
         live = live_sessions(wsl=cfg)
     else:
         live = live_sessions(wsl=cfg, dirs=[src["dir"] for src in sources])   # once over every folder
-    _profile_projects = [os.path.join(src["dir"], "projects") for src in sources if norm(src["dir"]) != norm(home())]
+    profile_projects = [os.path.join(src["dir"], "projects") for src in sources if norm(src["dir"]) != norm(home())]
+    _profile_projects = profile_projects
+    find = ([path("projects")] + profile_projects + wsl_projects, bool(wsl_projects))   # (dirs, wsl_readable)
     fold_src = next((src for src in sources if src["home"]), sources[0])   # WSL is read together with this one
     label = machine_label()
     old = legacy_rows()
@@ -4123,7 +4167,7 @@ def collect(show_all=False, wsl=True):
         w = cfg if src is fold_src else None
         mine = live if len(sources) == 1 else {k: e for k, e in live.items()
                                                if (e["host"] == "wsl" and w) or (not e["host"] and e["dir"] == src["dir"])}
-        s, got, b, alias = _collect_source(src["dir"], w, mine, old, show_all, ignore)
+        s, got, b, alias = _collect_source(src["dir"], w, mine, old, show_all, ignore, find)
         folded.append(s)
         aliases.update(alias)
         bad += b
@@ -4143,9 +4187,12 @@ def collect(show_all=False, wsl=True):
     return rows, legacy, bad
 
 
-def _collect_source(folder, cfg, live, old, show_all, ignore):
+def _collect_source(folder, cfg, live, old, show_all, ignore, find=None):
     """One profile folder's (sessions by id, rows, unreadable lines, /clear aliases); cfg: wsl_config() when WSL is
-    read together with this folder, else None."""
+    read together with this folder, else None; find: (projects folders, WSL projects readable) of this collect, for
+    the transcript lookups (default: the last collect's folders)."""
+    if find is None:
+        find = ([path("projects")] + _profile_projects + _wsl_projects, bool(_wsl_projects))
     events, bad_e = read_jsonl(os.path.join(folder, "session-events.jsonl"))
     intents, bad_i = read_jsonl(os.path.join(folder, "session-intent.jsonl"))
     if cfg:
@@ -4197,6 +4244,17 @@ def _collect_source(folder, cfg, live, old, show_all, ignore):
         if r["state"] in ("parked", "exited", "crashed", "running"):
             local = wsl_path(cfg, r["cwd"]) if r["host"] == "wsl" and cfg else r["cwd"]
             r["handoff"] = handoff_for(local, [r["id"]] + r["prev"])
+        # RES-01: a miss remembered while the session ran (before its first message) is out of date once it stops
+        key = (r["host"], r["id"])
+        if r["state"] == "running":
+            _seen_running.add(key)
+        elif key in _seen_running:
+            _seen_running.discard(key)
+            e = _found.get(r["id"])   # get and pop: another collect may drop the same entry at the same time
+            if e and not e[0]:
+                _found.pop(r["id"], None)
+        known = {i: (s[i]["transcript"] if i in s else "") for i in [r["id"]] + r["prev"]}
+        r["resume_id"], r["no_conversation"] = resume_target(r, known, *find)
         rows.append(r)
     return s, rows, bad_e + bad_i, alias
 
@@ -4227,10 +4285,16 @@ def config_dir_prefix(d):
 
 
 def resume_cmd(r):
+    """The command that resumes the row's session: its "resume_id" (set by collect: after /clear the newest earlier
+    id with a conversation, when the row's own id has none), else its id; "" for a row with no conversation
+    (RES-01), which cannot be resumed: the places that print it show NO_CONVERSATION instead."""
+    if r.get("no_conversation"):
+        return ""
+    sid = r.get("resume_id") or r["id"]
     w = r.get("wsl")
     if r.get("host") == "wsl" and w:  # claude is on PATH only in a login shell there
         cd = f' --cd "{r["cwd"]}"' if r["cwd"] else ""
-        return f'wsl -d {w["distro"]} -u {w["user"]}{cd} -- bash -lic "claude --resume {r["id"]}"'
+        return f'wsl -d {w["distro"]} -u {w["user"]}{cd} -- bash -lic "claude --resume {sid}"'
     # a row of a profile folder other than the default one resumes with that folder as Claude's config folder.
     # Without profiles, home() (CLAUDE_CONFIG_DIR) is the one folder and gets none, as before; with profiles it is
     # decided against default_home() only, so a run from a work shell prints the same command as any other.
@@ -4238,8 +4302,8 @@ def resume_cmd(r):
     skip = src and (norm(src) == norm(default_home()) or (norm(src) == norm(home()) and not configured_profiles()))
     pre = config_dir_prefix(src) if src and r.get("host") != "wsl" and not skip else ""
     if r["cwd"]:
-        return pre + f'cd "{r["cwd"]}"; claude --resume "{r["id"]}"'
-    return pre + f'claude --resume "{r["id"]}"'
+        return pre + f'cd "{r["cwd"]}"; claude --resume "{sid}"'
+    return pre + f'claude --resume "{sid}"'
 
 
 def when(t):
@@ -4282,7 +4346,7 @@ def cmd_list(args):
             if h and h["next"] and r["state"] != "running":
                 print(f"      next:   {h['next'][:160]}")
             if r["state"] != "running":
-                print(f"      resume: {resume_cmd(r)}")
+                print(f"      resume: {resume_cmd(r) or NO_CONVERSATION}")
         print()
     if legacy:
         batch = [l for l in legacy if is_batch(l)]
@@ -4549,11 +4613,15 @@ def cmd_selftest():
 
 
 # ---------------------------------------------------------------- phone view (written by the backup, issue #34)
-# Each backup also writes README.md (Markdown tables) and phone-view.png (a dark screenshot from headless Edge) into
-# the backup clone, so the GitHub phone app shows the sessions. Nothing in them depends on when the backup runs, so
-# a day with no change makes no commit; Edge (about 20 s) runs only when the screenshot's page changed.
+# Each backup writes machines/<id>/README.md (this machine's Markdown tables) and the top README.md (the index of
+# machine folders) into the backup clone, so the GitHub phone app shows the sessions, and pushes a dark screenshot
+# from headless Edge to the machine's own orphan branch phone-view-<id> (latest only: one commit, force-pushed; the
+# data branch never holds an image). Nothing in them depends on when the backup runs, so a day with no change makes
+# no commit; Edge (about 20 s) runs only when the screenshot's page changed.
 
 PHONE_MARK = "<!-- written by claude-tracker backup (phone view); each backup replaces this file -->"
+# the image lines of a machine README; OQ6: if GitHub does not show the inline image, drop its line here
+PHONE_IMAGE_MD = "![The sessions page in the dark theme]({link})\n\n[Open the screenshot]({link})"
 PHONE_IMAGE = True  # tests turn the screenshot off
 EDGE = (r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe",
         r"C:\Program Files\Microsoft\Edge\Application\msedge.exe")
@@ -4599,6 +4667,7 @@ def phone_groups(rows, comments=None):
         g[k].append({"name": r["name"] or r["id"], "host": "WSL" if r.get("host") == "wsl" else "Windows",
                      "state": k, "dot": k, "at": (r["start"] if k == "running" else r["intent_at"]) or r["start"],
                      "next": (r.get("handoff") or {}).get("next") or "", "resume": resume_cmd(r), "id": r["id"],
+                     "no_conversation": bool(r.get("no_conversation")),
                      "comments": sum(comments.get(i, 0) for i in [r["id"]] + list(r.get("owned") or []))})
     for k in g:
         # by the moment, not the text: Windows and WSL events can carry different UTC offsets
@@ -4620,17 +4689,19 @@ def _bubble(i):  # the comment count after a name: " 💬 2", or "" (the text st
     return f" 💬 {i['comments']}" if i.get("comments") else ""
 
 
-def phone_markdown(groups, digest="", image=False):
-    """README.md for the backup repo. digest: the hash of the page phone-view.png was made from."""
-    out = [PHONE_MARK] + ([f"<!-- phone-view {digest} -->"] if digest else []) + ["", "# Claude sessions", "",
+def phone_markdown(groups, link=""):
+    """The README.md of one machine's folder in the backup repo (machines/<id>/README.md). link: the image's path
+    relative to the repo (/../phone-view-<id>/phone-view.png), "" while no image of this machine is on the remote
+    (no broken link)."""
+    out = [PHONE_MARK, "", "# Claude sessions", "",
            "Written by each claude-tracker backup; the latest commit's time says when.", ""]
-    if image:
-        out += ["![The sessions page in the dark theme](phone-view.png)", ""]
+    if link:
+        out += [PHONE_IMAGE_MD.format(link=link), ""]
     for h, items in groups:
         out += [f"## {h} ({len(items)})", "", "| Name | Host | State | Time | Next step | Resume |",
                 "|---|---|---|---|---|---|"]
         out += [f"| {_md(i['name'])}{_bubble(i)} | {i['host']} | {i['state']} | {_phone_at(i['at'])} | {_md(i['next'])} | "
-                f"{_md_code(i['resume'])} |" for i in items]
+                f"{_md_code(i['resume']) or (NO_CONVERSATION if i.get('no_conversation') else '')} |" for i in items]
         out.append("")
     if not groups:
         out.append("No sessions to show.")
@@ -4699,45 +4770,251 @@ def phone_png(page, height, out):
         shutil.rmtree(tmp, ignore_errors=True)
 
 
-def write_phone_view(d):
-    """Write README.md, and phone-view.png when its page changed, into the backup clone d. Returns (files, note).
-    A README.md not written by the tracker is left alone. A failed screenshot keeps the old image and the old hash,
-    so the next backup tries again."""
-    readme, png = os.path.join(d, "README.md"), os.path.join(d, "phone-view.png")
-    try:
-        with open(readme, encoding="utf-8") as f:
+def write_phone_view(d, mid, remote_has):
+    """The phone view of machine mid in the backup clone d. Returns (files, note): files are data-branch paths only
+    (machines/<mid>/README.md, and README.md when the index was written); the image never enters the data branch.
+
+    machines/<mid>/README.md gets the tables (phone_markdown) and, while this machine's image is on the remote, the
+    PHONE_IMAGE_MD lines linking /../phone-view-<mid>/phone-view.png. The screenshot is made only when the page
+    changed (its sha256 differs from the digest tracker_backup.image_digest reads), into a temp folder outside the
+    clone, and pushed with tracker_backup.push_image to phone-view-<mid> (latest only), only when remote_has (the
+    remote has the data branch; on an empty repo run_backup calls again after its first push). A failed screenshot,
+    a refused image push or a remote that cannot be read keeps the old image (and its lines), adds
+    " (phone view image skipped: <reason>)" and still writes the tables; the next backup tries again.
+
+    The top README.md is rewritten as the index of machine folders (backup_index_markdown) when it is missing or
+    holds PHONE_MARK; a README.md the owner wrote (in any encoding) is left alone with the note
+    " (index skipped: the backup repo's README.md was not written by claude-tracker)". run_backup writes
+    machine-settings.json first, so the index lists this machine."""
+    import tracker_backup
+    own_rel = "machines/" + mid + "/README.md"
+    own = os.path.join(d, "machines", mid, "README.md")
+    groups = phone_groups(collect(show_all=True)[0])
+    link = "/../" + tracker_backup.image_branch(mid) + "/" + tracker_backup.IMAGE_FILE
+    lines, note = False, ""
+    if PHONE_IMAGE and remote_has:   # never before the data branch exists: run_backup's second pass adds the image
+        page, height = phone_html(groups)
+        digest = hashlib.sha256(page.encode("utf-8")).hexdigest()
+        try:
+            have = tracker_backup.image_digest(d, mid)
+        except (RuntimeError, OSError, subprocess.SubprocessError) as e:   # the remote cannot be read: no Edge
+            why = str(e) if isinstance(e, RuntimeError) else f"image check failed: {str(e) or type(e).__name__}"
+            note = f" (phone view image skipped: {why})"
+            try:   # the lines stay as the README has them, so an unreachable remote never flips it
+                with open(own, encoding="utf-8", errors="replace") as f:
+                    lines = PHONE_IMAGE_MD.format(link=link) in f.read().replace("\r\n", "\n")
+            except OSError:
+                lines = False
+        else:
+            lines = bool(have)   # the old image stays on the remote whatever this run's screenshot does
+            if have != digest:
+                tmp = tempfile.mkdtemp(prefix="tracker-phone-")   # outside the clone: the image is never a data file
+                try:
+                    out = os.path.join(tmp, tracker_backup.IMAGE_FILE)
+                    try:  # a failed screenshot (Edge cannot start, a copy fails) must still leave the tables written
+                        why = phone_png(page, height, out)
+                    except Exception as e:
+                        why = str(e) or type(e).__name__
+                    if not why:   # a refused push keeps the old image and IMAGE_REF; the next backup tries again
+                        why = tracker_backup.push_image(d, mid, out, digest)
+                finally:
+                    shutil.rmtree(tmp, ignore_errors=True)
+                if why:
+                    note = f" (phone view image skipped: {why})"
+                else:
+                    lines = True
+    os.makedirs(os.path.dirname(own), exist_ok=True)
+    with open(own, "w", encoding="utf-8", newline="\n") as f:
+        f.write(phone_markdown(groups, link if lines else ""))
+    files = [own_rel]
+    top = os.path.join(d, "README.md")
+    try:   # read with replacement: a README in another encoding is the owner's, never a crash
+        with open(top, encoding="utf-8", errors="replace") as f:
             old = f.read()
     except FileNotFoundError:
         old = ""
-    if old and PHONE_MARK not in old:
-        return [], " (phone view skipped: the backup repo's README.md was not written by claude-tracker)"
-    groups = phone_groups(collect(show_all=True)[0])
-    page, height = phone_html(groups)
-    digest = hashlib.sha256(page.encode("utf-8")).hexdigest()
-    m = re.search(r"<!-- phone-view ([0-9a-f]{64}) -->", old)
-    have, note = (m.group(1) if m else ""), ""
-    if digest != have or not os.path.isfile(png):
-        try:  # a failed screenshot (Edge cannot start, a copy fails) must still leave the tables written
-            why = phone_png(page, height, png) if PHONE_IMAGE else "-"
-        except Exception as e:
-            why = str(e) or type(e).__name__
-        if why:
-            digest = have
-            if why != "-":
-                note = f" (phone view image skipped: {why})"
-    image = os.path.isfile(png)
-    with open(readme, "w", encoding="utf-8", newline="\n") as f:
-        f.write(phone_markdown(groups, digest if image else "", image))
-    return ["README.md"] + (["phone-view.png"] if image else []), note
+    if not old or PHONE_MARK in old:
+        with open(top, "w", encoding="utf-8", newline="\n") as f:
+            f.write(backup_index_markdown(backup_index_entries(d)))
+        files.append("README.md")
+    else:
+        note += " (index skipped: the backup repo's README.md was not written by claude-tracker)"
+    return files, note
 
 
 # ---------------------------------------------------------------- backup (optional, README "Back up")
 
-BACKUP_FILES = ("session-events.jsonl", "session-intent.jsonl", "tracker-legacy.json", "tracker-comments.json")
-
-
 def backup_dir():
     return os.environ.get("TRACKER_BACKUP") or path("tracker-backup")
+
+
+# the allow-listed copy of tracker-machine.json in machines/<id>/ (safe_machine_settings); never named
+# tracker-machine.json, so a copied clone can never be mistaken for a machine file
+MACHINE_SETTINGS = "machine-settings.json"
+BACKUP_NO_ID = ("this machine has no id yet (tracker-machine.json); start the sessions page once or run: "
+                "python tracker.py machine")
+BACKUP_BAD_ID = "the machine id in tracker-machine.json cannot be a folder name"
+_MACHINE_ID = re.compile(r"[0-9A-Za-z][0-9A-Za-z_-]{0,63}")
+
+
+def valid_machine_id(s):
+    """True for a machine id that makes machines/<id>/ a safe folder and phone-view-<id> a valid ref: ASCII letters
+    and digits, then also _ and -, at most 64 characters. Anything else (a path, a dot, a non-str) is False."""
+    return isinstance(s, str) and _MACHINE_ID.fullmatch(s) is not None
+
+
+def machine_for_backup():
+    """(info, "") with the whole machine file content, or (None, why). Reads with read_machine() only: a backup never
+    creates or rewrites the machine file (it refuses instead), so no id is made up on a read path. No file or no id
+    -> BACKUP_NO_ID; an unreadable or non-object file -> read_machine()'s own reason; an id that cannot be a folder
+    name -> BACKUP_BAD_ID. why has no "backup failed: " prefix (run_backup adds it). Never raises."""
+    try:
+        info, why = read_machine()
+    except Exception as e:   # a file nested too deep raises RecursionError out of json
+        return None, f"{MACHINE_FILE} cannot be read: {type(e).__name__}"
+    if info is None:
+        if not why or why == f'{MACHINE_FILE} has no "id"':
+            return None, BACKUP_NO_ID
+        return None, why
+    if not valid_machine_id(info.get("id")):
+        return None, BACKUP_BAD_ID
+    return info, ""
+
+
+def profile_folder(label):
+    """The folder name of a non-root profile under machines/<id>/profiles/: "<slug>-<hash6>". slug: the label
+    lower-cased, every character outside [a-z0-9._-] made a -, - and . stripped from both ends, cut to 24 characters
+    (lower() can make a label longer) and stripped again, "profile" when empty; hash6: the first 6 hex of the sha256
+    of the casefolded label. Depends on the label only, never on list order; the hash keeps labels that slug alike
+    apart, and a raw label (.., con, a trailing dot) can never become the folder name itself."""
+    slug = re.sub(r"[^a-z0-9._-]", "-", str(label).lower()).strip("-.")[:24].strip("-.") or "profile"
+    return f"{slug}-{hashlib.sha256(str(label).casefold().encode('utf-8')).hexdigest()[:6]}"
+
+
+def backup_sources():
+    """(files, wsl): two lists of (source_abs_path, rel), rel a POSIX path relative to machines/<id>/ of the backup
+    clone. The root profile (the default folder, else the first, as collect() picks it) gives the two session files
+    at the top; every other profile, in profiles() order, gives them under profiles/<profile_folder(label)>/; then
+    tracker-comments.json, tracker-legacy.json and tracker-config.json from shared_path() (run_backup writes the last
+    one through backup_config, never as a copy). wsl: the WSL user's two
+    session files as wsl/<name> when wsl_config() is set up, else []. Every candidate is listed whether it exists
+    or not (the copier skips a missing one); nothing is created or opened here beyond what profiles() and
+    wsl_config() read. The order is stable."""
+    names = ("session-events.jsonl", "session-intent.jsonl")
+    sources, _ = profiles()
+    root = next((s for s in sources if s["home"]), sources[0])
+    files = [(os.path.join(root["dir"], n), n) for n in names]
+    for src in sources:
+        if src is not root:
+            files += [(os.path.join(src["dir"], n), f"profiles/{profile_folder(src['label'])}/{n}") for n in names]
+    files += [(shared_path(n), n) for n in ("tracker-comments.json", "tracker-legacy.json", "tracker-config.json")]
+    w = wsl_config()
+    wsl = [(os.path.join(w["home"], n), "wsl/" + n) for n in names] if w else []
+    return files, wsl
+
+
+BACKUP_CONFIG_SKIPPED = " (tracker-config.json not backed up: it cannot be read or does not parse as UTF-8 JSON)"
+
+
+def backup_config(file):
+    """What the backup writes as machines/<id>/tracker-config.json: a new dict of only the tracker's own settings
+    (CONFIG_KEYS, in the file's order), never "hubs" or "profiles" (a hub address may carry a login; until the
+    one-time move they can still be in this file) nor an unknown key. A blank file is {}. None when the file cannot be
+    read, is not UTF-8 (UTF-16 from Windows PowerShell 5's Out-File or >, with or without a BOM) or does not parse as
+    a JSON object: the caller copies nothing (never the raw bytes) and the rest of the backup goes on. Never raises."""
+    try:
+        with open(file, encoding="utf-8-sig") as f:
+            text = f.read()
+        if not text.strip():
+            return {}
+        cfg = json.loads(text)
+    except (OSError, ValueError, RecursionError):   # UnicodeDecodeError is a ValueError
+        return None
+    if not isinstance(cfg, dict):
+        return None
+    return {k: v for k, v in cfg.items() if k in CONFIG_KEYS}
+
+
+def safe_machine_settings(info):
+    """The content of machines/<id>/MACHINE_SETTINGS: a new dict built from an allow-list, never a copy of the
+    machine file with keys deleted. Keys, in this order: "id" (as given; the caller passes machine_for_backup()'s
+    dict, whose id is valid), "label" (stripped, when valid_label), "timezone" (when a text), "hubs" (each entry
+    with a usable address: {"url": the normalised URL} plus "label" when the entry's label is valid_label; an
+    address with a login, a query or a scheme other than http(s) drops the entry) and "profiles" ({"dir", "label"}
+    of each entry whose dir and label are texts). hubs and profiles are read with connection(), so a machine before
+    the one-time move backs up the values it uses; an empty list is left out. Nothing else can appear: no
+    hub_tokens, hub_pending, setup_choice, timezone_set, new_install or unknown key, no other member of a hubs or
+    profiles entry. Never reads tracker-hub.json, never writes, never raises on a value of the wrong type."""
+    info = info if isinstance(info, dict) else {}
+    out = {"id": info.get("id")}
+    if valid_label(info.get("label")):
+        out["label"] = info["label"].strip()
+    if isinstance(info.get("timezone"), str):
+        out["timezone"] = info["timezone"]
+    hubs, raw = [], connection("hubs", info=info)[0]
+    for e in raw if isinstance(raw, list) else []:
+        url = _hub_entry_url(e)
+        if url:
+            hub = {"url": url}
+            if valid_label(e.get("label")):
+                hub["label"] = e["label"].strip()
+            hubs.append(hub)
+    if hubs:
+        out["hubs"] = hubs
+    profs, raw = [], connection("profiles", info=info)[0]
+    for e in raw if isinstance(raw, list) else []:
+        if isinstance(e, dict) and isinstance(e.get("dir"), str) and isinstance(e.get("label"), str):
+            profs.append({"dir": e["dir"], "label": e["label"]})
+    if profs:
+        out["profiles"] = profs
+    return out
+
+
+def backup_index_entries(d):
+    """[(id, label), ...] of the machine folders in the backup clone d, sorted by (label.casefold(), id): a folder
+    machines/<name>/ counts when name passes valid_machine_id and it holds MACHINE_SETTINGS; its label is the file's
+    label (stripped) when valid_label and the file's id equals the folder name, else "" (also for a file that
+    cannot be read). No machines folder, or no d: []. Never raises; two machines that see one tree get the same
+    list, whatever order the folders were written in."""
+    base = os.path.join(d, "machines") if isinstance(d, str) else ""
+    try:
+        names = os.listdir(base) if base else []   # listdir, not glob: a [ in the clone path is not a pattern
+    except OSError:
+        return []
+    out = []
+    for name in names:
+        f = os.path.join(base, name, MACHINE_SETTINGS)
+        if not valid_machine_id(name) or not os.path.isfile(f):
+            continue
+        label = ""
+        try:
+            with open(f, encoding="utf-8-sig") as fh:
+                data = json.load(fh)
+            if isinstance(data, dict) and data.get("id") == name and valid_label(data.get("label")):
+                label = data["label"].strip()
+        except (OSError, ValueError, RecursionError):
+            pass
+        out.append((name, label))
+    return sorted(out, key=lambda e: (e[1].casefold(), e[0]))
+
+
+def _md_link_text(s):
+    """Plain text as the text of a Markdown link: a backslash before \\, `, *, _, [ and ] (so a ] in a label cannot
+    end the link), then _md (white space, | and <)."""
+    return _md(re.sub(r"([\\`*_\[\]])", r"\\\1", str(s)))
+
+
+def backup_index_markdown(entries):
+    """The top README.md of the backup repo: PHONE_MARK, a heading, one line, then one link per machine to
+    machines/<id>/ with its label (the id when the label is empty), or a fixed line when there is none. Only links
+    and labels: no time, no image, nothing that differs per machine or per run, so two machines that see one tree
+    write the same bytes. write_phone_view rewrites it only when it is missing or holds PHONE_MARK (a README the
+    owner wrote is left alone)."""
+    lines = [PHONE_MARK, "", "# Claude sessions", "",
+             "Each machine backs up into its own folder. Open one to see that machine's sessions.", ""]
+    lines += ([f"- [{_md_link_text(label or mid)}](machines/{mid}/)" for mid, label in entries]
+              or ["No machine has backed up here yet."])
+    return "\n".join(lines) + "\n"
 
 
 def cmd_backup():
@@ -4747,60 +5024,124 @@ def cmd_backup():
 
 
 def run_backup():
-    """Copy the data files into the backup clone, commit when they changed, and push (also an earlier
-    commit whose push failed). Returns (ok, message). Every result goes to tracker.log, since the scheduled
-    task has no window; last_backup() reads it back for the page."""
+    """Back up this machine into machines/<id>/ of the backup clone, commit what changed and push. Returns (ok,
+    message).
+
+    Under the clone's lock (one backup at a time: the scheduled task and Back up now) it first undoes git lock files,
+    a rebase or a merge a killed run left, picks the data branch (a clone with no commit yet takes the remote's, else
+    main: tracker_backup.data_branch), then syncs with the remote data branch before any file is written (other
+    machines back up into the same repo; a commit of an earlier run that clashed with theirs is set aside, so the
+    reset can never discard a file of this run). It then copies every configured profile's session files (the
+    default folder's at the top of machines/<id>/, every other profile's under profiles/<profile_folder(label)>/),
+    the WSL user's session files under wsl/ (skipped with a note, not failed, when WSL cannot be reached),
+    tracker-comments.json and tracker-legacy.json as they are, and tracker-config.json's own settings only
+    (backup_config: never "hubs" or "profiles"; a file that cannot be read or does not parse as UTF-8 JSON is not
+    copied, with a note); a missing source is skipped, never created (backup_sources). It writes
+    machines/<id>/machine-settings.json from the allow-list (safe_machine_settings: never a token or a pending join)
+    and the phone view, stages only the files it wrote (never a folder, never another machine's folder or an old
+    top-level file) and pushes through tracker_backup (one rebase and retry when another machine pushed first, never
+    forced). The phone view's image goes to the machine's own branch phone-view-<id>; on an empty
+    repo it is pushed only after the first push made the data branch, and a second commit then adds the README image
+    lines (its push failing is a note: the commit goes out with the next backup). A machine without a usable id is
+    refused and its machine file is never created; a missing tracker_backup.py (a single-file copy) and a clone not
+    on a branch are refused too. Every result is one "backup: ..." or "backup failed: ..." line in tracker.log, also
+    for an exception nobody expected, since the scheduled task has no window; last_backup() reads it back for the
+    page."""
     d = backup_dir()
     if not os.path.isdir(os.path.join(d, ".git")):
-        msg = f"backup failed: no clone at {d}; set it up with: git clone <your private repo URL> \"{d}\" (README, Back up)"
+        msg = (f"backup failed: no clone at {d}; set it up with: git clone <your private repo URL> \"{d}\" "
+               "(README, Back up)")
         log(msg)
         return False, msg
+    try:
+        import tracker_backup   # beside tracker.py; imported here so a single-file copy still runs everything else
+    except ImportError:
+        msg = "backup failed: tracker_backup.py is missing beside tracker.py"
+        log(msg)
+        return False, msg
+    info, why = machine_for_backup()   # never ensure_machine(): a backup never creates the machine file
+    if info is None:
+        msg = "backup failed: " + why
+        log(msg)
+        return False, msg
+    mid = info["id"]
+    top = os.path.join(d, "machines", mid)
+    files, note, view_note = [], "", ""   # note: recover, sync, config, WSL notes in that order; view_note: phone view
 
-    def git(*a):
-        return subprocess.run(["git", "-C", d, *a], capture_output=True, text=True, timeout=120,
-                              creationflags=0x08000000 if os.name == "nt" else 0)  # CREATE_NO_WINDOW
+    def copy(src, rel):
+        if os.path.isfile(src):
+            dst = os.path.join(top, *rel.split("/"))
+            os.makedirs(os.path.dirname(dst), exist_ok=True)
+            shutil.copyfile(src, dst)
+            files.append(f"machines/{mid}/{rel}")
+
+    def copy_config(src, rel):   # only the tracker's own settings, never a raw copy (it may hold "hubs" logins)
+        if not os.path.isfile(src):
+            return ""
+        cfg = backup_config(src)
+        if cfg is None:
+            return BACKUP_CONFIG_SKIPPED
+        dst = os.path.join(top, *rel.split("/"))
+        os.makedirs(os.path.dirname(dst), exist_ok=True)
+        with open(dst, "w", encoding="utf-8", newline="\n") as f:
+            f.write(json.dumps(cfg, indent=2, ensure_ascii=False) + "\n")
+        files.append(f"machines/{mid}/{rel}")
+        return ""
 
     try:
-        src_of = lambda f: shared_path(f) if f in ("tracker-legacy.json", "tracker-comments.json") else path(f)
-        files = [f for f in BACKUP_FILES if os.path.isfile(src_of(f))]
-        for f in files:
-            shutil.copyfile(src_of(f), os.path.join(d, f))
-        note, cfg = "", wsl_config()
-        if cfg:  # skipped, not failed, when WSL cannot be reached
-            try:
-                for f in ("session-events.jsonl", "session-intent.jsonl"):
-                    src = os.path.join(cfg["home"], f)
-                    if os.path.isfile(src):
-                        os.makedirs(os.path.join(d, "wsl"), exist_ok=True)
-                        shutil.copyfile(src, os.path.join(d, "wsl", f))
-                        files.append("wsl/" + f)
+        with tracker_backup.lock(d):   # one backup per clone at a time; another holder raises BUSY
+            note = tracker_backup.recover(d)   # git lock files, a rebase or a merge a killed run left
+            branch = tracker_backup.data_branch(d)   # a clone with no commit yet takes the remote's branch
+            if branch is None:
+                raise RuntimeError("the backup clone is not on a branch")
+            # before any file is written: a set-aside resets the clone to the remote branch
+            remote_has, synced = tracker_backup.sync(d, branch)   # remote_has False: an empty repo (no data branch)
+            note += synced
+            sources, wsl = backup_sources()
+            for src, rel in sources:
+                if rel == "tracker-config.json":
+                    note += copy_config(src, rel)
+                else:
+                    copy(src, rel)
+            try:   # skipped, not failed, when WSL cannot be reached
+                for src, rel in wsl:
+                    copy(src, rel)
             except OSError as e:
-                note = f" (WSL files skipped: {e})"
-        try:
-            more, why = write_phone_view(d)
-            files, note = files + more, note + why
-        except Exception as e:  # any failure of the phone view must leave the data backup to go on
-            note += f" (phone view skipped: {e})"
-        if files:
-            git("add", "--", *files)
-        if git("diff", "--cached", "--quiet").returncode == 0:
-            done = "nothing changed"
-        else:
-            changed = ", ".join(git("diff", "--cached", "--name-only").stdout.split())
-            r = git("commit", "-q", "-m", "backup " + now_local().isoformat(timespec="seconds"))
-            if r.returncode:
-                raise RuntimeError("commit failed: " + (r.stderr or r.stdout).strip()[:300])
-            done = "committed " + changed
-        if git("rev-parse", "-q", "--verify", "HEAD").returncode == 0:
-            r = git("push", "-q", "origin", "HEAD")
-            if r.returncode:
-                raise RuntimeError(done + "; push failed: " + r.stderr.strip()[:300])
-            done += ", pushed"
+                note += f" (WSL files skipped: {e})"
+            os.makedirs(top, exist_ok=True)
+            with open(os.path.join(top, MACHINE_SETTINGS), "w", encoding="utf-8", newline="\n") as f:
+                f.write(json.dumps(safe_machine_settings(info), indent=2, ensure_ascii=False) + "\n")
+            files.append(f"machines/{mid}/{MACHINE_SETTINGS}")
+            viewed = False
+            try:
+                more, view_note = write_phone_view(d, mid, remote_has)
+                files += more
+                viewed = True
+            except Exception as e:  # any failure of the phone view must leave the data backup to go on
+                view_note = f" (phone view skipped: {e})"
+            stamp = "backup " + now_local().isoformat(timespec="seconds")
+            changed = tracker_backup.commit(d, files, stamp)
+            pushed = tracker_backup.push(d, branch)
+            if not remote_has and pushed and viewed and PHONE_IMAGE:
+                try:   # an empty repo: the image only now that the data branch exists, then its README lines
+                    more, view_note = write_phone_view(d, mid, True)
+                    if more and tracker_backup.commit(d, more, stamp):
+                        pushed = tracker_backup.push(d, branch)
+                except Exception as e:  # the data is on the remote; a leftover commit goes out with the next push
+                    view_note = f" (phone view skipped: {e})"
     except (OSError, RuntimeError, subprocess.SubprocessError) as e:
         log(f"backup failed: {e}")
         return False, f"backup failed: {e}"
-    log("backup: " + done + note)
-    return True, "backup: " + done + note
+    except Exception as e:  # a bug must still leave its line in tracker.log: the scheduled task has no window
+        msg = f"backup failed: {type(e).__name__}: {e}"
+        log(msg)
+        return False, msg
+    done = ("committed " + changed) if changed else "nothing changed"
+    if pushed:
+        done += ", " + pushed
+    msg = "backup: " + done + note + view_note
+    log(msg)
+    return True, msg
 
 
 def web_url(remote):

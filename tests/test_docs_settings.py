@@ -330,13 +330,17 @@ class ConnectionsDoc(unittest.TestCase):
             self.assertIsNotNone(mine)
             for want in ("`hubs`", "`profiles`"):
                 need(self, want, flat(mine), "### This machine")
-            for want in ("Connections (never reset)", "the backup does not hold them"):
+            for want in ("Connections (never reset)", "machine-settings.json"):
                 need(self, want, plain(mine), "### This machine")
+            self.assertNotIn("the backup does not hold them", plain(mine),
+                             "### This machine still says the backup lacks the hubs and profiles")
         with self.subTest(troubleshooting=True):   # (e)
             e = entry(section(readme, "## Troubleshooting"), "this machine has the same machine id as the hub")
             self.assertIsNotNone(e)
-            for want in ("hubs", "profiles", "Connections (never reset)", "the backup does not hold them"):
+            for want in ("hubs", "profiles", "Connections (never reset)", "machine-settings.json"):
                 need(self, want, e, "the same machine id entry")
+            self.assertNotIn("the backup does not hold them", e,
+                             "the same machine id entry still says the backup lacks the hubs and profiles")
         with self.subTest(files_row=True):   # (f)
             row = files_row(readme, "~/.claude/tracker-machine.json")
             self.assertIsNotNone(row)

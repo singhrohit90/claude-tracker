@@ -307,6 +307,8 @@ class GoldenSnapshot(unittest.TestCase):
         write_jsonl(os.path.join(h, "session-intent.jsonl"), [
             intent("webp-g2", 16, "park", name="parked one"), intent("webp-g3", 26, "done", name="done one")])
         write_json(os.path.join(h, "session-cost", "webp-g1.json"), {"cost_usd": 0.5})
+        for n in range(2, 6):   # RES-01: every row has a conversation (webp-g1's is written below)
+            write_text(os.path.join(h, "projects", "p", f"webp-g{n}.jsonl"), "{}\n")
         write_text(os.path.join(h, "projects", "p", "webp-g1.jsonl"),
                    publish("https://claude.ai/artifact/webp-g", "golden page", 3))
         write_json(os.path.join(h, "tracker-legacy.json"),
@@ -330,7 +332,7 @@ class GoldenSnapshot(unittest.TestCase):
     @staticmethod
     def drop(snap):
         snap = {k: v for k, v in snap.items() if k not in ("generated", "run", "machine", "profiles")}
-        snap["groups"] = {g: [{k: v for k, v in i.items() if k not in ("machine", "profile")} for i in items]
+        snap["groups"] = {g: [{k: v for k, v in i.items() if k not in ("machine", "profile", "no_conversation")} for i in items]
                           for g, items in snap["groups"].items()}
         return snap
 

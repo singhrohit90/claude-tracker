@@ -205,6 +205,19 @@ python tracker.py uninstall            # remove the hook and the session command
 | Ended without /park or /close | The window was closed without either (`python tracker.py` calls it NOT PARKED) |
 | Done | `/close` or `/done` was typed, or the row was dismissed. Not shown until the **done** checkbox is ticked |
 
+- **not resumable (no saved conversation)**: a session that is not running and has no conversation file (its
+  transcript in Claude Code's `projects` folder) cannot be resumed; `claude --resume <id>` would say the session does
+  not exist. Such a row stays in its group but shows this label instead of a resume command: no **Copy resume
+  command** button and no copy icon (a ⊘ instead, with the label when you point at it); its session id still shows.
+  It happens when a session was opened and closed before its first message, for ids Claude Code ends without ever
+  starting them, such as `claude mcp list` run from inside a session or a failed `claude --resume <id>`, and when
+  Claude Code deleted the conversation: it deletes conversations older than `cleanupPeriodDays` (a setting in its
+  `settings.json`, 30 days unless you set it), so raise that setting to keep old sessions resumable. A row continued
+  after `/clear` whose newest id has no file resumes the newest earlier id that has one, and is labelled only when
+  none has. A running session is never labelled (its file is written with the first message), nor a WSL session
+  while WSL's `projects` folder cannot be read. `python tracker.py` prints
+  `resume: not resumable (no saved conversation)` for such a row, and `/all` and the phone view show the label in
+  place of the command.
 - **❓ asks you**: the session is idle and its last reply ends with a question ("Shall I push?"), so it waits for
   your answer as much as a permission prompt does. It is highlighted and counted like ✋, until you click
   the row; then it shows **❓ asked** and is no longer counted, so a question you chose to skip does not stay in
@@ -552,9 +565,12 @@ wide, as Where is today). Dismiss writes into the row's own folder; comments and
 work profiles `profiles` ([Hubs (v2)](#hubs-v2)). The page server, `install` or
 `python tracker.py machine` create it; the id never changes. The label starts as the computer name, and the time
 zone as `"UTC"` on Windows (the system zone on Linux). `python tracker.py machine --label "office laptop"` and
-`--timezone Asia/Singapore` change them. Backup never copies this file. Deleting it gives this machine a new id.
-Deleting it also drops `hubs` and `profiles`, and the backup does not hold them: copy them out first from
-**⚙ Settings ▾ > Settings**, **Connections (never reset)**, and save them there again afterwards.
+`--timezone Asia/Singapore` change them. A backup never copies this file itself: it writes only the id, label, time
+zone, `hubs` and `profiles` into `machines/<id>/machine-settings.json` ([Back up](#back-up-optional); never
+`hub_tokens` or `hub_pending`). Deleting the file gives this machine a new id. Deleting it also drops `hubs` and
+`profiles` here: copy them out first from **⚙ Settings ▾ > Settings**, **Connections (never reset)** (or read them
+in that backup file), and save them there again afterwards. Never copy `machine-settings.json` onto another laptop:
+two machines would share one id.
 
 On the page, **⚙ Settings ▾ > Region** shows and changes the time zone (the Region): pick a zone from the list, type a
 name such as `Europe/London`, or press **Use this browser's zone**. A name that is not a zone, or one this browser cannot show, is
@@ -779,8 +795,9 @@ why. `python tracker.py hub --remove http://office-laptop:47321` removes the hub
   (`CLAUDE_CONFIG_DIR` set).
 - A join made on the page also keeps the waiting join under `"hub_pending"` in `tracker-machine.json` (the hub
   address, the code's creation time and whether it expired; never the token) until the hub accepts it.
-- The token only in `~/.claude/tracker-machine.json`, under `"hub_tokens"`. That file belongs to this laptop, is
-  never backed up, and on Linux / WSL is readable only by you. A hub listed without a token here (one typed under
+- The token only in `~/.claude/tracker-machine.json`, under `"hub_tokens"`. That file belongs to this laptop, the
+  token is never backed up (a backup keeps only the allow-listed part of the file, as `machine-settings.json`), and
+  on Linux / WSL the file is readable only by you. A hub listed without a token here (one typed under
   Connections, or one that came with an older `tracker-config.json` copied from another laptop and was moved here)
   shows as `no token`, and nothing is sent to it until you add a token on this machine.
 
@@ -805,7 +822,8 @@ with `hubs` and `profiles` as JSON, each with **Save** and the line saying when 
 `profiles` **Takes effect after Restart server**.
 - Each shows where it is read from. One still in tracker-config.json says **Still read from tracker-config.json**
   until the next save there or the next page server start moves it.
-- Neither Reset changes them: they are this machine's latest values only, with no backup copy.
+- Neither Reset changes them: they are this machine's latest values only, with no `.last` copy; the backup repo
+  keeps them in `machine-settings.json` ([Back up](#back-up-optional)).
 - **Removing a hub here keeps its token**; **Leave hub in Hub setup removes both**. Hub tokens are kept in
   `tracker-machine.json` and **never shown here**. **Hub setup** stays the guided way to join or leave a hub.
 
@@ -1133,41 +1151,89 @@ line, `--remove-machine` each one, then **Restart server**. The server then list
 
 ## Back up (optional)
 
-The data files (`session-events.jsonl`, `session-intent.jsonl`, `tracker-legacy.json`) are all the tracker
-needs to rebuild its lists; the backup also copies your row comments (`tracker-comments.json`), so a comment
-deleted or lost after a backup can be got back from the backup repo's history. To keep a daily copy in a private Git repo of your own:
+A backup keeps a daily copy of the tracker's data in a **private** Git repo of your own. Each machine writes only its
+own folder `machines/<id>/` in that repo (`<id>` is this machine's id, see [This machine](#this-machine)), so several
+machines can back up into one repo. One backup copies into `machines/<id>/`:
 
-1. Create an empty **private** repo, for example on GitHub (do not let it add a README: the phone view below
-   writes its own). The backup contains session names and folder paths, so do not make it public. Git must be able to push to it without asking (for example, you pushed to
-   GitHub from this laptop before, so the login is saved).
+- the session files `session-events.jsonl` and `session-intent.jsonl` of every configured profile
+  ([Profiles](#profiles-optional)): the default folder's at the top of `machines/<id>/` (with a profile list that
+  leaves the default folder out, the first profile's), and each other profile's under
+  `machines/<id>/profiles/<folder>/`, where `<folder>` is the profile's label made safe for a folder name, a dash and
+  6 more characters;
+- with WSL set up, the WSL user's session files under `machines/<id>/wsl/` (`wsl/session-events.jsonl`,
+  `wsl/session-intent.jsonl`);
+- `tracker-comments.json` (your row comments, so a comment deleted or lost after a backup can be got back from the
+  repo's history), `tracker-legacy.json` (the old Notion rows) and `tracker-config.json` with the tracker's own
+  settings only (never `hubs` or `profiles`, which an older file may still hold, with a hub login in an address; a
+  file that cannot be read or does not parse as UTF-8 JSON, such as one Windows PowerShell 5 saved as UTF-16, is not
+  copied, and the `backup:` line says so);
+- `machine-settings.json`, the safe part of `tracker-machine.json`, built fresh from a fixed list of keys: `id`,
+  `label`, `timezone`, `hubs` (the address and label of each hub) and `profiles` (each profile's `dir` and `label`).
+  It never holds `hub_tokens`, `hub_pending`, a hub token, a join code or anything from `tracker-hub.json`; a restore
+  copies it back only onto the same machine (see **Restore** below).
+
+The session files and `tracker-legacy.json` are all the tracker needs to rebuild its lists. A source file that does
+not exist is skipped, never created, and a backup commits only the files it wrote. The backup holds session names,
+folder paths, next steps and resume commands, so the repo must stay private. To set it up:
+
+1. Create an empty **private** repo, for example on GitHub (do not let it add a README: the backup writes its own).
+   Do not make it public. Git must be able to push to it without asking (for example, you pushed to GitHub from this
+   laptop before, so the login is saved).
 2. In PowerShell, from the clone:
    ```powershell
    powershell -NoProfile -ExecutionPolicy Bypass -File .\install-backup-task.ps1 -Repo https://github.com/<you>/<your-private-repo>.git
    ```
    It clones that repo to `$env:USERPROFILE\.claude\tracker-backup`, creates the scheduled task
-   `claude-tracker-backup` (every day at 13:00, or at the next chance if the laptop was off), and runs one
-   backup right away. The last line should start with `backup:`; `backup failed: ...` says what to fix.
-   With WSL set up, the WSL files go under `wsl/` in the backup.
+   `claude-tracker-backup` (every day at 13:00, or at the next chance if the laptop was off; Windows stops a run
+   that takes more than 10 minutes), and runs one backup right away. The last line should start with `backup:`;
+   `backup failed: ...` says what to fix ([Troubleshooting](#troubleshooting)). A machine with no id yet is refused
+   with `backup failed: this machine has no id yet ...`: open the sessions page once, or run
+   `python tracker.py machine`, then back up again (the backup never makes an id itself). A task made by an earlier
+   version stops a run after 5 minutes: run this step again (no `-Repo` needed once the clone exists) to get the
+   10 minutes.
 3. Check: `Get-ScheduledTask -TaskName claude-tracker-backup` shows `Ready`. Each run adds a `backup: ...` line
    to `tracker.log`, and the page shows the last backup (red if it failed) and a **Back up now** button. Click
    the "Last backup ..." text to open the backup repo's page (the phone view) in the browser; it is built from the
    clone's `origin` address, without any login in it.
 
-**Phone view.** Each backup also writes `README.md` and `phone-view.png` into the backup repo, so opening the
-repo in the GitHub app (or on github.com) on your phone shows your Running and Parked sessions: a dark screenshot
-in the page's style (no buttons or filters), then the same rows as tables (name, Windows or WSL, state, time,
-next step, resume command) you can search and copy from. A row with comments shows only how many (**💬 N**), never
-their text. Only sessions from Claude Code windows appear (no
+**Several machines in one repo.** Run step 2 on each machine with the same `-Repo`. Each machine writes only its own
+`machines/<id>/` folder and its own screenshot branch `phone-view-<id>`. All machines back up to one branch: a clone
+of an empty repo takes the branch another machine already made (the repo's default branch, else `main`), or `main`
+when there is none yet, whatever its own git would name it. When another machine pushed first, the
+backup rebases its commit onto that machine's backup and pushes once more; the push is never forced, so no machine
+can overwrite another's backup. When two machines changed the same file at the same moment (normally the top
+`README.md`), the run fails once with `backup failed: another machine changed the same file; ...` and the next backup
+writes this machine's files again. One backup runs at a time in one clone: when the daily task and **Back up now**
+meet, the second is refused with `backup failed: another backup is running` and changes nothing.
+
+**Phone view.** Each backup also writes `machines/<id>/README.md`, so opening the repo in the GitHub app (or on
+github.com) on your phone shows this machine's Running and Parked sessions: a dark screenshot in the page's style (no
+buttons or filters) with an **Open the screenshot** link under it, for a viewer that shows no picture, then the same
+rows as tables (name, Windows or WSL, state, time, next step, resume command) you can search and copy from. A row with
+comments shows only how many (**💬 N**), never their text. Only sessions from Claude Code windows appear (no
 headless runs, no dismissed rows); ended and done sessions and the old Notion rows (`tracker-legacy.json`) stay in
 the data files only. Times are the laptop's local time, never "x min ago", so a day with no change adds no
-commit: the latest commit's time is when the content last changed.
-The screenshot is made by Microsoft Edge running hidden (about 20 s; stopped after 90 s), only when its content
-changed. If Edge is missing or fails, the `backup:` line (in `tracker.log` and on the page) ends with
-`(phone view image skipped: ...)`; the tables are still current, the previous screenshot (if any) stays and may be
-out of date, and the next backup tries again. If the backup repo already has a `README.md` that claude-tracker
-did not write, the phone view is skipped and the `backup:` line says why: delete or rename that file to get it,
-or keep it there to keep the phone view out. The phone view includes each session's next step from its HANDOFF
-file and its resume command, so keep the backup repo private.
+commit: the latest commit's time is when the content last changed. The phone view includes each session's next step
+from its HANDOFF file and its resume command, so keep the backup repo private.
+
+**The screenshot.** The image `phone-view.png` is not committed with the data files: it lives on its own branch
+`phone-view-<id>`, which holds only the latest screenshot. A new screenshot replaces the old one there, so the repo
+no longer grows by one image per changed day. GitHub lists these branches; leave them (a deleted one is made again
+by the next backup). The screenshot is made by Microsoft Edge running hidden (about 20 s; stopped after 90 s), only
+when the page changed. If Edge is missing or fails, or the image cannot be pushed, the `backup:` line (in
+`tracker.log` and on the page) ends with `(phone view image skipped: ...)`; the tables are still current, the
+previous screenshot stays and may be out of date, and the next backup tries again.
+
+**The list of machines.** The top `README.md` of the repo lists every machine that backs up there: a link to its
+folder `machines/<id>/` with its label (its id when it has no label). If the repo already has a top `README.md` that
+claude-tracker did not write, that file is left alone and the `backup:` line says
+`README.md was not written by claude-tracker`; each machine's own `machines/<id>/README.md` is still written. Delete
+or rename that file to get the list, or keep it there to keep the list out.
+
+**Backups from an earlier version.** An earlier version wrote its files at the top level of the backup repo
+(`session-events.jsonl`, `session-intent.jsonl`, `tracker-legacy.json`, `tracker-comments.json`, `wsl/`,
+`phone-view.png`). They are left as they are (the repo's history keeps them too) and are no longer updated; new
+backups go to `machines/<id>/`. The restore below covers both.
 
 HANDOFF and LEARN files are not backed up; they live in each project folder (only their next step appears in the
 phone view).
@@ -1176,16 +1242,47 @@ The restore below uses the default folder `$env:USERPROFILE\.claude`; with `CLAU
 
 **Restore on a new laptop** (it replaces any data files already there):
 1. Do steps 1 and 2 of [Install on Windows](#install-on-windows).
-2. Get the backup and copy the files into place:
+2. Get the backup, and set `$b` to the folder of the machine to restore. Find its `<id>` in the list of the top
+   `README.md`, or by the `label` in each folder's `machine-settings.json`:
    ```powershell
    git clone https://github.com/<you>/<your-private-repo>.git "$env:USERPROFILE\.claude\tracker-backup"
-   Copy-Item "$env:USERPROFILE\.claude\tracker-backup\*.json*" "$env:USERPROFILE\.claude\"
+   $b = "$env:USERPROFILE\.claude\tracker-backup\machines\<id>"
    ```
-3. Continue the install at step 3.
-4. Recreate the daily task (no `-Repo` needed, the clone exists):
+3. Copy the data files into place:
+   ```powershell
+   Copy-Item "$b\session-*.jsonl" "$env:USERPROFILE\.claude\"
+   Copy-Item "$b\tracker-comments.json" "$env:USERPROFILE\.claude\"
+   Copy-Item "$b\tracker-legacy.json" "$env:USERPROFILE\.claude\"
+   Copy-Item "$b\tracker-config.json" "$env:USERPROFILE\.claude\"
+   ```
+   With profiles, copy each other profile's files into that profile's folder (the folder name in the backup starts
+   with the profile's label; `machine-settings.json` lists the profiles with their folders):
+   `Copy-Item "$b\profiles\<folder>\session-*.jsonl" "<that profile's folder>\"`
+4. Only when this is the same machine (its disk was replaced or Windows reinstalled, and no other machine uses its
+   id), put its id, label, time zone, `hubs` and `profiles` back now, before step 5 makes a new id:
+   ```powershell
+   Copy-Item "$b\machine-settings.json" "$env:USERPROFILE\.claude\tracker-machine.json"
+   ```
+   The hub tokens are not in the backup: on each hub, **Remove** this machine (the hub refuses a machine it already
+   holds), then, once this machine's page runs (after step 5), press **Join hub** here again. On another laptop
+   skip this step (see below).
+5. Continue the install at step 3.
+6. Recreate the daily task (no `-Repo` needed, the clone exists):
    `powershell -NoProfile -ExecutionPolicy Bypass -File .\install-backup-task.ps1`
-5. WSL, after `wsl-setup`:
-   `Copy-Item "$env:USERPROFILE\.claude\tracker-backup\wsl\*.json*" "\\wsl.localhost\<distro>\home\<linux-user>\.claude\"`
+7. WSL, after `wsl-setup`:
+   `Copy-Item "$b\wsl\session-*.jsonl" "\\wsl.localhost\<distro>\home\<linux-user>\.claude\"`
+
+Never copy `machine-settings.json` onto another laptop: two machines would then share one id, and a hub would mix
+or refuse their rows. On another laptop only read it: enter its `hubs` and `profiles` in
+**⚙ Settings ▾ > Settings**, **Connections (never reset)**, with each `dir` changed to that laptop's folders. The new
+laptop gets its own id and backs up into a new `machines/<id>/` folder.
+
+A backup made before this version has no `machines` folder; restore it with the old two lines instead of steps 2, 3
+and 7 (the clone command of step 2 first):
+```powershell
+Copy-Item "$env:USERPROFILE\.claude\tracker-backup\*.json*" "$env:USERPROFILE\.claude\"
+Copy-Item "$env:USERPROFILE\.claude\tracker-backup\wsl\*.json*" "\\wsl.localhost\<distro>\home\<linux-user>\.claude\"
+```
 
 Then `python tracker.py list --all` shows your parked and done sessions again.
 
@@ -1299,14 +1396,14 @@ Check: `tracker.py hook` no longer appears in `settings.json`, and a new session
 | `~/.claude/session-cost/<id>.json` | Each session's cost, saved by the status-line script (created empty by `install` / `wsl-setup`) |
 | `~/.claude/tracker-config.json` | Your settings: `areas`, `ignore`, `diff`, `notify`, `notify_after`, `notify_kinds`, `notify_mute`, `ask_patterns`, `ask_paragraphs`, `exclude_areas` (all optional; shown and changed in **⚙ Settings ▾ > Settings**) |
 | `~/.claude/tracker-config.json.last` | The settings as they were before the tracker's last change of `tracker-config.json`: a save, a mute or a Reset on the page, the one-time move of `hubs` and `profiles`, or `areas --suggest --write`. One copy, replaced at each change and only when something changed. **Reset to last** swaps the two files, so a second Reset to last undoes the first. The one-time move and the CLI's `areas --suggest --write` also keep a dated `tracker-config.json.bak-<time>` copy |
-| `~/.claude/tracker-machine.json` | This machine's id, label and time zone ([This machine](#this-machine)), `hub_tokens` ([Hubs (v2)](#hubs-v2)), the hub list `hubs` and the work profiles `profiles`; also `hub_pending` (a Join hub waiting for the hub: hub address, code creation time, expired; never the token), `setup_choice` (the first-start answer: single, create or join) and `new_install` (written once when the file is created: true when no tracker data file existed yet); created by the page server, `install`, `python tracker.py machine` or `hub --add`; never backed up, so deleting it also drops `hubs` and `profiles` (copy them from Connections (never reset) first) |
+| `~/.claude/tracker-machine.json` | This machine's id, label and time zone ([This machine](#this-machine)), `hub_tokens` ([Hubs (v2)](#hubs-v2)), the hub list `hubs` and the work profiles `profiles`; also `hub_pending` (a Join hub waiting for the hub: hub address, code creation time, expired; never the token), `setup_choice` (the first-start answer: single, create or join) and `new_install` (written once when the file is created: true when no tracker data file existed yet); created by the page server, `install`, `python tracker.py machine` or `hub --add`; backed up only in part, as `machines/<id>/machine-settings.json` (id, label, time zone, `hubs`, `profiles`; never `hub_tokens`, `hub_pending`, `setup_choice` or `new_install`), so deleting it drops `hubs` and `profiles` here (copy them from Connections (never reset) first) |
 | `~/.claude/tracker-hub.json` | [Hub mode](#hub-mode) only: the machines that may send here (label, SHA-256 of the token, the machine id it is bound to), the viewer key, the hub flag (`"hub": true`, set by Create hub, cleared by Stop being a hub) and pending join codes (label, SHA-256, creation time and a short ref, never the token; removed when used, cancelled or expired); written by `python tracker.py hub-serve` and by the page server (Create hub, Stop being a hub, Add a machine, Remove, Make a join code, Cancel and the bound id); never backed up; on Linux / WSL readable only by you |
 | `~/.claude/tracker-hub.lock` | [Hub mode](#hub-mode) only: an empty file that `hub-serve` and the page server lock while they change `tracker-hub.json`; never deleted by the tracker, and no harm when it stays |
 | `~/.claude/tracker-hub-exclude.txt` | [Hub mode](#hub-mode) only, while `exclude_areas` or `ignore` is in use: the path of the `tracker-config.json` that hides rows, so that `/all` shows none of this machine's rows when that file is missing; written and removed by the page server |
 | `~/.claude/tracker-hub-snapshots.json` | [Hub mode](#hub-mode) only: the latest session list of each sending machine, written by the page server; never backed up; on Linux / WSL readable only by you |
 | `~/.claude/tracker-wsl.json` | Windows only: which WSL distro and user to read (written by `wsl-setup`) |
 | `~/.claude/tracker/session-rules.md` | The rules the session commands follow (written by `install` / `wsl-setup`) |
-| `~/.claude/tracker-backup/` | Windows only: clone of your private backup repo (optional); also holds the phone view (`README.md`, `phone-view.png`) |
+| `~/.claude/tracker-backup/` | Windows only: clone of your private backup repo (optional). This machine writes `machines/<id>/` there (the data files, `machine-settings.json` and its phone view `README.md`); the top `README.md` lists the machines; the screenshot is on the branch `phone-view-<id>`; `.git\tracker-backup.lock` keeps two backups from running at once |
 | `~/.claude/sessions/<pid>.json` | Claude Code's own live status (read only; the `.key` files are never opened) |
 | `~/.claude/projects/*/<id>.jsonl` | Claude Code's transcripts: read for titles and artifact links; `/park` and `/close` append the title lines `/rename` writes |
 | `tracker.py` | Hook, installer, session list, the commands' helper (`status`, `mark`, `intents`, `exclude`) |
@@ -1315,6 +1412,7 @@ Check: `tracker.py hook` no longer appears in `settings.json`, and a new session
 | `tracker_snapshot.py` | Builds the snapshot sent to hubs ([Hubs (v2)](#hubs-v2)); no network |
 | `tracker_push.py` | Sends the snapshot to each hub with a token: the only code that connects to a hub, with Join hub's one reachability check |
 | `tracker_hub.py` | The hub side ([Hub mode](#hub-mode)): the hub flag, the pairing code (made and read there), tokens, the stored lists, the answer to each push; opens no connection |
+| `tracker_backup.py` | The backup's git steps for `python tracker.py backup`: the lock, the sync before writing, the commit of only the files it wrote, the push with one rebase and retry (never forced) and the screenshot branch `phone-view-<id>`; talks only to the backup clone's `origin` |
 | `commands/*.md`, `docs/session-rules.md` | Templates for the session commands and their rules (`install` and `wsl-setup` fill in `{{TRACKER}}`, `{{RULES}}`, `{{RESUME}}`) |
 | `docs/diff-provider.md` | What the **diff** button runs and reads: the contract any diff program must meet |
 | `sessions.cmd`, `install-shortcuts.ps1` | Start the server; create the sign-in and Start-menu shortcuts |
@@ -1357,9 +1455,31 @@ opening a browser.
   command text). A prompt to edit HANDOFF.md, LEARN.md or CLAUDE.md is normal.
 - **`install` says the clone path has a space:** move the clone to a path without spaces and run it there.
 - **`wsl-setup` says `Not found`:** see [Add WSL](#add-wsl-optional), step 2.
-- **`backup failed: ...` in `tracker.log` or red on the page:** "no clone" means step 2 of Back up was not run;
-  a commit error means Git has no `user.name` / `user.email`; a push error means Git cannot log in to the repo
-  without asking. Fix it and press **Back up now**.
+- **`backup failed: ...` in `tracker.log` or red on the page:** the text after it says what to fix.
+  `no clone at ...`: step 2 of [Back up](#back-up-optional) was not run. `commit failed: ...`: Git has no
+  `user.name` / `user.email`. `fetch failed: ...` or `push failed: ...`: Git cannot reach the repo or log in to it
+  without asking. `tracker_backup.py is missing beside tracker.py`: run the backup from the clone (a single-file
+  copy, such as the one in WSL, cannot back up). `the machine id in tracker-machine.json cannot be a folder name`:
+  the file was edited by hand; put back the id it had. `the backup clone is not on a branch`: in
+  `~/.claude/tracker-backup` run `git switch <branch>`. `the backup repo has several branches and none is named
+  main`: the clone has no commit yet and cannot tell which branch to use; run `git switch <the backup branch>` there.
+  A run that Git or Windows stopped half way can leave a lock file such as `.git/index.lock`; the next backup removes
+  it once it is older than 4 minutes, and its `backup:` line ends with `(git lock files a stopped backup left were
+  removed: ...)`. Fix it and press **Back up now**.
+- **`backup failed: git may still be running in the backup clone ...`:** a git lock file there (named at the end) is
+  less than 4 minutes old, so a git may still use it: one you run in `~/.claude/tracker-backup`, or one a run started
+  that has not ended. Nothing was changed. Wait a few minutes and press **Back up now**.
+- **`backup failed: a git lock file in the backup clone cannot be deleted: ...`:** another program (an editor, a
+  Git window, a virus scanner) has that file open. Close it, or delete the file by hand when no git runs in the
+  clone, and press **Back up now**.
+- **`backup failed: this machine has no id yet ...`:** the machine file `tracker-machine.json` has no id yet; the
+  backup never makes one itself. Open the sessions page once, or run `python tracker.py machine`, then press
+  **Back up now**.
+- **`backup failed: another machine changed the same file; ...`:** two machines that back up into one repo changed
+  the same file (normally the top `README.md`) between this run's start and its push. Nothing was forced or lost:
+  the next backup sets this run's commit aside and writes the files again, and its `backup:` line says so.
+- **`backup failed: another backup is running`:** the daily task and **Back up now** ran at the same time in one
+  clone; the second changed nothing. Try again in a minute.
 - **Page not reachable, or `sessions.cmd` opens nothing:** run `python tracker.py serve` in PowerShell to see
   the error (or look for `serve failed` in `tracker.log`). If port 47321 is in use, set `TRACKER_PORT`
   ([Update](#update)). **⚙ Settings ▾ > Stop server** keeps it stopped until you start it again (or the next sign-in, with the
@@ -1369,8 +1489,9 @@ opening a browser.
   hub's own files, which would make that machine a second hub that accepts the real hub's tokens and viewer key. On
   that machine delete `tracker-machine.json`, `tracker-hub.json`, `tracker-hub-snapshots.json`, `tracker-hub.lock` and
   `tracker-hub-exclude.txt` in `~/.claude` (the last three may not be there), then press **⚙ Settings ▾ > Restart
-  server** on its page so it stops being a hub. `tracker-machine.json` also holds this machine's `hubs` and `profiles`,
-  and the backup does not hold them: copy them from **⚙ Settings ▾ > Settings**, **Connections (never reset)**, first,
+  server** on its page so it stops being a hub. `tracker-machine.json` also holds this machine's `hubs` and `profiles`.
+  A backup made while the two machines shared one id went into one `machines/<id>/` folder, so its
+  `machine-settings.json` may be the hub's: copy them from **⚙ Settings ▾ > Settings**, **Connections (never reset)**, first,
   and save the profiles there again afterwards (the hub comes back with the `hub --add` or Join hub that follows).
   Then run the `python tracker.py hub --add ... --token ...` command from
   the hub again (or Join hub again on the page): it creates `tracker-machine.json` with a new id. The hub has not used up the token; if you no longer have it, remove the
@@ -1431,6 +1552,10 @@ opening a browser.
     stores a token (one per server run, joined before a restart); with no tokened hub and no Join hub the page server
     starts no push thread and opens no connection; `tracker_hub.py` decides every answer of a hub and never connects out; tests use a fake or test hub on
     `127.0.0.1`, never a real one, and simulate a network client by patching `Handler._client_ip`;
+  - the backup (`python tracker.py backup`, the daily task, **Back up now**) runs every git command through
+    `tracker_backup.git` (no window, never a prompt) and talks only to the backup clone's `origin`; the data branch
+    is never forced (only this machine's `phone-view-<id>` is force-pushed); it stages only the files it wrote and
+    never writes a token, a join code or `tracker-hub.json`; its tests use local bare repos in temp folders only;
   - the session commands pre-approve only `tracker.py status`, `mark`, `intents`, `exclude` (`list`, `open`
     for `/sessions`), plus `git status`, `git log` and `gh pr list` for the check, and reading
     `session-rules.md`; `install`, `backup` and the
