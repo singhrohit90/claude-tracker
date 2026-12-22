@@ -44,7 +44,7 @@ gap:6px;align-items:center;padding:8px 8px}
 /* The sender's time sits on a second line of the Last active cell and is cut there, so the shown time keeps its whole line. */
 .sender{display:block;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .copy{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.nocopy{display:block;white-space:normal;overflow-wrap:anywhere;font-size:12px;color:var(--warn)}
+.nocon{display:block;white-space:normal;font-size:12px;color:var(--muted)}.nocopy{display:block;white-space:normal;overflow-wrap:anywhere;font-size:12px;color:var(--warn)}
 .line>.dir{display:none}
 @media (min-width:900px){.line{grid-template-columns:minmax(110px,1fr) minmax(150px,1.6fr) 120px minmax(140px,1.6fr) 110px minmax(150px,220px)}
 .line>.dir{display:block}}
@@ -124,6 +124,9 @@ function rowLine(b,r,zc){const l=el("div","line"+(b.stale===true?" stale":"")),c
   x.title="The resume command from "+b.label+" holds a control character, such as a line break, which a terminal could run: "+spell(resume);c.append(x)}
  else if(resume){const x=el("button","btn cpb","Copy resume ("+b.label+")");x.type="button";
   x.title="Copy the resume command to run on "+b.label+": "+resume;x.onclick=()=>copyResume(resume,b.label);c.append(x)}
+ // RES-01: a sender leaves "resume" empty for a session with no conversation (an older sender always fills it)
+ else if(r.kind==="session"&&r.resume===""&&r.state!=="running"){const x=el("span","nocon","not resumable (no saved conversation)");
+  x.title="Claude Code has no saved conversation for this session: it ended before its first message, or its conversation was deleted (cleanupPeriodDays).";c.append(x)}
  return l}
 // Column names: the same cell classes, so a narrow layout hides a name with its column.
 function colHead(){const l=el("div","line colhead");l.setAttribute("aria-hidden","true");

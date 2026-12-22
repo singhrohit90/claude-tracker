@@ -225,6 +225,8 @@ def snapshot(show_all=False, wsl=True, local=True):
                 "start": iso(r["start"]), "end": iso(r["end"]), "marked": iso(r["intent_at"]),
                 "end_reason": r["end_reason"], "mark": r["intent"], "next": h.get("next", ""), "pending": h.get("pending"),
                 "handoff": h.get("file", ""), "resume": t.resume_cmd(r),
+                # RES-01: no transcript, so no resume command ("resume" is ""); the page shows t.NO_CONVERSATION
+                "no_conversation": bool(r.get("no_conversation")),
                 "artifacts": t.artifacts_of(t.artifact_sources(by_id, r)),
                 "headless": r["entrypoint"] not in ("", "cli"), "host": r["host"], "cost": r.get("cost"),
                 # IDs it had before /clear that count on this row (not one resumed as a row of its own): pins

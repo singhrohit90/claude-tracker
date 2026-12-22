@@ -53,6 +53,12 @@ def write_jsonl(file, rows):
         f.write("".join(json.dumps(r, ensure_ascii=False) + "\n" for r in rows))
 
 
+def convo(folder, *sids):
+    """A one-line transcript <folder>/projects/p/<sid>.jsonl per id, so the row is resumable (RES-01)."""
+    for sid in sids:
+        write_jsonl(os.path.join(folder, "projects", "p", sid + ".jsonl"), [{"type": "user"}])
+
+
 def write_json(file, obj):
     os.makedirs(os.path.dirname(file), exist_ok=True)
     with open(file, "w", encoding="utf-8") as f:
@@ -123,6 +129,10 @@ class Base(unittest.TestCase):
     def intents(self, folder, *rows):
         write_jsonl(os.path.join(folder, "session-intent.jsonl"), rows)
 
+    def convo(self, folder, *sids):
+        """A transcript per session id (RES-01: a row with none is not resumable and gets no resume command)."""
+        convo(folder, *sids)
+
     def cost(self, folder, sid, usd):
         write_json(os.path.join(folder, "session-cost", sid + ".json"), {"cost_usd": usd})
 
@@ -163,6 +173,7 @@ class TracerTwoProfiles(Base):
     def test_list_json_and_dismiss_read_and_write_each_profile_folder(self):
         self.two()
         self.events(self.personal, start("prof-p1", 0, cwd=self.tmp), end("prof-p1", 5))
+        self.convo(self.personal, "prof-p1")
         self.events(self.work, start("prof-w1", 10, pid=200, cwd=self.tmp), end("prof-w1", 15, pid=200))
         out = self.run_cli("list", "--all", "--json")
         self.assertEqual(out.returncode, 0, out.stderr)
@@ -191,6 +202,7 @@ class TracerTwoProfiles(Base):
         write_json(os.path.join(self.personal, "tracker-machine.json"),
                    {"id": "b" * 32, "label": "ö" * 24, "timezone": "UTC"})
         self.events(self.work, start("prof-w1", 0, cwd=self.tmp), end("prof-w1", 5))
+        self.convo(self.work, "prof-w1")
         out = self.run_cli("list", "--all", "--json")
         self.assertEqual(out.returncode, 0, out.stderr)
         row = {r["id"]: r for r in json.loads(out.stdout)["sessions"]}["prof-w1"]
@@ -564,7 +576,9 @@ class ResumePrefix(Base):
 
     def test_a_work_row_gets_the_config_dir_prefix(self):
         self.events(self.personal, start("prof-p1", 0, cwd=self.tmp), end("prof-p1", 5))
+        self.convo(self.personal, "prof-p1")
         self.events(self.work, start("prof-w1", 0, cwd=self.tmp), end("prof-w1", 5))
+        self.convo(self.work, "prof-w1")
         self.two()
         self.assertEqual(self.resume("prof-w1"),
                          f'$env:CLAUDE_CONFIG_DIR = "{self.work}"; cd "{self.tmp}"; claude --resume "prof-w1"')
@@ -572,6 +586,7 @@ class ResumePrefix(Base):
 
     def test_one_configured_non_default_profile_also_gets_the_prefix(self):
         self.events(self.work, start("prof-w1", 0, cwd=self.tmp), end("prof-w1", 5))
+        self.convo(self.work, "prof-w1")
         self.config(profiles=[{"dir": self.work, "label": "work"}])
         r = {r["id"]: r for r in self.rows()}["prof-w1"]
         self.assertEqual(r["profile"], "")
@@ -582,6 +597,7 @@ class ResumePrefix(Base):
         cfg, fake = os.path.join(self.tmp, "cfg"), os.path.join(self.tmp, "home")
         os.makedirs(fake)
         self.events(cfg, start("prof-c1", 0, cwd=self.tmp), end("prof-c1", 5))
+        self.convo(cfg, "prof-c1")
         env = {k: v for k, v in os.environ.items() if k != "TRACKER_HOME"}
         env.update(CLAUDE_CONFIG_DIR=cfg, USERPROFILE=fake, HOME=fake)
         with unittest.mock.patch.dict(os.environ, env, clear=True):
@@ -639,7 +655,9 @@ class WorkShell(Base):
     def test_resume_prefix_is_decided_against_the_default_folder(self):
         self.two()
         self.events(self.personal, start("prof-p1", 0, cwd=self.tmp), end("prof-p1", 5))
+        self.convo(self.personal, "prof-p1")
         self.events(self.work, start("prof-w1", 0, cwd=self.tmp), end("prof-w1", 5))
+        self.convo(self.work, "prof-w1")
         self.enter()
         cmds = {r["id"]: tracker.resume_cmd(r) for r in self.rows()}
         self.assertEqual(cmds["prof-w1"],
@@ -649,6 +667,7 @@ class WorkShell(Base):
     def test_list_in_a_work_shell_prints_the_prefix(self):
         self.two()
         self.events(self.work, start("prof-w1", 0, cwd=self.tmp), end("prof-w1", 5))
+        self.convo(self.work, "prof-w1")
         out = subprocess.run([sys.executable, os.path.join(ROOT, "tracker.py"), "list"], env=self.work_shell(),
                              capture_output=True, text=True, encoding="utf-8")
         self.assertEqual(out.returncode, 0, out.stderr)
@@ -708,6 +727,7 @@ class WorkShell(Base):
     def test_without_profiles_a_work_shell_reads_its_own_folder_as_today(self):
         self.shared_files(self.work)
         self.events(self.work, start("prof-w1", 0, cwd=self.tmp), end("prof-w1", 5))
+        self.convo(self.work, "prof-w1")
         self.enter()
         rows, legacy, _ = self.collect()
         self.assertEqual(sorted(r["id"] for r in rows), ["prof-w1", "prof-x1"])
@@ -948,18 +968,25 @@ class BackupSkipsMachineFile(Base):
         self.events(self.personal, start("prof-b1", 0), end("prof-b1", 5))
 
     def test_backup_never_copies_the_machine_file(self):
-        self.assertIsNotNone(tracker.ensure_machine())
+        info = tracker.ensure_machine()
+        self.assertIsNotNone(info)
+        mid = info["id"]
         ok, msg = tracker.run_backup()
         self.assertTrue(ok, msg)
         self.assertFalse(os.path.exists(os.path.join(self.clone, "tracker-machine.json")))
-        self.assertIn("session-events.jsonl", self.git("-C", self.clone, "ls-files"))
+        files = self.git("-C", self.clone, "ls-files").split()
+        self.assertIn(f"machines/{mid}/session-events.jsonl", files)
+        self.assertIn(f"machines/{mid}/machine-settings.json", files)   # the allow-listed copy only
         self.assertNotIn("tracker-machine.json", self.git("-C", self.clone, "ls-files"))
+        settings = json.loads(self.git("-C", self.clone, "show", f"HEAD:machines/{mid}/machine-settings.json"))
+        self.assertNotIn("new_install", settings)
 
     def test_backup_in_a_work_shell_copies_the_shared_files_of_the_default_folder(self):
         self.two()
         write_json(os.path.join(self.personal, "tracker-legacy.json"), [{"name": "old-one"}])
         write_json(os.path.join(self.personal, "tracker-comments.json"), {"prof-b1": []})
         self.events(self.work, start("prof-w1", 0), end("prof-w1", 5))
+        write_json(os.path.join(self.personal, "tracker-machine.json"), {"id": "m1"})
         env = {k: v for k, v in os.environ.items() if k != "TRACKER_HOME"}
         env.update(CLAUDE_CONFIG_DIR=self.work, USERPROFILE=self.tmp, HOME=self.tmp)
         with unittest.mock.patch.dict(os.environ, env, clear=True):
@@ -967,14 +994,17 @@ class BackupSkipsMachineFile(Base):
             ok, msg = tracker.run_backup()
         self.assertTrue(ok, msg)
         files = self.git("-C", self.clone, "ls-files").split()
-        self.assertIn("tracker-legacy.json", files)
-        self.assertIn("tracker-comments.json", files)
-        with open(os.path.join(self.clone, "session-events.jsonl"), encoding="utf-8") as f:
-            self.assertIn("prof-w1", f.read())   # session files stay those of the run's own folder
+        for name in ("tracker-legacy.json", "tracker-comments.json", "tracker-config.json"):
+            self.assertIn("machines/m1/" + name, files)
+        # both profiles are backed up whatever shell runs it: the default folder's at the top of machines/<id>/,
+        # the work profile's under profiles/<its folder>/
+        self.assertIn("prof-b1", self.git("-C", self.clone, "show", "HEAD:machines/m1/session-events.jsonl"))
+        work = f"HEAD:machines/m1/profiles/{tracker.profile_folder('work')}/session-events.jsonl"
+        self.assertIn("prof-w1", self.git("-C", self.clone, "show", work))
 
     def test_backup_does_not_create_the_machine_file(self):
         ok, msg = tracker.run_backup()
-        self.assertTrue(ok, msg)
+        self.assertEqual((ok, msg), (False, "backup failed: " + tracker.BACKUP_NO_ID))
         self.assertFalse(os.path.exists(os.path.join(self.personal, "tracker-machine.json")))
 
 
@@ -1033,6 +1063,7 @@ class GoldenNoProfiles(unittest.TestCase):
             start("prof-g7", 55, pid=0, cwd=tmp)])
         with open(os.path.join(h, "session-events.jsonl"), "a", encoding="utf-8") as f:
             f.write("{broken\n")
+        convo(h, *(f"prof-g{n}" for n in range(1, 8)), "prof-gd")   # RES-01: every row has a conversation
         write_jsonl(os.path.join(h, "session-intent.jsonl"), [
             intent("prof-g2", 16, "park", name="parked one"), intent("prof-g3", 26, "done", name="done one")])
         for sid, usd in (("prof-g1", 0.5), ("prof-g4", 1.25), ("prof-g5", 2.0)):
@@ -1072,7 +1103,7 @@ class GoldenNoProfiles(unittest.TestCase):
         self.assertGreaterEqual(len(old["sessions"]), 7)
         self.assertTrue(any(r["host"] == "wsl" for r in old["sessions"]))
         self.assertTrue(old["legacy"])
-        drop = ("machine", "profile", "source_dir")
+        drop = ("machine", "profile", "source_dir", "no_conversation", "resume_id")
         self.assertEqual([{k: v for k, v in r.items() if k not in drop} for r in new["sessions"]], old["sessions"])
         self.assertEqual(new["legacy"], old["legacy"])
         self.assertFalse(os.path.exists(os.path.join(self.home, "tracker-machine.json")))

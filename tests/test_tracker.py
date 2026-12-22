@@ -442,7 +442,8 @@ class BackupLink(unittest.TestCase):
 
 
 class PhoneView(unittest.TestCase):
-    """Issue #34: README.md and phone-view.png written into the backup clone for the GitHub phone app."""
+    """Issue #34, the phone view per machine: machines/<id>/README.md holds the tables, the latest screenshot lives
+    on the machine's own branch phone-view-<id>, and the top README.md is the index of machine folders."""
 
     def groups(self):
         rows = [_row("r1", "running", handoff={"next": "ship it | today"}),
@@ -481,7 +482,8 @@ class PhoneView(unittest.TestCase):
             with open(os.path.join(d, "tracker-comments.json"), "w", encoding="utf-8") as f:
                 f.write("{broken")
             self.assertEqual(tracker.comment_counts(), {})                  # never breaks the backup
-        self.assertIn("tracker-comments.json", tracker.BACKUP_FILES)        # the notes go to the backup repo
+            # the notes go to the backup repo
+            self.assertIn("tracker-comments.json", [rel for _, rel in tracker.backup_sources()[0]])
 
     def test_rows_sort_by_moment_across_utc_offsets(self):
         utc = dt.timezone.utc
@@ -490,17 +492,22 @@ class PhoneView(unittest.TestCase):
         self.assertEqual([i["id"] for i in tracker.phone_groups([win, wsl])[0][1]], ["wsl", "win"])
 
     def test_markdown_has_tables_no_times_of_the_run_and_is_stable(self):
-        md = tracker.phone_markdown(self.groups(), "a" * 64, image=True)
+        L = "/../phone-view-m1/phone-view.png"
+        md = tracker.phone_markdown(self.groups(), L)
         self.assertTrue(md.startswith(tracker.PHONE_MARK))
-        self.assertIn("<!-- phone-view " + "a" * 64 + " -->", md)
-        self.assertIn("![The sessions page in the dark theme](phone-view.png)", md)
+        self.assertIn(tracker.PHONE_IMAGE_MD.format(link=L), md)
+        self.assertIn("![The sessions page in the dark theme](" + L + ")", md)
+        self.assertIn("[Open the screenshot](" + L + ")", md)
+        self.assertNotIn("<!-- phone-view ", md)                  # the digest lives in the image commit
         self.assertIn("## Running (2)", md)
         self.assertIn("ship it \\| today", md)                     # a | in text does not break the table
         self.assertIn("&lt;b>wsl&lt;/b>", md)                      # nor does HTML in a name
         self.assertIn("2026-11-29 ", md)                           # absolute local times
         self.assertNotIn(" ago", md)
-        self.assertEqual(md, tracker.phone_markdown(self.groups(), "a" * 64, image=True))
-        self.assertNotIn("phone-view.png", tracker.phone_markdown(self.groups()))  # no image yet: no broken link
+        self.assertEqual(md, tracker.phone_markdown(self.groups(), L))
+        bare = tracker.phone_markdown(self.groups())               # no image yet: no broken link
+        for text in ("phone-view.png", "![", "Open the screenshot"):
+            self.assertNotIn(text, bare)
 
     def test_html_is_escaped_has_no_controls_and_is_capped(self):
         page, h = tracker.phone_html(self.groups())
@@ -517,7 +524,7 @@ class PhoneView(unittest.TestCase):
     def clone(self, tmp):
         remote, clone = os.path.join(tmp, "remote.git"), os.path.join(tmp, "clone")
         git = lambda *a: subprocess.run(["git", *a], capture_output=True, text=True, check=True).stdout
-        git("init", "-q", "--bare", remote)
+        git("-c", "init.defaultBranch=main", "init", "-q", "--bare", remote)   # a backup to an empty repo uses main
         git("clone", "-q", remote, clone)
         git("-C", clone, "config", "user.email", "t@example.invalid")
         git("-C", clone, "config", "user.name", "t")
@@ -526,6 +533,8 @@ class PhoneView(unittest.TestCase):
     def backup(self, tmp, clone):
         rows = [_row("r1", "running"), _row("p1", "parked", intent_at=T0)]
         env = {"TRACKER_HOME": tmp, "TRACKER_BACKUP": clone}
+        with open(os.path.join(tmp, "tracker-machine.json"), "w") as f:   # a backup needs the machine's id
+            json.dump({"id": "m1"}, f)
         with unittest.mock.patch.dict(os.environ, env), \
                 unittest.mock.patch.object(tracker, "collect", return_value=(rows, [], 0)):
             return tracker.run_backup()
@@ -544,8 +553,12 @@ class PhoneView(unittest.TestCase):
             ok, msg = self.backup(tmp, clone)
             self.assertTrue(ok, msg)
             files = git("--git-dir", remote, "ls-tree", "-r", "--name-only", "HEAD").split()
-            self.assertEqual(sorted(files), ["README.md", "phone-view.png"])  # nothing *.json*, nothing under wsl/
-            readme = git("--git-dir", remote, "show", "HEAD:README.md")
+            # the data files are under machines/<id>/ (only the safe settings file here, no session file); the image
+            # lives on phone-view-m1, never in the data branch
+            self.assertEqual(sorted(files), ["README.md", "machines/m1/README.md", "machines/m1/machine-settings.json"])
+            self.assertEqual(git("--git-dir", remote, "ls-tree", "--name-only", "phone-view-m1").split(),
+                             ["phone-view.png"])
+            readme = git("--git-dir", remote, "show", "HEAD:machines/m1/README.md")
             self.assertIn("![The sessions page", readme)
             n = git("--git-dir", remote, "rev-list", "--count", "HEAD")
             ok, msg = self.backup(tmp, clone)
@@ -562,12 +575,18 @@ class PhoneView(unittest.TestCase):
                 ok, msg = self.backup(tmp, clone)
             self.assertTrue(ok, msg)
             self.assertIn("(phone view image skipped: Edge took longer than 90 s)", msg)
-            self.assertIn("session-events.jsonl", git("--git-dir", remote, "ls-tree", "--name-only", "HEAD"))
-            self.assertNotIn("phone-view ", git("--git-dir", remote, "show", "HEAD:README.md"))  # no hash: retry
+            self.assertIn("machines/m1/session-events.jsonl",
+                          git("--git-dir", remote, "ls-tree", "-r", "--name-only", "HEAD"))
+            # no image stored, so the next backup retries
+            r = subprocess.run(["git", "-C", clone, "rev-parse", "-q", "--verify", "refs/tracker/phone-view"],
+                               capture_output=True)
+            self.assertNotEqual(r.returncode, 0)
+            self.assertNotIn("phone-view-m1", git("--git-dir", remote, "for-each-ref"))
             self.shots = 0
             with unittest.mock.patch.object(tracker, "phone_png", self.fake_png):
                 self.backup(tmp, clone)
             self.assertEqual(self.shots, 1)
+            ref = git("-C", clone, "rev-parse", "refs/tracker/phone-view")
             with open(os.path.join(tmp, "session-intent.jsonl"), "w") as f:
                 f.write('{"b": 2}\n')
             with unittest.mock.patch.object(tracker, "phone_png", side_effect=PermissionError("[WinError 5] denied")), \
@@ -576,7 +595,8 @@ class PhoneView(unittest.TestCase):
                 ok, msg = self.backup(tmp, clone)
             self.assertTrue(ok, msg)
             self.assertIn("(phone view image skipped: [WinError 5] denied)", msg)  # Edge cannot start:
-            self.assertIn("new", git("--git-dir", remote, "show", "HEAD:README.md"))  # the tables are still written
+            self.assertIn("new", git("--git-dir", remote, "show", "HEAD:machines/m1/README.md"))  # tables written
+            self.assertEqual(git("-C", clone, "rev-parse", "refs/tracker/phone-view"), ref)  # the old image is kept
             with unittest.mock.patch.object(tracker, "write_phone_view", side_effect=RuntimeError("boom")):
                 ok, msg = self.backup(tmp, clone)
             self.assertTrue(ok, msg)
@@ -589,9 +609,10 @@ class PhoneView(unittest.TestCase):
                 f.write("my notes\n")
             ok, msg = self.backup(tmp, clone)
             self.assertTrue(ok, msg)
-            self.assertIn("README.md was not written by claude-tracker", msg)
+            self.assertEqual(msg.count("README.md was not written by claude-tracker"), 1)
             with open(os.path.join(clone, "README.md")) as f:
                 self.assertEqual(f.read(), "my notes\n")
+            self.assertTrue(os.path.isfile(os.path.join(clone, "machines", "m1", "README.md")))  # still written
 
     @unittest.skipUnless(os.name == "nt" and any(os.path.isfile(p) for p in tracker.EDGE), "needs Microsoft Edge")
     def test_real_edge_screenshot(self):
@@ -613,7 +634,9 @@ class Backup(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             home, remote, clone = (os.path.join(tmp, n) for n in ("home", "remote.git", "clone"))
             os.makedirs(home)
-            self.git("init", "-q", "--bare", remote)
+            with open(os.path.join(home, "tracker-machine.json"), "w") as f:   # a backup needs the machine's id
+                json.dump({"id": "m1"}, f)
+            self.git("-c", "init.defaultBranch=main", "init", "-q", "--bare", remote)
             self.git("clone", "-q", remote, clone)
             self.git("-C", clone, "config", "user.email", "t@example.invalid")
             self.git("-C", clone, "config", "user.name", "t")
@@ -622,14 +645,16 @@ class Backup(unittest.TestCase):
             env = {"TRACKER_HOME": home, "TRACKER_BACKUP": clone}
             with unittest.mock.patch.dict(os.environ, env):
                 self.assertEqual(tracker.cmd_backup(), 0)
-                self.assertEqual(self.git("--git-dir", remote, "show", "HEAD:session-events.jsonl"), '{"a": 1}\n')
+                self.assertEqual(self.git("--git-dir", remote, "show", "HEAD:machines/m1/session-events.jsonl"),
+                                 '{"a": 1}\n')
                 n = self.git("--git-dir", remote, "rev-list", "--count", "HEAD")
                 self.assertEqual(tracker.cmd_backup(), 0)  # nothing changed: no new commit
                 self.assertEqual(self.git("--git-dir", remote, "rev-list", "--count", "HEAD"), n)
                 with open(os.path.join(home, "session-intent.jsonl"), "w") as f:
                     f.write('{"b": 2}\n')
                 self.assertEqual(tracker.cmd_backup(), 0)
-                self.assertIn("session-intent.jsonl", self.git("--git-dir", remote, "ls-tree", "--name-only", "HEAD"))
+                self.assertIn("machines/m1/session-intent.jsonl",
+                              self.git("--git-dir", remote, "ls-tree", "-r", "--name-only", "HEAD"))
             with open(os.path.join(home, "tracker.log"), encoding="utf-8") as f:
                 self.assertIn("backup: nothing changed, pushed", f.read())
 
@@ -878,14 +903,16 @@ class Wsl(unittest.TestCase):
     def test_backup_takes_the_wsl_files(self):
         remote, clone = os.path.join(self.tmp.name, "remote.git"), os.path.join(self.tmp.name, "clone")
         git = lambda *a: subprocess.run(["git", *a], capture_output=True, text=True, check=True).stdout
-        git("init", "-q", "--bare", remote)
+        git("-c", "init.defaultBranch=main", "init", "-q", "--bare", remote)   # a backup to an empty repo uses main
         git("clone", "-q", remote, clone)
         git("-C", clone, "config", "user.email", "t@example.invalid")
         git("-C", clone, "config", "user.name", "t")
+        with open(os.path.join(self.win, "tracker-machine.json"), "w") as f:   # a backup needs the machine's id
+            json.dump({"id": "m1"}, f)
         with unittest.mock.patch.dict(os.environ, {"TRACKER_BACKUP": clone}):
             ok, msg = tracker.run_backup()
         self.assertTrue(ok, msg)
-        self.assertIn(self.SID, git("--git-dir", remote, "show", "HEAD:wsl/session-events.jsonl"))
+        self.assertIn(self.SID, git("--git-dir", remote, "show", "HEAD:machines/m1/wsl/session-events.jsonl"))
 
 
 class ReadRule(unittest.TestCase):
@@ -1676,7 +1703,8 @@ class Artifacts(unittest.TestCase):
 
     def test_search_result_is_remembered(self):
         calls, real = [], tracker.glob.glob
-        tracker.glob.glob = lambda *a: calls.append(a) or real(*a)
+        # only this session's searches count: a page thread left by another test may search for its own rows
+        tracker.glob.glob = lambda *a: (self.SID in str(a) and calls.append(a)) or real(*a)
         try:
             for _ in range(3):
                 self.assertEqual(tracker.transcript_of(self.SID, ""), "")

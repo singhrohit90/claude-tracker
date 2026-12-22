@@ -32,6 +32,9 @@ page, without a cloud if needed.
    No `profiles` = today's single folder. `install` runs per profile (hook + session commands in each folder).
 4. **Machine identity** lives in its own file `~/.claude/tracker-machine.json` (`id`, `label`, `timezone`), created
    on first run, never copied by backup or sync, so a copied config cannot make two machines share an ID.
+   Changed 2026-12-21 by BAK-02 (phase 6): the backup now keeps the id, label, time zone, `hubs` and `profiles` as
+   `machines/<id>/machine-settings.json`, never as `tracker-machine.json` and never with a token; sync still never
+   copies the file, and a restore must never copy it onto another laptop (two machines would share one ID).
 5. **Time zone is set once per machine** (at setup, e.g. `Asia/Singapore`), not read on each push: a Singapore
    laptop travelling to the US still reports Singapore. Times are stored and sent in UTC; the page shows them in
    the viewer's browser zone, with a zone picker; a row from a machine in another zone also shows the sender's time.
@@ -60,7 +63,8 @@ page, without a cloud if needed.
   every 30 s is about 5,000 a day. No Claude usage is involved.
 - Backup repo: `phone-view.png` (~500 KB) adds a copy to git history on each changed day (up to ~180 MB a year).
   Fix in v2: keep only the latest image (orphan branch for the image, force-pushed), and lay out the backup per
-  machine: `machines/<id>/`.
+  machine: `machines/<id>/`. Built in phase 6 with one orphan branch `phone-view-<id>` per machine (only that branch
+  is force-pushed).
 
 ## 5. Must be tried before building (owner; the **current laptop** is the one in use today, the **office laptop** is the second laptop, which will run the hub)
 

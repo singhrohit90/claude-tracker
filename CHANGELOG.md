@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- Page, `python tracker.py`, `/all` and the phone view: a session that is not running and has no conversation file
+  (opened and closed before its first message, an id Claude Code ended without starting it, such as `claude mcp
+  list` run inside a session or a failed `claude --resume`, or a conversation Claude Code deleted after
+  `cleanupPeriodDays`) is labelled **not resumable (no saved conversation)** and shows no resume command, since
+  `claude --resume` cannot find it. The row is never hidden and its session id still shows. A row continued after
+  `/clear` resumes the newest earlier id that has a conversation, and is labelled only when none has. A running
+  session is never labelled, nor a WSL session while WSL cannot be read (README "The page").
 - Page: **⚙ Settings ▾ > Settings** shows every setting of this machine's `tracker-config.json`, with its value, its
   default and when a change takes effect, and saves one key at a time; a value the tracker does not accept is refused
   with a plain message and nothing is written. Its Notifications section switches Windows notifications, each kind
@@ -69,7 +76,8 @@
 - A work row's resume command starts with `$env:CLAUDE_CONFIG_DIR = "<folder>"; `, on the page and on the
   `/park` card of that profile.
 - `tracker-machine.json` holds this machine's id, label and time zone. It is created once by the page server,
-  `install` or `python tracker.py machine`, never backed up, and its id never changes;
+  `install` or `python tracker.py machine`, and its id never changes; a backup keeps only its safe part, as
+  `machine-settings.json` (see the Backup bullet below);
   `python tracker.py machine --label` / `--timezone` change the label and the time zone.
 - `install` sets up every profile folder; `install --profile <label>` sets up one. The new
   `python tracker.py uninstall` removes the hook and the session commands again and keeps your data. `selftest`
@@ -141,6 +149,28 @@
   TCP on the hub's port or `-Port`, Domain and Private networks only), adds machines with `-AddMachine`, and warns
   when a network is Public. `-Remove` removes the rule. `hub-serve --add-machine` and `uninstall` now point to it
   instead of printing firewall commands.
+- Backup (README "Back up"): each machine backs up into its own folder `machines/<id>/` of the backup repo: the
+  session files of every configured profile (other profiles under `profiles/`), the WSL files under `wsl/`, the row
+  comments, the old Notion rows, the tracker's own settings from `tracker-config.json` (never its `hubs` or
+  `profiles`, which may hold a hub login before the one-time move; a file that cannot be read or does not parse as
+  UTF-8 JSON, such as a UTF-16 one, is not copied, with a note) and `machine-settings.json` (the id, label, time zone, `hubs` and `profiles`; never a token, a join code,
+  `hub_pending` or anything from `tracker-hub.json`). A machine with no id yet is refused with
+  `backup failed: this machine has no id yet ...`, and the backup never creates the machine file.
+- Backup: the phone view is per machine (`machines/<id>/README.md`), and its screenshot lives on the branch
+  `phone-view-<id>`, which keeps only the latest one, so the repo no longer grows by one image per changed day. The
+  top `README.md` lists the machines with their labels; one that claude-tracker did not write is left alone.
+- Backup: several machines can share one backup repo. A push refused because another machine pushed first is rebased
+  and pushed once more, never forced; when both changed the same file the run fails once and the next backup writes
+  the files again. Every machine backs up to one branch: a fresh clone of an empty repo takes the repo's branch, or
+  `main` when it has none, never its own git's default name. One backup runs at a time per clone, and git lock files
+  older than 4 minutes or a rebase left by a killed run are undone first; a younger lock file is left alone and the
+  run fails naming it (README Troubleshooting). The backup's git runs its automatic gc in the foreground
+  (`gc.autoDetach=false`), so no git it started outlives the run.
+- Backup: files an earlier version wrote at the top of the backup repo are left as they are. The new restore steps
+  copy from `machines\<id>\` and never copy `machine-settings.json` onto another laptop (only back onto the same
+  machine, as `tracker-machine.json`).
+- `install-backup-task.ps1`: the daily backup task may now run for 10 minutes (it was 5); re-run
+  `install-backup-task.ps1` to get it.
 
 ## v1.10.0 (2026-12-12)
 

@@ -1,7 +1,10 @@
 # Optional. Creates the Windows scheduled task "claude-tracker-backup": every day at 13:00 it runs
 #   pythonw tracker.py backup
-# which copies session-events.jsonl, session-intent.jsonl and tracker-legacy.json from ~/.claude into the
-# clone ~/.claude/tracker-backup, commits when they changed, and pushes to your own private repo.
+# which copies this machine's data into machines/<id>/ of the clone ~/.claude/tracker-backup: the session files of
+# every configured profile, the WSL files, the row comments, the old Notion rows, tracker-config.json and the safe
+# part of tracker-machine.json (as machine-settings.json; never a token). It puts the phone view screenshot on the
+# branch phone-view-<id>, commits the files it wrote and pushes to your own private repo (one rebase and retry when
+# another machine pushed first, never forced). Windows stops a run after 10 minutes.
 # If the laptop is off or asleep at 13:00, it runs at the next chance.
 # First time:  .\install-backup-task.ps1 -Repo https://github.com/<you>/<your-private-repo>.git
 # Later runs (the clone exists): .\install-backup-task.ps1   (replaces the task)
@@ -24,7 +27,7 @@ if (-not (Test-Path (Join-Path $clone ".git"))) {
 $action = New-ScheduledTaskAction -Execute $py -Argument "`"$here\tracker.py`" backup" -WorkingDirectory $here
 $trigger = New-ScheduledTaskTrigger -Daily -At 13:00
 $settings = New-ScheduledTaskSettingsSet -StartWhenAvailable -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries `
-    -ExecutionTimeLimit (New-TimeSpan -Minutes 5)
+    -ExecutionTimeLimit (New-TimeSpan -Minutes 10)
 Register-ScheduledTask -TaskName claude-tracker-backup -Action $action -Trigger $trigger -Settings $settings `
     -Description "Backs up the Claude session tracker files to your private backup repo" -Force |
     Select-Object TaskName, State
