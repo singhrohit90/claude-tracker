@@ -25,6 +25,20 @@ After `git pull`, follow README [Update](README.md#update), including **Coming f
 - Hub: an old pairing code can no longer replace a machine while `tracker-hub-snapshots.json` cannot be read.
 - Hub setup: `GET /api/setup` without the page token writes nothing to the tracker's data files and asks Windows
   nothing.
+- Security: the diff command (`diff`) is now only shown in **⚙ Settings**; change it in `tracker-config.json`.
+- Security: a folder name with a character the shell acts on inside double quotes (such as `$` or a backtick) is now
+  written in single quotes in resume commands, so pasting one cannot run it.
+- Security: `/all` shows a copy button only for a sent text that is a resume command as the tracker writes it.
+- Settings: a change under **Advanced** that may send more to a hub (a shorter `exclude_areas` or `ignore`, or a
+  folder taken out of an excluded project) asks first.
+- Hub setup: joining again while the hub still lists this machine now says to Remove the old entry on the hub, not to
+  make a new join code. A join code that was never sent is no longer reported as refused.
+- Backup: the clone is always `~/.claude/tracker-backup`, also in a shell with `CLAUDE_CONFIG_DIR` set, and backup
+  results go to `~/.claude/tracker.log`. If your clone is elsewhere, move it there.
+- All machines page: a **← This machine** link leads back to the main page when the page is opened on this machine.
+- Page: the Profiles section splits **WSL** from **No profile**; Hub setup keeps the focused button or selected code
+  when it redraws; a text too long to save says so.
+- `uninstall` names the file a bad profile entry is in.
 - Backup: a lone surrogate escape in `tracker-config.json` no longer fails it.
 - Hub setup: the label box of **Make a join code** shows `Optional label, e.g. study laptop`.
 - Hub: the merged page `/all` now looks and works like the main page: filters in a sidebar, a done box, a search box, a

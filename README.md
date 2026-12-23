@@ -77,7 +77,8 @@ About 10 minutes.
    python tracker.py install
    ```
    This does two things in your `$env:USERPROFILE\.claude` folder (Claude Code's folder; if you moved it with
-   `CLAUDE_CONFIG_DIR`, the tracker follows; set it as a user variable so the page server sees it too):
+   `CLAUDE_CONFIG_DIR`, the tracker follows, except the [backup](#back-up-optional) clone; set it as a user variable
+   so the page server sees it too):
    - sets the `SessionStart` and `SessionEnd` hooks in `settings.json` to run `tracker.py hook`. A dated backup
      `settings.json.bak-<time>` is made first; your other hooks and settings are kept. A `tracker.py hook`
      from an earlier install (a clone you moved, an older Python) is pointed at this clone and Python.
@@ -332,7 +333,8 @@ python tracker.py uninstall            # remove the hook and the session command
   few minutes after installing it); without it the rest of the page works the same. To use another program, or
   to turn the buttons off, set `"diff": {"command": "..."}` in `tracker-config.json`
   ([Project areas](#project-areas-optional) shows where that file is); any program that follows
-  [docs/diff-provider.md](docs/diff-provider.md) works.
+  [docs/diff-provider.md](docs/diff-provider.md) works. The command runs on this computer, so the page shows `diff`
+  but cannot change it: edit the file.
   On Windows the page watches each diff until its viewer closes: if the repo changed meanwhile (git-pushdiff
   then exits 3), a red box at the top of the page shows its warning until you dismiss it.
 - **⚙ Settings** (in the bar above the list, after the checkboxes) opens the [Settings screen](#settings-screen):
@@ -365,7 +367,8 @@ python tracker.py uninstall            # remove the hook and the session command
   to hubs**, **muted** or **not saved** where that applies. Renaming a project keeps its mute and its hub exclusion (the
   change is saved in a few steps, and no step sends what was excluded). Anything that would send more to a hub asks
   first, and a project that is not sent to a hub cannot be removed while it is ticked. A new project goes last: the
-  first project that holds a folder wins.
+  first project that holds a folder wins. The text boxes under **Advanced** ask too, before a change to `areas`,
+  `exclude_areas` or `ignore` that may send more to a hub.
 - **Profiles**: one row per profile (folder and label) with **Save** and **Remove**, and a row to add one.
 - **Hubs**: **⚙ Settings > Hubs** holds Hub setup and the hub list as text (**Connections**, below); the profile list as text is under
   **Advanced**.
@@ -375,7 +378,8 @@ python tracker.py uninstall            # remove the hook and the session command
 - **Each setting** on the screen has a plain name, one line of explanation and its name in the file, and shows
   its value, its default (from `tracker-config.default.json`) and when a change takes effect: **at the next refresh**, or **Not used by the tracker** for a key the tracker does not know, which is kept
   as it is. True or false and numbers have plain controls; lists and objects are edited as JSON in a box, with
-  **Save**. **Remove** takes a key out of the file, so its default applies.
+  **Save**. **Remove** takes a key out of the file, so its default applies. `diff` is only shown (above), and a text
+  too long to send from the page is refused with a message.
 - **Connections (never reset)**: `hubs` (under **Hubs**) and `profiles` (under **Profiles**), kept in `tracker-machine.json`; see [Hubs (v2)](#hubs-v2)
   (Connections) and [Profiles](#profiles-optional). They are not among the keys above, and a `hubs` or `profiles`
   typed there is refused. Hub tokens are never shown on this screen.
@@ -573,7 +577,8 @@ wherever the command is shown, `/park` card included. A work folder's starts wit
 `$env:CLAUDE_CONFIG_DIR = "<folder>"; `. That variable stays set in the PowerShell window, so the default folder's
 starts with `Remove-Item Env:CLAUDE_CONFIG_DIR -ErrorAction SilentlyContinue; `, and either can be pasted into any
 window. An old Notion row with no conversation file counts as the default folder's. WSL rows, and everything without
-`"profiles"`, have no prefix. After changing `"profiles"`, run `install` again for the `/park` cards.
+`"profiles"`, have no prefix. A folder name that holds a character the shell would act on inside double quotes (such
+as `$` or a backtick) is written in single quotes, so that pasting the command only changes folder. After changing `"profiles"`, run `install` again for the `/park` cards.
 `python tracker.py uninstall` removes the setup from every profile.
 
 On the page, the Machines and Profiles sections of the sidebar and the profile label under the Windows / WSL tag
@@ -787,6 +792,8 @@ nothing to paste back on the hub. A code that is not whole is answered with
 code typed into Join hub with
 `This is a pairing code made by Join hub: paste it into Add a machine on the hub, not into Join hub.` A used, expired
 or cancelled code gives `office-laptop did not accept this join code (<why>): make a new join code on the hub and try again. Nothing was stored.`
+A hub that still lists this machine (after **Leave hub**, or a new join code for a hub whose address changed) gives
+`office-laptop still lists this machine: on the hub, Remove its old entry (Settings, Hubs), then join again ...`.
 Pick the pairing code above when the hub's owner pastes, and the join code when everything should be done on this
 machine.
 
@@ -889,6 +896,8 @@ Sync now it answers within 12 s. For 10 s it shows one line per hub, with that h
 - `reachable, token ok`;
 - `token refused (HTTP 401)`: the hub does not know this token;
 - `token refused (HTTP 403)`: the token is bound to another machine;
+- `refused (HTTP 403): the hub still lists this machine, Remove its old entry on the hub first`: this machine joined
+  again with a new token; **Remove** the old entry in the hub's Hub setup;
 - `refused (HTTP 403): this machine has the same machine id as the hub, see README Troubleshooting`: this machine's
   `tracker-machine.json` is a copy of the hub's ([Troubleshooting](#troubleshooting));
 - `not reachable`, `no token`, `HTTP <n>` for any other answer, or one of the errors above.
@@ -1098,7 +1107,8 @@ Hub setup lists the same machines, each with **Remove**.
 
 **One token, one machine.** The first full list sent with a token binds that token to the sending machine's id. The
 same token from another machine is refused with HTTP 403 (`token bound to another machine`), which that machine shows
-as `token refused (HTTP 403)`. A laptop that got a new machine id must be removed and added again.
+as `token refused (HTTP 403)`. A laptop that got a new machine id must be removed and added again. A laptop that joins
+again with a new token while its old entry is still listed is refused too, until you **Remove** the old entry.
 
 **What other machines can reach.** Only `POST /api/push`, with a machine's token, and `GET /all` and `GET /api/all`,
 with the viewer key. Everything else answers them 403: the main page, its session list `/api/sessions`, and every
@@ -1113,7 +1123,8 @@ tries again within 30 s. `tracker.log` gets `web: too many network requests at o
 of a push with an unknown token is never kept. Requests from the hub itself have no such limit and are not counted.
 
 **The merged page `/all`.** While hub mode is on, the **All machines** link at the bottom of the main page's sidebar
-opens it. It has the main page's layout: filters in a sidebar, and the list beside it.
+opens it. It has the main page's layout: filters in a sidebar, and the list beside it. Opened on the hub itself, it
+has a **← This machine** link back to the main page.
 - The groups are those of the main page. In each group pinned rows come first, then this machine's own rows, read
   live, then each other machine's rows, under the label you gave it with `--add-machine`.
 - Own rows in an area listed in `"exclude_areas"` ([Hubs (v2)](#hubs-v2)) are hidden on `/all` too, as are sessions in
@@ -1156,7 +1167,8 @@ opens it. It has the main page's layout: filters in a sidebar, and the list besi
 - A machine with no contact for 10 minutes is greyed, with its last contact.
 - The page is read-only: nothing on it runs anything on any machine. The one button that hands over a command is Copy
   resume. Its button shows the machine to run it on, `⧉ home desktop`, and its tooltip starts
-  `Copy resume (home desktop)`. A command that holds a control character
+  `Copy resume (home desktop)`. A sent text that is not a resume command as the tracker writes it gets no button.
+  A command that holds a control character
   or a line break shows `Not copyable: it has a control character` instead, because many terminals run a pasted line
   break at once; point at it to see the command.
 - Not on `/all`, and why:
@@ -1198,6 +1210,7 @@ instead of printing it.
 | 400 | The body is not a valid list or heartbeat |
 | 401 | Missing or unknown token. `tracker.log` gets `hub: push refused from <address>: unknown token`, once per address per hour |
 | 403 | `token bound to another machine` |
+| 403 | `this machine is already listed on the hub`: another entry holds the sender's machine id. Remove that entry on the hub |
 | 403 | `forbidden`: the push came over the loopback address, but under a name other than `127.0.0.1` or `localhost` |
 | 403 | `same machine id as this hub`: the sender has a copy of the hub's `tracker-machine.json`. Nothing is stored, and the token stays free. `tracker.log` gets `hub: push refused from <address>: "<label>" sends this hub's own machine id ...`, once per address per hour |
 | 409 | The hub has no copy of this machine's list, or another one: the sender sends the full list next |
@@ -1313,7 +1326,9 @@ backups go to `machines/<id>/`. The restore below covers both.
 HANDOFF and LEARN files are not backed up; they live in each project folder (only their next step appears in the
 phone view).
 
-The restore below uses the default folder `$env:USERPROFILE\.claude`; with `CLAUDE_CONFIG_DIR` set, use that folder.
+The restore below uses the default folder `$env:USERPROFILE\.claude`; with `CLAUDE_CONFIG_DIR` set, restore the data
+files into that folder. The backup clone itself is always `$env:USERPROFILE\.claude\tracker-backup`, and backup
+results go to `$env:USERPROFILE\.claude\tracker.log`.
 
 **Restore on a new laptop** (it replaces any data files already there):
 1. Do steps 1 and 2 of [Install on Windows](#install-on-windows).
@@ -1378,8 +1393,9 @@ until restarted.
 
 **Coming from v1.10.0:** if you use the backup, run `install-backup-task.ps1` once more (no `-Repo` needed): the task
 gets a 10-minute limit. The next backup writes into `machines/<id>/` in the backup repo, and its top `README.md`
-becomes a list of machines, with each machine's picture in its folder ([Back up](#back-up-optional)). Settings are
-now one screen, **⚙ Settings**.
+becomes a list of machines, with each machine's picture in its folder ([Back up](#back-up-optional)). The clone is
+now always `$env:USERPROFILE\.claude\tracker-backup`; if yours is in another folder because `CLAUDE_CONFIG_DIR` is set,
+move it there first. Settings are now one screen, **⚙ Settings**.
 
 **After moving the clone or upgrading Python,** run the same steps from the new place, and run
 `install-shortcuts.ps1` and `install-backup-task.ps1` again if you use them: they also store both paths.
