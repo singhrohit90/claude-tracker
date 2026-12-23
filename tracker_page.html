@@ -799,7 +799,7 @@ $("#backup").onclick=async()=>{const btn=$("#backup");btn.disabled=true;btn.text
 // last_ok and the token yes/no flag are read; never a hub URL or a token string.
 function hubHost(x){return typeof x.host==="string"&&x.host?x.host:"(unnamed hub)"}
 // Shown once under the lines when a hub is not reachable: a stored name can keep resolving to an old address.
-const OLD_ADDRESS_HINT="Not reachable? The hub name may point to an old address: compare it with the hub's current IP, or join again with a new code.";
+const OLD_ADDRESS_HINT="Name may point to an old address: check the hub IP or use a new code.";
 function hubLine(h){if(!h||typeof h!=="object")return null;let p,err=false;
  if(h.token===false)p="no token";else if(h.error){p=String(h.error);err=true}else if(h.last_ok)p="last contact "+ago(h.last_ok);else p="no contact yet";
  const t=hubHost(h)+": "+p,e=el("div","hubline"+(err?" err":""),t);e.title=t+(h.last_ok?"\nLast contact: "+full(h.last_ok):"");return e}
@@ -1036,7 +1036,9 @@ function renderSetup(){if(!setupOpen)return;keepInputs();const p=$("#setup");p.r
   else if(e.state==="expired")lines.push(sb(el("span",null,"The pairing code for "+host+" expired before "+host+" accepted it: make a new code and paste it into Add a machine there."),mk,lv));
   else if(e.state==="no token")lines.push(sb(el("span",null,host+" is listed without a token here: Leave hub, then Join hub again."),lv))}
  if(lines.length)p.append(...lines);else p.append(sl("Not sending to a hub"));
- if(lines.some(x=>x.textContent.includes("not reachable")))p.append(sl(OLD_ADDRESS_HINT));
+ // Only for a hub already joined: while waiting, a join code may still be on its way.
+ if(Array.isArray(d.hubs)&&d.hubs.some(e=>sObj(e)&&typeof e.address==="string"&&e.state==="sending"&&e.error==="not reachable"))
+  p.append(sl(OLD_ADDRESS_HINT));
  p.append(sb(sbtn("Close",closeSetup)));restoreFocus()}
 // Join hub: a bare hub name makes a pairing code (shown once, in this box, to paste into Add a machine on the hub); with a
 // join code from the hub (or its whole line in the address box) the hub is joined at once and nothing is pasted back.
