@@ -29,7 +29,7 @@ text-transform:uppercase;color:var(--muted)}#side .sec:has(>.counts:empty){displ
 #side .chip.on{background:var(--hover);color:var(--ink);font-weight:600;box-shadow:inset 3px 0 0 var(--accent)}#side .chip.on b{color:var(--ink)}
 #side .chip:focus-within{outline:2px solid var(--accent);outline-offset:-2px}#side .chip input{flex:none}
 #side .areagrid{display:flex;flex-direction:column;gap:1px;align-items:stretch}#side .areagrid>.counts{align-items:stretch}#side .areagrid .envlbl{padding:8px 8px 2px;font-weight:600}
-#side .counts>.small{padding:4px 8px;white-space:normal}#side .sec h2{display:flex;align-items:center}#viewmore{all:unset;cursor:pointer;margin-left:auto;padding:0 6px;border-radius:5px;font-size:15px;line-height:18px;letter-spacing:0;color:var(--muted)}#viewmore:hover,#viewmore[aria-expanded=true]{background:var(--hover);color:var(--ink)}#viewmore:focus-visible{outline:2px solid var(--accent)}#viewbtns{display:none;position:fixed;z-index:50;flex-direction:column;align-items:stretch;gap:4px;min-width:150px;padding:6px;background:var(--card);border:1px solid var(--line);border-radius:8px;box-shadow:0 6px 24px #0004}#viewbtns.show{display:flex}#viewbtns>*{margin:0}#viewbtns #askchip{order:1}#viewbtns #unpinall{order:2}#viewbtns #unhideall{order:3}#side #viewbtns .chip{min-height:0;padding:2px 9px;border:1px solid var(--line);font-size:12px}
+#side .counts>.small{padding:4px 8px;white-space:normal}#side .sec h2{display:flex;align-items:center}#viewmore{all:unset;cursor:pointer;margin-left:auto;padding:0 6px;border-radius:5px;font-size:15px;line-height:18px;letter-spacing:0;color:var(--muted)}#viewmore:hover,#viewmore[aria-expanded=true]{background:var(--hover);color:var(--ink)}#viewmore:focus-visible{outline:2px solid var(--accent)}#viewbtns{display:none;position:fixed;z-index:50;flex-direction:column;align-items:stretch;gap:4px;min-width:150px;padding:6px;background:var(--card);border:1px solid var(--line);border-radius:8px;box-shadow:0 6px 24px #0004}#viewbtns.show{display:flex}#side:has(>.sec>#viewbtns.show){z-index:3}#viewbtns>*{margin:0}#viewbtns #askchip{order:1}#viewbtns #unpinall{order:2}#viewbtns #unhideall{order:3}#side #viewbtns .chip{min-height:0;padding:2px 9px;border:1px solid var(--line);font-size:12px}
 #side .foot2{margin-top:auto;position:sticky;bottom:-12px;background:var(--card);padding:10px 8px 12px;border-top:1px solid var(--line);display:flex;flex-direction:column;gap:6px;align-items:flex-start}
 html{scrollbar-gutter:stable}
 h1{font-size:18px;margin:0}.counts{display:flex;gap:6px;flex-wrap:wrap}
@@ -51,7 +51,7 @@ button.primary{background:var(--accent);border-color:var(--accent);color:#fff}
 @media (prefers-reduced-motion:reduce){#bkinfo.stale{animation:none;text-decoration:underline wavy}}
 #footbackup,#foothub{display:flex;flex-direction:column;gap:6px;align-items:flex-start;align-self:stretch;min-width:0;max-width:100%}#footbackup[hidden],#foothub[hidden]{display:none}
 #side .foot2{min-width:0;max-width:100%}#hubinfo{align-self:stretch;min-width:0;max-width:100%;font-size:11px;line-height:16px;color:var(--muted)}.hubline{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:100%}.hubline.err{color:var(--warn)}
-.hubline.chk{white-space:normal;overflow-wrap:anywhere}#alllink{font-size:12px;font-weight:600;color:var(--accent);text-decoration:none;max-width:100%;overflow-wrap:anywhere}#alllink:hover{text-decoration:underline}#hubnote{min-width:0;max-width:100%;font-size:11px;line-height:16px;color:var(--park);overflow-wrap:anywhere}
+.hubline.chk{white-space:normal;overflow-wrap:anywhere}#hubhint{min-width:0;max-width:100%;font-size:11px;line-height:16px;color:var(--muted);overflow-wrap:anywhere}#alllink{font-size:12px;font-weight:600;color:var(--accent);text-decoration:none;max-width:100%;overflow-wrap:anywhere}#alllink:hover{text-decoration:underline}#hubnote{min-width:0;max-width:100%;font-size:11px;line-height:16px;color:var(--park);overflow-wrap:anywhere}
 #banner{display:none;background:var(--warn);color:#fff;padding:8px 24px;font-size:13px}#banner.show{display:block}
 main{padding:4px 24px 48px;max-width:1600px}
 section h2{font-size:12px;text-transform:uppercase;letter-spacing:.06em;color:var(--muted);margin:20px 0 6px}
@@ -165,7 +165,7 @@ border-right:0;border-bottom:1px solid var(--line);flex-flow:row wrap;gap:8px 24
   <div class="foot2"><div id="footbackup" hidden><span class="small" id="bkinfo"></span>
   <button class="btn" id="backup" title="Copy the session files to your private backup repo now (README, Back up). The scheduled task does this every day at 13:00." hidden>Back up now</button></div>
   <div id="foothub" hidden><a id="alllink" href="/all" hidden>All machines</a><div class="small" id="hubnote" hidden></div>
-  <div class="small" id="hubinfo" hidden></div><button class="btn" id="sync" title="Send this machine's sessions to every hub now (README, Hubs). The tracker also sends them by itself every 30 s when they change." hidden>Sync now</button><button class="btn" id="check" hidden>Check connection</button></div></div>
+  <div class="small" id="hubinfo" hidden></div><div class="small" id="hubhint" hidden></div><button class="btn" id="sync" title="Send this machine's sessions to every hub now (README, Hubs). The tracker also sends them by itself every 30 s when they change." hidden>Sync now</button><button class="btn" id="check" hidden>Check connection</button></div></div>
 </nav>
 <div id="body">
 <header>
@@ -426,7 +426,8 @@ function repoMenu(i,b){const open=document.querySelector(".repomenu");closeMenu(
 document.addEventListener("click",closeMenu);
 // Views ⋯: ❓ patterns, Unpin all and Unhide all, out of the way of the tick boxes (owner's request).
 function viewMenu(on){const m=$("#viewbtns"),b=$("#viewmore");m.classList.toggle("show",on);b.setAttribute("aria-expanded",String(on));if(!on)return;
- const r=b.getBoundingClientRect();m.style.top=Math.min(r.bottom+4,innerHeight-m.offsetHeight-8)+"px";m.style.left=Math.max(8,Math.min(r.left,innerWidth-m.offsetWidth-8))+"px"}
+ const r=b.getBoundingClientRect(),vw=document.documentElement.getBoundingClientRect().width||innerWidth;   // without the scrollbar
+ m.style.top=Math.min(r.bottom+4,innerHeight-m.offsetHeight-8)+"px";m.style.left=Math.max(8,Math.min(r.left,vw-m.offsetWidth-8))+"px"}
 $("#viewmore").onclick=e=>{e.stopPropagation();viewMenu(!$("#viewbtns").classList.contains("show"))};
 $("#viewbtns").addEventListener("click",e=>{e.stopPropagation();if(e.target.closest("button"))setTimeout(()=>viewMenu(false))});
 document.addEventListener("click",()=>viewMenu(false));document.addEventListener("keydown",e=>{if(e.key==="Escape")viewMenu(false)});
@@ -797,6 +798,8 @@ $("#backup").onclick=async()=>{const btn=$("#backup");btn.disabled=true;btn.text
 // el() / textContent / title: host and error texts come from the config file and from the hubs. Only host, error,
 // last_ok and the token yes/no flag are read; never a hub URL or a token string.
 function hubHost(x){return typeof x.host==="string"&&x.host?x.host:"(unnamed hub)"}
+// Shown once under the lines when a hub is not reachable: a stored name can keep resolving to an old address.
+const OLD_ADDRESS_HINT="Name may point to an old address: check the hub IP or use a new code.";
 function hubLine(h){if(!h||typeof h!=="object")return null;let p,err=false;
  if(h.token===false)p="no token";else if(h.error){p=String(h.error);err=true}else if(h.last_ok)p="last contact "+ago(h.last_ok);else p="no contact yet";
  const t=hubHost(h)+": "+p,e=el("div","hubline"+(err?" err":""),t);e.title=t+(h.last_ok?"\nLast contact: "+full(h.last_ok):"");return e}
@@ -821,8 +824,11 @@ function showHub(){const h=data&&data.hub,o=!!h&&typeof h==="object",n=$("#hubno
 function showHubs(){showHub();const l=data&&Array.isArray(data.hubs)?data.hubs:[],s=$("#hubinfo");$("#sync").hidden=$("#check").hidden=s.hidden=!l.length;
  // the group goes only when all of it is hidden: a hub machine can have the link or the note and no hubs of its own
  $("#foothub").hidden=$("#alllink").hidden&&$("#hubnote").hidden&&!l.length;
- if(!l.length){s.replaceChildren();return}
- s.replaceChildren(...(Array.isArray(checkRes)?checkRes.map(checkLine):Array.isArray(syncRes)?syncRes.map(resLine):l.map(hubLine)).filter(Boolean))}
+ const hint=$("#hubhint");
+ if(!l.length){s.replaceChildren();hint.hidden=true;return}
+ const shown=(Array.isArray(checkRes)?checkRes.map(checkLine):Array.isArray(syncRes)?syncRes.map(resLine):l.map(hubLine)).filter(Boolean);
+ s.replaceChildren(...shown);
+ hint.hidden=!shown.some(e=>e.textContent.includes(": not reachable"));hint.textContent=hint.hidden?"":OLD_ADDRESS_HINT}
 // Redraw when Check lines come or go: they wrap, so the footer's height changes and can move buttons and rows under
 // the pointer. Same rule as show(): a move holds back the next click.
 function footRedraw(){const was=onScreen(),o=over();showHubs();if(onScreen()!==was){movedAt=Date.now();if(o)needMove=true}}
@@ -1030,6 +1036,9 @@ function renderSetup(){if(!setupOpen)return;keepInputs();const p=$("#setup");p.r
   else if(e.state==="expired")lines.push(sb(el("span",null,"The pairing code for "+host+" expired before "+host+" accepted it: make a new code and paste it into Add a machine there."),mk,lv));
   else if(e.state==="no token")lines.push(sb(el("span",null,host+" is listed without a token here: Leave hub, then Join hub again."),lv))}
  if(lines.length)p.append(...lines);else p.append(sl("Not sending to a hub"));
+ // Only for a hub already joined: while waiting, a join code may still be on its way.
+ if(Array.isArray(d.hubs)&&d.hubs.some(e=>sObj(e)&&typeof e.address==="string"&&e.state==="sending"&&e.error==="not reachable"))
+  p.append(sl(OLD_ADDRESS_HINT));
  p.append(sb(sbtn("Close",closeSetup)));restoreFocus()}
 // Join hub: a bare hub name makes a pairing code (shown once, in this box, to paste into Add a machine on the hub); with a
 // join code from the hub (or its whole line in the address box) the hub is joined at once and nothing is pasted back.
@@ -1088,7 +1097,9 @@ async function createHub(){if(setupBusy.has("create"))return;setupMsg=null;const
 // (the Region and the server's message are never HTML). Saving is a POST with the page token; on a 200 the page shows the
 // new zone at once (regionSaved), keeping filters, open rows and the Hub setup panel. regionFix stamps the save so a reply
 // requested before it cannot turn the zone back (like cmtFix). The panel's open state is not kept in pageState.
-function browserZone(){try{const z=Intl.DateTimeFormat().resolvedOptions().timeZone;return usableZone(z)?z:""}catch(e){return""}}
+// An old name the browser reports (PLACES knows it) is given by its current one.
+function browserZone(){try{const z=Intl.DateTimeFormat().resolvedOptions().timeZone,p=PLACES.find(p=>p[0].includes(z)),
+  n=p&&p[0].find(usableZone)||z;return usableZone(n)?n:""}catch(e){return""}}
 // Words people type for a zone: the browser's list has zone names only, some of them old ones (Chrome lists India as
 // Asia/Calcutta). Each entry: the zone's names, the current one first, then the words. usableZone picks the name.
 const PLACES=[

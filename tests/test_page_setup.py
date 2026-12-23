@@ -794,9 +794,28 @@ return out;
         self.assertEqual(r["extra"], 0)
         self.assertEqual(r["focus"], {"value": "home-desktop", "focused": True})
 
+    def test_a_sender_that_is_not_reachable_brings_a_hint_about_the_hub_address(self):
+        r = run_page(SEND_FX + r"""
+const down = entry(U, "office-laptop", "sending", { last_ok: ago_iso(120), error: "not reachable" });
+if (!await openScreen(setupOf(null, [down]))) return { ok: false };
+const out = { ok: true, down: screen() };
+serveSetup(setupOf(null, [entry(U, "office-laptop", "sending", { last_ok: ago_iso(5) })])); fire(5000); await settle();
+out.up = screen();
+// while waiting, a join code may still be on its way: no advice to join again
+serveSetup(setupOf(null, [entry(U, "office-laptop", "waiting", { new_code: false, error: "not reachable",
+  valid_until: ago_iso(60) })])); fire(5000); await settle();
+out.waiting = screen();
+return out;
+""")
+        self.assertIs(r["ok"], True)
+        self.assertEqual(r["down"].count("may point to an old address"), 1)
+        self.assertNotIn("old address", r["up"])
+        self.assertIn("(not reachable)", r["waiting"])
+        self.assertNotIn("old address", r["waiting"])
+
     def test_sender_lines(self):
         r = run_page(SEND_FX + r"""
-const hubs = [entry(U, "office-laptop", "sending", { last_ok: ago_iso(120) }),
+const hubs =[entry(U, "office-laptop", "sending", { last_ok: ago_iso(120) }),
   entry("http://hub.example:47999", "hub.example", "sending", { last_ok: ago_iso(3 * 3600), error: "not reachable" }),
   entry("http://home-desktop:47321", "home-desktop", "waiting", { valid_until: isoIn(600) }),
   entry("http://127.0.0.1:47999", "127.0.0.1", "waiting", { valid_until: ago_iso(60), error: "not reachable" }),

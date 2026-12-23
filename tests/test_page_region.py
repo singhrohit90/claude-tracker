@@ -58,6 +58,28 @@ return tzPosts().map(c => JSON.parse(c[1].body).timezone);
 """, "Asia/Tokyo")
         self.assertEqual(r, ["Europe/Kiev"])
 
+    def test_use_this_browsers_zone_saves_the_current_name_of_an_old_alias(self):
+        want = {"Asia/Calcutta": "Asia/Kolkata", "Asia/Katmandu": "Asia/Kathmandu", "Asia/Rangoon": "Asia/Yangon",
+                "Asia/Saigon": "Asia/Ho_Chi_Minh", "Europe/Kiev": "Europe/Kyiv", "Asia/Dacca": "Asia/Dhaka",
+                "Europe/London": "Europe/London", "Asia/Kolkata": "Asia/Kolkata"}
+        r = tz.run_page(OPEN + "const reported = " + json.dumps(list(want)) + r""";
+const out = [], ro = Intl.DateTimeFormat.prototype.resolvedOptions;
+for (const z of reported) { Intl.DateTimeFormat.prototype.resolvedOptions = function () { return { timeZone: z }; };
+  const n = tzPosts().length; await rbtn("Use this browser's zone").onclick(); await settle();
+  out.push(tzPosts().length > n ? JSON.parse(tzPosts().pop()[1].body).timezone : null); }
+// a browser that does not know the current name keeps the one it reported
+const F = Intl.DateTimeFormat;
+F.prototype.resolvedOptions = function () { return { timeZone: "Europe/Kiev" }; };
+Intl.DateTimeFormat = function (l, o) { if (o && o.timeZone === "Europe/Kyiv") throw new RangeError("unknown");
+  return new F(l, o); };
+Intl.DateTimeFormat.prototype = F.prototype;
+await rbtn("Use this browser's zone").onclick(); await settle();
+out.push(JSON.parse(tzPosts().pop()[1].body).timezone);
+Intl.DateTimeFormat = F; F.prototype.resolvedOptions = ro;
+return out;
+""", "Asia/Tokyo")
+        self.assertEqual(r, list(want.values()) + ["Europe/Kiev"])
+
     def test_the_list_carries_the_words_and_a_hint_says_to_type_them(self):
         r = tz.run_page(OPEN + r"""
 const dl = [...regionBox().walk()].find(e => e.tagName === "DATALIST");

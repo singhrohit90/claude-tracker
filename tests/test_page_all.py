@@ -1858,6 +1858,25 @@ class WidthBudget(CssCase):
                     cells, need = self.budget(w, extra)
                     self.assertLessEqual(need, w, "at %d px the cells %s need %d px" % (w, cells, need))
 
+    def test_a_phone_width_row_fits_and_keeps_the_copy_button_on_the_first_line(self):
+        """Below 500 px one line of five cells cut the copy button off at the list's right edge: the row takes two."""
+        rules = self.rules
+        for w in (360, 420, 475, 499):
+            for extra in ((), ("colhead",)):
+                with self.subTest(width=w, row=extra):
+                    line = ("line",) + extra
+                    mins = tracks(cascade(rules, line, "grid-template-columns", w))
+                    gap = px(cascade(rules, line, "column-gap", w) or cascade(rules, line, "gap", w).split()[-1])
+                    need = (sum(mins) + gap * (len(mins) - 1) + sum(sides(cascade(rules, line, "padding", w)))
+                            + 2 * px(rule_for(rules, ".list")["border"].split()[0])
+                            + sum(sides(rule_for(rules, "main")["padding"])) + GUTTER)
+                    self.assertLessEqual(need, w)
+                    self.assertEqual(cascade(rules, ("copy",), "grid-row", w), "1")
+        for c in ("namec", "mach", "sig", "when", "copy"):      # from 500 px the row is one line again
+            for prop in ("grid-row", "grid-column"):
+                with self.subTest(cell=c, prop=prop):
+                    self.assertIn(cascade(rules, (c,), prop, 500), (None, "auto"))
+
     def test_the_state_wraps_and_is_never_cut(self):
         """The longest state, "❓ asks you · no exit (crash/reboot)", is wider than its column at every width."""
         for w in widths(self.rules):
