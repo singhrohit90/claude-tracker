@@ -9,6 +9,9 @@
   Notifications, Projects, Profiles, Hubs, Server and Advanced. Settings have plain names (the name in the file is
   shown beside each), **Save** sits beside its box, the screen takes the keyboard focus, Escape closes it and a redraw
   keeps the section, the typed text and the focus (README "Settings screen").
+- Page: the whole Views menu shows over the list; a hub that is not reachable says its name may point to an old
+  address; **Use this browser's zone** saves the current zone name (for example `Asia/Kolkata`).
+- All machines page: the copy button is no longer cut off on narrow windows.
 - Profiles: with `"profiles"` set, the default folder's resume command starts with
   `Remove-Item Env:CLAUDE_CONFIG_DIR -ErrorAction SilentlyContinue; `. Before, pasting it into a PowerShell window
   after a work resume looked in the work folder and failed. Run `python tracker.py install` for the `/park` cards.
