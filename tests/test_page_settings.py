@@ -6,7 +6,8 @@ Two kinds of checks:
   run with TZ=UTC set through the subprocess env (skipped without node);
 - MuteCss, SettingsCss and SettingsMarkup read tracker_page.html in pure Python (they run without node, also on WSL).
 
-The file reads only tracker_page.html and writes only into a TemporaryDirectory: it imports no tracker module, starts
+The file reads only tracker_page.html and writes only into a TemporaryDirectory (the Editors' replay imports the
+tracker modules with TRACKER_HOME set to one), starts
 no server and opens no socket (fetch is answered by the harness's per-URL routes), so it never touches ~/.claude, port
 47321 or 0.0.0.0. Names in fixtures are made up: work, home, personal, office-laptop, hub.example, port 47999,
 C:/home/demo.
@@ -17,8 +18,10 @@ import os
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
+import unittest.mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
@@ -135,8 +138,14 @@ function setupOf(h, hubs, extra) { return Object.assign({ run: RUN, hub: Object.
   check: "Test-NetConnection office-laptop -Port 47999", firewall: null, machines: [], problem: "" }, h || {}),
   hubs: hubs || [], codes: [], first_run: false, choice: null }, extra || {}); }
 function serveSetup(s) { route("/api/setup", () => Promise.resolve(answer(200, s))); }
-function menuItem(text) { box("settings").onclick(ev);
-  for (const e of document.body.walk()) if (e.tagName === "BUTTON" && e.textContent.trim() === text) return e; return null; }
+function navBtns() { return [...box("setnav").walk()].filter(e => e.tagName === "BUTTON"); }
+function navBtn(t) { return navBtns().find(b => b.textContent === t) || null; }
+// "Settings": the ⚙ button, freshly opened. "Hub setup": Settings at its Hubs section.
+function menuItem(text) {
+  if (text === "Settings") return { onclick: () => { if (settingsOpen) box("settings").onclick(ev); box("settings").onclick(ev); } };
+  if (text === "Hub setup") return { onclick: () => { if (!settingsOpen) box("settings").onclick(ev);
+    if (setSec === "hubs") showHubSetup(); else navBtn("Hubs").onclick(ev); } };
+  return navBtn(text); }
 async function openScreen(s) { if (!data) showSnap(snapOf()); serveSetup(s); const m = menuItem("Hub setup");
   if (!m) return false; m.onclick(ev); await settle(); return true; }
 function buttons(root) { const r = root || box("setup"); return [r, ...r.walk()].filter(e => e.tagName === "BUTTON"); }
@@ -221,7 +230,14 @@ function serveConfig(state, onPost) { route("/api/config", opts => {
   if (opts && opts.method === "POST") { const b = JSON.parse(opts.body);
     return onPost ? onPost(b) : Promise.resolve(answer(200, { ok: true, message: b.key + " saved." })); }
   return Promise.resolve(answer(200, copyOf(typeof state === "function" ? state() : state))); }); }
-function sbox() { return box("settingsp"); }
+// the Settings screen's rebuilt content: its head, its sections and the hub list box
+function sbox() { const parts = ["sethead", "setmain", "setraw"].map(box);
+  return { get textContent() { return parts.map(p => p.textContent).join(""); }, get hidden() { return box("settingsp").hidden; },
+    get children() { return parts.flatMap(p => p.children); }, *walk() { for (const p of parts) { yield p; yield* p.walk(); } } }; }
+function secBox(k) { return box("setmain").children.find(c => c.dataset && c.dataset.sec === k) || null; }
+function inSec(k, e) { const s = secBox(k); return !!s && !!e && [...s.walk()].includes(e); }
+function shownSecs() { return box("setmain").children.filter(c => c.dataset && c.dataset.sec && !c.hidden).map(c => c.dataset.sec); }
+function labelOf(c) { const l = under().find(e => e.tagName === "LABEL" && c && e.htmlFor === c.id); return l ? l.textContent : null; }
 function sbtnIn(text) { return btn(text, sbox()); }
 function under() { return [...sbox().walk()]; }
 function check(label) { const l = under().find(e => e.tagName === "LABEL" && e.textContent.trim() === label);
@@ -643,7 +659,7 @@ class MuteCss(unittest.TestCase):
         self.assertEqual(name.get("white-space"), "nowrap")
 
 
-# ---------------------------------------------------------------- Settings > Settings: the panel and Notifications (D-15, D-16, D-18)
+# ---------------------------------------------------------------- Settings: the screen and Notifications (D-15, D-16, D-18)
 SNAP_MUTED = r"""
 const SNAP = rowsSnap({ notify: NOTIFY({ mute: { areas: [{ env: "wsl", name: "home" }], sessions: ["e1", "gone-id"] } }) });
 """
@@ -654,7 +670,7 @@ KINDS_RULE = 'notify_kinds must be an object with only "prompt" and "question", 
 @unittest.skipUnless(NODE, "node is not installed")
 class SettingsPanel(unittest.TestCase):
     def test_item_opens_the_panel_with_notifications(self):
-        """D-15: Settings > Settings opens #settingsp and reads /api/config once; nothing reads it at load or on a timer;
+        """D-15: Settings opens #settingsp and reads /api/config once; nothing reads it at load or on a timer;
         the Notifications section shows the switch, the kinds, the delay, the projects and the muted sessions."""
         r = run_page(SNAP_MUTED + r"""
 serveRows(SNAP); await load(); await settle();
@@ -669,8 +685,7 @@ out.sw = check("Windows notifications") ? check("Windows notifications").checked
 out.kinds = ["✋ a permission prompt", "❓ a question"].map(l => check(l) ? check(l).checked : null);
 out.after = afterBox() ? afterBox().value : null;
 out.projects = projects(); out.sessions = sessEntries(); out.htmls = htmls(sbox());
-const m = settingsMenu(), items = m ? [...m.walk()].filter(e => e.tagName === "BUTTON").map(e => e.textContent.trim()) : [];
-out.items = items;
+out.menu = !!settingsMenu(); out.items = navBtns().map(b => b.textContent);
 sbtnIn("Close").onclick(ev); out.closed = sbox().hidden;
 await fireEvery(30000); out.gets2 = getsOf("/api/config").length;
 return out;
@@ -680,8 +695,9 @@ return out;
         self.assertIs(r["hidden"], False)
         self.assertEqual(r["gets"], 1)
         text, at = r["text"], -1
-        for part in ("Settings", "Notifications", "Takes effect at once", "Windows notifications", "Notify when",
-                     "✋ a permission prompt", "❓ a question", "After", "seconds", "Projects", "Muted sessions", "Region"):
+        for part in ("Settings", "Display", "Theme", "Last active", "Region", "Notifications", "Takes effect at once",
+                     "Windows notifications", "Notify when", "✋ a permission prompt", "❓ a question", "After", "seconds",
+                     "Projects", "Muted sessions"):
             with self.subTest(part=part):
                 n = text.find(part, at + 1)
                 self.assertGreater(n, at, part + " missing or out of order")
@@ -695,8 +711,8 @@ return out;
         self.assertEqual(r["sessions"], [["e1", "session e1"], ["gone-id", "gone-id"]])
         self.assertNotIn("Windows only", text)
         self.assertEqual(r["htmls"], [])
-        self.assertIn("Hub setup", r["items"])
-        self.assertNotIn("Region", r["items"])   # reached through Settings only
+        self.assertIs(r["menu"], False)   # the screen opens at once: no menu first
+        self.assertEqual(r["items"], ["Display", "Notifications", "Projects", "Profiles", "Hubs", "Server", "Advanced"])
         self.assertIs(r["closed"], True)
         self.assertEqual(r["gets2"], 1)
 
@@ -1009,8 +1025,8 @@ return out;
         self.assertEqual(r["ctl"]["ask_patterns"][0], "TEXTAREA")
         self.assertEqual(r["remove"], {"areas": 1, "exclude_areas": 0, "ignore": 0, "ask_patterns": 0, "ask_paragraphs": 1,
                                        "diff": 0, "my_note": 1})
-        o = r["order"]
-        self.assertTrue(o[0] >= 0 and o[0] < o[1] < o[2] < o[3], o)
+        o = r["order"]   # Close sits at the top of the screen
+        self.assertTrue(0 <= o[3] < o[0] < o[1] < o[2], o)
 
     def test_save_refuse_remove_and_in_flight(self):
         """CFG-01, D-09, D-14 page side: Save posts the parsed value; a 400 message stays beside the key and the typed
@@ -1140,9 +1156,10 @@ serveConfig(cfgOf({ notify_after: 5, areas: AREAS_FX, ask_paragraphs: 2, my_note
 if (!await openSettingsPanel()) return { ok: false, why: "no Settings item in the menu" };
 if (!connBox("hubs")) return { ok: false, why: "no Connections section" };
 const head = headingEl("Connections (never reset)");
-const out = { ok: true, head: !!head, order: [walkOrder(keyBox("my_note")), walkOrder(head), walkOrder(connBox("hubs")), walkOrder(connBox("profiles")),
-  walkOrder(sbtnIn("Reset to last"))], hubs: connText("hubs"), profiles: connText("profiles"),
-  hubsCtl: [connCtl("hubs").attrs["aria-label"], connCtl("hubs").value], profilesCtl: connCtl("profiles").value,
+const out = { ok: true, head: !!head, where: [inSec("advanced", head), inSec("advanced", connBox("profiles")),
+  [...box("setraw").walk()].includes(connBox("hubs")), [...box("setraw").walk()].some(e => e.textContent === "Connections (never reset)")],
+  hubs: connText("hubs"), profiles: connText("profiles"),
+  hubsCtl: [labelOf(connCtl("hubs")), connCtl("hubs").value], profilesCtl: connCtl("profiles").value,
   hubsBtns: [inBox(connBox("hubs"), "Save").length, inBox(connBox("hubs"), "Remove").length],
   profilesBtns: [inBox(connBox("profiles"), "Save").length, inBox(connBox("profiles"), "Remove").length],
   secret: under().some(e => [e.textContent, e.value, e.title].some(v => String(v || "").includes(SECRET))),
@@ -1152,11 +1169,10 @@ return out;
 """)
         self.assertTrue(r["ok"], r.get("why"))
         self.assertTrue(r["head"])
-        o = r["order"]
-        self.assertTrue(0 <= o[0] < o[1] < o[2] < o[3] < o[4], o)
+        self.assertEqual(r["where"], [True, True, True, True])
         for s in ("hubs", "Takes effect at the next push", KEPT, HUB_SETUP_LINE, TOKEN_LINE):
             self.assertIn(s, r["hubs"])
-        self.assertEqual(r["hubsCtl"], ["Connections hubs", r["hubsJson"]])
+        self.assertEqual(r["hubsCtl"], ["Hubs as text", r["hubsJson"]])
         self.assertEqual(r["hubsBtns"], [1, 0])
         for s in ("profiles", "Takes effect after Restart server", STILL_CONFIG):
             self.assertIn(s, r["profiles"])
@@ -1173,9 +1189,10 @@ serveConfig(cfgOf({ notify_after: 5 }, { connections: { hubs: null, profiles: []
   problem: "Cannot read tracker-machine.json (not valid JSON)" } }));
 if (!await openSettingsPanel()) return { ok: false, why: "no Settings item in the menu" };
 if (!connBox("hubs")) return { ok: false, why: "no Connections section" };
-const prob = under().find(e => e.textContent === "Cannot read tracker-machine.json (not valid JSON)" && e.classList.contains("err"));
+const probIn = k => [...secBox(k).walk()].find(e => e.textContent === "Cannot read tracker-machine.json (not valid JSON)" && e.classList.contains("err"));
+const prob = probIn("advanced");
 return { ok: true, hubs: [connCtl("hubs").value, connText("hubs")], profiles: [connCtl("profiles").value, connText("profiles")],
-  order: [walkOrder(headingEl("Connections (never reset)")), walkOrder(prob), walkOrder(connBox("hubs"))] };
+  rows: !!probIn("profiles"), order: [walkOrder(headingEl("Connections (never reset)")), walkOrder(prob), walkOrder(connBox("profiles"))] };
 """)
         self.assertTrue(r["ok"], r.get("why"))
         self.assertEqual(r["hubs"][0], "[]")
@@ -1184,6 +1201,7 @@ return { ok: true, hubs: [connCtl("hubs").value, connText("hubs")], profiles: [c
         self.assertIn(KEPT, r["profiles"][1])
         o = r["order"]
         self.assertTrue(0 <= o[0] < o[1] < o[2], o)
+        self.assertTrue(r["rows"])   # Profiles says it too
 
         r = run_page(TEXTS + r"""
 serveRows(rowsSnap()); await load(); await settle();
@@ -1204,7 +1222,7 @@ for (const c of ["DELETE", null, "x", [1]]) {
   const s = cfgOf({ notify_after: 5 }); if (c === "DELETE") delete s.connections; else s.connections = c; serveConfig(s);
   let err = null; try { if (!settingsOpen) await openSettingsPanel(); else { await loadConfig(); await settle(); } } catch (e) { err = String(e); }
   out.missing.push({ err, head: !!headingEl("Connections (never reset)"), text: sbox().textContent.includes("Not available: the page server sent no connection settings."),
-    boxes: [!!connBox("hubs"), !!connBox("profiles")], areas: under().filter(e => e.tagName === "TEXTAREA" && String(e.attrs["aria-label"] || "").startsWith("Connections")).length });
+    boxes: [!!connBox("hubs"), !!connBox("profiles")], areas: under().filter(e => e.tagName === "TEXTAREA" && String(e.id || "").startsWith("set-conn-")).length });
 }
 for (const c of [{ hubs: 5, from: "x" }, { from: { hubs: "weird" }, problem: 7 }]) {
   serveConfig(cfgOf({ notify_after: 5 }, { connections: c }));
@@ -1475,14 +1493,318 @@ class SettingsMarkup(unittest.TestCase):
         self.assertTrue(has_attr(tag, "hidden"))
         at = html.index(tag)
         self.assertGreater(at, html.index("</header>"))
-        self.assertGreater(at, html.index('<div id="region"'))
-        self.assertLess(at, html.index('<main id="main">'))
+        for inside in ("region", "setup"):   # both boxes sit in the screen
+            self.assertLess(at, html.index('<div id="%s"' % inside))
+            self.assertLess(html.index('<div id="%s"' % inside), html.index('<main id="main">'))
         nav = (html.index('<nav id="side"'), html.index("</nav>"))
         self.assertFalse(nav[0] < at < nav[1])
         self.assertEqual(html.count("<script"), 2)
         title = re.search(r'title="([^"]*)"', tag_of(html, "button", "settings")).group(1)
         for word in ("Settings", "Hub setup"):
             self.assertIn(word, title)
+
+
+# ---------------------------------------------------------------- one screen with sections
+@unittest.skipUnless(NODE, "node is not installed")
+class Sections(unittest.TestCase):
+    def test_one_section_shows_and_the_button_toggles(self):
+        """⚙ opens the screen at once; the list on the left selects the one section shown; ⚙ again closes it."""
+        r = run_page(r"""
+serveRows(rowsSnap()); await load(); await settle();
+serveConfig(cfgOf({ notify_after: 5, areas: AREAS_FX }));
+box("settings").onclick(ev); await settle();
+const cur = () => navBtns().filter(b => b.getAttribute("aria-current") === "page").map(b => b.textContent);
+const out = { first: [shownSecs(), cur(), box("setraw").hidden, box("settings").getAttribute("aria-expanded")], steps: [] };
+for (const l of ["Notifications", "Projects", "Profiles", "Hubs", "Server", "Advanced"]) { navBtn(l).onclick(ev); await settle();
+  out.steps.push([shownSecs(), cur(), box("setraw").hidden]); }
+out.where = { exclude: inSec("advanced", keyBox("exclude_areas")), ignore: inSec("advanced", keyBox("ignore")),
+  reset: inSec("advanced", sbtnIn("Reset to default")), stop: inSec("server", sbtnIn("Stop server")),
+  restart: inSec("server", sbtnIn("Restart server")), sw: inSec("notifications", check("Windows notifications")) };
+box("settings").onclick(ev);
+out.closed = [box("settingsp").hidden, box("settings").getAttribute("aria-expanded"), getsOf("/api/config").length];
+return out;
+""")
+        self.assertEqual(r["first"], [["display"], ["Display"], True, "true"])
+        for label, step in zip(("Notifications", "Projects", "Profiles", "Hubs", "Server", "Advanced"), r["steps"]):
+            self.assertEqual(step, [[label.lower()], [label], label != "Hubs"], label)
+        self.assertTrue(all(r["where"].values()), r["where"])
+        self.assertEqual(r["closed"], [True, "false", 1])   # selecting a section reads nothing again
+
+    def test_escape_closes_and_asks_about_typed_text(self):
+        """Escape closes the screen from inside it; typed and unsaved text is asked about; elsewhere Escape is left
+        alone."""
+        r = run_page(r"""
+serveRows(rowsSnap()); await load(); await settle();
+serveConfig(cfgOf({ notify_after: 5 }));
+let reply = false; const asked = []; globalThis.confirm = m => { asked.push(m); return reply; };
+const esc = t => settingsKey({ key: "Escape", target: t, preventDefault() {} });
+box("settings").onclick(ev); await settle();
+const out = {};
+esc(box("q")); out.other = box("settingsp").hidden;
+keyCtl("diff").value = "{"; keyCtl("diff").oninput();
+esc(document.body); out.kept = [box("settingsp").hidden, asked.slice(), keyCtl("diff").value];
+reply = true; esc(document.body); out.closed = box("settingsp").hidden;
+box("settings").onclick(ev); await settle(); out.draft = keyCtl("diff").value;
+asked.length = 0; esc(box("settings")); out.clean = [box("settingsp").hidden, asked.length];
+return out;
+""")
+        self.assertIs(r["other"], False)
+        self.assertEqual(r["kept"], [False, ["Close Settings without saving what you typed?"], "{"])
+        self.assertIs(r["closed"], True)
+        self.assertEqual(r["draft"], "")
+        self.assertEqual(r["clean"], [True, 0])
+
+    def test_a_redraw_keeps_section_focus_and_typing(self):
+        """A redraw (a changed list on the 30 s refresh) keeps the section shown, the typed text and the control with
+        the keyboard focus."""
+        r = run_page(r"""
+FakeEl.prototype.focus = function () { document.activeElement = this; };
+serveRows(rowsSnap()); await load(); await settle();
+serveConfig(cfgOf({ notify_after: 5 }));
+box("settings").onclick(ev); await settle();
+const out = { nav: document.activeElement === navBtn("Display") };
+navBtn("Advanced").onclick(ev);
+const a = keyCtl("diff"); a.value = '{"comm'; a.oninput(); a.focus();
+serveRows(rowsSnap({ notify: NOTIFY({ on: false }) })); await fireEvery(30000);
+const b = keyCtl("diff");
+out.after = [a !== b, b.value, document.activeElement === b, shownSecs()];
+const mute = projBtn("windows", "work"); mute.focus(); renderSettings();
+out.button = [mute !== projBtn("windows", "work"), document.activeElement === projBtn("windows", "work")];
+return out;
+""")
+        self.assertIs(r["nav"], True)
+        self.assertEqual(r["after"], [True, '{"comm', True, ["advanced"]])
+        self.assertEqual(r["button"], [True, True])
+
+    def test_hub_setup_is_read_only_while_hubs_shows(self):
+        """Hub setup is read on the first visit of Hubs and again on a return; no read runs while another section shows,
+        and the typed pairing box keeps its text."""
+        r = run_page(r"""
+serveRows(rowsSnap()); await load(); await settle();
+serveConfig(cfgOf({})); serveSetup(setupOf({ on: true, flag: true }));
+box("settings").onclick(ev); await settle(); await fireEvery(1000); fire(5000);
+const out = { before: posts("/api/setup").length };
+navBtn("Hubs").onclick(ev); await settle(); out.first = [posts("/api/setup").length, box("setup").hidden];
+field("Pairing code").value = "half typed";
+navBtn("Server").onclick(ev); await settle(); fire(5000); await settle();
+out.away = [posts("/api/setup").length, box("setup").hidden];
+navBtn("Hubs").onclick(ev); await settle(); out.back = [posts("/api/setup").length, field("Pairing code").value];
+return out;
+""")
+        self.assertEqual(r["before"], 0)
+        self.assertEqual(r["first"], [1, False])
+        self.assertEqual(r["away"], [1, True])
+        self.assertEqual(r["back"], [2, "half typed"])
+
+
+# ---------------------------------------------------------------- Projects cards and Profiles rows
+EDITORS_JS = r"""
+// a server that keeps what is saved; `log` is every write in order
+let cfg = null, prof = null; const log = [], asked = []; let reply = true;
+globalThis.confirm = m => { asked.push(m); return reply; };
+function serveStore(config, profiles) { cfg = copyOf(config); prof = copyOf(profiles || CONN_FX.profiles);
+  serveConfig(() => cfgOf(copyOf(cfg), { connections: Object.assign(copyOf(CONN_FX), { profiles: copyOf(prof) }) }),
+    b => { log.push(["/api/config", b]); if (b.remove) delete cfg[b.key]; else cfg[b.key] = b.value;
+      return Promise.resolve(answer(200, { ok: true, message: b.key + " saved." })); });
+  route("/api/notify/mute", o => { log.push(["/api/notify/mute", JSON.parse(o.body)]);
+    return Promise.resolve(answer(200, { ok: true, message: "muted" })); });
+  route("/api/connections", o => { const b = JSON.parse(o.body); log.push(["/api/connections", b]); prof = b.value;
+    return Promise.resolve(answer(200, { ok: true, message: "profiles saved." })); }); }
+function cards(k) { return [...secBox(k).walk()].filter(e => e.className === "card"); }
+function ctl(card, idStart) { return [...card.walk()].find(e => String(e.id || "").startsWith(idStart)) || null; }
+function btnIn(card, text) { return [...card.walk()].find(e => e.tagName === "BUTTON" && e.textContent === text) || null; }
+function tick(card) { return [...card.walk()].find(e => e.tagName === "INPUT" && e.type === "checkbox"); }
+function type(c, v) { c.value = v; (c.oninput || c.onchange)(); }
+function untick(c, on) { c.checked = on; c.onchange(); }
+const click = async b => { await b.onclick(ev); await settle(); };
+async function openAt(section) { box("settings").onclick(ev); await settle(); navBtn(section).onclick(ev); await settle(); }
+"""
+EXCLUDED_FX = {"areas": [{"name": "work", "env": "windows", "folders": ["C:/work", "D:/work"], "colour": "red"},
+                         {"name": "home", "env": "wsl", "folders": ["/home/demo/home"]}],
+               "exclude_areas": ["work"], "notify_mute": {"areas": [{"env": "windows", "name": "work"}], "sessions": []}}
+
+
+def editors(body):
+    return run_page(TEXTS + EDITORS_JS + consts(EXCLUDED_FX=EXCLUDED_FX) + r"""
+serveRows(rowsSnap({ notify: NOTIFY({ mute: { areas: [{ env: "windows", name: "work" }], sessions: [] } }) }));
+await load(); await settle();
+""" + body)
+
+
+@unittest.skipUnless(NODE, "node is not installed")
+class Editors(unittest.TestCase):
+    def test_save_writes_back_what_the_card_does_not_show(self):
+        """An edited card keeps the entry's other members, the untouched entries and their order."""
+        r = editors(r"""
+serveStore(EXCLUDED_FX); await openAt("Projects");
+const c = cards("projects")[0];
+const out = { shown: [ctl(c, "area-name-").value, ctl(c, "area-env-").value, ctl(c, "area-folders-").value, tick(c).checked] };
+type(ctl(c, "area-folders-"), "C:/work\n  D:/work  \n\nE:/more"); await click(btnIn(c, "Save"));
+out.log = log; out.asked = asked; out.typed = areaDrafts.size;
+return out;
+""")
+        self.assertEqual(r["shown"], ["work", "windows", "C:/work\nD:/work", True])
+        want = [dict(EXCLUDED_FX["areas"][0], folders=["C:/work", "D:/work", "E:/more"]),
+                EXCLUDED_FX["areas"][1]]
+        self.assertEqual(r["log"], [["/api/config", {"key": "areas", "value": want}]])
+        self.assertEqual((r["asked"], r["typed"]), ([], 0))
+
+    def test_rename_keeps_the_exclusion_and_the_mute_at_every_step(self):
+        """Renaming an excluded, muted project: the writes, replayed through the server's own rules, are all accepted
+        and after every one of them the project's folders are still excluded; the mute follows the new name."""
+        r = editors(r"""
+serveStore(EXCLUDED_FX); await openAt("Projects");
+const c = cards("projects")[0];
+type(ctl(c, "area-name-"), "client"); await click(btnIn(c, "Save"));
+return { log, asked, areas: cfg.areas, ex: cfg.exclude_areas, msg: secBox("projects").textContent };
+""")
+        self.assertEqual(r["asked"], [])
+        self.assertEqual([a["name"] for a in r["areas"]], ["client", "home"])
+        self.assertEqual(r["areas"][0]["colour"], "red")
+        self.assertEqual(r["ex"], ["client"])
+        self.assertIn("Saved", r["msg"])
+        self.replay(EXCLUDED_FX, r["log"], "C:/work/app")
+        mutes = [b for path, b in r["log"] if path == "/api/notify/mute"]
+        self.assertEqual(mutes, [{"area": {"env": "windows", "name": "client"}, "muted": True},
+                                 {"area": {"env": "windows", "name": "work"}, "muted": False}])
+
+    def test_rename_when_another_project_shares_the_excluded_name(self):
+        """exclude_areas is by name only: a WSL project of the same name stays excluded when the Windows one is renamed."""
+        fx = dict(EXCLUDED_FX, areas=EXCLUDED_FX["areas"] + [{"name": "Work", "env": "wsl", "folders": ["/srv/work"]}])
+        r = editors(consts(FX=fx) + r"""
+serveStore(FX); await openAt("Projects");
+const c = cards("projects")[0];
+type(ctl(c, "area-name-"), "client"); await click(btnIn(c, "Save"));
+return { log, ex: cfg.exclude_areas };
+""")
+        self.assertEqual(r["ex"], ["work", "client"])
+        self.replay(fx, r["log"], "C:/work/app")
+
+    def replay(self, start, log, cwd):
+        """Apply the page's POST bodies with tracker's own set_config_key / set_notify_mute in a temporary home."""
+        root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        if root not in sys.path:
+            sys.path.insert(0, root)
+        import tracker
+        import tracker_snapshot
+        import tracker_web
+        with tempfile.TemporaryDirectory() as d, unittest.mock.patch.dict(os.environ, {"TRACKER_HOME": d}):
+            path = os.path.join(d, "tracker-config.json")
+            with open(path, "w", encoding="utf-8") as f:
+                json.dump(start, f)
+            for n, (url, body) in enumerate(log):
+                if url == "/api/config":
+                    ok, message = tracker.set_config_key(body["key"], body["value"])
+                else:
+                    ok, message = tracker.set_notify_mute(area=body["area"], muted=body["muted"])
+                self.assertTrue(ok, (n, body, message))
+                with open(path, encoding="utf-8") as f:
+                    cfg = json.load(f)
+                areas = tracker_web.areas(cfg)
+                keys, problem = tracker_snapshot.exclude_set(cfg["exclude_areas"], areas)
+                self.assertEqual(problem, "", (n, body))
+                area = tracker_snapshot.area_of({"cwd": cwd, "host": "windows"}, areas)
+                self.assertIn(tracker_snapshot.area_key(area), keys, (n, body, area))
+
+    def test_anything_that_sends_more_to_a_hub_asks_first(self):
+        """Unticking, removing a folder and taking an excluded folder in an earlier project ask; Cancel writes nothing.
+        An excluded project is not removed while it is ticked."""
+        r = editors(r"""
+serveStore({ areas: [{ name: "open", env: "windows", folders: ["C:/open"] }, ...EXCLUDED_FX.areas], exclude_areas: ["work"] });
+await openAt("Projects"); reply = false; const out = { notes: [] };
+let c = cards("projects")[1];
+untick(tick(c), false); await click(btnIn(c, "Save")); c = cards("projects")[1];
+untick(tick(c), true); type(ctl(c, "area-folders-"), "C:/work"); await click(btnIn(c, "Save")); c = cards("projects")[1];
+type(ctl(c, "area-folders-"), "C:/work\nD:/work"); await click(btnIn(c, "Remove"));
+out.notes.push(secBox("projects").textContent.includes("untick Don’t send to hubs and Save first"));
+let o = cards("projects")[0]; type(ctl(o, "area-folders-"), "C:/open\nC:/work/sub"); await click(btnIn(o, "Save"));
+o = cards("projects")[0]; await click(btnIn(o, "Remove"));
+out.asked = asked; out.log = log;
+return out;
+""")
+        self.assertEqual(r["log"], [])
+        self.assertEqual(r["notes"], [True])
+        self.assertEqual(len(r["asked"]), 4, r["asked"])
+        self.assertIn("will be sent to hubs again", r["asked"][0])
+        self.assertIn("D:/work", r["asked"][1])
+        self.assertIn("comes before “work”", r["asked"][2])
+        self.assertIn("Remove the project “open”", r["asked"][3])
+
+    def test_new_project_goes_last_and_a_changed_entry_is_not_overwritten(self):
+        r = editors(r"""
+serveStore(EXCLUDED_FX); await openAt("Projects");
+let n = cards("projects")[2]; type(ctl(n, "area-name-"), "lab"); type(ctl(n, "area-folders-"), "C:/lab"); untick(tick(n), true);
+await click(btnIn(n, "Add project"));
+const out = { log: log.slice() }; log.length = 0;
+const c = cards("projects")[1]; type(ctl(c, "area-name-"), "mine");
+cfg.areas[1] = { name: "elsewhere", env: "wsl", folders: ["/x"] }; await click(btnIn(c, "Save"));
+out.changed = [log.length, secBox("projects").textContent.includes("changed elsewhere")];
+return out;
+""")
+        self.assertEqual([b["key"] for _, b in r["log"]], ["areas", "exclude_areas"])
+        self.assertEqual(r["log"][0][1]["value"][2], {"name": "lab", "env": "windows", "folders": ["C:/lab"]})
+        self.assertEqual(r["log"][1][1]["value"], ["work", "lab"])
+        self.assertEqual(r["changed"], [0, True])
+
+    def test_cards_are_one_line_and_stay_as_left_over_a_redraw(self):
+        r = editors(r"""
+serveStore(EXCLUDED_FX); await openAt("Projects");
+const shut = cards("projects").map(c => [c.tagName, !!c.open]);
+let c = cards("projects")[0]; c.open = true; c.ontoggle(); type(ctl(c, "area-name-"), "lab");
+const head = [...cards("projects")[0].walk()].find(e => e.tagName === "SUMMARY").textContent;
+await fireEvery(30000);
+const out = { shut, head, open: cards("projects").map(x => !!x.open) };
+c = cards("projects")[0]; c.open = false; c.ontoggle(); await fireEvery(30000);
+out.after = !!cards("projects")[0].open;
+return out;
+""")
+        self.assertEqual(r["shut"], [["DETAILS", False]] * 3)
+        self.assertIn("not saved", r["head"])
+        self.assertEqual(r["open"], [True, False, False])
+        self.assertFalse(r["after"])
+
+    def test_a_redraw_keeps_a_half_typed_card_and_closing_asks(self):
+        r = editors(r"""
+FakeEl.prototype.focus = function () { document.activeElement = this; };
+serveStore(EXCLUDED_FX); await openAt("Projects");
+let n = cards("projects")[2]; const i = ctl(n, "area-name-"); type(i, "ha"); i.focus();
+serveRows(rowsSnap({ notify: NOTIFY({ on: false }) })); await fireEvery(30000);
+n = cards("projects")[2]; const j = ctl(n, "area-name-");
+const out = { kept: [i !== j, j.value, document.activeElement === j, shownSecs()] };
+reply = false; box("settings").onclick(ev); out.open = [box("settingsp").hidden, asked];
+return out;
+""")
+        self.assertEqual(r["kept"], [True, "ha", True, ["projects"]])
+        self.assertEqual(r["open"], [False, ["Close Settings without saving what you typed?"]])
+
+    def test_a_shape_the_cards_do_not_understand_is_left_to_the_text_boxes(self):
+        r = editors(r"""
+serveStore({ areas: [{ name: "work", env: "windows", folders: "C:/work" }] }, "not a list"); await openAt("Projects");
+const out = { cards: cards("projects").length, note: secBox("projects").textContent.includes("edit them as text under Advanced"),
+  raw: inSec("advanced", keyBox("areas")), folded: under().some(e => e.tagName === "DETAILS") };
+navBtn("Profiles").onclick(ev);
+out.prof = [cards("profiles").length, inSec("advanced", connBox("profiles"))];
+return out;
+""")
+        self.assertEqual(r, {"cards": 0, "note": True, "raw": True, "folded": False, "prof": [0, True]})
+
+    def test_profile_rows_save_add_and_remove(self):
+        r = editors(r"""
+const profs = [{ dir: "C:/home/demo/.claude", label: "personal", extra: 1 }, { dir: "C:/home/demo/.claude-work", label: "work" }];
+serveStore(EXCLUDED_FX, profs); await openAt("Profiles");
+let c = cards("profiles")[0]; type(ctl(c, "prof-label-"), "me"); await click(btnIn(c, "Save"));
+let n = cards("profiles")[2]; type(ctl(n, "prof-dir-"), "C:/home/demo/.claude-lab"); type(ctl(n, "prof-label-"), "lab");
+await click(btnIn(n, "Add profile"));
+reply = false; await click(btnIn(cards("profiles")[1], "Remove"));
+reply = true; await click(btnIn(cards("profiles")[1], "Remove"));
+return { log, asked: asked.length };
+""")
+        first = {"dir": "C:/home/demo/.claude", "label": "me", "extra": 1}
+        work = {"dir": "C:/home/demo/.claude-work", "label": "work"}
+        lab = {"dir": "C:/home/demo/.claude-lab", "label": "lab"}
+        self.assertEqual([b for _, b in r["log"]], [{"key": "profiles", "value": v} for v in
+                                                    ([first, work], [first, work, lab], [first, lab])])
+        self.assertEqual(r["asked"], 2)
 
 
 if __name__ == "__main__":

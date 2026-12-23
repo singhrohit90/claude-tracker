@@ -33,7 +33,7 @@ OTHER_PORT = 47997
 RULE = "claude-tracker-hub"
 
 ADMIN_LINE = "Run this in PowerShell as administrator:"
-RESTART_LINE = "Turn hub mode on: on the tracker page choose Settings > Restart server"
+RESTART_LINE = "Turn hub mode on: on the tracker page choose Settings > Server > Restart server"
 POLICY_LINE = ("Company policy may block local firewall rules on this machine: ask your IT team, or make another "
                "machine the hub.")
 NO_PYTHON_LINE = "Python not found: install Python 3 and put python.exe on PATH, then run this again."

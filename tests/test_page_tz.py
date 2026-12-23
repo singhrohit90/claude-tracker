@@ -1,4 +1,4 @@
-"""The shown time zone on the sessions page and Settings > Region (v2 phase 5, plan 05-03: TZ-01, TZ-03).
+"""The shown time zone on the sessions page and Settings > Display > Region (v2 phase 5, plan 05-03: TZ-01, TZ-03).
 
 Two kinds of checks:
 - node tests run the page's main <script> in a `vm` context with a small fake DOM, per-URL fetch routes and recorded
@@ -136,8 +136,14 @@ function setupOf(h, hubs, extra) { return Object.assign({ run: RUN, hub: Object.
   check: "Test-NetConnection office-laptop -Port 47999", firewall: null, machines: [], problem: "" }, h || {}),
   hubs: hubs || [], codes: [], first_run: false, choice: null }, extra || {}); }
 function serveSetup(s) { route("/api/setup", () => Promise.resolve(answer(200, s))); }
-function menuItem(text) { box("settings").onclick(ev);
-  for (const e of document.body.walk()) if (e.tagName === "BUTTON" && e.textContent.trim() === text) return e; return null; }
+function navBtns() { return [...box("setnav").walk()].filter(e => e.tagName === "BUTTON"); }
+function navBtn(t) { return navBtns().find(b => b.textContent === t) || null; }
+// "Settings": the ⚙ button, freshly opened. "Hub setup": Settings at its Hubs section.
+function menuItem(text) {
+  if (text === "Settings") return { onclick: () => { if (settingsOpen) box("settings").onclick(ev); box("settings").onclick(ev); } };
+  if (text === "Hub setup") return { onclick: () => { if (!settingsOpen) box("settings").onclick(ev);
+    if (setSec === "hubs") showHubSetup(); else navBtn("Hubs").onclick(ev); } };
+  return navBtn(text); }
 async function openScreen(s) { if (!data) showSnap(snapOf()); serveSetup(s); const m = menuItem("Hub setup");
   if (!m) return false; m.onclick(ev); await settle(); return true; }
 function buttons(root) { const r = root || box("setup"); return [r, ...r.walk()].filter(e => e.tagName === "BUTTON"); }
@@ -589,7 +595,7 @@ class RegionDocs(unittest.TestCase):
             changelog = f.read()
         self.assertIn("Region", self.section(readme, "## The page"))
         mine = self.section(readme, "### This machine")
-        for phrase in ("Settings ▾ > Settings", "Change Region", "Use this browser's zone", "first page load", "nobody chose"):
+        for phrase in ("⚙ Settings > Display", "Change Region", "Use this browser's zone", "first page load", "nobody chose"):
             with self.subTest(readme=phrase):
                 self.assertIn(phrase, mine)
         self.assertNotIn("Times are in the browser's time zone.", readme)
@@ -605,7 +611,7 @@ class RegionDocs(unittest.TestCase):
                 self.assertIn(phrase, unreleased)
 
 
-# ---------------------------------------------------------------- Settings > Region (D-16, D-17) and the seed (D-23)
+# ---------------------------------------------------------------- Settings > Display > Region (D-16, D-17) and the seed (D-23)
 # A fixture used by the panel tests: the Region Asia/Singapore, rows r1 (kept by the filter "r1") and r2, Clock time.
 PANEL_FX = consts(START=START, GENERATED=GENERATED) + r"""
 function panelSnap(z, extra) { return snapOf(Object.assign({ timezone: z, generated: GENERATED,
@@ -619,8 +625,8 @@ function rbtn(t) { return btn(t, regionBox()); }
 function zoneList() { const dl = [...regionBox().walk()].find(e => e.tagName === "DATALIST");
   return dl ? { id: dl.id, vals: [...dl.walk()].filter(e => e.tagName === "OPTION").map(e => e.value) } : null; }
 function openRegionPanel() { route("/api/config", () => new Promise(() => {}));   // Settings, then Change Region
-  const m = menuItem("Settings"); if (!m) return false; m.onclick(ev); const c = btn("Change Region", box("settingsp"));
-  if (!c) return false; c.onclick(ev); box("settingsp").replaceChildren(); return true; }
+  if (!settingsOpen) box("settings").onclick(ev); navBtn("Display").onclick(ev); renderSettings(); const c = btn("Change Region", box("setmain"));
+  if (!c) return false; c.onclick(ev); box("setmain").replaceChildren(); return true; }
 function tzPosts() { return posts("/api/timezone"); }
 function allText() { return [document.body, ...Object.values(__ids)].map(e => e.textContent).join("\n"); }
 """
@@ -646,7 +652,8 @@ return { ok: true, stored, n: c.length, method: c[0] && c[0][1].method, ct: c[0]
   tok: c[0] && c[0][1].headers["X-Tracker-Token"], token: TOKEN, body: c[0] && JSON.parse(c[0][1].body),
   note: noteText(), cell: whenOf("r1"), want: zoneClock(START, "Europe/London"), gets: posts("/api/sessions").length - g0,
   reloads: reloads.length, q: box("q").value, rowOpen: rowOf("r1").classList.contains("open"),
-  setupShown: box("setup").hidden === false, regionShown: box("region").hidden === false, text: regionBox().textContent };
+  regionShown: box("region").hidden === false, text: regionBox().textContent,
+  setupShown: (navBtn("Hubs").onclick(ev), box("setup").hidden === false) };   // Hub setup kept its state under Hubs
 """, "Asia/Tokyo")
         self.assertTrue(r["ok"], r.get("why"))
         self.assertEqual(r["stored"], "Asia/Singapore")

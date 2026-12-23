@@ -951,7 +951,7 @@ def _move_before(key):
     return ("" if isinstance(info, dict) and key in info else problem), problem
 
 
-# The page's Connections block (Settings > Connections): its state, the check of a value, and the save.
+# The page's Connections block (Settings, Profiles and Hubs): its state, the check of a value, and the save.
 CONNECTIONS_ONLY = "Connections holds only hubs and profiles"
 _CONNECTION_RULES = {
     "hubs": ('hubs must be a list of {"url": "http://<host>:<port>"} entries with http:// or https:// addresses, '
@@ -1221,7 +1221,7 @@ def _hub_add(raw, token):
     if outcome == "already":
         print(f"Already configured: {u}")
         return 0
-    print(f"Added {u} (token {mask_token(token)}). Restart the page server (Settings > Restart server) so it starts "
+    print(f"Added {u} (token {mask_token(token)}). Restart the page server (Settings > Server > Restart server) so it starts "
           "sending.")
     return 0
 
@@ -1488,7 +1488,7 @@ def _hub_serve_add(th, label, name, port):
           f"Test-NetConnection {name} -Port {port}")
     print(_hub_firewall_hint(port, os.name == "nt"))
     if first:
-        print("Restart the page server (Settings > Restart server) to turn hub mode on.")
+        print("Restart the page server (Settings > Server > Restart server) to turn hub mode on.")
     return 0
 
 
@@ -1506,7 +1506,7 @@ def _hub_serve_remove(th, label):
         return 0
     print(f"Removed {shown or label.strip()}.")
     if not th.hub_mode():
-        print("Restart the page server (Settings > Restart server) to turn hub mode off.")
+        print("Restart the page server (Settings > Server > Restart server) to turn hub mode off.")
     return 0
 
 
@@ -1747,7 +1747,7 @@ def ignored(cwd, pats):
 # removed), set_notify_mute (the mute toggles) and reset_config (Reset to last, Reset to default). Every answer is
 # (ok, message) with a fixed text that never quotes a value. Page writes hold _config_lock and write with
 # _write_config(..., dated=False): the one .last backup is kept, no .bak-<time> copy is made. "hubs" and "profiles"
-# are kept in tracker-machine.json (Settings > Connections), never saved here.
+# are kept in tracker-machine.json (Settings, Profiles and Hubs), never saved here.
 
 CONFIG_KEYS = ("notify", "notify_after", "notify_kinds", "notify_mute", "areas", "exclude_areas", "ignore",
                "ask_patterns", "ask_paragraphs", "diff")   # display order; never "hubs" or "profiles"
@@ -2578,7 +2578,7 @@ def _setup_folders(label=None):
     configured = [s for s in sources if s["label"]]
     if not configured:
         if label is not None:
-            return [], problems, (f'install --profile needs "profiles" in {machine_path()} (Settings > Connections), '
+            return [], problems, (f'install --profile needs "profiles" in {machine_path()} (Settings > Profiles), '
                                   f'or in {os.path.join(default_home(), "tracker-config.json")} before the first '
                                   "install (README, Profiles)")
         return [{"dir": claude_dir(), "label": "", "home": True}], problems, ""

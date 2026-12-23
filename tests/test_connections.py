@@ -49,7 +49,7 @@ ONLY_TWO = "Connections holds only hubs and profiles"
 
 
 def ADD_LINE(u, last4):
-    return f"Added {u} (token ****{last4}). Restart the page server (Settings > Restart server) so it starts sending."
+    return f"Added {u} (token ****{last4}). Restart the page server (Settings > Server > Restart server) so it starts sending."
 
 
 def write_json(file, obj):
@@ -994,7 +994,7 @@ class Install(Home):
         code, out = self.main("install", "--profile", "work")
         self.assertEqual(code, 2)
         self.assertEqual(out.splitlines(), [
-            f'install --profile needs "profiles" in {self.mfile} (Settings > Connections), or in '
+            f'install --profile needs "profiles" in {self.mfile} (Settings > Profiles), or in '
             f'{os.path.join(self.home, "tracker-config.json")} before the first install (README, Profiles)'])
         self.assertFalse(os.path.exists(self.mfile))
         self.machine(profiles=[{"dir": self.home, "label": "personal"}, {"dir": "relative", "label": "work"}])

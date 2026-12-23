@@ -130,7 +130,7 @@ SETUP_NO_ADDRESS = ("This machine has no name or IPv4 address another machine co
                     "connection, then try again.")
 SETUP_ACCEPT_NOT_HUB = ("Only a hub accepts a pairing code: press Create hub on this machine first (if you just did, "
                         "wait for the restart), then paste the code again.")
-SETUP_TURN_OFF = " Restart the page server (Settings > Restart server) to turn hub mode off."
+SETUP_TURN_OFF = " Restart the page server (Settings > Server > Restart server) to turn hub mode off."
 SETUP_ERROR = "error, see tracker.log"
 REGION_BAD_BODY = 'The request must be {"timezone": "<Area/City or UTC>"}.'
 # the Settings routes' bad-body answers (05.1-04): fixed texts that quote nothing from the request
@@ -145,12 +145,12 @@ REGION_SET = "Region set to {zone}."
 REGION_SAME = "Region is already {zone}."
 REGION_CHOSEN = "The Region was already chosen, so this browser's zone was not saved."
 SETUP_BAD_ADDRESS = "Not a hub address: type the computer name that Hub setup on the hub shows, or http://<name>:<port>."
-SETUP_NO_MACHINE = ("This machine has no usable tracker-machine.json: restart the page server (Settings > Restart "
+SETUP_NO_MACHINE = ("This machine has no usable tracker-machine.json: restart the page server (Settings > Server > Restart "
                     "server), then try again.")
 SETUP_PROBE_PROBLEM = ("Cannot use {host} as a hub ({line}): check the name, that Hub setup on that machine says it "
                        "is a hub, and run the check it shows. Nothing was stored.")
 SETUP_ALREADY_SENDING = "Already sending to {host}: Leave hub first."
-SETUP_CODE_MESSAGE = ("Copy this code and paste it into Add a machine on {host} (Settings > Hub setup) within "
+SETUP_CODE_MESSAGE = ("Copy this code and paste it into Add a machine on {host} (Settings > Hubs) within "
                       "{minutes} minutes.")
 SETUP_LEFT = "Left {host}: this machine no longer sends to it."
 SETUP_NOT_SENDING = "This machine does not send to {host}."
@@ -3242,8 +3242,8 @@ def _serve(args):
         text = f"hub mode on: /api/push and /all are reachable from the network on port {PORT}"
         t.log("page server: " + text)
         say(text[0].upper() + text[1:])
-    say(f"Claude sessions page: {url}  (runs until log-off, Settings > Stop server on the page, or Ctrl+C;"
-        " Settings > Restart server restarts it)")
+    say(f"Claude sessions page: {url}  (runs until log-off, Settings > Server > Stop server on the page, or Ctrl+C;"
+        " Settings > Server > Restart server restarts it)")
     if "--no-browser" not in args:
         say(f"Opened in the {show_page(url)}.")
     state = load_sent()

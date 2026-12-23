@@ -707,7 +707,7 @@ class CheckLineCss(unittest.TestCase):
 
 
 # ---------------------------------------------------------------- All machines link and restart note (HUB-08, HUB-04)
-NOTE = "Hub mode changes after Settings > Restart server"
+NOTE = "Hub mode changes after Settings > Server > Restart server"
 LINK_SETUP = r"""
 const withHub = (h, extra) => { const d = snapOf(extra); if (h !== undefined) d.hub = h; return d; };
 // [link hidden, note hidden, note text, note children, link children]

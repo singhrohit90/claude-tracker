@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+- Page: **⚙ Settings > Projects** edits each project on a card (name, Windows or WSL, folders, mute, **Don't send to
+  hubs**; a card is one line until clicked) and **Profiles** edits each profile on a row, instead of JSON. Renaming a project keeps its mute and its hub
+  exclusion, and a change that would send more to a hub asks first. The JSON boxes are under **Advanced**.
+- Page: **⚙ Settings** opens one screen directly, with no menu first, and its sections on the left: Display,
+  Notifications, Projects, Profiles, Hubs, Server and Advanced. Settings have plain names (the name in the file is
+  shown beside each), **Save** sits beside its box, the screen takes the keyboard focus, Escape closes it and a redraw
+  keeps the section, the typed text and the focus (README "Settings screen").
+- Page: the whole Views menu shows over the list; a hub that is not reachable says its name may point to an old
+  address; **Use this browser's zone** saves the current zone name (for example `Asia/Kolkata`).
+- All machines page: the copy button is no longer cut off on narrow windows.
 - Profiles: with `"profiles"` set, the default folder's resume command starts with
   `Remove-Item Env:CLAUDE_CONFIG_DIR -ErrorAction SilentlyContinue; `. Before, pasting it into a PowerShell window
   after a work resume looked in the work folder and failed. Run `python tracker.py install` for the `/park` cards.
@@ -31,7 +41,7 @@
   `claude --resume` cannot find it. The row is never hidden and its session id still shows. A row continued after
   `/clear` resumes the newest earlier id that has a conversation, and is labelled only when none has. A running
   session is never labelled, nor a WSL session while WSL cannot be read (README "The page").
-- Page: **⚙ Settings ▾ > Settings** shows every setting of this machine's `tracker-config.json`, with its value, its
+- Page: **⚙ Settings** shows every setting of this machine's `tracker-config.json`, with its value, its
   default and when a change takes effect, and saves one key at a time; a value the tracker does not accept is refused
   with a plain message and nothing is written. Its Notifications section switches Windows notifications, each kind
   (✋ a permission prompt, ❓ a question; `notify_kinds`) and the delay, and mutes projects (Others and Others (WSL)
@@ -49,7 +59,7 @@
   **Connections (never reset)**: moved once from `tracker-config.json` (at the next page server start, `install` or
   change of either, keeping the old file as `.bak-<time>` and `.last`), and never changed by either Reset (README
   "The page", "Notifications and the taskbar app", "Hubs (v2)").
-- Page: **Change Region** (**⚙ Settings ▾ > Settings**, section **Region**) sets this machine's time zone
+- Page: **Change Region** (**⚙ Settings > Display**) sets this machine's time zone
   (`timezone` in `tracker-machine.json`, the value `python tracker.py machine --timezone` sets) from a list, a typed
   zone name, country or major city (`India`, `Delhi`, `Beijing`) or **Use this browser's zone**. Every time on `/` is
   shown in it, with daylight saving per date; the footer names it, and shows UTC with the reason when it is empty or
@@ -58,7 +68,7 @@
 - `/all`: times are in the viewing browser's time zone, and the footer says it is the browser's, beside the hub's
   Region (`hub's Region: Asia/Singapore`); a sender's time shows with its city when its clock differs, with the full
   zone and UTC offset in the tooltip.
-- Page: **⚙ Settings ▾ > Hub setup** connects machines with no terminal. On the hub, **Create hub** turns hub mode on
+- Page: **⚙ Settings > Hubs** connects machines with no terminal. On the hub, **Create hub** turns hub mode on
   and restarts the page server; on the other machine, **Join hub** with the hub's computer name checks that it
   answers, adds it, starts sending at once and shows a one-line pairing code with **Copy**; pasted into **Add a
   machine** on the hub, the code adds that machine with no restart, and its sessions show on `/all` within 30 s

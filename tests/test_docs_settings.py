@@ -429,7 +429,7 @@ class NotifyDoc(unittest.TestCase):
         raw = section(readme, NOTIFY)
         n = plain(raw)
         page = plain(section(readme, "## The page"))
-        for want in ("Settings ▾ > Settings", "notify_kinds", "notify_mute", "notify_after", "Others", "after /clear",
+        for want in ("⚙ Settings > Notifications", "notify_kinds", "notify_mute", "notify_after", "Others", "after /clear",
                      "never sent to a hub", "within a second", "not even after", "from before this version"):   # (a)
             with self.subTest(notifications=want):
                 need(self, want, n, NOTIFY)
@@ -488,7 +488,7 @@ class SettingsDoc(unittest.TestCase):
     def test_screen_and_resets_are_described(self):
         readme = read("README.md")
         p = plain(section(readme, "## The page"))
-        for want in ("Settings ▾ > Settings", "Hub setup", "Region", "tracker-config.json.last",
+        for want in ("⚙ Settings > Display", "⚙ Settings > Hubs", "Hub setup", "Region", "tracker-config.json.last",
                      "tracker-config.default.json", ".bak-", "asks first", "never shown", "tracker-machine.json",
                      "Connections (never reset)"):   # (a)
             with self.subTest(the_page=want):
@@ -552,7 +552,7 @@ class ChangelogDoc(unittest.TestCase):
         text = read("CHANGELOG.md")
         self.assertEqual(next((line for line in text.splitlines() if line.startswith("## ")), None), "## Unreleased")
         part = flat(section(text, "## Unreleased").split("\n## v")[0])
-        for want in ("Settings ▾ > Settings", "notify_kinds", "notify_mute", "\U0001F515", "/clear",
+        for want in ("**⚙ Settings**", "notify_kinds", "notify_mute", "\U0001F515", "/clear",
                      "never sent to a hub", "Reset to last", "Reset to default", "tracker-config.json.last",
                      "tracker-config.default.json", "Connections (never reset)", "moved once"):
             with self.subTest(want=want):

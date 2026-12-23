@@ -206,9 +206,9 @@ class CodeTexts(Home):
         self.assertIn(tail, tracker_web.SETUP_PROBE_PROBLEM)
         hubs = plain(section(read("README.md"), "## Hubs (v2)"))
         self.assertIn(f"Cannot use office-laptop as a hub ({line}): " + tail, hubs)
-        for part in ("Copy this code and paste it into Add a machine on", "(Settings > Hub setup) within"):
+        for part in ("Copy this code and paste it into Add a machine on", "(Settings > Hubs) within"):
             self.assertIn(part, tracker_web.SETUP_CODE_MESSAGE)
-        self.assertIn("Copy this code and paste it into Add a machine on office-laptop (Settings > Hub setup) within "
+        self.assertIn("Copy this code and paste it into Add a machine on office-laptop (Settings > Hubs) within "
                       f"{th.PAIR_CODE_TTL // 60} minutes.", hubs)
         self.assertIn(": Leave hub first.", tracker_web.SETUP_ALREADY_SENDING)
         self.assertIn("Already sending to office-laptop: Leave hub first.", hubs)
@@ -247,7 +247,7 @@ class Structure(unittest.TestCase):
         text = plain(cli(sec))
         for want in ("python tracker.py hub-serve --add-machine",
                      "python tracker.py hub --add http://office-laptop:47321 --token <token>",
-                     "Hub mode changes after Settings > Restart server"):
+                     "Hub mode changes after Settings > Server > Restart server"):
             with self.subTest(hub_mode_cli=want):
                 self.assertIn(want, text)
         for want in ("Remove", "hub-serve --remove-machine", "Stop being a hub"):

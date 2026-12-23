@@ -40,7 +40,7 @@ C1, C2, C3 = 1800000001, 1800000002, 1800000003
 
 
 def ADD_LINE(u, last4):
-    return f"Added {u} (token ****{last4}). Restart the page server (Settings > Restart server) so it starts sending."
+    return f"Added {u} (token ****{last4}). Restart the page server (Settings > Server > Restart server) so it starts sending."
 
 
 def BAD_ADDRESS(t):
@@ -465,7 +465,7 @@ class StoreRefusals(Home):
 
 FIREWALL_WINDOWS = "Firewall: run .\\install-hub.ps1 in PowerShell as administrator (once)"
 HUB_OFF_LIST = "Hub mode: off (no machine added). Add one with: python tracker.py hub-serve --add-machine <label>"
-HUB_ON_LINE = "Restart the page server (Settings > Restart server) to turn hub mode on."
+HUB_ON_LINE = "Restart the page server (Settings > Server > Restart server) to turn hub mode on."
 FLAG_ON_LINE = "Hub mode: on (no machine added yet)"
 NO_WRITE_VERB = re.compile(r"\b(Set|New|Remove|Enable|Disable)-")
 
