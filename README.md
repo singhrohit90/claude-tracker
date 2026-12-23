@@ -360,7 +360,8 @@ python tracker.py uninstall            # remove the hook and the session command
 - **Notifications**: the switches and mutes of [Notifications](#notifications-and-the-taskbar-app-windows).
 - **Projects**: one card per project of `areas` ([Project areas](#project-areas-optional)) with its name, Windows or
   WSL, its folders (one per line), **Mute**, **Don't send to hubs** (`exclude_areas`), **Save** and **Remove**, a card
-  to add one, and the mutes of sessions in no project. Renaming a project keeps its mute and its hub exclusion (the
+  to add one, and the mutes of sessions in no project. A card is one line until you click it: the name, and **not sent
+  to hubs**, **muted** or **not saved** where that applies. Renaming a project keeps its mute and its hub exclusion (the
   change is saved in a few steps, and no step sends what was excluded). Anything that would send more to a hub asks
   first, and a project that is not sent to a hub cannot be removed while it is ticked. A new project goes last: the
   first project that holds a folder wins.

@@ -3,7 +3,7 @@
 ## Unreleased
 
 - Page: **⚙ Settings > Projects** edits each project on a card (name, Windows or WSL, folders, mute, **Don't send to
-  hubs**) and **Profiles** edits each profile on a row, instead of JSON. Renaming a project keeps its mute and its hub
+  hubs**; a card is one line until clicked) and **Profiles** edits each profile on a row, instead of JSON. Renaming a project keeps its mute and its hub
   exclusion, and a change that would send more to a hub asks first. The JSON boxes are under **Advanced**.
 - Page: **⚙ Settings** opens one screen directly, with no menu first, and its sections on the left: Display,
   Notifications, Projects, Profiles, Hubs, Server and Advanced. Settings have plain names (the name in the file is

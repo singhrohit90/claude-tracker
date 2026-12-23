@@ -1746,6 +1746,23 @@ return out;
         self.assertEqual(r["log"][1][1]["value"], ["work", "lab"])
         self.assertEqual(r["changed"], [0, True])
 
+    def test_cards_are_one_line_and_stay_as_left_over_a_redraw(self):
+        r = editors(r"""
+serveStore(EXCLUDED_FX); await openAt("Projects");
+const shut = cards("projects").map(c => [c.tagName, !!c.open]);
+let c = cards("projects")[0]; c.open = true; c.ontoggle(); type(ctl(c, "area-name-"), "lab");
+const head = [...cards("projects")[0].walk()].find(e => e.tagName === "SUMMARY").textContent;
+await fireEvery(30000);
+const out = { shut, head, open: cards("projects").map(x => !!x.open) };
+c = cards("projects")[0]; c.open = false; c.ontoggle(); await fireEvery(30000);
+out.after = !!cards("projects")[0].open;
+return out;
+""")
+        self.assertEqual(r["shut"], [["DETAILS", False]] * 3)
+        self.assertIn("not saved", r["head"])
+        self.assertEqual(r["open"], [True, False, False])
+        self.assertFalse(r["after"])
+
     def test_a_redraw_keeps_a_half_typed_card_and_closing_asks(self):
         r = editors(r"""
 FakeEl.prototype.focus = function () { document.activeElement = this; };

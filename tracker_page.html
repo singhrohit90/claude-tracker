@@ -152,6 +152,7 @@ button.btn.snav.on{background:var(--hover);font-weight:600;box-shadow:inset 3px 
 #settingsp .card{margin:10px 0 0;padding:8px 10px;border:1px solid var(--line);border-radius:8px;min-width:0}#settingsp .card h4.sg{margin:0 0 4px}
 #settingsp .fld1{margin:6px 0 0}#settingsp .prow{flex-wrap:wrap;align-items:flex-end}#settingsp .prow .fld1{margin:0;flex:3 1 260px;min-width:0;max-width:420px}#settingsp .prow .fld1+.fld1{flex:1 1 150px}
 #settingsp .card button.last{margin-left:auto}#settingsp details{margin:12px 0 0}#settingsp summary{cursor:pointer;min-height:24px}
+#settingsp details.card{margin:10px 0 0}#settingsp .card summary{overflow-wrap:anywhere}#settingsp .cardname{font-weight:600}
 #settingsp select{box-sizing:border-box;max-width:100%;font:inherit;font-size:12px;background:var(--bg);color:var(--ink);border:1px solid var(--muted);border-radius:6px;padding:4px}
 #settingsp .kb{margin:12px 0 0;padding-top:10px;border-top:1px solid var(--line)}#settingsp .fl{font-weight:600;display:block}
 #settingsp .fld{align-items:flex-end}#settingsp .fld textarea{flex:1 1 260px;width:auto}
@@ -1253,7 +1254,7 @@ function unsaved(){return cfgDrafts.size>0||connDrafts.size>0||areaDrafts.size>0
 function closeSettings(){if(!settingsOpen)return;
  if((unsaved()||joinMade||joinCode)&&!confirm(unsaved()?"Close Settings without saving what you typed?":
   "Close Settings? The code on screen is not shown again."))return;
- settingsOpen=false;for(const m of[cfgMsg,cfgDrafts,connMsg,connDrafts,areaDrafts,profDrafts])m.clear();closeSetup();closeRegion();
+ settingsOpen=false;for(const m of[cfgMsg,cfgDrafts,connMsg,connDrafts,areaDrafts,profDrafts,openCards])m.clear();closeSetup();closeRegion();
  $("#settingsp").hidden=true;const b=$("#settings");b.setAttribute("aria-expanded","false");b.focus({preventScroll:true})}
 // Escape closes the screen while the cursor is in it (or nowhere); elsewhere Escape keeps its own meaning.
 function settingsKey(e){if(e.key!=="Escape"||!settingsOpen||e.defaultPrevented||e.isComposing)return;const t=e.target;
@@ -1485,6 +1486,7 @@ async function resetTo(to){const s=sObj(cfgState)?cfgState:null;if(cfgBusy||!s||
 // not show are written back as they were. Typed values live in these maps, keyed by the entry as it was, so a redraw
 // keeps them and an entry changed elsewhere is never overwritten.
 const areaDrafts=new Map(),profDrafts=new Map();let rawAreas=false,rawProfiles=false;
+const openCards=new Set();
 const POST_MAX=9900;   // the server reads at most 10,000 bytes of a POST
 const oneLine=v=>typeof v==="string"&&!!v.trim()&&!/[\r\n]/.test(v);
 function areasKnown(cfg){const a=own(cfg,"areas")?cfg.areas:[],x=own(cfg,"exclude_areas")?cfg.exclude_areas:[];
@@ -1579,8 +1581,14 @@ async function saveArea(id,draftKey,msgKey,remove){if(cfgBusy)return;const d=are
 function areaValues(e,ex,d){return{name:e?e.name:"",env:e?e.env:"windows",folders:e?e.folders.join("\n"):"",ex:!!e&&hasName(ex,e.name),...(d||{})}}
 function fieldIn(p,label,ctl,id){const f=el("div","fld1");f.append(labelFor(label,ctl,id),ctl);p.append(f);return ctl}
 function areaCard(p,e,i,id,ex,reg){const key=id===null?"new":id,n=id===null?"new":String(i),v=areaValues(e,ex,areaDrafts.get(key)),busy=cfgBusy;
- const c=el("div","card");c.dataset.card=n;c.append(el("h4","sg",e?e.name+(e.env==="wsl"?" (WSL)":""):"Add a project"));
- const set=(k,val)=>{areaDrafts.set(key,{...(areaDrafts.get(key)||{}),[k]:val})};
+ // one line until opened; a card with a message of its own is open, and closing it drops the message
+ const msgKey="card:"+n,c=el("details","card"),h=el("summary"),note=el("span","small");c.dataset.card=n;
+ if(cfgMsg.has(msgKey))openCards.add(key);c.open=openCards.has(key);
+ c.ontoggle=()=>{if(c.open)openCards.add(key);else{openCards.delete(key);cfgMsg.delete(msgKey)}};
+ const notes=()=>{const t=[];if(e&&hasName(ex,e.name))t.push("not sent to hubs");if(e&&isMutedArea(e.env,e.name))t.push("muted");
+  if(areaDrafts.has(key))t.push("not saved");note.textContent=t.length?" · "+t.join(" · "):""};
+ h.append(el("span","cardname",e?e.name+(e.env==="wsl"?" (WSL)":""):"Add a project"),note);notes();c.append(h);
+ const set=(k,val)=>{areaDrafts.set(key,{...(areaDrafts.get(key)||{}),[k]:val});notes()};
  const name=reg(el("input"),"area-name:"+n);name.type="text";name.value=v.name;name.oninput=()=>set("name",name.value);fieldIn(c,"Name",name,"area-name-"+n);
  const env=el("select");for(const[val,t]of[["windows","Windows"],["wsl","WSL"]]){const o=el("option",null,t);o.value=val;env.append(o)}
  env.value=v.env;env.onchange=()=>set("env",env.value);fieldIn(c,"Where",env,"area-env-"+n);
@@ -1588,7 +1596,7 @@ function areaCard(p,e,i,id,ex,reg){const key=id===null?"new":id,n=id===null?"new
  folders.oninput=()=>set("folders",folders.value);fieldIn(c,"Folders, one per line",folders,"area-folders-"+n);
  const l=el("label"),x=el("input");x.type="checkbox";x.checked=v.ex;x.onchange=()=>set("ex",x.checked);l.append(x,"Don’t send to hubs");
  c.append(sb(l),el("div","small","Hubs never get its sessions. This goes by name, so it covers Windows and WSL projects of the same name."));
- const msgKey="card:"+n,row=sb(cbtn(e?"Save":"Add project",()=>saveArea(id,key,msgKey,false),busy));
+ const row=sb(cbtn(e?"Save":"Add project",()=>saveArea(id,key,msgKey,false),busy));
  if(e){const on=isMutedArea(e.env,e.name),m=cbtn(on?"Muted":"Mute",()=>setAreaMute(e.env,e.name,!on),busy);m.setAttribute("aria-pressed",String(on));
   m.setAttribute("aria-label",(on?"Muted: ":"Mute ")+e.name);m.title=on?"No notifications for this project: click to get them again":"Stop notifications for this project";
   const r=cbtn("Remove",()=>saveArea(id,key,msgKey,true),busy);r.setAttribute("aria-label","Remove "+e.name);r.className="btn last";row.append(m,r)}
