@@ -1019,10 +1019,11 @@ return out;
         self.assertEqual(r["ctl"]["areas"], ["TEXTAREA", None, r["areasJson"]])
         self.assertEqual(r["ctl"]["ask_paragraphs"], ["INPUT", "number", "2"])
         self.assertEqual(r["ctl"]["my_note"], ["TEXTAREA", None, '"x"'])
-        for k in ("exclude_areas", "ignore", "ask_patterns", "diff"):
+        for k in ("exclude_areas", "ignore", "ask_patterns"):
             self.assertIn(NOT_IN_FILE, t[k], k)
             self.assertEqual(r["ctl"][k][2], "", k)
         self.assertEqual(r["ctl"]["ask_patterns"][0], "TEXTAREA")
+        self.assertIsNone(r["ctl"]["diff"])   # shown, never edited, from the page
         self.assertEqual(r["remove"], {"areas": 1, "exclude_areas": 0, "ignore": 0, "ask_patterns": 0, "ask_paragraphs": 1,
                                        "diff": 0, "my_note": 1})
         o = r["order"]   # Close sits at the top of the screen
@@ -1072,7 +1073,7 @@ return out;
         self.assertEqual(a["body"], {"key": "areas", "value": [{"name": "work", "env": "windows", "folders": ["C:/work"]}]})
         self.assertTrue(a["tok"])
         self.assertIn(["areas saved.", False], a["msgs"])
-        self.assertEqual(a["gets"], 1)
+        self.assertEqual(a["gets"], 2)   # areas is read again first, to judge what a save lets out
         self.assertEqual(r["ask"]["body"], {"key": "ask_paragraphs", "value": 9})
         self.assertIsInstance(r["ask"]["body"]["value"], int)
         self.assertIn([ASK_RULE, True], r["ask"]["msgs"])
@@ -1541,10 +1542,10 @@ const esc = t => settingsKey({ key: "Escape", target: t, preventDefault() {} });
 box("settings").onclick(ev); await settle();
 const out = {};
 esc(box("q")); out.other = box("settingsp").hidden;
-keyCtl("diff").value = "{"; keyCtl("diff").oninput();
-esc(document.body); out.kept = [box("settingsp").hidden, asked.slice(), keyCtl("diff").value];
+keyCtl("ask_patterns").value = "{"; keyCtl("ask_patterns").oninput();
+esc(document.body); out.kept = [box("settingsp").hidden, asked.slice(), keyCtl("ask_patterns").value];
 reply = true; esc(document.body); out.closed = box("settingsp").hidden;
-box("settings").onclick(ev); await settle(); out.draft = keyCtl("diff").value;
+box("settings").onclick(ev); await settle(); out.draft = keyCtl("ask_patterns").value;
 asked.length = 0; esc(box("settings")); out.clean = [box("settingsp").hidden, asked.length];
 return out;
 """)
@@ -1564,9 +1565,9 @@ serveConfig(cfgOf({ notify_after: 5 }));
 box("settings").onclick(ev); await settle();
 const out = { nav: document.activeElement === navBtn("Display") };
 navBtn("Advanced").onclick(ev);
-const a = keyCtl("diff"); a.value = '{"comm'; a.oninput(); a.focus();
+const a = keyCtl("ask_patterns"); a.value = '{"comm'; a.oninput(); a.focus();
 serveRows(rowsSnap({ notify: NOTIFY({ on: false }) })); await fireEvery(30000);
-const b = keyCtl("diff");
+const b = keyCtl("ask_patterns");
 out.after = [a !== b, b.value, document.activeElement === b, shownSecs()];
 const mute = projBtn("windows", "work"); mute.focus(); renderSettings();
 out.button = [mute !== projBtn("windows", "work"), document.activeElement === projBtn("windows", "work")];

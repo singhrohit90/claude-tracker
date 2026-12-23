@@ -706,12 +706,12 @@ class MachinesSection(unittest.TestCase):
         r = self.run_js("""const out = [];
           const a = mach([HOME, HOME]); a.groups.notparked.push(item("w1", { host: "wsl", profile: "" })); a.wsl = true; showSnap(a);
           out.push(chipList("profiles").slice(-1)[0]);
-          tick("profiles", "p:"); out.push(shown());
+          tick("profiles", "w:"); out.push(shown());
           const b = mach([HOME, HOME]); b.legacy = [{ kind: "legacy", name: "old row", cwd: "C:\\\\demo\\\\old", id: "", artifacts: [], resume: "", batch: false, repos: [] }];
           showSnap(b); out.push(chipList("profiles").slice(-1)[0]);
           showSnap(mach([HOME, HOME])); out.push(chipList("profiles").map(c => c[0]));
           return out;""")
-        self.assertEqual(r[0][:2], ["p:", "WSL"])
+        self.assertEqual(r[0][:2], ["w:", "WSL"])
         self.assertEqual(r[1], ["session:w1"])
         self.assertEqual(r[2][:2], ["p:", "No profile"])
         self.assertEqual(r[3], ["", "p:personal", "p:work"])
@@ -720,7 +720,7 @@ class MachinesSection(unittest.TestCase):
         r = self.run_js("""const d = mach([HOME, HOME]); d.profiles = ["WSL", "work"]; d.groups.notparked[0].profile = "WSL";
           d.groups.notparked.push(item("w1", { host: "wsl", profile: "" })); d.wsl = true; showSnap(d);
           const keys = chipList("profiles").map(c => c[0]); tick("profiles", "p:WSL"); return [keys, shown()];""")
-        self.assertEqual(r[0], ["", "p:WSL", "p:work", "p:"])
+        self.assertEqual(r[0], ["", "p:WSL", "p:work", "w:"])
         self.assertEqual(r[1], ["session:m0"])
 
     def test_machine_and_profile_with_the_same_label(self):

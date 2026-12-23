@@ -21,6 +21,9 @@ font:14px/1.45 system-ui,-apple-system,"Segoe UI",sans-serif}
 #side h1{flex-basis:100%;padding:0 8px;margin:0}#side .sec{min-width:200px;max-width:100%}
 #side .sec h2{margin:0 0 4px;padding:0 8px;font-size:11px;font-weight:600;letter-spacing:.06em;text-transform:uppercase;color:var(--muted)}
 h1{font-size:18px}
+/* The way back to the main page, for this machine only (the installed app window has no Back button). */
+#home{flex-basis:100%;align-self:flex-start;display:flex;align-items:center;min-height:28px;padding:0 8px;color:var(--accent);
+font-weight:600}#home[hidden]{display:none}#home:focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
 /* No display here: the script shows and hides this line with the hidden attribute, which a display value would beat. */
 #banner{background:var(--warn);color:#fff;padding:8px;font-size:13px;overflow-wrap:anywhere}
 .counts{display:flex;flex-wrap:wrap;gap:6px}
@@ -131,7 +134,7 @@ gap:6px}
 @media (min-width:1236px){#shell{display:flex;align-items:flex-start}
 #side{flex:none;width:244px;position:sticky;top:0;height:100vh;overflow-y:auto;flex-direction:column;flex-wrap:nowrap;gap:16px;
 padding:16px 10px 12px;border-right:1px solid var(--line);border-bottom:0}
-#side h1{flex-basis:auto}
+#side h1,#home{flex-basis:auto}
 .line{grid-template-columns:12px 10px minmax(140px,1.5fr) minmax(90px,1fr) 100px minmax(120px,1.6fr) 96px 34px 56px 72px minmax(110px,180px)}
 .line>.pend{display:none}}
 @media (min-width:1465px){.line{grid-template-columns:12px 10px minmax(170px,1.5fr) minmax(110px,1fr) 110px minmax(150px,2fr) 110px 40px 70px 60px 76px minmax(140px,220px)}
@@ -151,6 +154,7 @@ padding:8px 14px;border-radius:8px;overflow-wrap:anywhere;opacity:0;transition:o
 <div id="shell">
 <nav id="side" aria-label="Filters">
   <h1>All machines</h1>
+  <a id="home" href="/" hidden>&larr; This machine</a>
   <div class="sec"><h2>Views</h2><div class="counts" id="waits"></div><div class="counts" id="pins"></div><div class="counts" id="hids"></div>
     <button type="button" class="btn" id="unpinall" title="Unpin every pinned row (pins are kept in this browser only)" hidden>Unpin all</button>
     <button type="button" class="btn" id="unhideall" title="Show every hidden row again (the list of hidden rows is kept in this browser only)" hidden>Unhide all</button></div>
@@ -444,6 +448,8 @@ async function load(){const my=++loadSeq;let r,d=null;
   $("#unpinall").hidden=$("#unhideall").hidden=true;$("#banner").hidden=true;return}
  if(!isObj(d)||!Array.isArray(d.machines))return unreachable();
  data=d;$("#banner").hidden=true;if(!selecting())render()}
+// Only this machine may open the main page, so a viewer on the network is offered no link to it.
+$("#home").hidden=!["127.0.0.1","localhost","[::1]"].includes(location.hostname);
 $("#done").onchange=()=>render();
 // Expand all opens every shown row and unfolds the groups; when all of them are open it closes every row.
 $("#expand").onclick=()=>{if(!data)return;

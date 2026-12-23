@@ -1775,6 +1775,8 @@ CONFIG_PROBLEM_EXCLUDE = ("tracker-config.json {}. Saves are refused until it is
                           "Reset to default is refused, since the file may name exclude_areas or ignore.")
 CONFIG_BROKEN = ("tracker-config.json is not valid, so nothing was saved. Fix the file, or use Reset to last or Reset "
                  "to default.")
+DIFF_BY_HAND = ("diff is a command this computer runs, so it cannot be changed from the page: edit tracker-config.json; "
+                "nothing saved.")
 _MISSING = object()   # set_config_key's "no value given"
 MUTE_SESSIONS_MAX = 500   # notify_mute "sessions" holds at most this many ids
 
@@ -1975,6 +1977,8 @@ def set_config_key(key, value=_MISSING, remove=False):
         return False, "Give a value or remove, not both; nothing saved."
     if key in CONNECTION_KEYS:
         return False, _kept_in_machine(key)
+    if key == "diff":   # the page runs this command: another local account that reads the page's token must not set it
+        return False, DIFF_BY_HAND
     with _config_lock:
         file, cfg, existed, _ = _config_for_page()
         if cfg is None:
@@ -2728,7 +2732,7 @@ def cmd_uninstall(args):
     folders, problems, _ = _setup_folders()
     failed = bool(problems)
     for p in problems:
-        print(f"tracker-config.json: {p}")
+        print(f"{_profiles_source()}: {p}")
     with_profiles = bool(folders[0]["label"])
     for src in folders:
         cd, pre = src["dir"], (f"profile {src['label']}: " if with_profiles else "")
@@ -4282,7 +4286,7 @@ def legacy_resume(l):
     without one (no session ID, or no transcript) it counts as the default folder's: those rows are older than
     profiles. A WSL conversation, and every row without profiles, gets no prefix."""
     target = l.get("session_id") or l.get("name")
-    cmd = f'cd "{l.get("cwd")}"; claude --resume "{target}"' if l.get("cwd") else f'claude --resume "{target}"'
+    cmd = cd_and_resume(l.get("cwd"), target)
     if not configured_profiles():
         return cmd
     f = transcript_of(legacy_id(l), "")   # <folder>/projects/<project>/<id>.jsonl
@@ -4299,10 +4303,82 @@ def save_legacy(rows):
     os.replace(tmp, shared_path("tracker-legacy.json"))
 
 
+# What a resume command puts in quotes (a folder, a session id or an old row's name) is data: inside "..." PowerShell
+# and bash still run $(...) and more. A text with such a character is written as a single-quoted literal instead.
+_PS_DQUOTES = "\u201c\u201d\u201e"                  # PowerShell ends a "..." at these too
+_PS_SQUOTES = "'\u2018\u2019\u201a\u201b"           # and reads each of these as a single quote
+_PS_EXPANDS = '$`"' + _PS_DQUOTES
+_SH_EXPANDS = '$`"\\!' + _PS_DQUOTES
+
+
+def is_posix_folder(folder):
+    """True for a folder whose resume command is pasted into bash (a Linux path), else into PowerShell."""
+    return folder.startswith("/") and not folder.startswith("//")
+
+
+def quoted(text, posix=False):
+    """text as one quoted argument of a PowerShell (posix: bash) command: "text", as ever, unless it holds a character
+    the shell would act on there."""
+    text = str(text)
+    if not any(c in text for c in (_SH_EXPANDS if posix else _PS_EXPANDS)):
+        return f'"{text}"'
+    if posix:
+        return "'" + text.replace("'", "'\"'\"'") + "'"
+    return "'" + re.sub(f"([{_PS_SQUOTES}])", r"\1\1", text) + "'"
+
+
+def cd_and_resume(folder, target):
+    """cd "<folder>"; claude --resume "<target>", without the cd when there is no folder."""
+    posix = is_posix_folder(str(folder)) if folder else os.name != "nt"
+    target = str(target).replace('"', "")   # a " would split a native program's argument when PowerShell passes it on
+    cmd = f"claude --resume {quoted(target, posix)}"
+    return f"cd {quoted(folder, posix)}; {cmd}" if folder else cmd
+
+
+# The command shapes resume_cmd and legacy_resume print, and nothing else: a hub shows a copy button for a command
+# another machine sent only when it has one of them (is_resume_command).
+def _arg_shapes(no_dquote):
+    """(PowerShell, bash) patterns of one quoted argument. no_dquote: it goes to a native program (claude, wsl.exe),
+    whose command line a " would split, so it may hold none."""
+    d = '"' if no_dquote else ""
+    ps = (rf'(?:"(?!-)[^$`"{_PS_DQUOTES}]*"'
+          rf"|'(?!-)(?:[^{_PS_SQUOTES}{d}]|" + "|".join(c * 2 for c in _PS_SQUOTES) + ")*')")
+    # bash: the command may be pasted into PowerShell by mistake, so no literal holds a quote that would end it there
+    part = rf"[^{_PS_SQUOTES}{d}]*"
+    sh = (rf'(?:"(?!-)[^$`"\\!{_PS_DQUOTES}]*"'
+          rf"""|'(?!-){part}'(?:"'"'{part}')*)""")
+    return ps, sh
+
+
+_PS_CD, _SH_CD = _arg_shapes(False)        # cd and $env: are read by the shell itself
+_PS_ARG, _SH_ARG = _arg_shapes(True)
+_PS_DIR = r"(?![\"'][\\/]{2})" + _PS_CD    # never a network folder as Claude Code's settings folder
+_NAME = r"[A-Za-z0-9_][A-Za-z0-9_.-]*"
+_CONTROL = re.compile("[\x00-\x1f\x7f-\x9f\u2028\u2029]")
+_RESUME_SHAPES = None
+
+
+def is_resume_command(text):
+    """True when text is a resume command as this tracker builds it (resume_cmd, legacy_resume), on one line and
+    without control characters."""
+    global _RESUME_SHAPES
+    if not isinstance(text, str) or _CONTROL.search(text):
+        return False
+    if _RESUME_SHAPES is None:
+        prefix = (rf"(?:{re.escape(CLEAR_CONFIG_DIR)}|\$env:CLAUDE_CONFIG_DIR = {_PS_DIR}; )?")
+        folder_sh = r"(?=[\"']/(?!/))" + _SH_CD
+        _RESUME_SHAPES = [re.compile(p) for p in (
+            rf"{prefix}(?:cd {_PS_CD}; )?claude --resume {_PS_ARG}",
+            rf"{prefix}cd {folder_sh}; claude --resume {_SH_ARG}",
+            rf"{prefix}claude --resume {_SH_ARG}",
+            rf'wsl -d {_NAME} -u {_NAME}(?: --cd {_PS_ARG})? -- bash -lic "claude --resume {_NAME}"')]
+    return any(p.fullmatch(text) for p in _RESUME_SHAPES)
+
+
 def config_dir_prefix(d):
     """PowerShell that makes claude use the profile folder d (profiles() rejects a folder with a double quote, a $ or
-    a backtick, which would end or expand inside the "...")."""
-    return '$env:CLAUDE_CONFIG_DIR = "' + d + '"; '
+    a backtick)."""
+    return f"$env:CLAUDE_CONFIG_DIR = {quoted(d)}; "
 
 
 # The variable config_dir_prefix sets stays in the PowerShell window: a later resume of a default folder's session
@@ -4325,7 +4401,9 @@ def resume_cmd(r):
     sid = r.get("resume_id") or r["id"]
     w = r.get("wsl")
     if r.get("host") == "wsl" and w:  # claude is on PATH only in a login shell there
-        cd = f' --cd "{r["cwd"]}"' if r["cwd"] else ""
+        # the folder is read by PowerShell here, not by bash; one with a double quote would split into more wsl.exe
+        # options on the way, so it gets no --cd
+        cd = f' --cd {quoted(r["cwd"])}' if r["cwd"] and '"' not in r["cwd"] else ""
         return f'wsl -d {w["distro"]} -u {w["user"]}{cd} -- bash -lic "claude --resume {sid}"'
     # With profiles, the folder the session is saved in decides (profile_prefix), against default_home() only, so
     # a run from a work shell prints the same command as any other. Without profiles, home() (CLAUDE_CONFIG_DIR)
@@ -4337,9 +4415,7 @@ def resume_cmd(r):
             pre = profile_prefix(src)
         elif norm(src) not in (norm(default_home()), norm(home())):
             pre = config_dir_prefix(src)
-    if r["cwd"]:
-        return pre + f'cd "{r["cwd"]}"; claude --resume "{sid}"'
-    return pre + f'claude --resume "{sid}"'
+    return pre + cd_and_resume(r["cwd"], sid)
 
 
 def when(t):
@@ -4881,7 +4957,9 @@ def write_phone_view(d, mid, remote_has):
 # ---------------------------------------------------------------- backup (optional, README "Back up")
 
 def backup_dir():
-    return os.environ.get("TRACKER_BACKUP") or path("tracker-backup")
+    """The backup clone: in the default profile folder, so that a shell with CLAUDE_CONFIG_DIR set (a resumed work
+    session) finds the same one as the daily task. Its log lines go beside it (backup_log)."""
+    return os.environ.get("TRACKER_BACKUP") or os.path.join(default_home(), "tracker-backup")
 
 
 # the allow-listed copy of tracker-machine.json in machines/<id>/ (safe_machine_settings); never named
@@ -5072,6 +5150,19 @@ def cmd_backup():
     return 0 if ok else 1
 
 
+def backup_log_file():
+    """tracker.log of the default profile folder: where a backup writes its result and last_backup reads it,
+    whichever profile the shell or page server runs in."""
+    return os.path.join(default_home(), "tracker.log")
+
+
+def backup_log(msg):
+    try:
+        append_line(backup_log_file(), (stamp() + " " + msg + "\n").encode("utf-8"))
+    except OSError:
+        pass
+
+
 def run_backup():
     """Back up this machine into machines/<id>/ of the backup clone, commit what changed and push. Returns (ok,
     message).
@@ -5094,25 +5185,25 @@ def run_backup():
     repo it is pushed only after the first push made the data branch, and a second commit then adds the README image
     lines (its push failing is a note: the commit goes out with the next backup). A machine without a usable id is
     refused and its machine file is never created; a missing tracker_backup.py (a single-file copy) and a clone not
-    on a branch are refused too. Every result is one "backup: ..." or "backup failed: ..." line in tracker.log, also
+    on a branch are refused too. Every result is one "backup: ..." or "backup failed: ..." line in backup_log_file(), also
     for an exception nobody expected, since the scheduled task has no window; last_backup() reads it back for the
     page."""
     d = backup_dir()
     if not os.path.isdir(os.path.join(d, ".git")):
         msg = (f"backup failed: no clone at {d}; set it up with: git clone <your private repo URL> \"{d}\" "
                "(README, Back up)")
-        log(msg)
+        backup_log(msg)
         return False, msg
     try:
         import tracker_backup   # beside tracker.py; imported here so a single-file copy still runs everything else
     except ImportError:
         msg = "backup failed: tracker_backup.py is missing beside tracker.py"
-        log(msg)
+        backup_log(msg)
         return False, msg
     info, why = machine_for_backup()   # never ensure_machine(): a backup never creates the machine file
     if info is None:
         msg = "backup failed: " + why
-        log(msg)
+        backup_log(msg)
         return False, msg
     mid = info["id"]
     top = os.path.join(d, "machines", mid)
@@ -5182,17 +5273,17 @@ def run_backup():
                 except Exception as e:  # the data is on the remote; a leftover commit goes out with the next push
                     view_note = f" (phone view skipped: {e})"
     except (OSError, RuntimeError, subprocess.SubprocessError) as e:
-        log(f"backup failed: {e}")
+        backup_log(f"backup failed: {e}")
         return False, f"backup failed: {e}"
     except Exception as e:  # a bug must still leave its line in tracker.log: the scheduled task has no window
         msg = f"backup failed: {type(e).__name__}: {e}"
-        log(msg)
+        backup_log(msg)
         return False, msg
     done = ("committed " + changed) if changed else "nothing changed"
     if pushed:
         done += ", " + pushed
     msg = "backup: " + done + note + view_note
-    log(msg)
+    backup_log(msg)
     return True, msg
 
 
@@ -5219,12 +5310,12 @@ def backup_url():
 
 
 def last_backup():
-    """From tracker.log: the time of the last good backup and the last attempt, for the page, and the backup
+    """From backup_log_file(): the time of the last good backup and the last attempt, for the page, and the backup
     repo's web page. {"ok_at": iso or "", "last_at": iso or "", "last": message or "", "set": bool, "url": str}"""
     out = {"ok_at": "", "last_at": "", "last": "", "set": os.path.isdir(os.path.join(backup_dir(), ".git")),
            "url": backup_url()}
     try:
-        with open(path("tracker.log"), encoding="utf-8", errors="replace") as f:
+        with open(backup_log_file(), encoding="utf-8", errors="replace") as f:
             lines = f.read().splitlines()
     except OSError:
         return out

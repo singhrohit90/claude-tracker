@@ -48,6 +48,7 @@ OK = (200, {"ok": True})
 BAD = (400, {"error": "bad body"})
 NO_TOKEN = (401, {"error": "token"})
 ELSEWHERE = (403, {"error": "token bound to another machine"})
+LISTED = (403, {"error": "this machine is already listed on the hub"})
 RESEND = (409, {"error": "send a full push"})
 
 
@@ -63,7 +64,7 @@ def row(**over):
     """One row as a phase 2 sender pushes it: 23 keys, no "asks"."""
     r = {"kind": "session", "id": "s-a", "name": "Überprüfung 試験", "cwd": "C:/demo/project", "state": "running",
          "start": "2026-12-14T09:00:00+08:00", "end": None, "marked": None, "end_reason": None, "mark": None,
-         "next": None, "pending": ["write tests"], "handoff": None, "resume": "claude --resume s-a",
+         "next": None, "pending": ["write tests"], "handoff": None, "resume": 'claude --resume "s-a"',
          "artifacts": [{"title": "report", "url": "https://claude.ai/public/artifacts/demo"}], "headless": False,
          "host": "", "cost": 0.1 + 0.2, "prev": [], "machine": "office laptop", "profile": "personal",
          "group": "running", "comments": 2}
@@ -388,7 +389,7 @@ class Binding(HubCase):
         hub, t1, t2 = th.Hub(), self.add("office laptop"), self.add("home desktop")
         first = doc("m-1")
         self.assertEqual(self.push(hub, t1, first), OK)
-        self.assertEqual(self.push(hub, t2, doc("m-1", version="v9"), NOW + 1), ELSEWHERE)
+        self.assertEqual(self.push(hub, t2, doc("m-1", version="v9"), NOW + 1), LISTED)
         self.assertEqual(self.bound(), {"office laptop": "m-1", "home desktop": None})
         self.assertEqual(self.stored()["m-1"]["doc"], first)
 
@@ -397,7 +398,7 @@ class Binding(HubCase):
         self.assertEqual(self.beat(hub, t1, doc("m-1"), NOW), RESEND)
         self.assertEqual(self.bound(), {"office laptop": None, "home desktop": None})
         self.assertEqual(self.push(hub, t1, doc("m-1")), OK)
-        self.assertEqual(self.beat(hub, t2, doc("m-1"), NOW + 1), ELSEWHERE)
+        self.assertEqual(self.beat(hub, t2, doc("m-1"), NOW + 1), LISTED)
         self.assertEqual(self.beat(hub, t1, doc("m-2"), NOW + 1), ELSEWHERE)
         self.assertEqual(self.bound(), {"office laptop": "m-1", "home desktop": None})
 
@@ -410,7 +411,7 @@ class Binding(HubCase):
                 hub, t1, t2 = th.Hub(), self.add("office laptop"), self.add("home desktop")
                 d = doc("m-same")
                 got = run_together(lambda: self.push(hub, t1, d), lambda: self.push(hub, t2, d))
-                self.assertEqual(sorted(got, key=lambda a: a[0]), [OK, ELSEWHERE])
+                self.assertEqual(sorted(got, key=lambda a: a[0]), [OK, LISTED])
                 self.assertEqual(sorted(str(v) for v in self.bound().values()), ["None", "m-same"])
 
     def test_two_machines_bind_in_parallel(self):
@@ -516,7 +517,7 @@ class WriteRace(HubCase):
                                     "created": None})
             return old
         with racing_replace(claim, 1):
-            self.assertEqual(self.push(th.Hub(), token, doc("m-1")), ELSEWHERE)
+            self.assertEqual(self.push(th.Hub(), token, doc("m-1")), LISTED)
         self.assertEqual(self.bound(), {"office laptop": None, "home desktop": "m-1"})
         self.assertFalse(os.path.exists(th.store_path()))
 

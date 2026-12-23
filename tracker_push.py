@@ -38,6 +38,9 @@ _ANSWER_MAX = 65536      # bytes of a hub's answer read at most
 _TOKEN_MAX = 512
 SAME_ID = "same machine id as this hub"   # tracker_hub.SAME_ID, the error text of that 403
 SAME_ID_LINE = "refused (HTTP 403): this machine has the same machine id as the hub, see README Troubleshooting"
+ALREADY_LISTED = "this machine is already listed on the hub"   # tracker_hub.ALREADY_LISTED
+LISTED_LINE = "refused (HTTP 403): the hub still lists this machine, Remove its old entry on the hub first"
+_REFUSAL_LINES = {SAME_ID: SAME_ID_LINE, ALREADY_LISTED: LISTED_LINE}
 
 
 def utc_iso(ts):
@@ -69,13 +72,14 @@ def _scrub(text, token):
     return text
 
 
-def _same_id(e):
-    """True when a 403's answer is the hub's SAME_ID error. The hub's text is only compared, never shown."""
+def _refusal_line(e):
+    """This side's line for a 403 whose answer is one of the hub's known errors, else None. The hub's text is only
+    compared, never shown."""
     try:
         answer = json.loads(e.read(4096).decode("utf-8"))
-        return isinstance(answer, dict) and answer.get("error") == SAME_ID
+        return _REFUSAL_LINES.get(answer.get("error"))
     except Exception:
-        return False
+        return None
 
 
 def post(url, token, body, timeout=None):
@@ -107,8 +111,8 @@ def post(url, token, body, timeout=None):
     except urllib.error.HTTPError as e:
         code = e.code
         error = f"token refused (HTTP {code})" if code in (401, 403) else f"HTTP {code}"
-        if code == 403 and _same_id(e):
-            error = SAME_ID_LINE
+        if code == 403:
+            error = _refusal_line(e) or error
         try:
             e.close()
         except Exception:

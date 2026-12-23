@@ -144,6 +144,14 @@ def _same_id():
     return 403, {"error": SAME_ID}
 
 
+ALREADY_LISTED = "this machine is already listed on the hub"   # tracker_push.ALREADY_LISTED is the same text
+
+
+def _already_listed():
+    """Another entry of this hub holds the sender's machine id: it joined again while its old entry is still there."""
+    return 403, {"error": ALREADY_LISTED}
+
+
 def _send_full():
     return 409, {"error": "send a full push"}
 
@@ -1056,9 +1064,13 @@ def _str_or_empty(v):
 
 
 def _view_row(row):
-    """A pushed row as viewers of /all may see it: the known fields only, "asks" a plain bool."""
+    """A pushed row as viewers of /all may see it: the known fields only, "asks" a plain bool. /all copies "resume"
+    into a terminal, so a text that is not a resume command as this tracker builds it becomes None ("" stays: no
+    conversation)."""
     out = {k: row.get(k) for k in ROW_KEYS}
     out["asks"] = row.get("asks") is True
+    if out["resume"] != "" and not t.is_resume_command(out["resume"]):
+        out["resume"] = None
     return out
 
 
@@ -1234,8 +1246,13 @@ class Hub:
             self._log_refused(client, now, f'"{entry["label"]}" sends this hub\'s own machine id (a copied '
                                            f'{t.MACHINE_FILE}?); see README, Troubleshooting')
             return _same_id()
-        if entry["machine_id"] not in (None, mid) or any(e is not entry and e["machine_id"] == mid for e in machines):
+        if entry["machine_id"] not in (None, mid):
             return _bound_elsewhere()
+        other = next((e for e in machines if e is not entry and e["machine_id"] == mid), None)
+        if other is not None:
+            self._log_refused(client, now, f'this machine is already listed as "{other.get("label")}": Remove that '
+                                           'entry on this hub, then join again')
+            return _already_listed()
         if digest is None:
             return self._heartbeat(entry, mid, body.get("hash"), now)
         if entry["machine_id"] is None:
@@ -1276,8 +1293,10 @@ class Hub:
                 return _no_token()
             claimed = any(e is not entry and _valid_entry(e) and e.get("machine_id") == mid for e in obj["machines"])
             bound = _text_or_none(entry.get("machine_id"))
-            if claimed or bound not in (None, mid):
+            if bound not in (None, mid):
                 return _bound_elsewhere()
+            if claimed:
+                return _already_listed()
             if bound == mid:
                 return "bound"
             entry["machine_id"] = mid

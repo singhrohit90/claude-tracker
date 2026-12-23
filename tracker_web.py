@@ -161,6 +161,9 @@ SETUP_CODE_ON_ITS_WAY = ("The join code for {host} may still be on its way, so n
                          "to accept it, or for the code to expire.")
 SETUP_CODE_REFUSED = ("{host} did not accept this join code ({line}): make a new join code on the hub and try again. "
                       "Nothing was stored.")
+SETUP_STILL_LISTED = ("{host} still lists this machine: on the hub, Remove its old entry (Settings, Hubs), then join "
+                      "again with this code, or with a new one if it has expired. Nothing was stored.")
+SETUP_NOT_SENT = "The join code was not sent: {line}. Nothing was stored."
 RESTART_BUSY = {"error": "close the open diff viewer first (or press \u25a0 stop), then restart"}
 PORT = int(os.environ.get("TRACKER_PORT") or DEFAULT_PORT)
 TOKEN = secrets.token_urlsafe(16)
@@ -2238,7 +2241,10 @@ class Handler(BaseHTTPRequestHandler):
             cfg = {}
         unanswered = []   # set when the push left and got no answer: the hub may take it and use up the code (D-14)
 
+        sent = []   # set when a push was tried at all: without it the hub never saw the code
+
         def send(*args):
+            sent.append(True)
             result = tp.post(*args)
             if tp.sent_unanswered(result):
                 unanswered.append(True)
@@ -2247,7 +2253,13 @@ class Handler(BaseHTTPRequestHandler):
                            send=send)   # no rows in the bind push
         slow = not r.get("ok") and (bool(unanswered) or str(r.get("line", "")).startswith("no answer within"))
         if not r.get("ok") and not slow:
-            return 400, {"ok": False, "message": SETUP_CODE_REFUSED.format(host=host, line=r.get("line"))}
+            if not sent:
+                message = SETUP_NOT_SENT.format(line=r.get("line"))
+            elif r.get("line") == tp.LISTED_LINE:
+                message = SETUP_STILL_LISTED.format(host=host)
+            else:
+                message = SETUP_CODE_REFUSED.format(host=host, line=r.get("line"))
+            return 400, {"ok": False, "message": message}
         # an unanswered code must not replace a token the hub may hold: an earlier join code still on its way, or one
         # accepted while this check was out. An answered check (above) replaces either.
         if slow and self._sending_to(url):

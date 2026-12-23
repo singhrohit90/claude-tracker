@@ -406,7 +406,7 @@ class SetKey(ConfigHome):
         w = unittest.mock.Mock(wraps=tracker._write_config)
         with unittest.mock.patch.object(tracker, "_write_config", w):
             self.assertEqual(save("notify_after", 5), (True, "notify_after already has that value; nothing changed."))
-            self.assertEqual(save("diff", remove=True), (True, "diff is not set; nothing changed."))
+            self.assertEqual(save("x_absent", remove=True), (True, "x_absent is not set; nothing changed."))
             self.assertEqual(w.call_count, 0)
             self.assertIs(os.path.exists(self.last), False)
             self.assertEqual(save("notify_after", 9), (True, "notify_after saved."))

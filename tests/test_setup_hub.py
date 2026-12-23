@@ -598,7 +598,7 @@ class JoinCodeRules(Home):
         self.assertEqual(self.push_as(hub, tok, "m-7", "SPARE", NOW + 3), OK)
         self.assertEqual(self.labels()[-1], "SPARE 2")
         open_code, tok = self.made_code()
-        self.assertEqual(self.push_as(hub, tok, "m-1", "home desktop", NOW + 4), ELSEWHERE)
+        self.assertEqual(self.push_as(hub, tok, "m-1", "home desktop", NOW + 4), (403, {"error": "this machine is already listed on the hub"}))
         self.assertIn(open_code["ref"], [c["ref"] for c in th.pending_codes(now=NOW + 5)[0]])
 
     def test_cancel_and_list(self):

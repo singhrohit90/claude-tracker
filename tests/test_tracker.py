@@ -924,13 +924,13 @@ class ReadRule(unittest.TestCase):
 
 
 class ClaudeConfigDir(unittest.TestCase):
-    def test_data_sessions_and_backup_follow_claude_config_dir(self):
+    def test_data_and_sessions_follow_claude_config_dir_but_not_the_backup_clone(self):
         env = {k: v for k, v in os.environ.items() if k not in ("TRACKER_HOME", "TRACKER_BACKUP")}
         env["CLAUDE_CONFIG_DIR"] = os.path.join("D:", os.sep, "cfg")
         with unittest.mock.patch.dict(os.environ, env, clear=True):
             self.assertEqual(tracker.home(), env["CLAUDE_CONFIG_DIR"])
             self.assertEqual(tracker.path("sessions"), os.path.join(env["CLAUDE_CONFIG_DIR"], "sessions"))
-            self.assertEqual(tracker.backup_dir(), os.path.join(env["CLAUDE_CONFIG_DIR"], "tracker-backup"))
+            self.assertEqual(tracker.backup_dir(), os.path.join(os.path.expanduser("~"), ".claude", "tracker-backup"))
 
 
 @unittest.skipIf(os.name == "nt", "Linux only")

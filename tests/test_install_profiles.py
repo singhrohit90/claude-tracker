@@ -678,6 +678,14 @@ class Uninstall(ProfileFolders):
         self.assertFalse(set(os.listdir(os.path.join(self.personal, "commands"))) & set(tracker.COMMANDS))
         self.assertFalse(hook_cmds(os.path.join(self.personal, "settings.json"), "SessionStart"))
 
+    def test_a_bad_profile_names_the_file_it_is_in(self):
+        self.config(None)
+        write_json(os.path.join(tracker.default_home(), tracker.MACHINE_FILE),
+                   {"id": "m-1", "label": "x", "profiles": [{"dir": self.personal, "label": "personal"}, {"dir": 5}]})
+        _, out = self.main("uninstall")
+        self.assertIn(f"{tracker.MACHINE_FILE}: ", out)
+        self.assertNotIn("tracker-config.json: ", out)
+
     def test_another_clones_hook_is_removed(self):
         write_json(os.path.join(self.personal, "settings.json"),
                    {"hooks": {"SessionStart": [{"hooks": [{"type": "command", "command": OLD_HOOK}]}]}})

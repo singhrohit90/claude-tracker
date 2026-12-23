@@ -274,9 +274,9 @@ function area(i){const p=(i.cwd||"").replace(/\\/g,"/").toLowerCase(),e=env(i);
 let data=null, stopped=false; let retry=0;const only=new Set(), onlyArea=new Set(), onlyEnv=new Set();  // empty = All
  const open=new Set();
 // Profiles (v2, D-12/D-13): the snapshot's "profiles" (config order, shown with two or more) and each item's
-// "profile"; chip keys are "p:" + label, so the WSL rows' "" is "p:" and never All. Labels go in as text only.
+// "profile"; chip keys are "p:" + label ("w:" and "p:" for rows without one), so none is All's "". Labels go in as text only.
 const onlyProfile=new Set(), onlyMachine=new Set();   // empty = All
-function prof(i){return"p:"+(i.profile||"")}
+function prof(i){return i.profile?"p:"+i.profile:env(i)==="wsl"?"w:":"p:"}
 // Machines: each item's "machine", else this page's (snapshot "machine"); shown with more than one, this one first.
 function mach(i){return"m:"+(i.machine||data&&data.machine||"")}
 function machOpts(d,rows){const ms=machines(d);if(ms.length<2)return[];return ms.map(m=>["m:"+m,m,rows.filter(i=>mach(i)==="m:"+m).length])}
@@ -284,9 +284,10 @@ function profList(d){const out=[];if(d&&Array.isArray(d.profiles))for(const p of
 function machines(d){if(!d)return[];const s=new Set();for(const i of rowsOf(d)){const m=i.machine||d.machine||"";if(m)s.add(m)}
  const rest=[...s].filter(m=>m!==d.machine).sort((a,b)=>a.localeCompare(b,undefined,{sensitivity:"base"}));return d.machine?[d.machine,...rest]:rest}
 function multi(d){return profList(d).length>1||machines(d).length>1}
-// Rows without a profile (WSL rows, A-02; old Notion rows) get a last chip "p:", named WSL when there are WSL rows.
+// Rows without a profile get the last chips: WSL ("w:", WSL rows, A-02) and No profile ("p:", old Notion rows and others).
 function profOpts(d,rows){const ps=profList(d);if(ps.length<2)return[];const out=ps.map(p=>["p:"+p,p,rows.filter(i=>prof(i)==="p:"+p).length]);
- const all=rowsOf(d);if(all.some(i=>!i.profile))out.push(["p:",all.some(i=>env(i)==="wsl")?"WSL":"No profile",rows.filter(i=>prof(i)==="p:").length]);return out}
+ const all=rowsOf(d);for(const[k,name]of[["w:","WSL"],["p:","No profile"]])if(all.some(i=>prof(i)===k))out.push([k,name,rows.filter(i=>prof(i)===k).length]);
+ return out}
 function whereText(i){return[machines(data).length>1?i.machine||data.machine||"":"",i.profile||""].filter(Boolean).join(" · ")}
 // The Where cell: today's WIN / WSL tag; with more than one profile or machine (multi) a second line names them.
 function whereCell(i){const ev=el("span","env "+env(i));{const g=el("span","logo");g.innerHTML=env(i)==="wsl"?UBUNTU:WINLOGO;ev.append(g)}ev.append(env(i)==="wsl"?"WSL":"Windows");
@@ -998,11 +999,17 @@ function setupSay(a){const[t,ok]=setupText(a);setupMsg=[t,!ok];return ok}
 async function setupAct(name,path,body){if(setupBusy.has(name))return null;setupBusy.add(name);renderSetup();
  try{return await setupPost(path,body)}finally{setupBusy.delete(name)}}
 function setupDone(a){setupSay(a);renderSetup();loadSetup()}
-function sbtn(text,fn,busy){const b=el("button","btn",text);b.onclick=()=>fn();if(busy&&setupBusy.has(busy))b.disabled=true;return b}
+function sbtn(text,fn,busy){const b=el("button","btn",text);b.dataset.sk=text;b.onclick=()=>fn();if(busy&&setupBusy.has(busy))b.disabled=true;return b}
 // The panel is rebuilt on every refresh: the text and the cursor of its input boxes are carried over by hand (a typed
 // pairing code lives only in the box and in these variables, never in storage).
 const setupIn={},setupVals={};let setupFocus="",setupSel=null,joinMade=null;
+// A button or code box is found again by its data-sk, which names what it acts on, never by its place in the list.
+const setupCtls=()=>[...$("#setup").querySelectorAll("button,textarea")];
+const skey=(e,k)=>{e.dataset.sk=k;return e};
+let setupHeld=null;
 function keepInputs(){const fa=document.activeElement;
+ setupHeld=null;if(fa&&fa.dataset&&fa.dataset.sk&&setupCtls().includes(fa)){setupHeld={k:fa.dataset.sk,sel:null};
+  if(typeof fa.selectionStart==="number")setupHeld.sel=[fa.selectionStart,fa.selectionEnd]}
  for(const k of Object.keys(setupIn)){const e=setupIn[k];if(!e)continue;setupVals[k]=e.value;
   if(fa===e){setupFocus=k;try{setupSel=[e.selectionStart,e.selectionEnd]}catch(x){}}setupIn[k]=null}}
 function sinput(key,label,ph,onEnter){const i=el("input");i.type="text";i.setAttribute("aria-label",label);i.setAttribute("placeholder",ph);
@@ -1011,12 +1018,14 @@ function sinput(key,label,ph,onEnter){const i=el("input");i.type="text";i.setAtt
 // The input with its name shown above it.
 function sfield(key,label,ph,onEnter){const l=el("label","sfl");l.append(el("span",null,label),sinput(key,label,ph,onEnter));return l}
 function restoreFocus(){const e=setupFocus&&setupIn[setupFocus];if(e){e.focus({preventScroll:true});try{if(setupSel)e.setSelectionRange(setupSel[0],setupSel[1])}catch(x){}}
- setupFocus="";setupSel=null}
+ setupFocus="";setupSel=null;
+ const held=setupHeld,h=held&&setupCtls().find(x=>x.dataset.sk===held.k);setupHeld=null;
+ if(h){h.focus({preventScroll:true});if(held.sel)try{h.setSelectionRange(held.sel[0],held.sel[1])}catch(x){}}}
 function hhmm(iso){const t=Date.parse(iso);return isNaN(t)?"":new Date(t).toLocaleTimeString([],{hour:"2-digit",minute:"2-digit",timeZone:ZONE})}
 const sl=(t,err)=>el("div","sl"+(err?" err":""),t);
 function sb(...xs){const r=el("div","sb");r.append(...xs);return r}
 function codeBox(label,value,where,rows){const t=el("textarea");t.setAttribute("aria-label",label);t.readOnly=true;t.rows=rows||3;t.value=value;
- return sb(t,sbtn("Copy",()=>copy(value,where)))}
+ return sb(skey(t,"box:"+label),skey(sbtn("Copy",()=>copy(value,where)),"copy:"+label))}
 function renderSetup(){if(!setupOpen)return;keepInputs();const p=$("#setup");p.replaceChildren();
  const d=sObj(setupData)?setupData:{},h=sObj(d.hub)?d.hub:{},on=h.on===true,flag=h.flag===true,
   ms=Array.isArray(h.machines)?h.machines:[],codes=Array.isArray(d.codes)?d.codes:[];
@@ -1033,7 +1042,7 @@ function renderSetup(){if(!setupOpen)return;keepInputs();const p=$("#setup");p.r
  if(setupGetErr)p.append(sl(setupGetErr,true));
  if(on){if(typeof h.address==="string")p.append(sl("Name to type in Join hub on the other machine: "+h.address));
   if(typeof h.check==="string"&&h.check)p.append(sb(el("span",null,"Check from the other machine (PowerShell): "+h.check),
-   sbtn("Copy",()=>copy(h.check,"PowerShell on the other machine"))));
+   skey(sbtn("Copy",()=>copy(h.check,"PowerShell on the other machine")),"copy:check")));
   if(typeof h.firewall==="string"&&h.firewall)p.append(sl(h.firewall));
   p.append(el("div","sg","Add a machine"),sb(sfield("pair","Pairing code","Pairing code from Join hub on the other machine",acceptCode),
    sbtn("Add",acceptCode,"accept")));
@@ -1046,11 +1055,11 @@ function renderSetup(){if(!setupOpen)return;keepInputs();const p=$("#setup");p.r
     codeBox("Join code to copy",j.code,"Join hub on the joining machine",2),sl("Valid until "+hhmm(j.valid_until)+", works once"),sl(String(j.message||"")))}
   for(const c of codes)if(sObj(c)&&typeof c.ref==="string")
    p.append(sb(el("span",null,"Join code for "+(typeof c.label==="string"&&c.label?c.label:"any machine")+" waiting, valid until "+hhmm(c.valid_until)),
-    sbtn("Cancel",()=>cancelJoinCode(c.ref))))}
+    skey(sbtn("Cancel",()=>cancelJoinCode(c.ref)),"cancel:"+c.ref)))}
  const mach=ms.filter(m=>sObj(m)&&typeof m.label==="string");
  if(mach.length){p.append(el("div","sg","Machines"));
   for(const m of mach)p.append(sb(el("span",null,m.label+", "+(m.last_contact?"last contact "+ago(m.last_contact):"no contact yet")),
-   sbtn("Remove",()=>removeMachine(m.label))))}
+   skey(sbtn("Remove",()=>removeMachine(m.label)),"remove:"+m.label)))}
  const fromBox=()=>joinHub(setupIn.address?setupIn.address.value:"",setupIn.jcode?setupIn.jcode.value:"",true);
  p.append(el("div","sg","Join hub"),sb(sfield("address","Hub address","Hub name or address, e.g. HUB-PC or 192.168.1.20",fromBox),
   sfield("jcode","Join code","Code from the hub: cthub-... (whole line) or ctjoin-...",fromBox),sbtn("Join hub",fromBox,"join")));
@@ -1058,7 +1067,8 @@ function renderSetup(){if(!setupOpen)return;keepInputs();const p=$("#setup");p.r
  const lines=[];
  for(const e of Array.isArray(d.hubs)?d.hubs:[]){if(!sObj(e)||typeof e.address!=="string")continue;
   const host=typeof e.host==="string"&&e.host?e.host:e.address,err=typeof e.error==="string"&&e.error?e.error:"",
-   mk=sbtn("Make a new code",()=>joinHub(e.address,"")),lv=sbtn("Leave hub",()=>leaveHub(e.address,host)),v=Date.parse(e.valid_until);
+   mk=skey(sbtn("Make a new code",()=>joinHub(e.address,"")),"code:"+e.address),
+   lv=skey(sbtn("Leave hub",()=>leaveHub(e.address,host)),"leave:"+e.address),v=Date.parse(e.valid_until);
   if(e.state==="sending")lines.push(sb(el("span",err?"err":null,"Sending to "+host+(err?": "+err:"")+(e.last_ok?", last contact "+ago(e.last_ok):", no contact yet")),lv));
   // new_code false: a join code may still be on its way, and a new code would replace the token that send carries.
   // No valid-until time there: it counts from the check, and the hub's window runs past it.
@@ -1413,7 +1423,8 @@ function keyList(p,s,reg,only){const cfg=s.config,defs=sObj(s.defaults)?s.defaul
   const info=own(KEY_INFO,k)?KEY_INFO[k]:[k,"A setting the tracker does not know; it is kept as it is."],id="set-key-"+k;
   const h=el("div","small");h.append("In the file: ",el("code",null,k)," · "+keyEffect(k));b.dataset.key=k;
   const row=el("div","sb fld"),draft=cfgDrafts.has(k)?cfgDrafts.get(k):null;let c,head;
-  if(t==="boolean"){head=el("div","fl",info[0]);const l=el("label");c=el("input");c.type="checkbox";c.checked=(inFile?v:dv)===true;c.setAttribute("aria-label",info[0]);if(busy)c.disabled=true;
+  if(k==="diff"){head=el("div","fl",info[0]);row.append(el("code",null,inFile?JSON.stringify(v):"not in the file"))}
+  else if(t==="boolean"){head=el("div","fl",info[0]);const l=el("label");c=el("input");c.type="checkbox";c.checked=(inFile?v:dv)===true;c.setAttribute("aria-label",info[0]);if(busy)c.disabled=true;
    c.onchange=()=>cfgPost("/api/config",{key:k,value:c.checked},k);l.append(c,"On");row.append(l)}
   else if(t==="number"){const i=reg(el("input"),"key:"+k);i.type="number";head=labelFor(info[0],i,id);if(!inFile&&dv!==undefined)i.setAttribute("placeholder",String(dv));
    i.value=draft!=null?draft:inFile?String(v):"";i.oninput=()=>{cfgDrafts.set(k,i.value)};
@@ -1424,7 +1435,8 @@ function keyList(p,s,reg,only){const cfg=s.config,defs=sObj(s.defaults)?s.defaul
    row.append(a,cbtn("Save",()=>saveKey(k,a.value,"json"),busy))}
   b.append(head,el("div",null,info[1]),row,h,el("div","small","Default: "+(own(defs,k)?JSON.stringify(dv):"none (the key is left out)")));
   if(!inFile)b.append(el("div","small","Not in the file: the default is used."));
-  if(inFile){const r=cbtn("Remove",()=>removeKey(k),busy);r.title="Remove this key from the file, so its default is used";
+  if(k==="diff")b.append(el("div","small","It runs a command on this computer, so it cannot be changed here: edit tracker-config.json."));
+  else if(inFile){const r=cbtn("Remove",()=>removeKey(k),busy);r.title="Remove this key from the file, so its default is used";
    r.setAttribute("aria-label","Remove "+info[0]);row.append(r)}
   say(b,cfgMsg,k);p.append(b)}}
 // A page-made refusal shows beside the key and posts nothing; the typed text stays until a 200.
@@ -1433,8 +1445,32 @@ function saveKey(k,raw,kind){const s=String(raw==null?"":raw),t=s.trim();cfgDraf
  if(!t)return no("Type a value first, or use Remove.");
  if(kind==="number"){value=Number(t);if(!isFinite(value))return no(k+" must be a number; nothing saved.")}
  else try{value=JSON.parse(t)}catch(e){return no("Not valid JSON; nothing saved.")}
- return cfgPost("/api/config",{key:k,value},k)}
-function removeKey(k){return cfgPost("/api/config",{key:k,remove:true},k)}
+ const body={key:k,value};if(tooLong(body))return no("Too long to save from this screen; edit tracker-config.json. Nothing saved.");
+ return SHARE_KEYS.includes(k)?shareSave(k,body):cfgPost("/api/config",body,k)}
+function removeKey(k){const body={key:k,remove:true};return SHARE_KEYS.includes(k)?shareSave(k,body):cfgPost("/api/config",body,k)}
+// These keys keep sessions away from hubs. A change that lets some out is asked about first, judged on the file as it is now.
+const SHARE_KEYS=["areas","exclude_areas","ignore"];
+async function shareSave(k,body){if(cfgBusy)return;const no=m=>{cfgMsg.set(k,[m,true]);renderSettings()};
+ cfgBusy=true;renderSettings();let j;try{j=await freshConfig(no)}finally{cfgBusy=false}
+ if(!j)return;const risk=sObj(j.config)?shareRisk(k,j.config,body.value):"";
+ if(risk&&!confirm(risk)){renderSettings();return}
+ return cfgPost("/api/config",body,k)}
+// What the change (value; undefined = the key is removed) would newly let out, or "".
+function shareRisk(k,cfg,value){const cur=own(cfg,k)?cfg[k]:null,now=Array.isArray(value)?value:[];
+ if(k!=="areas"){if(!cur)return"";
+  const same=k==="exclude_areas"?(a,b)=>areaKey(String(a))===areaKey(String(b)):(a,b)=>a===b,
+   gone=(Array.isArray(cur)?cur:[cur]).filter(x=>!now.some(y=>same(x,y)));
+  return gone.length?"This takes "+gone.join(", ")+" out of "+k+": sessions it kept on this computer may be sent to hubs. Save?":""}
+ const ex=Array.isArray(cfg.exclude_areas)?cfg.exclude_areas:[];if(!ex.length)return"";
+ const list=v=>(Array.isArray(v)?v:[]).filter(e=>sObj(e)&&typeof e.name==="string"&&Array.isArray(e.folders))
+   .map(e=>({env:e.env,hid:hasName(ex,e.name),folders:e.folders.map(folderKey)})),a=list(cur),b=list(now);
+ // an excluded folder no excluded project holds any more
+ const bare=a.some(e=>e.hid&&e.folders.some(f=>!b.some(n=>n.hid&&n.env===e.env&&n.folders.some(g=>covers(g,f)))));
+ // a project that is sent now stands before an excluded one over a folder they share (the first one wins)
+ const shared=l=>{const out=[];l.forEach((e,i)=>{if(e.hid)return;for(const h of l.slice(i+1))if(h.hid&&h.env===e.env)
+   for(const f of e.folders)for(const g of h.folders)if(covers(f,g)||covers(g,f))out.push(e.env+"|"+(f.length>g.length?f:g))});return out},
+  before=shared(a),taken=shared(b).some(x=>!before.includes(x));
+ return bare||taken?"Sessions in folders of a project that is not sent to hubs may be sent to hubs after this change. Save?":""}
 // Connections (never reset) (D-17, D-39, A-7): hubs and profiles of tracker-machine.json, from the answer's connections
 // block only (its values, where each is read from, and a read problem); no other field of it is read, so a hub token is
 // never shown. No block, no box and no Save. A Save posts exactly {key, value} to /api/connections; there is no Remove.
@@ -1457,7 +1493,9 @@ function connSection(p,s,reg,k){p.append(el("h4","sg","Connections (never reset)
   el("div","small","Removing a hub here keeps its token; Leave hub in Hub setup removes both."));
  say(b,connMsg,k);p.append(b)}
 function saveConnection(k,raw){const s=String(raw==null?"":raw);connDrafts.set(k,s);let value;
- try{value=JSON.parse(s.trim())}catch(e){connMsg.set(k,["Not valid JSON; nothing saved.",true]);renderSettings();return}
+ const no=m=>{connMsg.set(k,[m,true]);renderSettings()};
+ try{value=JSON.parse(s.trim())}catch(e){return no("Not valid JSON; nothing saved.")}
+ if(tooLong({key:k,value}))return no("Too long to save from this screen; edit tracker-machine.json. Nothing saved.");
  return cfgPost("/api/connections",{key:k,value},k,true)}
 // Reset to last / Reset to default (D-23..D-26, CFG-02): each asks first and sends nothing on Cancel; Reset to default names
 // the keys it removes and says the Connections are kept, and areas, exclude_areas and ignore too while exclude_areas or

@@ -13,7 +13,7 @@ param([string]$Repo)
 $ErrorActionPreference = "Stop"
 $here = $PSScriptRoot
 $py = (Get-Command pythonw.exe).Source
-$base = if ($env:CLAUDE_CONFIG_DIR) { $env:CLAUDE_CONFIG_DIR } else { Join-Path $env:USERPROFILE ".claude" }
+$base = Join-Path $env:USERPROFILE ".claude"   # never CLAUDE_CONFIG_DIR: a resumed work session leaves it set
 $clone = Join-Path $base "tracker-backup"   # where tracker.py backup looks (backup_dir)
 if (-not (Test-Path (Join-Path $clone ".git"))) {
     if (-not $Repo) { throw "No backup clone at $clone. Create an empty PRIVATE repo, then run: .\install-backup-task.ps1 -Repo <its clone URL>" }
