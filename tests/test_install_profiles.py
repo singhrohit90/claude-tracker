@@ -968,9 +968,8 @@ class DocsProfiles(unittest.TestCase):
     def test_changelog(self):
         t = self.text("CHANGELOG.md")
         heads = [x for x in t.splitlines() if x.startswith("## ")]
-        self.assertEqual(heads[0], "## Unreleased")
         lines = t.splitlines()
-        i = lines.index("## Unreleased")
+        i = lines.index("## v2.0.0 (2026-12-24)")
         j = next((n for n in range(i + 1, len(lines)) if lines[n].startswith("## v")), len(lines))
         part = "\n".join(lines[i:j])
         for s in ("machine", "uninstall", "--profile", "profiles"):

@@ -604,8 +604,7 @@ class RegionDocs(unittest.TestCase):
             with self.subTest(hub=phrase):
                 self.assertIn(phrase, hub)
         heads = [ln for ln in changelog.splitlines() if ln.startswith("## ")]
-        self.assertEqual(heads[0], "## Unreleased")
-        unreleased = self.section(changelog, "## Unreleased")
+        unreleased = self.section(changelog, "## v2.0.0 (2026-12-24)")
         for phrase in ("Change Region", "first page load", "hub's Region: Asia/Singapore"):
             with self.subTest(changelog=phrase):
                 self.assertIn(phrase, unreleased)

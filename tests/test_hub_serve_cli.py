@@ -577,8 +577,7 @@ class DocsHubMode(unittest.TestCase):
 
     def test_changelog(self):
         text = self.read("CHANGELOG.md")
-        self.assertEqual(next(line for line in text.splitlines() if line.startswith("## ")), "## Unreleased")
-        s = flat(self.section(text, "## Unreleased"))
+        s = flat(self.section(text, "## v2.0.0 (2026-12-24)"))
         for want in ("hub-serve --add-machine", "--remove-machine", "--viewer-key", "--new", "/api/push", "/all",
                      "/api/all", "Check connection", "409", "asks", "tracker-hub.json", "tracker-hub-snapshots.json",
                      "Restart server", "install-hub.ps1", "claude-tracker-hub", "-AddMachine", "-Remove"):

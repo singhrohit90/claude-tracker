@@ -1,6 +1,8 @@
 # Changelog
 
-## Unreleased
+## v2.0.0 (2026-12-24)
+
+Tested on Windows 11; test suite also run in WSL (Ubuntu 24.04).
 
 After `git pull`, follow README [Update](README.md#update), including **Coming from v1.10.0** if you use the backup.
 

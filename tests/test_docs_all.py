@@ -16,8 +16,8 @@ import test_docs_setup as ds  # noqa: E402  (its classes are reached as ds.X onl
 
 
 def unreleased():
-    """The "## Unreleased" text of CHANGELOG.md, up to the first released version."""
-    return ds.section(ds.read("CHANGELOG.md"), "## Unreleased")
+    """The v2.0.0 text of CHANGELOG.md, where this feature was released."""
+    return ds.section(ds.read("CHANGELOG.md"), "## v2.0.0 (2026-12-24)")
 
 
 def bullets():

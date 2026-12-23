@@ -768,8 +768,7 @@ class DocsHubs(unittest.TestCase):
     def test_changelog(self):
         text = self.read("CHANGELOG.md")
         lines = text.splitlines()
-        self.assertEqual(next(l for l in lines if l.startswith("## ")), "## Unreleased")
-        s = self.section(text, "## Unreleased")
+        s = self.section(text, "## v2.0.0 (2026-12-24)")
         s = flat(s.split("\n## v")[0])
         for want in ("python tracker.py hub", "exclude_areas", "Sync now", "heartbeat", "areas --suggest",
                      "machine", "uninstall", "--profile", "profiles"):

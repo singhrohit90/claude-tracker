@@ -425,9 +425,8 @@ class Changelog(unittest.TestCase):
     def test_unreleased_describes_the_backup(self):
         text = read("CHANGELOG.md")
         lines = text.splitlines()
-        self.assertEqual(next(line for line in lines if line.startswith("## ")), "## Unreleased")
-        start = lines.index("## Unreleased")
-        end = next((i for i in range(start + 1, len(lines)) if lines[i].startswith("## v")), len(lines))
+        start = lines.index("## v2.0.0 (2026-12-24)")
+        end = next((i for i in range(start + 1, len(lines)) if lines[i].startswith("## v1")), len(lines))
         part = "\n".join(lines[start:end])
         f = flat(part)
         for want in ("machines/<id>/", tracker.MACHINE_SETTINGS, tracker_backup.image_branch("<id>"),

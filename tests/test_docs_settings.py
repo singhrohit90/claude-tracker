@@ -550,8 +550,7 @@ class SettingsMessages(Home):
 class ChangelogDoc(unittest.TestCase):
     def test_unreleased_bullet(self):
         text = read("CHANGELOG.md")
-        self.assertEqual(next((line for line in text.splitlines() if line.startswith("## ")), None), "## Unreleased")
-        part = flat(section(text, "## Unreleased").split("\n## v")[0])
+        part = flat(section(text, "## v2.0.0 (2026-12-24)"))
         for want in ("**⚙ Settings**", "notify_kinds", "notify_mute", "\U0001F515", "/clear",
                      "never sent to a hub", "Reset to last", "Reset to default", "tracker-config.json.last",
                      "tracker-config.default.json", "Connections (never reset)", "moved once"):
@@ -565,7 +564,7 @@ class NamesDoc(unittest.TestCase):
         texts = [(h, section(readme, h)) for h in ("## The page", NOTIFY, "## Profiles (optional)",
                                                    "## Project areas (optional)", "## Hubs (v2)", "## Files",
                                                    "## Uninstall", "## Troubleshooting")]
-        texts.append(("CHANGELOG ## Unreleased", section(read("CHANGELOG.md"), "## Unreleased").split("\n## v")[0]))
+        texts.append(("CHANGELOG ## Unreleased", section(read("CHANGELOG.md"), "## v2.0.0 (2026-12-24)").split("\n## v")[0]))
         for name, raw in texts:
             s = flat(raw)
             with self.subTest(text=name):

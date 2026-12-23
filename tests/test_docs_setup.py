@@ -171,8 +171,7 @@ class Tracer(Home):
     def test_changelog_names_the_page_flow(self):
         text = read("CHANGELOG.md")
         first = next(line for line in text.splitlines() if line.startswith("## "))
-        self.assertEqual(first, "## Unreleased")
-        part = flat(section(text, "## Unreleased").split("\n## v")[0])
+        part = flat(section(text, "## v2.0.0 (2026-12-24)").split("\n## v")[0])
         for want in ("Hub setup", "Create hub", "Join hub", "pairing code", "Add a machine"):
             with self.subTest(want=want):
                 self.assertIn(want, part)
@@ -310,7 +309,7 @@ class Structure(unittest.TestCase):
 
 class Changelog(unittest.TestCase):
     def test_unreleased_bullets(self):
-        part = flat(section(read("CHANGELOG.md"), "## Unreleased").split("\n## v")[0])
+        part = flat(section(read("CHANGELOG.md"), "## v2.0.0 (2026-12-24)").split("\n## v")[0])
         for want in ("Stop being a hub", "Leave hub", "Make a new code", "Just this machine", "hub_pending",
                      "setup_choice", "new_install", '"hub": true', "Hub mode: on (no machine added yet)",
                      "Make a join code", "Cancel"):
@@ -326,7 +325,7 @@ class Names(unittest.TestCase):
     def test_only_made_up_names(self):
         readme = read("README.md")
         texts = (("hubs", section(readme, "## Hubs (v2)")), ("hub mode", section(readme, "## Hub mode")),
-                 ("changelog", section(read("CHANGELOG.md"), "## Unreleased").split("\n## v")[0]))
+                 ("changelog", section(read("CHANGELOG.md"), "## v2.0.0 (2026-12-24)").split("\n## v")[0]))
         for name, raw in texts:
             s = flat(raw)
             with self.subTest(text=name):
@@ -356,7 +355,7 @@ class TwoDirections(Home):
         self.assertIn("getaddrinfo", plain(section(readme, "## Develop")))
         changelog = read("CHANGELOG.md")
         texts = (("hub mode", section(readme, "## Hub mode")), ("hubs", section(readme, "## Hubs (v2)")),
-                 ("changelog", section(changelog, "## Unreleased").split("\n## v")[0]))
+                 ("changelog", section(changelog, "## v2.0.0 (2026-12-24)").split("\n## v")[0]))
         for name, s in texts:
             with self.subTest(text=name):
                 for ip in re.findall(r"\b\d{1,3}(?:\.\d{1,3}){3}\b", s):
