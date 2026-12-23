@@ -43,8 +43,8 @@ FIREWALL_OTHER = "Firewall: make TCP 47999 reachable from the other machine (ins
 FIREWALL_HINT = FIREWALL_WINDOWS if os.name == "nt" else FIREWALL_OTHER
 # Windows keeps an older rule with the same name (one made without -Profile stays open on Public networks): remove first
 REMOVE_FIREWALL = "Remove-NetFirewallRule -DisplayName claude-tracker-hub"
-HUB_ON_LINE = "Restart the page server (Settings > Restart server) to turn hub mode on."
-HUB_OFF_LINE = "Restart the page server (Settings > Restart server) to turn hub mode off."
+HUB_ON_LINE = "Restart the page server (Settings > Server > Restart server) to turn hub mode on."
+HUB_OFF_LINE = "Restart the page server (Settings > Server > Restart server) to turn hub mode off."
 HUB_OFF_LIST = ("Hub mode: off (no machine added). Add one with: python tracker.py hub-serve --add-machine <label>")
 # Runs tracker.py as __main__ with the host name patched, so no output holds this machine's real name.
 WRAP = """
@@ -490,7 +490,7 @@ class DocsHubMode(unittest.TestCase):
                 "opened on the hub itself is a network request and needs the viewer key",
                 "403", "401", "409", "413", "2 MB", "503", "exclude_areas",
                 "hub: push refused from <address>: unknown token", "token bound to another machine",
-                "Restart server", "Hub mode changes after Settings > Restart server", "All machines",
+                "Restart server", "Hub mode changes after Settings > Server > Restart server", "All machines",
                 "Test-NetConnection", "New-NetFirewallRule -DisplayName claude-tracker-hub",
                 "-Action Allow -Profile Domain,Private",
                 "Remove-NetFirewallRule -DisplayName claude-tracker-hub", "firewall prompt",

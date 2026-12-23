@@ -137,7 +137,23 @@ overflow-wrap:anywhere;font-family:var(--mono);font-size:12px;max-height:240px;o
 #firstrun .sb,#setup .sb,#region .sb,#settingsp .sb{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:4px 0}
 #setup input,#setup textarea,#region input,#settingsp input[type=text],#settingsp input[type=number],#settingsp textarea{box-sizing:border-box;width:100%;max-width:420px;font:12px/1.4 var(--mono);background:var(--bg);color:var(--ink);border:1px solid var(--line);border-radius:6px;padding:6px}
 #setup textarea,#settingsp textarea{max-width:640px;resize:vertical}#setup span.err{color:var(--warn)}
-#settingsp code{font-family:var(--mono);font-size:12px;overflow-wrap:anywhere}#settingsp .kb{margin:8px 0 0;padding-top:6px;border-top:1px solid var(--line)}#settingsp label{display:inline-flex;gap:4px;align-items:center}
+#settingsp code{font-family:var(--mono);font-size:12px;overflow-wrap:anywhere}#settingsp label{display:inline-flex;gap:4px;align-items:center;min-height:24px}
+#settingsp{scroll-margin-top:96px}#settingsp h2,#settingsp h3,#settingsp h4{margin:0}#settingsp h3.sg{font-size:15px;margin:0 0 4px}
+#settingsp h4.sg{font-size:13px;margin:14px 0 4px}#settingsp .sh{font-size:14px}#sethead>.sb{justify-content:space-between}
+#settingsp .setgrid{display:grid;grid-template-columns:150px minmax(0,1fr);gap:16px;align-items:start;margin-top:10px;padding-top:10px;border-top:1px solid var(--line)}
+#setnav{display:flex;flex-direction:column;flex-wrap:wrap;gap:2px;align-items:stretch}button.btn.snav{border-color:transparent;text-align:left;font-size:13px;padding:5px 10px;min-height:28px}
+button.btn.snav.on{background:var(--hover);font-weight:600;box-shadow:inset 3px 0 0 var(--accent)}
+#setcol{min-width:0}#setmain{min-height:240px}#settingsp #region,#settingsp #setup{margin:0;padding:0;border:0;width:auto;max-width:100%;background:none}
+#settingsp #region:not([hidden]){margin-top:12px}#setraw:not([hidden]){margin-top:12px}
+#settingsp fieldset.set{display:flex;flex-wrap:wrap;gap:4px 16px;margin:10px 0 0;padding:0;border:0}#settingsp fieldset.set legend{font-weight:600;padding:0;margin:0 0 2px}
+#settingsp .rowname{flex:0 1 240px;min-width:0;overflow-wrap:anywhere}#settingsp .small{color:var(--muted);font-size:12px}
+#settingsp .kb{margin:12px 0 0;padding-top:10px;border-top:1px solid var(--line)}#settingsp .fl{font-weight:600;display:block}
+#settingsp .fld{align-items:flex-end}#settingsp .fld textarea{flex:1 1 260px;width:auto}
+#settingsp input[type=text],#settingsp input[type=number],#settingsp textarea,#settingsp button.btn:not(.snav){border-color:var(--muted)}
+#settingsp button.btn{min-height:26px}#settingsp button.btn:disabled{opacity:.55;cursor:default}
+#settingsp input[type=checkbox],#settingsp input[type=radio]{width:16px;height:16px;margin:0;accent-color:var(--accent)}
+@media (max-width:700px){#settingsp .setgrid{grid-template-columns:minmax(0,1fr)}#setnav{flex-direction:row}#settingsp input[type=text],#settingsp input[type=number],#settingsp textarea{font-size:16px}}
+@media (pointer:coarse){#settingsp button.btn,#settingsp input[type=text],#settingsp input[type=number],#settingsp label{min-height:44px}}
 #toast{position:fixed;bottom:18px;left:50%;transform:translateX(-50%);background:var(--ink);color:var(--bg);
 padding:8px 14px;border-radius:8px;opacity:0;transition:opacity .2s;pointer-events:none}#toast.show{opacity:1}
 /* With the 244px sidebar beside the list the full grid needs a window of about 1465px (measured in Chrome).
@@ -176,7 +192,7 @@ border-right:0;border-bottom:1px solid var(--line);flex-flow:row wrap;gap:8px 24
   <label class="small" title="Sessions closed with /close or dismissed"><input type="checkbox" id="done"> done</label>
   <label class="small" title="Automated runs (claude -p), and session IDs left behind by /clear"><input type="checkbox" id="headless"> headless</label>
   <label class="small" id="wslbox" hidden title="Show Claude sessions running in WSL. Reading them starts WSL if it has stopped, and keeps it running while this page is open."><input type="checkbox" id="wsl"> WSL</label>
-  <button class="btn" id="settings" aria-haspopup="menu" title="Colour theme, Settings, Hub setup, and Restart or Stop the local page server">⚙ Settings ▾</button>
+  <button class="btn" id="settings" aria-expanded="false" aria-controls="settingsp" title="Settings: display, notifications, projects, profiles, Hub setup, and Restart or Stop the local page server">⚙ Settings</button>
   </div></div>
 </header>
 <div id="askpanel" hidden><div class="hd">A reply counts as ❓ asks you when its last paragraph (the text after the last blank line; with <code>ask_paragraphs</code> set, any of the last N paragraphs) matches one of these <code>ask_patterns</code> from tracker-config.json (README, "Project areas"). Read-only: change them in that file; each test reads the file as it is now.</div>
@@ -185,9 +201,15 @@ border-right:0;border-bottom:1px solid var(--line);flex-flow:row wrap;gap:8px 24
 <button class="btn" id="asktest">Test</button>
 <div id="askres"></div></div>
 <div id="firstrun" hidden></div>
-<div id="setup" hidden></div>
+<div id="settingsp" hidden role="region" aria-label="Settings">
+<div id="sethead"></div>
+<div class="setgrid"><nav id="setnav" aria-label="Settings sections"></nav>
+<div id="setcol">
+<div id="setmain"></div>
 <div id="region" hidden></div>
-<div id="settingsp" hidden></div>
+<div id="setup" hidden></div>
+<div id="setraw" hidden></div>
+</div></div></div>
 <div id="banner"></div>
 <div id="diffwarn"></div>
 <main id="main"></main>
@@ -211,7 +233,7 @@ function reloadFor(run){if(!run||run===RUN)return false;const b=$("#banner");
  location.reload();return true}
 function savePageState(){try{sessionStorage.setItem("pageState",JSON.stringify({q:$("#q").value,
   done:$("#done").checked,headless:$("#headless").checked,only:[...only],onlyArea:[...onlyArea],onlyEnv:[...onlyEnv],
-  onlyMachine:[...onlyMachine],onlyProfile:[...onlyProfile],open:[...open],waiting:onlyWaiting,pinned:onlyPinned,openCmt:[...openCmt],drafts,edits,y:scrollY,ask:$("#askpanel").hidden?null:$("#asktext").value,setup:setupOpen}))}catch(e){}}
+  onlyMachine:[...onlyMachine],onlyProfile:[...onlyProfile],open:[...open],waiting:onlyWaiting,pinned:onlyPinned,openCmt:[...openCmt],drafts,edits,y:scrollY,ask:$("#askpanel").hidden?null:$("#asktext").value,setup:setupOpen&&setSec==="hubs"}))}catch(e){}}
 function restoreState(){let s=null;try{s=JSON.parse(sessionStorage.getItem("pageState")||"null");
  sessionStorage.removeItem("pageState")}catch(e){}if(!s)return;$("#q").value=s.q||"";$("#done").checked=!!s.done;
  $("#headless").checked=!!s.headless;for(const[set,v]of[[only,s.only],[onlyArea,s.onlyArea],[onlyEnv,s.onlyEnv],[onlyMachine,s.onlyMachine],[onlyProfile,s.onlyProfile],[open,s.open]])
@@ -386,7 +408,7 @@ let timeFmt="ago";try{const f=localStorage.getItem("timefmt");if(TIMEFMTS.some(x
 function clock(iso){const d=new Date(iso);return d.toLocaleDateString(undefined,{day:"numeric",month:"short",timeZone:ZONE})+" "+d.toLocaleTimeString([],{hour:"2-digit",minute:"2-digit",timeZone:ZONE})}
 function when(iso){if(!iso)return"";const a=ago(iso);if(Date.now()-new Date(iso)>=86400000)return a;
  return timeFmt==="clock"?clock(iso):timeFmt==="both"?a+"\n"+clock(iso):a}
-function setTimeFmt(f){timeFmt=f;try{f==="ago"?localStorage.removeItem("timefmt"):localStorage.setItem("timefmt",f)}catch(e){}redraw()}
+function setTimeFmt(f){timeFmt=f;try{f==="ago"?localStorage.removeItem("timefmt"):localStorage.setItem("timefmt",f)}catch(e){}redraw();if(settingsOpen)renderSettings()}
 let toastT;function toast(m){const t=$("#toast");t.textContent=m;t.classList.add("show");clearTimeout(toastT);toastT=setTimeout(()=>t.classList.remove("show"),Math.max(1800,Math.min(12000,m.length*70)))}
 async function copy(text,where){try{await navigator.clipboard.writeText(text)}catch(e){const a=el("textarea");a.value=text;
  document.body.append(a);a.select();document.execCommand("copy");a.remove()}toast("Copied - paste it in "+(where||"PowerShell"))}
@@ -820,7 +842,7 @@ function checkLine(r){if(!r||typeof r!=="object")return null;const str=x=>typeof
 // and the running server disagree.
 function showHub(){const h=data&&data.hub,o=!!h&&typeof h==="object",n=$("#hubnote");
  $("#alllink").hidden=!(o&&h.on===true);n.hidden=!(o&&h.restart===true);
- if(n.hidden)n.replaceChildren();else n.textContent="Hub mode changes after Settings > Restart server"}
+ if(n.hidden)n.replaceChildren();else n.textContent="Hub mode changes after Settings > Server > Restart server"}
 function showHubs(){showHub();const l=data&&Array.isArray(data.hubs)?data.hubs:[],s=$("#hubinfo");$("#sync").hidden=$("#check").hidden=s.hidden=!l.length;
  // the group goes only when all of it is hidden: a hub machine can have the link or the note and no hubs of its own
  $("#foothub").hidden=$("#alllink").hidden&&$("#hubnote").hidden&&!l.length;
@@ -870,7 +892,7 @@ async function load(auto){if(stopped)return;const my=++loadSeq;try{const r=await
   const b=$("#banner");b.title=String(e&&e.message||e);
   b.textContent="Page server not reachable ("+(e instanceof TypeError?"no connection":"error "+(e&&e.message||e))+") - showing the last list. Start it with the claude-session-tracker shortcut (Start menu); this page reconnects by itself.";
   b.classList.add("show");clearTimeout(retry);retry=setTimeout(()=>load(true),5000)}}
-// Server items of the Settings menu (issue #25): Restart server, or Stop server.
+// Server items of Settings (issue #25): Restart server, or Stop server.
 const STOPPED="Server stopped. Start it again with the claude-session-tracker shortcut (Start menu); this page reloads by itself when it is back.";
 // After a stop or a restart: halt load()/poll(), show the banner, and ask /ping every second until another run
 // answers; load() then reloads the page. A restart that is not back within 20 s shows the stopped text.
@@ -940,16 +962,17 @@ let setupOpen=false,setupData=null,setupTimer=0,setupMsg=null,setupGetErr="",set
 const setupBusy=new Set();
 const SETUP_POLL=5000;
 const sObj=v=>v!==null&&typeof v==="object"&&!Array.isArray(v);
-function openSetup(){setupOpen=true;$("#setup").hidden=false;renderSetup();loadSetup()}
+// Settings, at Hubs (first run, and a reload after Create hub or Stop being a hub).
+function openSetup(){if(!settingsOpen)openSettings("hubs");else selectSection("hubs")}
 function closeSetup(){setupOpen=false;clearTimeout(setupTimer);setupMsg=null;joinMade=null;joinCode=null;$("#setup").hidden=true}
-async function loadSetup(){if(!setupOpen||stopped)return;clearTimeout(setupTimer);const my=++setupSeq;
+async function loadSetup(){if(!setupOpen||stopped||setSec!=="hubs")return;clearTimeout(setupTimer);const my=++setupSeq;
  try{const r=await fetch("/api/setup",{cache:"no-store",headers:{"X-Tracker-Token":TOKEN}});let j={};try{j=await r.json()}catch(e){}
   if(my<setupNewest)return;setupNewest=my;
   if(!r.ok)setupGetErr="Could not read the hub setup: "+(sObj(j)&&j.error||"error "+r.status);
   else{if(sObj(j)&&typeof j.run==="string"&&j.run!==RUN&&reloadFor(j.run))return;if(regionFix&&my<=regionFix[1]&&sObj(j))j.timezone=regionFix[2];
   if(!data&&sObj(j)&&"timezone"in j){setRegion(j.timezone);maybeSeed(j)}setupData=sObj(j)?j:{};setupGetErr="";dropMade();dropCode()}}
  catch(e){if(my<setupNewest)return;setupNewest=my;setupGetErr="Could not read the hub setup: page server not reachable"}
- renderSetup();clearTimeout(setupTimer);if(setupOpen&&!stopped)setupTimer=setTimeout(loadSetup,SETUP_POLL)}
+ renderSetup();clearTimeout(setupTimer);if(setupOpen&&!stopped&&setSec==="hubs")setupTimer=setTimeout(loadSetup,SETUP_POLL)}
 // a join code made here stays on screen only while the hub still lists it (not used, cancelled or expired)
 function dropMade(){if(!joinMade)return;const cs=Array.isArray(setupData.codes)?setupData.codes:[];
  if(!cs.some(c=>sObj(c)&&c.ref===joinMade.ref))joinMade=null}
@@ -993,7 +1016,7 @@ function renderSetup(){if(!setupOpen)return;keepInputs();const p=$("#setup");p.r
   sb(sbtn("Create hub",createHub,"create")));
  const lost=on&&!flag&&h.restart===true;   // running as a hub, but the saved state (no flag, no machines) would not keep hub mode
  if(lost)p.append(sl("A restart turns hub mode off unless you press Create hub."),sb(sbtn("Create hub",createHub,"create"),sbtn("Restart server",restartServer)));
- else if(h.restart===true)p.append(sl("Hub mode changes after Settings > Restart server"),sb(sbtn("Restart server",restartServer)));
+ else if(h.restart===true)p.append(sl("Hub mode changes after Settings > Server > Restart server"),sb(sbtn("Restart server",restartServer)));
  if(on&&!flag&&ms.length)p.append(sl("Hub mode stays on while machines are listed here: Remove them to stop being a hub."));
  if(typeof h.problem==="string"&&h.problem)p.append(sl(h.problem,true));
  if(flag)p.append(sb(sbtn("Stop being a hub",stopHub,"stop")));
@@ -1039,7 +1062,7 @@ function renderSetup(){if(!setupOpen)return;keepInputs();const p=$("#setup");p.r
  // Only for a hub already joined: while waiting, a join code may still be on its way.
  if(Array.isArray(d.hubs)&&d.hubs.some(e=>sObj(e)&&typeof e.address==="string"&&e.state==="sending"&&e.error==="not reachable"))
   p.append(sl(OLD_ADDRESS_HINT));
- p.append(sb(sbtn("Close",closeSetup)));restoreFocus()}
+ p.append(sb(sbtn("Close",closeSettings)));restoreFocus()}
 // Join hub: a bare hub name makes a pairing code (shown once, in this box, to paste into Add a machine on the hub); with a
 // join code from the hub (or its whole line in the address box) the hub is joined at once and nothing is pasted back.
 let joinCode=null,firstRunDone=false,firstRunShown=false,firstBtns=[],firstMsg=null;
@@ -1064,11 +1087,11 @@ function showFirstRun(){const due=!!data&&data.first_run===true&&!firstRunDone;i
   ["create","Create hub","Collect the sessions of your other machines on this one."],
   ["join","Join hub","Send this machine's sessions to a hub you created on another machine."]]){
   const b=el("button","btn",label);b.onclick=()=>pickChoice(c);firstBtns.push(b);p.append(sb(b,el("span",null,text)))}
- firstMsg=sl("",true);p.append(firstMsg,sl("Settings > Hub setup changes this later."));p.hidden=false}
+ firstMsg=sl("",true);p.append(firstMsg,sl("Settings > Hubs changes this later."));p.hidden=false}
 async function pickChoice(choice){for(const b of firstBtns)b.disabled=true;firstMsg.textContent="";
  const a=await setupPost("/api/setup-choice",{choice});
  if(a&&a.status===200&&a.j.ok===true){firstRunDone=true;firstRunShown=false;$("#firstrun").hidden=true;
-  if(choice==="single")toast("Just this machine: Settings > Hub setup connects other machines later.");
+  if(choice==="single")toast("Just this machine: Settings > Hubs connects other machines later.");
   else{if(choice==="join")setupFocus="address";openSetup()}return}
  firstMsg.textContent=setupText(a)[0];for(const b of firstBtns)b.disabled=false}
 async function acceptCode(){const i=setupIn.pair,code=((i?i.value:setupVals.pair)||"").trim();
@@ -1093,7 +1116,7 @@ async function cancelJoinCode(ref){setupDone(await setupAct("cancel","/api/hub/c
 async function createHub(){if(setupBusy.has("create"))return;setupMsg=null;const a=await setupAct("create","/api/hub/create",{});
  if(a&&a.status===200&&a.j.restart===true){clearTimeout(setupTimer);waitForNewRun("Restarting as a hub… this page reloads when it is back.",20000);return}
  setupDone(a)}
-// The Region panel (plan 05-03, D-16, D-17), opened by Change Region in Settings: it sits above the list, built only with el() / textContent / value / title
+// The Region panel (plan 05-03, D-16, D-17), opened by Change Region in Settings > Display: it sits in that screen, built only with el() / textContent / value / title
 // (the Region and the server's message are never HTML). Saving is a POST with the page token; on a 200 the page shows the
 // new zone at once (regionSaved), keeping filters, open rows and the Hub setup panel. regionFix stamps the save so a reply
 // requested before it cannot turn the zone back (like cmtFix). The panel's open state is not kept in pageState.
@@ -1189,16 +1212,45 @@ async function muteSession(i,on,b){if(muting.has(i.id))return;muting.add(i.id);i
   if(on){if(!ids.some(x=>n.mute.sessions.includes(x)))n.mute.sessions.push(i.id)}else n.mute.sessions=n.mute.sessions.filter(x=>!ids.includes(x));
   notifySaved(n);toast((on?"Notifications off for ":"Notifications on again for ")+(i.name||"row"));return}
  toast(setupText(a)[0]);if(data)redraw()}
-// Settings > Settings (plan 05.1-02, D-15..D-18): a panel above the list with this machine's settings, built only with
-// el() / textContent / value / title (file text, keys, values, names and server messages are never HTML). It reads
-// GET /api/config when it opens and after each write or Reset made here, never at load or on a timer. Every write of the
-// panel goes through cfgPost and its one cfgBusy flag (the panel's write controls are disabled while a POST is on its way)
-// and carries the page token. Typed text (drafts) and messages live in page memory only; the open state is not in pageState.
+// ⚙ Settings (plan 05.1-02, D-15..D-18; regrouped into sections): one screen above the list with this machine's and
+// this browser's settings, built only with el() / textContent / value / title (file text, keys, values, names and server
+// messages are never HTML). It reads GET /api/config when it opens and after each write or Reset made here, never at load
+// or on a timer. Every write goes through cfgPost and its one cfgBusy flag (the screen's write controls are disabled
+// while a POST is on its way) and carries the page token. Typed text (drafts) and messages live in page memory only; the
+// open state is not in pageState (Hubs is, as "setup"). Every section is built; only the selected one is shown.
 let settingsOpen=false,cfgState=null,cfgErr="",cfgSeq=0,cfgNewest=0,cfgBusy=false,settingsSig="";
 const cfgMsg=new Map(),cfgDrafts=new Map(),connMsg=new Map(),connDrafts=new Map();
 const NOTIFY_KEYS=["notify","notify_after","notify_kinds","notify_mute"];
-function openSettings(){settingsOpen=true;$("#settingsp").hidden=false;renderSettings();return loadConfig()}
-function closeSettings(){settingsOpen=false;for(const m of[cfgMsg,cfgDrafts,connMsg,connDrafts])m.clear();$("#settingsp").hidden=true}
+const SECTIONS=[["display","Display"],["notifications","Notifications"],["projects","Projects"],["profiles","Profiles"],
+ ["hubs","Hubs"],["server","Server"],["advanced","Advanced"]];
+let setSec="display",setNavBtns=null,setFocusKey="";
+function buildNav(){if(setNavBtns)return;setNavBtns=new Map();const nav=$("#setnav");
+ for(const[k,label]of SECTIONS){const b=el("button","btn snav",label);b.type="button";b.dataset.go=k;b.onclick=()=>selectSection(k);
+  setNavBtns.set(k,b);nav.append(b)}}
+// Which section shows. The Hub setup, Region and hub list boxes sit beside the rebuilt content, so no redraw touches them.
+function showSection(){for(const[k,b]of setNavBtns){const on=k===setSec;b.classList.toggle("on",on);
+  if(on)b.setAttribute("aria-current","page");else b.setAttribute("aria-current","false")}
+ for(const c of $("#setmain").children)if(c.dataset&&c.dataset.sec)c.hidden=c.dataset.sec!==setSec;
+ $("#setraw").hidden=setSec!=="hubs";$("#setup").hidden=!(setupOpen&&setSec==="hubs");
+ $("#region").hidden=!(regionOpen&&setSec==="display")}
+// Hub setup is read only while Hubs is shown: started on the first visit, its 5 s reads stop when another section shows.
+function showHubSetup(){if(setSec!=="hubs"){clearTimeout(setupTimer);return}
+ if(setupOpen){loadSetup();return}setupOpen=true;$("#setup").hidden=false;renderSetup();loadSetup()}
+function selectSection(k){if(k===setSec)return;setSec=k;showSection();showHubSetup()}
+function openSettings(sec){if(sec)setSec=sec;settingsOpen=true;const p=$("#settingsp");p.hidden=false;
+ $("#settings").setAttribute("aria-expanded","true");buildNav();renderSettings();
+ setNavBtns.get(setSec).focus({preventScroll:true});p.scrollIntoView({block:"nearest"});showHubSetup();return loadConfig()}
+// Typed and not saved, or a code that is shown only once: closing asks first.
+function unsaved(){return cfgDrafts.size>0||connDrafts.size>0}
+function closeSettings(){if(!settingsOpen)return;
+ if((unsaved()||joinMade||joinCode)&&!confirm(unsaved()?"Close Settings without saving what you typed?":
+  "Close Settings? The code on screen is not shown again."))return;
+ settingsOpen=false;for(const m of[cfgMsg,cfgDrafts,connMsg,connDrafts])m.clear();closeSetup();closeRegion();
+ $("#settingsp").hidden=true;const b=$("#settings");b.setAttribute("aria-expanded","false");b.focus({preventScroll:true})}
+// Escape closes the screen while the cursor is in it (or nowhere); elsewhere Escape keeps its own meaning.
+function settingsKey(e){if(e.key!=="Escape"||!settingsOpen||e.defaultPrevented||e.isComposing)return;const t=e.target;
+ if(t&&t!==document.body&&t!==$("#settings")&&!$("#settingsp").contains(t))return;e.preventDefault();closeSettings()}
+document.addEventListener("keydown",settingsKey);
 async function loadConfig(){const my=++cfgSeq;let r,j=null;
  try{r=await fetch("/api/config",{cache:"no-store"});try{j=await r.json()}catch(e){}}
  catch(e){if(my<cfgNewest)return;cfgNewest=my;cfgErr="Could not read the settings: page server not reachable";renderSettings();return}
@@ -1208,7 +1260,7 @@ async function loadConfig(){const my=++cfgSeq;let r,j=null;
 // How tracker_snapshot.area_key compares area names: the first 40 characters, trimmed, lower case.
 function areaKey(s){return String(s).slice(0,40).trim().toLowerCase()}
 // The confirmed notify state after a 200 for `body`, built from the newest confirmed state (notifyOf(data)) when the answer
-// arrives, so a row mute and a panel write in between are never lost; null when the write does not touch it.
+// arrives, so a row mute and a screen write in between are never lost; null when the write does not touch it.
 function notifyAfter(path,body){const n=notifyOf(data);
  if(path==="/api/config"){if(body.key==="notify")n.on=body.value!==false;
   else if(body.key==="notify_kinds"&&sObj(body.value))n.kinds={prompt:body.value.prompt!==false,question:body.value.question!==false};else return null;return n}
@@ -1219,7 +1271,7 @@ function notifyAfter(path,body){const n=notifyOf(data);
  if(!body.muted)n.mute.sessions=n.mute.sessions.filter(x=>!ids.includes(x));   // a row: its id and every prev id (D-06)
  else if(!ids.some(x=>n.mute.sessions.includes(x)))n.mute.sessions.push(body.session);
  return n}
-// One write of the panel: none while another is on its way. On a 200 the server's message shows beside its key, the typed
+// One write of the screen: none while another is on its way. On a 200 the server's message shows beside its key, the typed
 // text of that key is dropped and /api/config is read again; otherwise the message shows as an error and the text stays.
 async function cfgPost(path,body,key,conn){if(cfgBusy)return null;cfgBusy=true;renderSettings();let a=null;
  try{a=await setupPost(path,body)}finally{cfgBusy=false}
@@ -1236,86 +1288,135 @@ function saveAfter(raw){const s=String(raw==null?"":raw),t=s.trim();cfgDrafts.se
  return cfgPost("/api/config",{key:"notify_after",value:Number(t)},"notify_after")}
 function cbtn(text,fn,off){const b=el("button","btn",text);b.type="button";b.onclick=e=>{if(e&&e.stopPropagation)e.stopPropagation();return fn()};
  if(off)b.disabled=true;return b}
-function settingsSigOf(){return JSON.stringify([notifyOf(data),data&&data.areas||null,region,ZONE])}
-function renderSettings(){if(!settingsOpen)return;const p=$("#settingsp"),fa=document.activeElement;let focus=null;
- if(fa&&fa.dataset&&fa.dataset.fk&&p.contains(fa)){focus=[fa.dataset.fk,null];try{focus[1]=[fa.selectionStart,fa.selectionEnd]}catch(e){}}
- const fks=new Map(),reg=(e,k)=>{e.dataset.fk=k;fks.set(k,e);return e};p.replaceChildren();
- p.append(el("div","sh","Settings"),sl("This machine's settings: tracker-config.json, with the Region and the Connections in tracker-machine.json. Nothing here is sent to a hub."));
- const s=sObj(cfgState)?cfgState:null;
- if(cfgErr)p.append(sl(cfgErr,true));else if(!s)p.append(sl("Reading the settings…"));
- if(s&&sObj(s.config))notifySection(p,s,reg);
- else if(s)p.append(sl(typeof s.problem==="string"&&s.problem?s.problem:"tracker-config.json cannot be read.",true),   // D-26
+const say=(p,msg,k)=>{if(msg.has(k)){const[t,e]=msg.get(k),m=sl(t,e);m.setAttribute("role","status");p.append(m)}};
+function labelFor(text,c,id){c.id=id;const l=el("label","fl",text);l.htmlFor=id;return l}
+// Every control of the screen gets a key from where it sits, so a redraw puts the keyboard focus back on the same one.
+function keyControls(root,ctx,n){for(const c of root.children){if(typeof c==="string"||!c.dataset)continue;const d=c.dataset;
+  const here=d.sec||d.key||d.conn||d.session||d.card||(d.env!=null?d.env+":"+d.name:"");
+  if(/^(BUTTON|INPUT|TEXTAREA|SUMMARY)$/.test(c.tagName)){if(!d.fk){const k=ctx+"|"+c.tagName;n.set(k,(n.get(k)||0)+1);d.fk=k+"|"+n.get(k)}}
+  else keyControls(c,here?ctx+"/"+here:ctx,n)}}
+function findControl(root,fk){for(const c of root.children){if(typeof c==="string"||!c.dataset)continue;
+  if(c.dataset.fk===fk)return c;const x=findControl(c,fk);if(x)return x}return null}
+function settingsSigOf(){return JSON.stringify([notifyOf(data),data&&data.areas||null,region,ZONE,timeFmt,theme])}
+function renderSettings(){if(!settingsOpen)return;const head=$("#sethead"),main=$("#setmain"),raw=$("#setraw"),fa=document.activeElement;
+ // a disabled button (a write on its way) loses the focus: the key is kept until the control is back
+ if(fa&&fa.dataset&&fa.dataset.fk){setFocusKey=fa.dataset.fk;var sel=null;try{sel=[fa.selectionStart,fa.selectionEnd]}catch(e){}}
+ else if(fa&&fa!==document.body)setFocusKey="";
+ const reg=(e,k)=>{e.dataset.fk=k;return e};
+ head.replaceChildren();main.replaceChildren();raw.replaceChildren();
+ const s=sObj(cfgState)?cfgState:null,cfg=s&&sObj(s.config)?s.config:null;
+ head.append(sb(el("h2","sh","Settings"),cbtn("Close",closeSettings)),
+  sl("This machine's settings: tracker-config.json, with the Region and the Connections in tracker-machine.json. Nothing here is sent to a hub."));
+ if(cfgErr)head.append(sl(cfgErr,true));else if(!s)head.append(sl("Reading the settings…"));
+ if(s&&!cfg)head.append(sl(typeof s.problem==="string"&&s.problem?s.problem:"tracker-config.json cannot be read.",true),   // D-26
   sl("The text that cannot be read becomes the last backup when you use a Reset."));
- regionSection(p);
- if(s){if(sObj(s.config))keyList(p,s,reg);connSection(p,s,reg);resetRow(p,s)}
- p.append(sb(cbtn("Close",closeSettings)));settingsSig=settingsSigOf();
- if(focus){const e=fks.get(focus[0]);if(e){e.focus({preventScroll:true});try{if(focus[1])e.setSelectionRange(focus[1][0],focus[1][1])}catch(x){}}}}
+ const sec=k=>{const d=el("div","ssec");d.dataset.sec=k;main.append(d);return d},title=(p,t)=>p.append(el("h3","sg",t));
+ const unread=p=>{if(s&&!cfg)p.append(sl("Not shown: tracker-config.json cannot be read. Reset it under Advanced."))};
+ displaySection(sec("display"));
+ const no=sec("notifications");if(cfg)notifySection(no,s,reg);else unread(no);
+ const pr=sec("projects");if(cfg){title(pr,"Projects");keyList(pr,s,reg,PROJECT_KEYS)}else unread(pr);
+ const pf=sec("profiles");title(pf,"Profiles");if(s)connSection(pf,s,reg,"profiles");
+ title(sec("hubs"),"Hubs");if(s)connSection(raw,s,reg,"hubs");
+ serverSection(sec("server"));
+ const ad=sec("advanced");title(ad,"Advanced");
+ if(s){if(cfg)keyList(ad,s,reg,null);resetRow(ad,s)}
+ settingsSig=settingsSigOf();buildNav();showSection();
+ keyControls(head,"head",new Map());keyControls(main,"main",new Map());keyControls(raw,"raw",new Map());
+ if(setFocusKey&&(!document.activeElement||!document.activeElement.dataset||!document.activeElement.dataset.fk||document.activeElement===fa)){
+  const e=findControl(head,setFocusKey)||findControl(main,setFocusKey)||findControl(raw,setFocusKey);
+  if(e&&!e.disabled){e.focus({preventScroll:true});try{if(sel)e.setSelectionRange(sel[0],sel[1])}catch(x){}setFocusKey=""}}}
+// Display: theme and Last active live in this browser; the Region in tracker-machine.json.
+function radios(p,legend,name,opts,now,pick){const f=el("fieldset","set");f.append(el("legend",null,legend));
+ for(const[v,label,tip]of opts){const l=el("label"),c=el("input");c.type="radio";c.name=name;c.value=v;c.checked=v===now;c.title=tip;
+  c.dataset.fk="radio:"+name+":"+v;c.onchange=()=>pick(v);l.title=tip;l.append(c,label);f.append(l)}p.append(f)}
+function displaySection(p){p.append(el("h3","sg","Display"),sl("Theme and Last active are kept in this browser only."));
+ radios(p,"Theme","settheme",THEMES,theme,t=>{setTheme(t,true);renderSettings()});
+ radios(p,"Last active","settimefmt",TIMEFMTS,timeFmt,f=>setTimeFmt(f));
+ regionSection(p)}
 // Notifications (NOTE-01..03, D-01, D-16): the switch, the kinds and the mutes show the effective values of the list's
 // answer (what the notifier uses, D-12); the delay comes from the file.
 function notifySection(p,s,reg){const n=notifyOf(data),busy=cfgBusy,cfg=s.config;
- p.append(el("div","sg","Notifications"),sl("Takes effect at once"));
+ p.append(el("h3","sg","Notifications"),sl("Takes effect at once"));
  if(!n.windows)p.append(sl("Notifications show on Windows only. These settings are still saved."));
  const box=(label,on,fn)=>{const l=el("label"),c=el("input");c.type="checkbox";c.checked=on;if(busy)c.disabled=true;c.onchange=()=>fn(c.checked);l.append(c,label);return l};
  const kind=(k,v)=>{const now=notifyOf(data).kinds;now[k]=v;return cfgPost("/api/config",{key:"notify_kinds",value:{prompt:now.prompt,question:now.question}},"notify_kinds")};
- p.append(sb(box("Windows notifications",n.on,v=>cfgPost("/api/config",{key:"notify",value:v},"notify"))),
-  sb(el("span",null,"Notify when"),box("✋ a permission prompt",n.kinds.prompt,v=>kind("prompt",v)),box("❓ a question",n.kinds.question,v=>kind("question",v))));
+ p.append(sb(box("Windows notifications",n.on,v=>cfgPost("/api/config",{key:"notify",value:v},"notify"))));say(p,cfgMsg,"notify");
+ p.append(sb(el("span",null,"Notify when"),box("✋ a permission prompt",n.kinds.prompt,v=>kind("prompt",v)),box("❓ a question",n.kinds.question,v=>kind("question",v))));
+ say(p,cfgMsg,"notify_kinds");
  const d=sObj(s.defaults)&&typeof s.defaults.notify_after==="number"?String(s.defaults.notify_after):"",ai=reg(el("input"),"notify_after");
  ai.type="number";ai.setAttribute("aria-label","After seconds");if(d)ai.setAttribute("placeholder",d);
  ai.value=cfgDrafts.has("notify_after")?cfgDrafts.get("notify_after"):own(cfg,"notify_after")?String(cfg.notify_after):"";
  ai.oninput=()=>{cfgDrafts.set("notify_after",ai.value)};ai.onkeydown=e=>{if(e.key==="Enter"&&!e.isComposing){e.preventDefault();return saveAfter(ai.value)}};
  if(busy)ai.disabled=true;p.append(sb(el("span",null,"After"),ai,el("span",null,"seconds"),cbtn("Save",()=>saveAfter(ai.value),busy)));
+ say(p,cfgMsg,"notify_after");
  // Projects: the areas of the list in their order, then Others and Others (WSL), then muted names that match no area now
- p.append(sl("Projects"));
+ p.append(el("h4","sg","Projects"));
  const list=[...(data&&Array.isArray(data.areas)?data.areas:[]).filter(a=>sObj(a)&&typeof a.name==="string").map(a=>[a.env==="wsl"?"wsl":"windows",a.name,a.name+(a.env==="wsl"?" (WSL)":"")]),
   ["windows","","Others"],["wsl","","Others (WSL)"]],same=(env,name)=>a=>a.env===env&&areaKey(a.name)===areaKey(name);
  for(const m of n.mute.areas)if(!list.some(x=>same(x[0],x[1])(m)))list.push([m.env,m.name,m.name+(m.env==="wsl"?" (WSL)":"")+" (not a project area now)"]);
  for(const[env,name,label]of list){const on=n.mute.areas.some(same(env,name)),b=cbtn(on?"Muted":"Mute",()=>setAreaMute(env,name,!on),busy);
   b.setAttribute("aria-pressed",String(on));b.title=on?"No notifications for sessions in "+label+": click to get them again":"Stop notifications for sessions in "+label;
-  const r=sb(el("span",null,label),b);r.dataset.env=env;r.dataset.name=name;p.append(r)}
+  b.setAttribute("aria-label",(on?"Muted: ":"Mute ")+label);
+  const r=sb(el("span","rowname",label),b);r.dataset.env=env;r.dataset.name=name;p.append(r)}
  // Muted sessions: the session rows counted as muted (row id or a prev id listed, D-06), then listed ids of no row
  const sess=data?rowsOf(data).filter(i=>i.kind==="session"):[],rows=sess.filter(isMuted),known=new Set(sess.flatMap(idsOf)),
   stray=[...new Set(n.mute.sessions)].filter(x=>!known.has(x));
  if(!rows.length&&!stray.length)p.append(sl("Muted sessions: none"));
- else{p.append(sl("Muted sessions:"));
+ else{p.append(el("h4","sg","Muted sessions:"));
   for(const[id,label]of[...rows.map(i=>[i.id,i.name||i.id]),...stray.map(x=>[x,x])]){
-   const r=sb(el("span",null,label),cbtn("Unmute",()=>setSessionMute(id,false),busy));r.dataset.session=id;p.append(r)}}
- for(const k of NOTIFY_KEYS)if(cfgMsg.has(k)){const[t,e]=cfgMsg.get(k);p.append(sl(t,e))}}
-// Region (D-18): the phase 5 control, opened from here; the Resets never change it.
+   const b=cbtn("Unmute",()=>setSessionMute(id,false),busy);b.setAttribute("aria-label","Unmute "+label);
+   const r=sb(el("span","rowname",label),b);r.dataset.session=id;p.append(r)}}
+ say(p,cfgMsg,"notify_mute")}
+// Region (D-18): the phase 5 control, opened from here below the section; the Resets never change it.
 function regionSection(p){const why=ZONE===region?"":region===""?" (no Region set)":' (Region "'+region+'" is not a known zone)';
- p.append(el("div","sg","Region"),sl("Region of this machine: "+(region||"not set")),sl("Times on this page are in "+ZONE+why),
+ p.append(el("h4","sg","Region"),sl("Region of this machine: "+(region||"not set")),sl("Times on this page are in "+ZONE+why),
   sl("Kept in tracker-machine.json: Reset to last and Reset to default do not change it."),sb(cbtn("Change Region",()=>{openRegion();const r=$("#region");r.scrollIntoView({block:"center"});
    const i=r.querySelector("input");if(i){i.focus({preventScroll:true});i.select()}})))}
+// Server: restart and stop (issue #25); Stop asks first.
+function serverSection(p){p.append(el("h3","sg","Server"),sl("The local page server behind this page."));
+ for(const[label,fn,tip]of SERVER_ITEMS){const b=cbtn(label,fn);b.title=tip;p.append(sb(b),sl(tip+"."))}}
 // Every other key of tracker-config.json (D-15, D-16, D-40): the /api/config `keys` in their order, without the notify
-// keys (shown above) and without hubs and profiles (Connections only, even when an older file still holds a copy). When a
+// keys (Notifications) and without hubs and profiles (Connections only, even when an older file still holds a copy). When a
 // change takes effect was checked per key in the code: the notifier reads the config at every look; areas, ignore,
 // ask_patterns, ask_paragraphs, diff and exclude_areas are read on each refresh or push. Lookups use own properties only,
 // so keys such as constructor or __proto__ are plain keys.
 const KEY_EFFECT={notify:"at once",notify_after:"at once",notify_kinds:"at once",notify_mute:"at once",areas:"at the next refresh",
  exclude_areas:"at the next refresh",ignore:"at the next refresh",ask_patterns:"at the next refresh",ask_paragraphs:"at the next refresh",diff:"at the next refresh"};
+// Plain name and one line of explanation per key; the name in the file is shown beside them.
+const KEY_INFO={areas:["Project areas","Groups sessions by folder; the first project that holds a session's folder wins."],
+ exclude_areas:["Projects not sent to a hub","Names of projects whose sessions never leave this machine."],
+ ignore:["Folders to ignore","Sessions in folders that match these patterns are not tracked."],
+ ask_patterns:["Question patterns","A reply that matches one of these counts as ❓ asks you."],
+ ask_paragraphs:["Paragraphs checked for a question","How many of a reply's last paragraphs the patterns are tried on, 1 to 5."],
+ diff:["Diff command","What the diff button runs for a folder."]};
+const PROJECT_KEYS=["areas","exclude_areas"];
 const CONN_KEYS=["hubs","profiles"];
 const RESET_KEEPS=["areas","exclude_areas","ignore"];   // tracker.RESET_KEEPS: kept by Reset to default while exclude_areas or ignore is in use
 const own=(o,k)=>Object.prototype.hasOwnProperty.call(o,k);
 function keyEffect(k){return own(KEY_EFFECT,k)?"Takes effect "+KEY_EFFECT[k]:"Not used by the tracker"}
 function textRows(t){return Math.min(12,Math.max(2,String(t).split("\n").length))}
-function keyList(p,s,reg){const cfg=s.config,defs=sObj(s.defaults)?s.defaults:{},busy=cfgBusy,seen=new Set();
- const keys=(Array.isArray(s.keys)?s.keys:Object.keys(cfg)).filter(k=>typeof k==="string"&&!seen.has(k)&&!!seen.add(k)&&!NOTIFY_KEYS.includes(k)&&!CONN_KEYS.includes(k));
- if(keys.length)p.append(el("div","sg","Other settings"));
+// only: the keys to show; null: every other key.
+function keyList(p,s,reg,only){const cfg=s.config,defs=sObj(s.defaults)?s.defaults:{},busy=cfgBusy,seen=new Set();
+ const keys=(Array.isArray(s.keys)?s.keys:Object.keys(cfg)).filter(k=>typeof k==="string"&&!seen.has(k)&&!!seen.add(k)&&!NOTIFY_KEYS.includes(k)&&!CONN_KEYS.includes(k)&&
+  (only?only.includes(k):!PROJECT_KEYS.includes(k)));
  for(const k of keys){const b=el("div","kb"),inFile=own(cfg,k),v=inFile?cfg[k]:undefined,dv=own(defs,k)?defs[k]:undefined,t=typeof(inFile?v:dv);
-  const h=el("div");h.append(el("code",null,k)," · "+keyEffect(k));b.dataset.key=k;
-  b.append(h,el("div",null,"Default: "+(own(defs,k)?JSON.stringify(dv):"none (the key is left out)")));
-  if(!inFile)b.append(el("div",null,"Not in the file: the default is used."));
-  const row=el("div","sb"),draft=cfgDrafts.has(k)?cfgDrafts.get(k):null;
-  if(t==="boolean"){const l=el("label"),c=el("input");c.type="checkbox";c.checked=(inFile?v:dv)===true;c.setAttribute("aria-label",k);if(busy)c.disabled=true;
+  const info=own(KEY_INFO,k)?KEY_INFO[k]:[k,"A setting the tracker does not know; it is kept as it is."],id="set-key-"+k;
+  const h=el("div","small");h.append("In the file: ",el("code",null,k)," · "+keyEffect(k));b.dataset.key=k;
+  const row=el("div","sb fld"),draft=cfgDrafts.has(k)?cfgDrafts.get(k):null;let c,head;
+  if(t==="boolean"){head=el("div","fl",info[0]);const l=el("label");c=el("input");c.type="checkbox";c.checked=(inFile?v:dv)===true;c.setAttribute("aria-label",info[0]);if(busy)c.disabled=true;
    c.onchange=()=>cfgPost("/api/config",{key:k,value:c.checked},k);l.append(c,"On");row.append(l)}
-  else if(t==="number"){const i=reg(el("input"),"key:"+k);i.type="number";i.setAttribute("aria-label",k);if(!inFile&&dv!==undefined)i.setAttribute("placeholder",String(dv));
+  else if(t==="number"){const i=reg(el("input"),"key:"+k);i.type="number";head=labelFor(info[0],i,id);if(!inFile&&dv!==undefined)i.setAttribute("placeholder",String(dv));
    i.value=draft!=null?draft:inFile?String(v):"";i.oninput=()=>{cfgDrafts.set(k,i.value)};
    i.onkeydown=e=>{if(e.key==="Enter"&&!e.isComposing){e.preventDefault();return saveKey(k,i.value,"number")}};
    row.append(i,cbtn("Save",()=>saveKey(k,i.value,"number"),busy))}
-  else{const a=reg(el("textarea"),"key:"+k);a.setAttribute("aria-label",k);a.setAttribute("spellcheck","false");
+  else{const a=reg(el("textarea"),"key:"+k);head=labelFor(info[0],a,id);a.setAttribute("spellcheck","false");
    a.value=draft!=null?draft:inFile?JSON.stringify(v,null,2):"";a.rows=textRows(a.value);a.oninput=()=>{cfgDrafts.set(k,a.value)};
    row.append(a,cbtn("Save",()=>saveKey(k,a.value,"json"),busy))}
-  if(inFile){const r=cbtn("Remove",()=>removeKey(k),busy);r.title="Remove this key from the file, so its default is used";row.append(r)}
-  b.append(row);if(cfgMsg.has(k)){const[mt,me]=cfgMsg.get(k);b.append(sl(mt,me))}p.append(b)}}
+  b.append(head,el("div",null,info[1]),row,h,el("div","small","Default: "+(own(defs,k)?JSON.stringify(dv):"none (the key is left out)")));
+  if(!inFile)b.append(el("div","small","Not in the file: the default is used."));
+  if(inFile){const r=cbtn("Remove",()=>removeKey(k),busy);r.title="Remove this key from the file, so its default is used";
+   r.setAttribute("aria-label","Remove "+info[0]);row.append(r)}
+  say(b,cfgMsg,k);p.append(b)}}
 // A page-made refusal shows beside the key and posts nothing; the typed text stays until a 200.
 function saveKey(k,raw,kind){const s=String(raw==null?"":raw),t=s.trim();cfgDrafts.set(k,s);let value;
  const no=m=>{cfgMsg.set(k,[m,true]);renderSettings()};
@@ -1331,18 +1432,20 @@ function connOf(s){const c=sObj(s)?s.connections:null;if(!sObj(c))return null;co
  src=k=>own(f,k)&&(f[k]==="machine"||f[k]==="config")?f[k]:"";
  return{hubs:own(c,"hubs")?c.hubs:null,profiles:own(c,"profiles")?c.profiles:null,from:{hubs:src("hubs"),profiles:src("profiles")},
   problem:typeof c.problem==="string"?c.problem:""}}
-function connSection(p,s,reg){p.append(el("div","sg","Connections (never reset)"));const c=connOf(s),busy=cfgBusy;
+const CONN_NAMES={hubs:"Hubs as text",profiles:"Profiles as text"};
+function connSection(p,s,reg,k){p.append(el("h4","sg","Connections (never reset)"));const c=connOf(s),busy=cfgBusy;
  if(!c){p.append(sl("Not available: the page server sent no connection settings."));return}
  if(c.problem)p.append(sl(c.problem,true));
- for(const k of CONN_KEYS){const b=el("div","kb"),h=el("div"),f=c.from[k];b.dataset.conn=k;
-  h.append(el("code",null,k)," · "+(k==="hubs"?"Takes effect at the next push":"Takes effect after Restart server"));
-  b.append(h,el("div",null,f==="machine"?"Kept in tracker-machine.json: Reset to last and Reset to default do not change it.":
-   f==="config"?"Still read from tracker-config.json: the next save here or the next page server start moves it to tracker-machine.json.":"Not set."));
-  if(k==="hubs")b.append(el("div",null,"Hub setup is the guided way to join or leave a hub; hub tokens are kept in tracker-machine.json and never shown here."),
-   el("div",null,"Removing a hub here keeps its token; Leave hub in Hub setup removes both."));
-  const a=reg(el("textarea"),"conn:"+k);a.setAttribute("aria-label","Connections "+k);a.setAttribute("spellcheck","false");
-  a.value=connDrafts.has(k)?connDrafts.get(k):JSON.stringify(c[k]==null?[]:c[k],null,2);a.rows=textRows(a.value);a.oninput=()=>{connDrafts.set(k,a.value)};
-  b.append(sb(a,cbtn("Save",()=>saveConnection(k,a.value),busy)));if(connMsg.has(k)){const[mt,me]=connMsg.get(k);b.append(sl(mt,me))}p.append(b)}}
+ const b=el("div","kb"),f=c.from[k];b.dataset.conn=k;
+ const h=el("div","small");h.append("In the file: ",el("code",null,k)," · "+(k==="hubs"?"Takes effect at the next push":"Takes effect after Restart server"));
+ const a=reg(el("textarea"),"conn:"+k);a.setAttribute("spellcheck","false");
+ a.value=connDrafts.has(k)?connDrafts.get(k):JSON.stringify(c[k]==null?[]:c[k],null,2);a.rows=textRows(a.value);a.oninput=()=>{connDrafts.set(k,a.value)};
+ const row=el("div","sb fld");row.append(a,cbtn("Save",()=>saveConnection(k,a.value),busy));
+ b.append(labelFor(CONN_NAMES[k],a,"set-conn-"+k),row,h,el("div","small",f==="machine"?"Kept in tracker-machine.json: Reset to last and Reset to default do not change it.":
+  f==="config"?"Still read from tracker-config.json: the next save here or the next page server start moves it to tracker-machine.json.":"Not set."));
+ if(k==="hubs")b.append(el("div","small","Hub setup is the guided way to join or leave a hub; hub tokens are kept in tracker-machine.json and never shown here."),
+  el("div","small","Removing a hub here keeps its token; Leave hub in Hub setup removes both."));
+ say(b,connMsg,k);p.append(b)}
 function saveConnection(k,raw){const s=String(raw==null?"":raw);connDrafts.set(k,s);let value;
  try{value=JSON.parse(s.trim())}catch(e){connMsg.set(k,["Not valid JSON; nothing saved.",true]);renderSettings();return}
  return cfgPost("/api/connections",{key:k,value},k,true)}
@@ -1353,8 +1456,8 @@ function saveConnection(k,raw){const s=String(raw==null?"":raw);connDrafts.set(k
 function resetRow(p,s){const last=s.has_last===true,l=cbtn("Reset to last",()=>resetTo("last"),cfgBusy||!last),d=cbtn("Reset to default",()=>resetTo("default"),cfgBusy);
  l.title="Put back tracker-config.json as it was before the last change (tracker-config.json.last); asks first";
  d.title="Replace tracker-config.json with tracker-config.default.json; asks first. The Connections are kept";
- p.append(el("div","sg","Reset"));if(!last)p.append(sl("No last backup yet: the first change makes one."));
- p.append(sb(l,d));if(cfgMsg.has("reset")){const[mt,me]=cfgMsg.get("reset");p.append(sl(mt,me))}}
+ p.append(el("h4","sg","Reset"));if(!last)p.append(sl("No last backup yet: the first change makes one."));
+ p.append(sb(l,d));say(p,cfgMsg,"reset")}
 function resetText(to,s){if(to==="last")return"Put back the settings from before the last change? Reset to last again undoes it.";
  const kept="The hub link and the work profiles (Connections) are kept. Reset to last undoes it.";
  if(!sObj(s.config))return"Replace the settings with the defaults? The file that cannot be read becomes the last backup. "+kept;
@@ -1368,32 +1471,14 @@ async function resetTo(to){const s=sObj(cfgState)?cfgState:null;if(cfgBusy||!s||
  if(!confirm(resetText(to,s)))return;
  const a=await cfgPost("/api/config/reset",{to},"reset");
  if(a&&a.status===200&&a.j.ok===true){cfgDrafts.clear();renderSettings();load()}}
-// ⚙ Settings: one menu with the colour theme (current choice ticked) and the Server items (issue #25). Built like
-// repoMenu: a click elsewhere, scroll or blur closes it.
+// The colour theme (System follows the browser). ⚙ Settings opens the screen at once, or closes it when open.
 const THEMES=[["light","Light","Light theme"],["system","System","Follow the Windows light or dark setting"],["dark","Dark","Dark theme"]];
 let theme="system";
 function setTheme(t,save){const h=document.documentElement;if(t==="light"||t==="dark")h.dataset.theme=t;else{t="system";delete h.dataset.theme}
  if(save)try{t==="system"?localStorage.removeItem("theme"):localStorage.setItem("theme",t)}catch(e){}
  theme=t}
 setTheme(document.documentElement.dataset.theme,false);
-$("#settings").onclick=e=>{e.stopPropagation();const open=document.querySelector(".repomenu");closeMenu();if(open&&open.dataset.k==="settings")return;
- const m=el("div","repomenu"),b=$("#settings");m.dataset.k="settings";m.setAttribute("role","menu");m.append(el("div","hd","Theme"));
- for(const[t,label,tip]of THEMES){const x=el("button","btn",(t===theme?"✓ ":"\u2003")+label);x.dataset.t=t;x.title=tip;x.setAttribute("role","menuitemradio");
-  x.setAttribute("aria-checked",String(t===theme));x.onclick=ev=>{ev.stopPropagation();closeMenu();setTheme(t,true)};m.append(x)}
- m.append(el("div","hd","Last active"));
- for(const[f,label,tip]of TIMEFMTS){const x=el("button","btn",(f===timeFmt?"✓ ":"\u2003")+label);x.dataset.f=f;x.title=tip;x.setAttribute("role","menuitemradio");
-  x.setAttribute("aria-checked",String(f===timeFmt));x.onclick=ev=>{ev.stopPropagation();closeMenu();setTimeFmt(f)};m.append(x)}
- m.append(el("div","hd","Hubs"));
- {const x=el("button","btn"," Hub setup");x.title="Connect this machine to a hub, or make it one";x.setAttribute("role","menuitem");
-  x.onclick=ev=>{ev.stopPropagation();closeMenu();openSetup()};m.append(x)}
- m.append(el("div","hd","This machine"));
- {const x=el("button","btn","\u2003Settings");x.title="This machine's settings: notifications, project areas, the Region, every other setting, the Connections, and Reset";
-  x.setAttribute("role","menuitem");x.onclick=ev=>{ev.stopPropagation();closeMenu();openSettings()};m.append(x)}
- m.append(el("div","hd","Server"));
- for(const[label,fn,tip]of SERVER_ITEMS){const x=el("button","btn","\u2003"+label);x.title=tip;x.setAttribute("role","menuitem");
-  x.onclick=ev=>{ev.stopPropagation();closeMenu();fn()};m.append(x)}
- m.onclick=ev=>ev.stopPropagation();document.body.append(m);const r=b.getBoundingClientRect();
- m.style.top=Math.min(r.bottom+4,innerHeight-m.offsetHeight-8)+"px";m.style.left=Math.max(8,Math.min(r.right-m.offsetWidth,innerWidth-m.offsetWidth-8))+"px"};
+$("#settings").onclick=e=>{e.stopPropagation();closeMenu();if(settingsOpen)closeSettings();else openSettings()};
 try{$("#wsl").checked=localStorage.getItem("wsl")!=="0"}catch(e){$("#wsl").checked=true}
 $("#wsl").onchange=()=>{try{localStorage.setItem("wsl",$("#wsl").checked?"1":"0")}catch(e){}load();poll()};restoreState();load();poll();setInterval(()=>load(true),30000);
 document.addEventListener("visibilitychange",()=>{pressAt=0;if(document.hidden)closeMenu();else{load(true);poll()}});

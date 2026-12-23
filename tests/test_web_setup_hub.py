@@ -858,7 +858,7 @@ class JoinCodeList(SetupCase):
 
 ACCEPT_NOT_HUB = ("Only a hub accepts a pairing code: press Create hub on this machine first (if you just did, wait "
                   "for the restart), then paste the code again.")
-TURN_OFF = " Restart the page server (Settings > Restart server) to turn hub mode off."
+TURN_OFF = " Restart the page server (Settings > Server > Restart server) to turn hub mode off."
 ERROR = "error, see tracker.log"
 
 

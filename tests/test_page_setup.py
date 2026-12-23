@@ -148,8 +148,14 @@ function setupOf(h, hubs, extra) { return Object.assign({ run: RUN, hub: Object.
   check: "Test-NetConnection office-laptop -Port 47321", firewall: null, machines: [], problem: "" }, h || {}),
   hubs: hubs || [], codes: [], first_run: false, choice: null }, extra || {}); }
 function serveSetup(s) { route("/api/setup", () => Promise.resolve(answer(200, s))); }
-function menuItem(text) { box("settings").onclick(ev);
-  for (const e of document.body.walk()) if (e.tagName === "BUTTON" && e.textContent.trim() === text) return e; return null; }
+function navBtns() { return [...box("setnav").walk()].filter(e => e.tagName === "BUTTON"); }
+function navBtn(t) { return navBtns().find(b => b.textContent === t) || null; }
+// "Settings": the ⚙ button, freshly opened. "Hub setup": Settings at its Hubs section.
+function menuItem(text) {
+  if (text === "Settings") return { onclick: () => { if (settingsOpen) box("settings").onclick(ev); box("settings").onclick(ev); } };
+  if (text === "Hub setup") return { onclick: () => { if (!settingsOpen) box("settings").onclick(ev);
+    if (setSec === "hubs") showHubSetup(); else navBtn("Hubs").onclick(ev); } };
+  return navBtn(text); }
 async function openScreen(s) { if (!data) showSnap(snapOf()); serveSetup(s); const m = menuItem("Hub setup");
   if (!m) return false; m.onclick(ev); await settle(); return true; }
 function buttons(root) { const r = root || box("setup"); return [r, ...r.walk()].filter(e => e.tagName === "BUTTON"); }
@@ -325,7 +331,7 @@ class SetupMarkup(unittest.TestCase):
 
 # ---------------------------------------------------------------- the hub half of the screen
 PRODUCT_LINE = "Acme Guard runs the firewall here: no Windows rule is needed; run the check above"
-NOTE = "Hub mode changes after Settings > Restart server"
+NOTE = "Hub mode changes after Settings > Server > Restart server"
 KEEP_WARNING = "A restart turns hub mode off unless you press Create hub."
 STAYS_ON = "Hub mode stays on while machines are listed here: Remove them to stop being a hub."
 ACCEPT_NOT_HUB = ("Only a hub accepts a pairing code: press Create hub on this machine first (if you just did, wait "
@@ -712,7 +718,7 @@ return out;
 
 
 # ---------------------------------------------------------------- the sender half: Join hub (D-11, D-12, D-16)
-JOIN_MSG = "Copy this code and paste it into Add a machine on office-laptop (Settings > Hub setup) within 15 minutes."
+JOIN_MSG = "Copy this code and paste it into Add a machine on office-laptop (Settings > Hubs) within 15 minutes."
 LEFT = "Left office-laptop: this machine no longer sends to it."
 PROBE = ("Cannot use office-laptop as a hub (not reachable): check the name, that Hub setup on that machine says it "
          "is a hub, and run the check it shows. Nothing was stored.")
@@ -920,7 +926,7 @@ return out;
         self.assertEqual(r["token"], r["tok"])
         self.assertIs(r["hidden"], True)
         self.assertEqual(r["gets"], 0)
-        self.assertIn("Settings > Hub setup", r["toast"])
+        self.assertIn("Settings > Hubs", r["toast"])
         self.assertEqual(r["again"], {"hidden": True, "sent": 0})
 
     def test_create_and_join_open_the_screen(self):

@@ -53,7 +53,7 @@ REAL_PROBE = tp.probe_hub
 U = "http://office-laptop:47999"
 V = "http://home-desktop:47999"
 BAD_ADDRESS = "Not a hub address: type the computer name that Hub setup on the hub shows, or http://<name>:<port>."
-NO_MACHINE = ("This machine has no usable tracker-machine.json: restart the page server (Settings > Restart server), "
+NO_MACHINE = ("This machine has no usable tracker-machine.json: restart the page server (Settings > Server > Restart server), "
               "then try again.")
 
 
@@ -518,7 +518,7 @@ class Tracer(JoinCase):
         self.assertTrue(before <= created <= int(time.time()))
         self.assertEqual(answer["valid_until"], tp.utc_iso(created + th.PAIR_CODE_TTL))
         self.assertEqual(answer["message"], "Copy this code and paste it into Add a machine on 127.0.0.1 "
-                         f"(Settings > Hub setup) within {th.PAIR_CODE_TTL // 60} minutes.")
+                         f"(Settings > Hubs) within {th.PAIR_CODE_TTL // 60} minutes.")
         self.assertEqual(read_json(self.machine_file())["hubs"], [{"url": hub.url}])
         machine = read_json(self.machine_file())
         self.assertEqual(machine["hub_tokens"], {hub.url: token})

@@ -22,7 +22,7 @@ route("/api/sessions", () => Promise.resolve(answer(200, panelSnap("UTC")))); aw
 route("/api/timezone", o => Promise.resolve(okZone(JSON.parse(o.body).timezone)));
 serveSetup(setupOf()); route("/api/config", () => new Promise(() => {}));
 const item0 = menuItem("Settings"); item0.onclick(ev); await settle();
-btn("Change Region", box("settingsp")).onclick(ev);
+btn("Change Region", box("setmain")).onclick(ev);
 """
 
 
@@ -106,10 +106,10 @@ let scrolled = 0; box("region").scrollIntoView = () => { scrolled++; };
 // the settings file has not been read yet: the Region section is there all the same
 route("/api/config", () => new Promise(() => {}));
 menuItem("Settings").onclick(ev); await settle();
-const loading = !!btn("Change Region", box("settingsp"));
+const loading = !!btn("Change Region", box("setmain"));
 route("/api/config", () => Promise.resolve(answer(200, { run: RUN, config: null, problem: "cannot be read" })));
 box("settings").onclick(ev); menuItem("Settings").onclick(ev); await settle();
-const change = btn("Change Region", box("settingsp"));
+const change = btn("Change Region", box("setmain"));
 if (change) change.onclick(ev);
 return { gone, loading, broken: !!change, shown: box("region").hidden === false, scrolled };
 """, "Asia/Tokyo")
@@ -163,7 +163,7 @@ class ReadmeWording(unittest.TestCase):
             text = " ".join(f.read().split())
         self.assertNotIn("one that the hub answers connects as usual", text)
         self.assertIn("one that the hub accepts connects as usual", text)
-        self.assertNotIn("Settings ▾ > Region", text)
+        self.assertNotIn("Settings > Region", text)
 
 
 if __name__ == "__main__":

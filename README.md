@@ -111,7 +111,7 @@ About 10 minutes.
 5. **Open the page.** Double-click `sessions.cmd` in the clone. It starts the page server (no window stays
    open) and opens `http://127.0.0.1:47321/` in your browser, or the taskbar app once it is installed
    ([below](#notifications-and-the-taskbar-app-windows)). The server listens on `127.0.0.1` only
-   (unless you turn on [hub mode](#hub-mode)), uses about 25 MB, and runs until you sign out or choose **⚙ Settings ▾ > Stop server** on the page (**Restart server** there
+   (unless you turn on [hub mode](#hub-mode)), uses about 25 MB, and runs until you sign out or choose **⚙ Settings > Server > Stop server** on the page (**Restart server** there
    starts it again with the clone's current code). On a brand-new install the page first asks once: **Just this
    machine**, **Create hub** or **Join hub** ([Hubs (v2)](#hubs-v2)). If no page opens, see
    [Troubleshooting](#troubleshooting). In Claude Code, `/sessions` opens the page
@@ -245,7 +245,7 @@ python tracker.py uninstall            # remove the hook and the session command
   note, the last send to each hub, **Sync now**, **Check connection**). In a window at least 1236 pixels wide and 800
   pixels tall they stay in view while the sidebar scrolls; in a narrower or shorter one they scroll with the filters,
   below them. **Expand all** (it reads **Collapse all** while every shown row is open), the search box, the done / headless /
-  WSL boxes and **⚙ Settings ▾** stay in the bar above the list. Press **/** (when not typing in a box) or
+  WSL boxes and **⚙ Settings** stay in the bar above the list. Press **/** (when not typing in a box) or
   **Ctrl+E** to jump to the search box; **Esc** there clears it. In a normal Chrome tab Ctrl+E may go to the
   address bar instead, so use /.
   Ticking the **headless** checkbox also shows `claude -p` runs (Claude Code run by scripts, with no window) and the session IDs a
@@ -279,7 +279,7 @@ python tracker.py uninstall            # remove the hook and the session command
   the folder copies the session's resume command (not while it runs) and a click on the folder opens it in File Explorer; **diff**
   follows the folder. **Artifacts** shows ↗ and how many pages the session published; open the row for the links.
   **Last active** shows how long ago (default), the clock time, or both: click the column name, or choose in
-  **⚙ Settings ▾ > Last active** (saved in this browser). Past a day it always shows the date and time.
+  **⚙ Settings > Display > Last active** (saved in this browser). Past a day it always shows the date and time.
 - **Hide (🙈).** Point at a row and click the 🙈 after its name (or **🙈 Hide** in its details, shown when you click the row) to take it off the
   list: it leaves the counts, the cost totals and **Expand all** too. Tick **🙈 Hidden** in the sidebar to show the
   hidden rows, greyed, with 👁 to unhide one; **Unhide all** (in the **⋯** menu; asks first) shows them all again. Hidden rows are kept
@@ -334,14 +334,11 @@ python tracker.py uninstall            # remove the hook and the session command
   [docs/diff-provider.md](docs/diff-provider.md) works.
   On Windows the page watches each diff until its viewer closes: if the repo changed meanwhile (git-pushdiff
   then exits 3), a red box at the top of the page shows its warning until you dismiss it.
-- **⚙ Settings ▾** (in the bar above the list, after the checkboxes) opens one menu with the colour theme (Light,
-  System or Dark; the current one is ticked), what **Last active** shows, **Settings** (every setting of this
-  machine, see [Settings screen](#settings-screen)), **Hub setup** (connect machines:
-  [Hub mode](#hub-mode), [Hubs (v2)](#hubs-v2)), and the server's **Restart server** and
-  **Stop server**. **System** (the
-  default) follows the browser's light/dark mode, which by default is the Windows setting; Light or Dark is saved
-  in this browser only. Opening or closing a row slides its details, with no animation when Windows animation
-  effects are off.
+- **⚙ Settings** (in the bar above the list, after the checkboxes) opens the [Settings screen](#settings-screen):
+  the colour theme, **Last active**, notifications, projects, profiles, hubs ([Hub mode](#hub-mode),
+  [Hubs (v2)](#hubs-v2)) and the server's **Restart server** and **Stop server**. The theme **System** (the default)
+  follows the browser's light/dark mode, which by default is the Windows setting; Light or Dark is saved in this
+  browser only. Opening or closing a row slides its details, with no animation when Windows animation effects are off.
 - **Artifacts:** a row's details list the pages that session published on claude.ai, with Claude's own artifact
   tool or the claude-artifacts MCP server's publish tools, newest first, each with a small copy-link button. A page
   the same session deleted (`delete_artifact`) drops off.
@@ -353,17 +350,24 @@ python tracker.py uninstall            # remove the hook and the session command
 
 ### Settings screen
 
-- **The panel.** **⚙ Settings ▾ > Settings** opens a panel above the list with every setting of this machine's
-  `tracker-config.json` ([Project areas](#project-areas-optional)), so the file need not be edited by hand. It says
-  **Nothing here is sent to a hub.**: each machine has its own settings.
+- **The screen.** **⚙ Settings** opens one screen above the list, with its sections on the left (in a row above the
+  content in a narrow window). One section shows at a time. **Close**, **⚙ Settings** again or Escape closes it, and
+  asks first when something typed is not saved. It says **Nothing here is sent to a hub.**: each machine has its own
+  settings.
+- **Display**: the colour theme and **Last active**, both kept in this browser, and this machine's time zone with
+  **Change Region**, which opens the Region control ([This machine](#this-machine)). The Region is kept in
+  `tracker-machine.json`, which neither Reset changes.
 - **Notifications**: the switches and mutes of [Notifications](#notifications-and-the-taskbar-app-windows).
-- **Region**: this machine's time zone and **Change Region**, which opens the Region control
-  ([This machine](#this-machine)). The Region is kept in `tracker-machine.json`, which neither Reset changes.
-- **Every other key** shows its value, its default (from `tracker-config.default.json`) and when a change takes
-  effect: **at the next refresh**, or **Not used by the tracker** for a key the tracker does not know, which is kept
+- **Projects**: `areas` (**Project areas**) and `exclude_areas` (**Projects not sent to a hub**)
+  ([Project areas](#project-areas-optional)).
+- **Profiles** and **Hubs**: the Connections below; **⚙ Settings > Hubs** also holds Hub setup.
+- **Server**: **Restart server** and **Stop server** (which asks first).
+- **Advanced**: every other one, and the two Resets.
+- **Each setting** on the screen has a plain name, one line of explanation and its name in the file, and shows
+  its value, its default (from `tracker-config.default.json`) and when a change takes effect: **at the next refresh**, or **Not used by the tracker** for a key the tracker does not know, which is kept
   as it is. True or false and numbers have plain controls; lists and objects are edited as JSON in a box, with
   **Save**. **Remove** takes a key out of the file, so its default applies.
-- **Connections (never reset)**: `hubs` and `profiles`, kept in `tracker-machine.json`; see [Hubs (v2)](#hubs-v2)
+- **Connections (never reset)**: `hubs` (under **Hubs**) and `profiles` (under **Profiles**), kept in `tracker-machine.json`; see [Hubs (v2)](#hubs-v2)
   (Connections) and [Profiles](#profiles-optional). They are not among the keys above, and a `hubs` or `profiles`
   typed there is refused. Hub tokens are never shown on this screen.
 - **A refused value.** A value the tracker does not accept is refused with a message that names the key and the
@@ -461,8 +465,8 @@ One-time Windows setup (Windows 11 names; on Windows 10 these are Focus assist a
 3. Settings > System > Notifications must be on, with claude-session-tracker allowed.
 
 **Choose what notifies you.** These settings belong to this machine: each machine decides for itself, and they are
-never sent to a hub or taken from one. On the page, **⚙ Settings ▾ > Settings** shows them in its **Notifications**
-section ([Settings screen](#settings-screen)), which says **Takes effect at once**: every change counts within a
+never sent to a hub or taken from one. On the page, **⚙ Settings > Notifications** shows them
+([Settings screen](#settings-screen)), which says **Takes effect at once**: every change counts within a
 second, with no restart.
 - **Windows notifications**: all on or off (`notify`). Off: nothing notifies.
 - **Notify when**: **✋ a permission prompt** and **❓ a question**, each on or off (`notify_kinds`).
@@ -529,7 +533,7 @@ Notes:
 
 A profile is a Claude Code config folder that you use by setting `CLAUDE_CONFIG_DIR`, for example a work login
 in `$env:USERPROFILE\.claude-work` next to your personal `$env:USERPROFILE\.claude`. To track several, list them
-on the page under **⚙ Settings ▾ > Settings**, in the section **Connections (never reset)**, which keeps them in
+on the page under **⚙ Settings > Profiles**, under **Connections (never reset)**, which keeps them in
 `~/.claude/tracker-machine.json` (always the default folder, also when `CLAUDE_CONFIG_DIR` is set):
 
 ```json
@@ -575,11 +579,11 @@ zone as `"UTC"` on Windows (the system zone on Linux). `python tracker.py machin
 `--timezone Asia/Singapore` change them. A backup never copies this file itself: it writes only the id, label, time
 zone, `hubs` and `profiles` into `machines/<id>/machine-settings.json` ([Back up](#back-up-optional); never
 `hub_tokens` or `hub_pending`). Deleting the file gives this machine a new id. Deleting it also drops `hubs` and
-`profiles` here: copy them out first from **⚙ Settings ▾ > Settings**, **Connections (never reset)** (or read them
+`profiles` here: copy them out first from **⚙ Settings**, **Connections (never reset)** in **Profiles** and **Hubs** (or read them
 in that backup file), and save them there again afterwards. Never copy `machine-settings.json` onto another laptop:
 two machines would share one id.
 
-On the page, **⚙ Settings ▾ > Settings**, section **Region**, button **Change Region**, shows and changes the time zone
+On the page, **⚙ Settings > Display**, button **Change Region**, shows and changes the time zone
 (the Region): pick a zone from the list, type a country or a major city (`India`, `Delhi`, `Beijing`) or a zone name
 such as `Europe/London`, or press **Use this browser's zone**. A name that is not a zone, or one this browser cannot show, is
 refused and nothing is written. Every time on the page is shown in the Region, and the footer names it
@@ -672,8 +676,8 @@ Your own settings go in one file, `$env:USERPROFILE\.claude\tracker-config.json`
 
 **Not in this file any more: `hubs` and `profiles`.** The hub list (`hubs`, where this machine sends its sessions,
 see [Hubs (v2)](#hubs-v2)) and the work profiles (`profiles`, see [Profiles](#profiles-optional)) are no longer keys
-of this file: they live in this machine's `tracker-machine.json` and are changed under **⚙ Settings ▾ > Settings**,
-in the section **Connections (never reset)**. An older file that still holds them is moved once (see
+of this file: they live in this machine's `tracker-machine.json` and are changed under **⚙ Settings**, in the
+sections **Profiles** and **Hubs**. An older file that still holds them is moved once (see
 [Hubs (v2)](#hubs-v2)).
 
 **Let the tracker propose the areas.** It looks at the folders your past sessions ran in and proposes one area
@@ -726,7 +730,7 @@ It is what **Reset to default** on the [Settings screen](#settings-screen) write
 `areas`, `exclude_areas`, `ignore` and `diff`, are not in it, so Reset to default removes them, except that it keeps
 `areas`, `exclude_areas` and `ignore` unchanged while `exclude_areas` names an area or `ignore` holds a pattern (so
 the excluded projects and folders are still not sent to a hub); it also clears every mute. `hubs` and `profiles` are never in it and Reset to default keeps them, because
-they live in `tracker-machine.json`. The settings can also be changed on the page, in **⚙ Settings ▾ > Settings**,
+they live in `tracker-machine.json`. The settings can also be changed on the page, in **⚙ Settings**,
 and the tracker keeps the file as it was before its last change as `tracker-config.json.last` ([Files](#files)).
 
 ## Hubs (v2)
@@ -739,13 +743,13 @@ typed, only when you press it.
 
 ### Set up from the page
 
-The other machine must be a hub first: **Create hub** in **⚙ Settings ▾ > Hub setup** on its page ([Hub mode](#hub-mode)).
+The other machine must be a hub first: **Create hub** in **⚙ Settings > Hubs** on its page ([Hub mode](#hub-mode)).
 
-1. On this machine, choose **⚙ Settings ▾ > Hub setup**, type the hub's name as its Hub setup screen shows it
+1. On this machine, choose **⚙ Settings > Hubs**, type the hub's name as its Hub setup screen shows it
    (`office-laptop`, which means port 47321, or `http://office-laptop:47400` for another port) and press **Join hub**.
 2. The page checks that the hub answers, makes this machine's own token, adds the hub, starts sending at once with no
    restart, and shows a one-line pairing code with **Copy** and the line
-   `Copy this code and paste it into Add a machine on office-laptop (Settings > Hub setup) within 15 minutes.`
+   `Copy this code and paste it into Add a machine on office-laptop (Settings > Hubs) within 15 minutes.`
    Paste it into **Add a machine** on the hub.
 3. Until the hub accepts it, Hub setup shows `Waiting for office-laptop to accept this machine (code valid until hh:mm)`,
    then `Sending to office-laptop` with the last contact, and this machine's sessions show on the hub's `/all` within
@@ -798,7 +802,7 @@ and prints the exact command to run here:
 ```powershell
 python tracker.py hub --add http://office-laptop:47321 --token <token>
 ```
-and click **Restart server** once (Settings > Restart server), so the page server starts sending. The page server
+and click **Restart server** once (Settings > Server > Restart server), so the page server starts sending. The page server
 starts its push thread when a hub has a token at the moment it starts, or when Join hub on the page stores one.
 While that thread runs, later adds, removes and token changes apply within 30 s, with no restart. A hub added with
 `hub --add` while no push thread runs needs **Restart server** for the 30 s sending; **Sync now** uses a new hub at
@@ -837,8 +841,8 @@ the move is kept as `tracker-config.json.bak-<time>` and as `tracker-config.json
   it) is ignored: the value in `tracker-machine.json` counts, and `python tracker.py selftest` names the ignored copy.
 - `python tracker.py selftest` also says where each of the two is read from.
 
-**Connections (never reset).** **⚙ Settings ▾ > Settings** on the page has a section **Connections (never reset)**
-with `hubs` and `profiles` as JSON, each with **Save** and the line saying when a change counts: for `hubs`
+**Connections (never reset).** **⚙ Settings** on the page shows them under **Connections (never reset)**, in
+**Hubs** and **Profiles**, as JSON, each with **Save** and the line saying when a change counts: for `hubs`
 **Takes effect at the next push** (with no push thread running, **Restart server**, as after `hub --add`), for
 `profiles` **Takes effect after Restart server**.
 - Each shows where it is read from. One still in tracker-config.json says **Still read from tracker-config.json**
@@ -931,7 +935,7 @@ The examples use a hub named `office-laptop` and a second machine, "home desktop
 
 ### Set up from the page
 
-1. On the hub, choose **⚙ Settings ▾ > Hub setup** and press **Create hub**. The page server restarts in hub mode
+1. On the hub, choose **⚙ Settings > Hubs** (Hub setup) and press **Create hub**. The page server restarts in hub mode
    the same way as **Restart server** (refused while a diff viewer is open), and the page reloads and opens Hub
    setup again.
 2. Hub setup now shows the name the other machine types, `office-laptop` (`http://office-laptop:47400` when this
@@ -969,7 +973,7 @@ round. **Stop being a hub** clears the hub flag and restarts the page server the
 until you remove them, and while one is listed hub mode stays on:
 `Hub mode stays on while machines are listed here: Remove them to stop being a hub.`
 Remove never sets the hub flag, so it cannot undo an earlier **Stop being a hub**: removing the last machine of a
-running hub answers with `Restart the page server (Settings > Restart server) to turn hub mode off.` A machine that
+running hub answers with `Restart the page server (Settings > Server > Restart server) to turn hub mode off.` A machine that
 became a hub the old way (`hub-serve --add-machine`, no hub flag) and has no machines shows
 `A restart turns hub mode off unless you press Create hub.` with **Create hub** and **Restart server** buttons.
 
@@ -1002,8 +1006,8 @@ on the joining machine.
    python tracker.py hub --add http://office-laptop:47321 --token <token>
    ```
    and restart its page server once, as [Hubs (v2)](#hubs-v2) says.
-3. On the hub, choose **⚙ Settings ▾ > Restart server**. Until then its page shows
-   `Hub mode changes after Settings > Restart server`.
+3. On the hub, choose **⚙ Settings > Server > Restart server**. Until then its page shows
+   `Hub mode changes after Settings > Server > Restart server`.
 4. On the hub, set up the firewall rule with `install-hub.ps1` (**Firewall** below). Then, on the other machine, check that it reaches the hub by name; `TcpTestSucceeded : True` is a pass:
    ```powershell
    Test-NetConnection office-laptop -Port 47321
@@ -1335,7 +1339,7 @@ The restore below uses the default folder `$env:USERPROFILE\.claude`; with `CLAU
 
 Never copy `machine-settings.json` onto another laptop: two machines would then share one id, and a hub would mix
 or refuse their rows. On another laptop only read it: enter its `hubs` and `profiles` in
-**⚙ Settings ▾ > Settings**, **Connections (never reset)**, with each `dir` changed to that laptop's folders. The new
+**⚙ Settings**, **Profiles** and **Hubs**, with each `dir` changed to that laptop's folders. The new
 laptop gets its own id and backs up into a new `machines/<id>/` folder.
 
 A backup made before this version has no `machines` folder; restore it with the old two lines instead of steps 2, 3
@@ -1356,7 +1360,7 @@ python tracker.py install       # refreshes the commands and the hook (in every 
 python tracker.py wsl-setup <distro> <linux-user>   # only if you use WSL
 python tracker.py selftest
 ```
-Then restart the page server: choose **⚙ Settings ▾ > Restart server** on the page; the page reloads by itself when
+Then restart the page server: choose **⚙ Settings > Server > Restart server** on the page; the page reloads by itself when
 the new server answers. From a version before 1.10.0 use **Server ▾ > Restart server**; from one without that
 menu, press **Stop server** once and
 double-click `sessions.cmd` (or use the Start-menu shortcut). Open Claude Code sessions keep the old command text
@@ -1390,7 +1394,7 @@ To use another port than 47321, set it for your user:
 
 ## Uninstall
 
-1. Choose **⚙ Settings ▾ > Stop server** on the page.
+1. Choose **⚙ Settings > Server > Stop server** on the page.
 2. Run `python tracker.py uninstall`. It removes the `tracker.py hook` entries from `settings.json` (dated backup
    first) and the files `install` wrote, from `$env:USERPROFILE\.claude` or every profile folder, and keeps your
    other hooks, your own command files, `*.bak-*` backups, `session-cost` and the data files. When it names a
@@ -1455,7 +1459,7 @@ Check: `tracker.py hook` no longer appears in `settings.json`, and a new session
 | `~/.claude/restart.log` | Errors of the server that **Restart server** started (empty when it started fine) |
 | `~/.claude/notify-sent.json` | The notifications' state (what was shown, what is waiting), handed to the next run during a restart, then removed |
 | `~/.claude/session-cost/<id>.json` | Each session's cost, saved by the status-line script (created empty by `install` / `wsl-setup`) |
-| `~/.claude/tracker-config.json` | Your settings: `areas`, `ignore`, `diff`, `notify`, `notify_after`, `notify_kinds`, `notify_mute`, `ask_patterns`, `ask_paragraphs`, `exclude_areas` (all optional; shown and changed in **⚙ Settings ▾ > Settings**) |
+| `~/.claude/tracker-config.json` | Your settings: `areas`, `ignore`, `diff`, `notify`, `notify_after`, `notify_kinds`, `notify_mute`, `ask_patterns`, `ask_paragraphs`, `exclude_areas` (all optional; shown and changed in **⚙ Settings**) |
 | `~/.claude/tracker-config.json.last` | The settings as they were before the tracker's last change of `tracker-config.json`: a save, a mute or a Reset on the page, the one-time move of `hubs` and `profiles`, or `areas --suggest --write`. One copy, replaced at each change and only when something changed. **Reset to last** swaps the two files, so a second Reset to last undoes the first. The one-time move and the CLI's `areas --suggest --write` also keep a dated `tracker-config.json.bak-<time>` copy |
 | `~/.claude/tracker-machine.json` | This machine's id, label and time zone ([This machine](#this-machine)), `hub_tokens` ([Hubs (v2)](#hubs-v2)), the hub list `hubs` and the work profiles `profiles`; also `hub_pending` (a Join hub waiting for the hub: hub address, code creation time, expired, and `join_code` for a join code that got no answer; never the token), `setup_choice` (the first-start answer: single, create or join) and `new_install` (written once when the file is created: true when no tracker data file existed yet); created by the page server, `install`, `python tracker.py machine` or `hub --add`; backed up only in part, as `machines/<id>/machine-settings.json` (id, label, time zone, `hubs`, `profiles`; never `hub_tokens`, `hub_pending`, `setup_choice` or `new_install`), so deleting it drops `hubs` and `profiles` here (copy them from Connections (never reset) first) |
 | `~/.claude/tracker-hub.json` | [Hub mode](#hub-mode) only: the machines that may send here (label, SHA-256 of the token, the machine id it is bound to), the viewer key, the hub flag (`"hub": true`, set by Create hub, cleared by Stop being a hub) and pending join codes (label, SHA-256, creation time and a short ref, never the token; removed when used, cancelled or expired); written by `python tracker.py hub-serve` and by the page server (Create hub, Stop being a hub, Add a machine, Remove, Make a join code, Cancel and the bound id); never backed up; on Linux / WSL readable only by you |
@@ -1543,16 +1547,16 @@ opening a browser.
   clone; the second changed nothing. Try again in a minute.
 - **Page not reachable, or `sessions.cmd` opens nothing:** run `python tracker.py serve` in PowerShell to see
   the error (or look for `serve failed` in `tracker.log`). If port 47321 is in use, set `TRACKER_PORT`
-  ([Update](#update)). **⚙ Settings ▾ > Stop server** keeps it stopped until you start it again (or the next sign-in, with the
+  ([Update](#update)). **⚙ Settings > Server > Stop server** keeps it stopped until you start it again (or the next sign-in, with the
   Startup shortcut).
 - **`this machine has the same machine id as the hub` on a machine that sends to a hub, and its rows are not on `/all`:**
   its `~/.claude` was copied from the hub, `tracker-machine.json` included, so both have one id. The copy also holds the
   hub's own files, which would make that machine a second hub that accepts the real hub's tokens and viewer key. On
   that machine delete `tracker-machine.json`, `tracker-hub.json`, `tracker-hub-snapshots.json`, `tracker-hub.lock` and
-  `tracker-hub-exclude.txt` in `~/.claude` (the last three may not be there), then press **⚙ Settings ▾ > Restart
+  `tracker-hub-exclude.txt` in `~/.claude` (the last three may not be there), then press **⚙ Settings > Server > Restart
   server** on its page so it stops being a hub. `tracker-machine.json` also holds this machine's `hubs` and `profiles`.
   A backup made while the two machines shared one id went into one `machines/<id>/` folder, so its
-  `machine-settings.json` may be the hub's: copy them from **⚙ Settings ▾ > Settings**, **Connections (never reset)**, first,
+  `machine-settings.json` may be the hub's: copy them from **⚙ Settings**, **Connections (never reset)** in **Profiles** and **Hubs**, first,
   and save the profiles there again afterwards (the hub comes back with the `hub --add` or Join hub that follows).
   Then run the `python tracker.py hub --add ... --token ...` command from
   the hub again (or Join hub again on the page): it creates `tracker-machine.json` with a new id. The hub has not used up the token; if you no longer have it, remove the

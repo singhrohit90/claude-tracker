@@ -135,8 +135,14 @@ function setupOf(h, hubs, extra) { return Object.assign({ run: RUN, hub: Object.
   check: "Test-NetConnection office-laptop -Port 47999", firewall: null, machines: [], problem: "" }, h || {}),
   hubs: hubs || [], codes: [], first_run: false, choice: null }, extra || {}); }
 function serveSetup(s) { route("/api/setup", () => Promise.resolve(answer(200, s))); }
-function menuItem(text) { box("settings").onclick(ev);
-  for (const e of document.body.walk()) if (e.tagName === "BUTTON" && e.textContent.trim() === text) return e; return null; }
+function navBtns() { return [...box("setnav").walk()].filter(e => e.tagName === "BUTTON"); }
+function navBtn(t) { return navBtns().find(b => b.textContent === t) || null; }
+// "Settings": the ⚙ button, freshly opened. "Hub setup": Settings at its Hubs section.
+function menuItem(text) {
+  if (text === "Settings") return { onclick: () => { if (settingsOpen) box("settings").onclick(ev); box("settings").onclick(ev); } };
+  if (text === "Hub setup") return { onclick: () => { if (!settingsOpen) box("settings").onclick(ev);
+    if (setSec === "hubs") showHubSetup(); else navBtn("Hubs").onclick(ev); } };
+  return navBtn(text); }
 async function openScreen(s) { if (!data) showSnap(snapOf()); serveSetup(s); const m = menuItem("Hub setup");
   if (!m) return false; m.onclick(ev); await settle(); return true; }
 function buttons(root) { const r = root || box("setup"); return [r, ...r.walk()].filter(e => e.tagName === "BUTTON"); }
@@ -221,7 +227,14 @@ function serveConfig(state, onPost) { route("/api/config", opts => {
   if (opts && opts.method === "POST") { const b = JSON.parse(opts.body);
     return onPost ? onPost(b) : Promise.resolve(answer(200, { ok: true, message: b.key + " saved." })); }
   return Promise.resolve(answer(200, copyOf(typeof state === "function" ? state() : state))); }); }
-function sbox() { return box("settingsp"); }
+// the Settings screen's rebuilt content: its head, its sections and the hub list box
+function sbox() { const parts = ["sethead", "setmain", "setraw"].map(box);
+  return { get textContent() { return parts.map(p => p.textContent).join(""); }, get hidden() { return box("settingsp").hidden; },
+    get children() { return parts.flatMap(p => p.children); }, *walk() { for (const p of parts) { yield p; yield* p.walk(); } } }; }
+function secBox(k) { return box("setmain").children.find(c => c.dataset && c.dataset.sec === k) || null; }
+function inSec(k, e) { const s = secBox(k); return !!s && !!e && [...s.walk()].includes(e); }
+function shownSecs() { return box("setmain").children.filter(c => c.dataset && c.dataset.sec && !c.hidden).map(c => c.dataset.sec); }
+function labelOf(c) { const l = under().find(e => e.tagName === "LABEL" && c && e.htmlFor === c.id); return l ? l.textContent : null; }
 function sbtnIn(text) { return btn(text, sbox()); }
 function under() { return [...sbox().walk()]; }
 function check(label) { const l = under().find(e => e.tagName === "LABEL" && e.textContent.trim() === label);
@@ -669,8 +682,7 @@ out.sw = check("Windows notifications") ? check("Windows notifications").checked
 out.kinds = ["✋ a permission prompt", "❓ a question"].map(l => check(l) ? check(l).checked : null);
 out.after = afterBox() ? afterBox().value : null;
 out.projects = projects(); out.sessions = sessEntries(); out.htmls = htmls(sbox());
-const m = settingsMenu(), items = m ? [...m.walk()].filter(e => e.tagName === "BUTTON").map(e => e.textContent.trim()) : [];
-out.items = items;
+out.menu = !!settingsMenu(); out.items = navBtns().map(b => b.textContent);
 sbtnIn("Close").onclick(ev); out.closed = sbox().hidden;
 await fireEvery(30000); out.gets2 = getsOf("/api/config").length;
 return out;
@@ -680,8 +692,9 @@ return out;
         self.assertIs(r["hidden"], False)
         self.assertEqual(r["gets"], 1)
         text, at = r["text"], -1
-        for part in ("Settings", "Notifications", "Takes effect at once", "Windows notifications", "Notify when",
-                     "✋ a permission prompt", "❓ a question", "After", "seconds", "Projects", "Muted sessions", "Region"):
+        for part in ("Settings", "Display", "Theme", "Last active", "Region", "Notifications", "Takes effect at once",
+                     "Windows notifications", "Notify when", "✋ a permission prompt", "❓ a question", "After", "seconds",
+                     "Projects", "Muted sessions"):
             with self.subTest(part=part):
                 n = text.find(part, at + 1)
                 self.assertGreater(n, at, part + " missing or out of order")
@@ -695,8 +708,8 @@ return out;
         self.assertEqual(r["sessions"], [["e1", "session e1"], ["gone-id", "gone-id"]])
         self.assertNotIn("Windows only", text)
         self.assertEqual(r["htmls"], [])
-        self.assertIn("Hub setup", r["items"])
-        self.assertNotIn("Region", r["items"])   # reached through Settings only
+        self.assertIs(r["menu"], False)   # the screen opens at once: no menu first
+        self.assertEqual(r["items"], ["Display", "Notifications", "Projects", "Profiles", "Hubs", "Server", "Advanced"])
         self.assertIs(r["closed"], True)
         self.assertEqual(r["gets2"], 1)
 
@@ -1009,8 +1022,8 @@ return out;
         self.assertEqual(r["ctl"]["ask_patterns"][0], "TEXTAREA")
         self.assertEqual(r["remove"], {"areas": 1, "exclude_areas": 0, "ignore": 0, "ask_patterns": 0, "ask_paragraphs": 1,
                                        "diff": 0, "my_note": 1})
-        o = r["order"]
-        self.assertTrue(o[0] >= 0 and o[0] < o[1] < o[2] < o[3], o)
+        o = r["order"]   # Close sits at the top of the screen
+        self.assertTrue(0 <= o[3] < o[0] < o[1] < o[2], o)
 
     def test_save_refuse_remove_and_in_flight(self):
         """CFG-01, D-09, D-14 page side: Save posts the parsed value; a 400 message stays beside the key and the typed
@@ -1140,9 +1153,10 @@ serveConfig(cfgOf({ notify_after: 5, areas: AREAS_FX, ask_paragraphs: 2, my_note
 if (!await openSettingsPanel()) return { ok: false, why: "no Settings item in the menu" };
 if (!connBox("hubs")) return { ok: false, why: "no Connections section" };
 const head = headingEl("Connections (never reset)");
-const out = { ok: true, head: !!head, order: [walkOrder(keyBox("my_note")), walkOrder(head), walkOrder(connBox("hubs")), walkOrder(connBox("profiles")),
-  walkOrder(sbtnIn("Reset to last"))], hubs: connText("hubs"), profiles: connText("profiles"),
-  hubsCtl: [connCtl("hubs").attrs["aria-label"], connCtl("hubs").value], profilesCtl: connCtl("profiles").value,
+const out = { ok: true, head: !!head, where: [inSec("profiles", head), inSec("profiles", connBox("profiles")),
+  [...box("setraw").walk()].includes(connBox("hubs")), [...box("setraw").walk()].some(e => e.textContent === "Connections (never reset)")],
+  hubs: connText("hubs"), profiles: connText("profiles"),
+  hubsCtl: [labelOf(connCtl("hubs")), connCtl("hubs").value], profilesCtl: connCtl("profiles").value,
   hubsBtns: [inBox(connBox("hubs"), "Save").length, inBox(connBox("hubs"), "Remove").length],
   profilesBtns: [inBox(connBox("profiles"), "Save").length, inBox(connBox("profiles"), "Remove").length],
   secret: under().some(e => [e.textContent, e.value, e.title].some(v => String(v || "").includes(SECRET))),
@@ -1152,11 +1166,10 @@ return out;
 """)
         self.assertTrue(r["ok"], r.get("why"))
         self.assertTrue(r["head"])
-        o = r["order"]
-        self.assertTrue(0 <= o[0] < o[1] < o[2] < o[3] < o[4], o)
+        self.assertEqual(r["where"], [True, True, True, True])
         for s in ("hubs", "Takes effect at the next push", KEPT, HUB_SETUP_LINE, TOKEN_LINE):
             self.assertIn(s, r["hubs"])
-        self.assertEqual(r["hubsCtl"], ["Connections hubs", r["hubsJson"]])
+        self.assertEqual(r["hubsCtl"], ["Hubs as text", r["hubsJson"]])
         self.assertEqual(r["hubsBtns"], [1, 0])
         for s in ("profiles", "Takes effect after Restart server", STILL_CONFIG):
             self.assertIn(s, r["profiles"])
@@ -1175,7 +1188,7 @@ if (!await openSettingsPanel()) return { ok: false, why: "no Settings item in th
 if (!connBox("hubs")) return { ok: false, why: "no Connections section" };
 const prob = under().find(e => e.textContent === "Cannot read tracker-machine.json (not valid JSON)" && e.classList.contains("err"));
 return { ok: true, hubs: [connCtl("hubs").value, connText("hubs")], profiles: [connCtl("profiles").value, connText("profiles")],
-  order: [walkOrder(headingEl("Connections (never reset)")), walkOrder(prob), walkOrder(connBox("hubs"))] };
+  order: [walkOrder(headingEl("Connections (never reset)")), walkOrder(prob), walkOrder(connBox("profiles"))] };
 """)
         self.assertTrue(r["ok"], r.get("why"))
         self.assertEqual(r["hubs"][0], "[]")
@@ -1204,7 +1217,7 @@ for (const c of ["DELETE", null, "x", [1]]) {
   const s = cfgOf({ notify_after: 5 }); if (c === "DELETE") delete s.connections; else s.connections = c; serveConfig(s);
   let err = null; try { if (!settingsOpen) await openSettingsPanel(); else { await loadConfig(); await settle(); } } catch (e) { err = String(e); }
   out.missing.push({ err, head: !!headingEl("Connections (never reset)"), text: sbox().textContent.includes("Not available: the page server sent no connection settings."),
-    boxes: [!!connBox("hubs"), !!connBox("profiles")], areas: under().filter(e => e.tagName === "TEXTAREA" && String(e.attrs["aria-label"] || "").startsWith("Connections")).length });
+    boxes: [!!connBox("hubs"), !!connBox("profiles")], areas: under().filter(e => e.tagName === "TEXTAREA" && String(e.id || "").startsWith("set-conn-")).length });
 }
 for (const c of [{ hubs: 5, from: "x" }, { from: { hubs: "weird" }, problem: 7 }]) {
   serveConfig(cfgOf({ notify_after: 5 }, { connections: c }));
@@ -1475,14 +1488,108 @@ class SettingsMarkup(unittest.TestCase):
         self.assertTrue(has_attr(tag, "hidden"))
         at = html.index(tag)
         self.assertGreater(at, html.index("</header>"))
-        self.assertGreater(at, html.index('<div id="region"'))
-        self.assertLess(at, html.index('<main id="main">'))
+        for inside in ("region", "setup"):   # both boxes sit in the screen
+            self.assertLess(at, html.index('<div id="%s"' % inside))
+            self.assertLess(html.index('<div id="%s"' % inside), html.index('<main id="main">'))
         nav = (html.index('<nav id="side"'), html.index("</nav>"))
         self.assertFalse(nav[0] < at < nav[1])
         self.assertEqual(html.count("<script"), 2)
         title = re.search(r'title="([^"]*)"', tag_of(html, "button", "settings")).group(1)
         for word in ("Settings", "Hub setup"):
             self.assertIn(word, title)
+
+
+# ---------------------------------------------------------------- one screen with sections
+@unittest.skipUnless(NODE, "node is not installed")
+class Sections(unittest.TestCase):
+    def test_one_section_shows_and_the_button_toggles(self):
+        """⚙ opens the screen at once; the list on the left selects the one section shown; ⚙ again closes it."""
+        r = run_page(r"""
+serveRows(rowsSnap()); await load(); await settle();
+serveConfig(cfgOf({ notify_after: 5, areas: AREAS_FX }));
+box("settings").onclick(ev); await settle();
+const cur = () => navBtns().filter(b => b.getAttribute("aria-current") === "page").map(b => b.textContent);
+const out = { first: [shownSecs(), cur(), box("setraw").hidden, box("settings").getAttribute("aria-expanded")], steps: [] };
+for (const l of ["Notifications", "Projects", "Profiles", "Hubs", "Server", "Advanced"]) { navBtn(l).onclick(ev); await settle();
+  out.steps.push([shownSecs(), cur(), box("setraw").hidden]); }
+out.where = { exclude: inSec("projects", keyBox("exclude_areas")), ignore: inSec("advanced", keyBox("ignore")),
+  reset: inSec("advanced", sbtnIn("Reset to default")), stop: inSec("server", sbtnIn("Stop server")),
+  restart: inSec("server", sbtnIn("Restart server")), sw: inSec("notifications", check("Windows notifications")) };
+box("settings").onclick(ev);
+out.closed = [box("settingsp").hidden, box("settings").getAttribute("aria-expanded"), getsOf("/api/config").length];
+return out;
+""")
+        self.assertEqual(r["first"], [["display"], ["Display"], True, "true"])
+        for label, step in zip(("Notifications", "Projects", "Profiles", "Hubs", "Server", "Advanced"), r["steps"]):
+            self.assertEqual(step, [[label.lower()], [label], label != "Hubs"], label)
+        self.assertTrue(all(r["where"].values()), r["where"])
+        self.assertEqual(r["closed"], [True, "false", 1])   # selecting a section reads nothing again
+
+    def test_escape_closes_and_asks_about_typed_text(self):
+        """Escape closes the screen from inside it; typed and unsaved text is asked about; elsewhere Escape is left
+        alone."""
+        r = run_page(r"""
+serveRows(rowsSnap()); await load(); await settle();
+serveConfig(cfgOf({ notify_after: 5 }));
+let reply = false; const asked = []; globalThis.confirm = m => { asked.push(m); return reply; };
+const esc = t => settingsKey({ key: "Escape", target: t, preventDefault() {} });
+box("settings").onclick(ev); await settle();
+const out = {};
+esc(box("q")); out.other = box("settingsp").hidden;
+keyCtl("diff").value = "{"; keyCtl("diff").oninput();
+esc(document.body); out.kept = [box("settingsp").hidden, asked.slice(), keyCtl("diff").value];
+reply = true; esc(document.body); out.closed = box("settingsp").hidden;
+box("settings").onclick(ev); await settle(); out.draft = keyCtl("diff").value;
+asked.length = 0; esc(box("settings")); out.clean = [box("settingsp").hidden, asked.length];
+return out;
+""")
+        self.assertIs(r["other"], False)
+        self.assertEqual(r["kept"], [False, ["Close Settings without saving what you typed?"], "{"])
+        self.assertIs(r["closed"], True)
+        self.assertEqual(r["draft"], "")
+        self.assertEqual(r["clean"], [True, 0])
+
+    def test_a_redraw_keeps_section_focus_and_typing(self):
+        """A redraw (a changed list on the 30 s refresh) keeps the section shown, the typed text and the control with
+        the keyboard focus."""
+        r = run_page(r"""
+FakeEl.prototype.focus = function () { document.activeElement = this; };
+serveRows(rowsSnap()); await load(); await settle();
+serveConfig(cfgOf({ notify_after: 5 }));
+box("settings").onclick(ev); await settle();
+const out = { nav: document.activeElement === navBtn("Display") };
+navBtn("Advanced").onclick(ev);
+const a = keyCtl("diff"); a.value = '{"comm'; a.oninput(); a.focus();
+serveRows(rowsSnap({ notify: NOTIFY({ on: false }) })); await fireEvery(30000);
+const b = keyCtl("diff");
+out.after = [a !== b, b.value, document.activeElement === b, shownSecs()];
+const mute = projBtn("windows", "work"); mute.focus(); renderSettings();
+out.button = [mute !== projBtn("windows", "work"), document.activeElement === projBtn("windows", "work")];
+return out;
+""")
+        self.assertIs(r["nav"], True)
+        self.assertEqual(r["after"], [True, '{"comm', True, ["advanced"]])
+        self.assertEqual(r["button"], [True, True])
+
+    def test_hub_setup_is_read_only_while_hubs_shows(self):
+        """Hub setup is read on the first visit of Hubs and again on a return; no read runs while another section shows,
+        and the typed pairing box keeps its text."""
+        r = run_page(r"""
+serveRows(rowsSnap()); await load(); await settle();
+serveConfig(cfgOf({})); serveSetup(setupOf({ on: true, flag: true }));
+box("settings").onclick(ev); await settle(); await fireEvery(1000); fire(5000);
+const out = { before: posts("/api/setup").length };
+navBtn("Hubs").onclick(ev); await settle(); out.first = [posts("/api/setup").length, box("setup").hidden];
+field("Pairing code").value = "half typed";
+navBtn("Server").onclick(ev); await settle(); fire(5000); await settle();
+out.away = [posts("/api/setup").length, box("setup").hidden];
+navBtn("Hubs").onclick(ev); await settle(); out.back = [posts("/api/setup").length, field("Pairing code").value];
+return out;
+""")
+        self.assertEqual(r["before"], 0)
+        self.assertEqual(r["first"], [1, False])
+        self.assertEqual(r["away"], [1, True])
+        self.assertEqual(r["back"], [2, "half typed"])
 
 
 if __name__ == "__main__":

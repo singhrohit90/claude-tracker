@@ -262,7 +262,7 @@ function Invoke-HubSteps {
     & $py $tracker hub-serve
     if ($LASTEXITCODE -ne 0) { $script:HubExit = 1 }
     if ($wasOff -and $added -gt 0) {
-        Write-HubLine "Turn hub mode on: on the tracker page choose Settings > Restart server"
+        Write-HubLine "Turn hub mode on: on the tracker page choose Settings > Server > Restart server"
     }
 }
 
