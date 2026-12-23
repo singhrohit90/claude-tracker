@@ -34,7 +34,7 @@ class Places(unittest.TestCase):
                  "Bangalore": "Asia/Kolkata", "Nepal": "Asia/Kathmandu", "Kathmandu": "Asia/Kathmandu",
                  "Yangon": "Asia/Yangon", "Ho Chi Minh": "Asia/Ho_Chi_Minh", "Kyiv": "Europe/Kyiv",
                  "Beijing": "Asia/Shanghai", "Abu Dhabi": "Asia/Dubai", "San Francisco": "America/Los_Angeles",
-                 "Dhaka": "Asia/Dhaka", "Buenos Aires": "America/Buenos_Aires", "utc": "UTC",
+                 "Dhaka": "Asia/Dhaka", "Tokyo": "Asia/Tokyo", "utc": "UTC",
                  "Europe/London": "Europe/London", "Asia/Calcutta": "Asia/Calcutta"}
         r = tz.run_page(OPEN + "const typed = " + json.dumps(list(typed)) + r""";
 const out = [];
