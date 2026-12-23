@@ -375,8 +375,9 @@ class InstallProfiles(ProfileFolders):
                       '"<session id>"', park)
         self.assertIn(self.work.replace("\\", "/") + "/tracker/session-rules.md", park)
         park = self.read(self.personal, "commands", "park.md")
-        self.assertIn('- Resume: cd "<folder>"; claude --resume "<session id>"', park)
-        self.assertNotIn("CLAUDE_CONFIG_DIR", park)
+        self.assertIn('- Resume: Remove-Item Env:CLAUDE_CONFIG_DIR -ErrorAction SilentlyContinue; cd "<folder>"; '
+                      'claude --resume "<session id>"', park)
+        self.assertNotIn("$env:CLAUDE_CONFIG_DIR", park)
         lines = out.splitlines()
         first = (lambda s: next(i for i, x in enumerate(lines) if s in x))
         self.assertLess(first("profile personal"), first("profile work"))

@@ -238,7 +238,7 @@ return { cell: whenOf("r1"), sg: zoneClock(START, "Asia/Singapore"), own: ownClo
         self.assertEqual(kids[1]["id"], "livenote")
         self.assertEqual(len(kids), 3)
         self.assertEqual(kids[2]["cls"], "zonenote")
-        self.assertEqual(kids[2]["text"], " · times in Asia/Singapore")
+        self.assertEqual(kids[2]["text"], " · times in this machine's Region (Asia/Singapore)")
 
     def test_unusable_region_shows_utc_and_says_why(self):
         """D-03, D-04: an unknown, empty, missing or non-string Region shows UTC with a reason, never an exception."""
@@ -252,11 +252,11 @@ for (const v of vals) { const extra = { generated: GENERATED, groups: running("r
   out.push({ threw, cell: whenOf("r1"), note: noteText(), first: k ? k[0] : null }); }
 return { out, utc: zoneClock(START, "UTC"), own: ownClock(START) };
 """, "Asia/Tokyo")
-        notes = [" · times in UTC (Region \"Mars/Base\" is not a known zone)",
-                 " · times in UTC (Region \"America/Made_Up\" is not a known zone)",
-                 " · times in UTC (no Region set)", " · times in UTC (no Region set)", " · times in UTC (no Region set)",
-                 " · times in UTC (no Region set)", " · times in UTC (no Region set)", " · times in UTC (no Region set)",
-                 " · times in UTC", " · times in Asia/Tokyo"]
+        notes = [" · times in UTC (this machine\'s Region \"Mars/Base\" is not a known zone)",
+                 " · times in UTC (this machine\'s Region \"America/Made_Up\" is not a known zone)",
+                 " · times in UTC (this machine has no Region set)", " · times in UTC (this machine has no Region set)", " · times in UTC (this machine has no Region set)",
+                 " · times in UTC (this machine has no Region set)", " · times in UTC (this machine has no Region set)", " · times in UTC (this machine has no Region set)",
+                 " · times in this machine's Region (UTC)", " · times in this machine's Region (Asia/Tokyo)"]
         labels = ["Mars/Base", "America/Made_Up", "empty", "missing", "null", "42", "{}", "[]", "UTC", "Asia/Tokyo"]
         self.assertEqual(len(r["out"]), len(notes))
         for label, o, note in zip(labels, r["out"], notes):
@@ -404,7 +404,7 @@ return out;
         for v, o in zip(("<b>x</b>", long), r):
             with self.subTest(region=v[:12]):
                 self.assertIsNone(o["threw"])
-                self.assertEqual(o["note"], " · times in UTC (Region \"%s\" is not a known zone)" % v)
+                self.assertEqual(o["note"], " · times in UTC (this machine\'s Region \"%s\" is not a known zone)" % v)
                 self.assertEqual(o["cell"], "running, " + o["utc"])
                 self.assertFalse([h for h in o["htmls"] if v in h or "<b>" in h])
 
@@ -430,9 +430,9 @@ return { one, two, three: { note: noteText() } };
 """, "America/New_York")
         self.assertEqual(r["one"]["time"], r["one"]["sg"])
         self.assertNotEqual(r["one"]["sg"], r["one"]["own"])
-        self.assertEqual(r["two"]["note"], " · times in Asia/Singapore")
+        self.assertEqual(r["two"]["note"], " · times in this machine's Region (Asia/Singapore)")
         self.assertEqual(r["two"]["time"], r["two"]["sg"])
-        self.assertEqual(r["three"]["note"], " · times in Asia/Tokyo")
+        self.assertEqual(r["three"]["note"], " · times in this machine's Region (Asia/Tokyo)")
 
 
 # ---------------------------------------------------------------- CSS, pinning, docs
@@ -589,18 +589,18 @@ class RegionDocs(unittest.TestCase):
             changelog = f.read()
         self.assertIn("Region", self.section(readme, "## The page"))
         mine = self.section(readme, "### This machine")
-        for phrase in ("Settings ▾ > Region", "Use this browser's zone", "first page load", "nobody chose"):
+        for phrase in ("Settings ▾ > Settings", "Change Region", "Use this browser's zone", "first page load", "nobody chose"):
             with self.subTest(readme=phrase):
                 self.assertIn(phrase, mine)
         self.assertNotIn("Times are in the browser's time zone.", readme)
         hub = self.section(readme, "## Hub mode")
-        for phrase in ("viewing browser", "Hub: Asia/Singapore"):
+        for phrase in ("viewing browser", "hub's Region: Asia/Singapore"):
             with self.subTest(hub=phrase):
                 self.assertIn(phrase, hub)
         heads = [ln for ln in changelog.splitlines() if ln.startswith("## ")]
         self.assertEqual(heads[0], "## Unreleased")
         unreleased = self.section(changelog, "## Unreleased")
-        for phrase in ("Settings ▾ > Region", "first page load", "Hub: Asia/Singapore"):
+        for phrase in ("Change Region", "first page load", "hub's Region: Asia/Singapore"):
             with self.subTest(changelog=phrase):
                 self.assertIn(phrase, unreleased)
 
@@ -618,7 +618,9 @@ function rf() { return field("Region", regionBox()); }
 function rbtn(t) { return btn(t, regionBox()); }
 function zoneList() { const dl = [...regionBox().walk()].find(e => e.tagName === "DATALIST");
   return dl ? { id: dl.id, vals: [...dl.walk()].filter(e => e.tagName === "OPTION").map(e => e.value) } : null; }
-function openRegionPanel() { const m = menuItem("Region"); if (!m) return false; m.onclick(ev); return true; }
+function openRegionPanel() { route("/api/config", () => new Promise(() => {}));   // Settings, then Change Region
+  const m = menuItem("Settings"); if (!m) return false; m.onclick(ev); const c = btn("Change Region", box("settingsp"));
+  if (!c) return false; c.onclick(ev); box("settingsp").replaceChildren(); return true; }
 function tzPosts() { return posts("/api/timezone"); }
 function allText() { return [document.body, ...Object.values(__ids)].map(e => e.textContent).join("\n"); }
 """
@@ -654,7 +656,7 @@ return { ok: true, stored, n: c.length, method: c[0] && c[0][1].method, ct: c[0]
         self.assertTrue(r["token"])
         self.assertEqual(r["tok"], r["token"])
         self.assertEqual(r["body"], {"timezone": "Europe/London"})
-        self.assertEqual(r["note"], " · times in Europe/London")
+        self.assertEqual(r["note"], " · times in this machine's Region (Europe/London)")
         self.assertEqual(r["cell"], "running, " + r["want"])
         self.assertEqual(r["gets"], 0)
         self.assertEqual(r["reloads"], 0)
@@ -666,14 +668,16 @@ return { ok: true, stored, n: c.length, method: c[0] && c[0][1].method, ct: c[0]
         self.assertIn("Region of this machine: Europe/London", r["text"])
 
     def test_list_typed_and_browser_zone(self):
-        """TZ-03 ordering: the list is UTC then the browser's zones; a typed name or the browser's zone saves."""
+        """TZ-03 ordering: the list is UTC then the browser's zones (current names); a typed name or the browser's zone saves."""
         r = run_page(PANEL_FX + r"""
 route("/api/sessions", () => Promise.resolve(answer(200, panelSnap("Asia/Singapore")))); await load(); await settle();
 route("/api/timezone", o => Promise.resolve(okZone(JSON.parse(o.body).timezone)));
 const out = {};
 if (!openRegionPanel()) return { ok: false };
 const l = zoneList(); out.list = l && l.vals; out.listId = l && l.id; out.listAttr = rf().attrs.list; out.shown = rf().value;
-out.want = ["UTC", ...Intl.supportedValuesOf("timeZone").filter(z => z !== "UTC")];
+const NOW_NAMED = { "Asia/Calcutta": "Asia/Kolkata", "Asia/Katmandu": "Asia/Kathmandu", "Asia/Rangoon": "Asia/Yangon",
+  "Asia/Saigon": "Asia/Ho_Chi_Minh", "Europe/Kiev": "Europe/Kyiv" };
+out.want = ["UTC", ...Intl.supportedValuesOf("timeZone").filter(z => z !== "UTC").map(z => NOW_NAMED[z] || z)];
 out.lines = regionBox().textContent;
 await rbtn("Use this browser's zone").onclick(); await settle();
 rf().value = "  Europe/London  ";
@@ -750,7 +754,7 @@ out.tries = tries; out.ok = true; return out;
                 self.assertEqual(t[name]["note"], start["note"])
                 self.assertEqual(t[name]["cell"], start["cell"])
         self.assertEqual(t["bad"]["n"], 1)
-        self.assertEqual(t["made"]["note"], " · times in UTC (Region \"Area/Made_Up\" is not a known zone)")
+        self.assertEqual(t["made"]["note"], " · times in UTC (this machine\'s Region \"Area/Made_Up\" is not a known zone)")
         self.assertEqual(t["made"]["cell"], "running, " + r["utc"])
         self.assertEqual(r["busy"], {"save": True, "use": True})
         self.assertEqual(r["during"], 1)
@@ -802,8 +806,8 @@ route("/api/sessions", () => Promise.resolve(answer(200, panelSnap("Asia/Singapo
 return { ok: true, held, later: noteText() };
 """, "UTC")
         self.assertTrue(a["ok"])
-        self.assertEqual(a["held"], " · times in Europe/London")
-        self.assertEqual(a["later"], " · times in Asia/Singapore")
+        self.assertEqual(a["held"], " · times in this machine's Region (Europe/London)")
+        self.assertEqual(a["later"], " · times in this machine's Region (Asia/Singapore)")
         b = run_page(PANEL_FX + r"""
 const hubs = () => [{ address: "http://office-laptop:47999", host: "office-laptop", state: "waiting", valid_until: isoIn(900) }];
 const valid = () => { const m = /code valid until ([^)]*)\)/.exec(screen()); return m && m[1]; };
@@ -836,7 +840,7 @@ out.keys = Object.keys(st).filter(k => /zone|region/i.test(k)); out.ok = true; r
 """, "Asia/Tokyo")
         self.assertTrue(r["ok"])
         self.assertEqual(r["posts"], 0)
-        self.assertEqual(r["note"], " · times in UTC")
+        self.assertEqual(r["note"], " · times in this machine's Region (UTC)")
         self.assertTrue(r["use"])
         self.assertEqual(r["writes"], [])
         self.assertEqual(r["keys"], [])
@@ -899,7 +903,7 @@ return { n: tzPosts().length, note: noteText() };
                              'route("/api/sessions", () => Promise.resolve(answer(200, panelSnap("UTC", { timezone_set: false }))));\n'
                              + tail, "Asia/Tokyo")
                 self.assertEqual(r["n"], 0)
-                self.assertEqual(r["note"], " · times in UTC")
+                self.assertEqual(r["note"], " · times in this machine's Region (UTC)")
 
     def test_seed_answer_shows_at_once_or_changes_nothing(self):
         """D-23: a 200 seed re-renders at once with no message; a refused or failed seed changes nothing on screen."""
@@ -918,7 +922,7 @@ return { ok: true, pending, note: noteText(), cell: whenOf("r1"), want: zoneCloc
 """, "Asia/Tokyo")
         self.assertTrue(a["ok"])
         self.assertEqual(a["pending"], {"save": True, "use": True})
-        self.assertEqual(a["note"], " · times in Asia/Tokyo")
+        self.assertEqual(a["note"], " · times in this machine's Region (Asia/Tokyo)")
         self.assertEqual(a["cell"], "running, " + a["want"])
         self.assertEqual(a["gets"], 0)
         self.assertEqual(a["reloads"], 0)
@@ -938,7 +942,7 @@ return { note: noteText(), cell: whenOf("r1"), want: zoneClock(START, "UTC"), ro
   banner: box("banner").classList.contains("show"), said: allText().includes(ALREADY) || allText().includes(BAD_ZONE),
   hidden: box("region").hidden };
 """ % ans, "Asia/Tokyo")
-                self.assertEqual(b["note"], " · times in UTC")
+                self.assertEqual(b["note"], " · times in this machine's Region (UTC)")
                 self.assertEqual(b["cell"], "running, " + b["want"])
                 self.assertEqual(b["rows"], [b["cell"], b["cell"]])
                 self.assertFalse(b["banner"])
@@ -948,7 +952,7 @@ return { note: noteText(), cell: whenOf("r1"), want: zoneClock(START, "UTC"), ro
 
 class RegionMarkup(unittest.TestCase):
     def test_panel_in_the_body_and_menu_title(self):
-        """D-16: the panel sits between the header and the list, outside the sidebar, and the Settings title names it."""
+        """D-16: the panel sits between the header and the list, outside the sidebar; the menu has no Region of its own."""
         page = page_text()
         tag = tag_of(page, "div", "region")
         self.assertIsNotNone(tag)
@@ -960,4 +964,4 @@ class RegionMarkup(unittest.TestCase):
         if nav:
             self.assertFalse(nav.start() < at < nav.end())
         self.assertEqual(page.count("<script"), 2)
-        self.assertIn("Region", tag_of(page, "button", "settings"))
+        self.assertNotIn("Region", tag_of(page, "button", "settings"))

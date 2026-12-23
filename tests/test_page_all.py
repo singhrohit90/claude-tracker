@@ -686,7 +686,7 @@ class Robustness(unittest.TestCase):
           const foot = texts("main", "foot"); route("/api/all", async () => answer(500)); await load();
           return [foot, banner(), names().length, Intl.DateTimeFormat().resolvedOptions().timeZone]""")
         zone = r[3]
-        self.assertEqual(r[:3], [["times in " + (zone or "this browser's zone") + " · refreshes every 30 s"],
+        self.assertEqual(r[:3], [["times in your browser's zone" + (" (%s)" % zone if zone else "") + " · refreshes every 30 s"],
                                  [False, "Hub not reachable"], 4])
 
 

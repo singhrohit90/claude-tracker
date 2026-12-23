@@ -570,6 +570,9 @@ class LiveProfiles(Base):
         self.assertIn("asks  n33: Shall I push?", out.getvalue())
 
 
+CLEAR = "Remove-Item Env:CLAUDE_CONFIG_DIR -ErrorAction SilentlyContinue; "
+
+
 class ResumePrefix(Base):
     def resume(self, sid, **kw):
         return {r["id"]: tracker.resume_cmd(r) for r in self.rows(**kw)}[sid]
@@ -582,7 +585,66 @@ class ResumePrefix(Base):
         self.two()
         self.assertEqual(self.resume("prof-w1"),
                          f'$env:CLAUDE_CONFIG_DIR = "{self.work}"; cd "{self.tmp}"; claude --resume "prof-w1"')
+        self.assertEqual(self.resume("prof-p1"), CLEAR + f'cd "{self.tmp}"; claude --resume "prof-p1"')
+
+    def test_a_default_row_without_a_folder_to_change_to_is_cleared_too(self):
+        self.two()
+        self.events(self.personal, start("prof-p2", 0, cwd=""), end("prof-p2", 5))
+        self.convo(self.personal, "prof-p2")
+        self.assertEqual(self.resume("prof-p2"), CLEAR + 'claude --resume "prof-p2"')
+
+    def test_only_the_default_folder_configured_is_cleared_too(self):
+        self.config(profiles=[{"dir": self.personal, "label": "personal"}])
+        self.events(self.personal, start("prof-p1", 0, cwd=self.tmp), end("prof-p1", 5))
+        self.convo(self.personal, "prof-p1")
+        self.assertEqual(self.resume("prof-p1"), CLEAR + f'cd "{self.tmp}"; claude --resume "prof-p1"')
+
+    def test_without_profiles_the_default_folder_gets_no_prefix(self):
+        self.events(self.personal, start("prof-p1", 0, cwd=self.tmp), end("prof-p1", 5))
+        self.convo(self.personal, "prof-p1")
         self.assertEqual(self.resume("prof-p1"), f'cd "{self.tmp}"; claude --resume "prof-p1"')
+
+    def test_the_list_the_phone_view_and_the_page_show_the_cleared_command(self):
+        self.two()
+        self.events(self.personal, start("prof-p1", 0, cwd=self.tmp), end("prof-p1", 5))
+        self.intents(self.personal, intent("prof-p1", 4, "park"))
+        self.convo(self.personal, "prof-p1")
+        want = CLEAR + f'cd "{self.tmp}"; claude --resume "prof-p1"'
+        out = self.run_cli("list")
+        self.assertEqual(out.returncode, 0, out.stderr)
+        self.assertIn("resume: " + want, out.stdout)
+        groups = tracker.phone_groups(self.rows(show_all=False), comments={})
+        self.assertEqual([i["resume"] for _, items in groups for i in items], [want])
+        self.assertIn("`" + want + "`", tracker.phone_markdown(groups))
+        import tracker_web
+        snap = tracker_web.snapshot(True, False, local=False)
+        self.assertEqual([i["resume"] for g in snap["groups"].values() for i in g], [want])
+
+    def legacy(self, *rows):
+        write_json(os.path.join(self.personal, "tracker-legacy.json"), list(rows))
+        return {l["name"]: tracker.legacy_resume(l) for l in self.collect()[1]}
+
+    def test_a_legacy_row_uses_the_folder_its_conversation_is_saved_in(self):
+        self.two()
+        self.convo(self.work, "prof-lw")
+        self.convo(self.personal, "prof-lp")
+        got = self.legacy({"name": "lw", "session_id": "prof-lw", "cwd": self.tmp},
+                          {"name": "lp", "session_id": "prof-lp", "cwd": self.tmp},
+                          {"name": "gone", "session_id": "prof-lg", "cwd": self.tmp},
+                          {"name": "named only", "cwd": ""})
+        self.assertEqual(got, {
+            "lw": f'$env:CLAUDE_CONFIG_DIR = "{self.work}"; cd "{self.tmp}"; claude --resume "prof-lw"',
+            "lp": CLEAR + f'cd "{self.tmp}"; claude --resume "prof-lp"',
+            "gone": CLEAR + f'cd "{self.tmp}"; claude --resume "prof-lg"',
+            "named only": CLEAR + 'claude --resume "named only"'})
+        import tracker_web
+        snap = tracker_web.snapshot(True, False, local=False)
+        self.assertEqual({o["name"]: o["resume"] for o in snap["legacy"]}, got)
+
+    def test_a_legacy_row_without_profiles_keeps_todays_command(self):
+        self.convo(self.personal, "prof-lp")
+        self.assertEqual(self.legacy({"name": "lp", "session_id": "prof-lp", "cwd": self.tmp}),
+                         {"lp": f'cd "{self.tmp}"; claude --resume "prof-lp"'})
 
     def test_one_configured_non_default_profile_also_gets_the_prefix(self):
         self.events(self.work, start("prof-w1", 0, cwd=self.tmp), end("prof-w1", 5))
@@ -662,7 +724,7 @@ class WorkShell(Base):
         cmds = {r["id"]: tracker.resume_cmd(r) for r in self.rows()}
         self.assertEqual(cmds["prof-w1"],
                          f'$env:CLAUDE_CONFIG_DIR = "{self.work}"; cd "{self.tmp}"; claude --resume "prof-w1"')
-        self.assertEqual(cmds["prof-p1"], f'cd "{self.tmp}"; claude --resume "prof-p1"')
+        self.assertEqual(cmds["prof-p1"], CLEAR + f'cd "{self.tmp}"; claude --resume "prof-p1"')
 
     def test_list_in_a_work_shell_prints_the_prefix(self):
         self.two()

@@ -422,8 +422,8 @@ function render(){if(!data)return;const list=blocks(data),out=[],zc=new Map(),do
   for(const x of hits)shownKeys.push(rowKey(x.b,x.r));
   s.append(groupHead(s,g,head+" ("+(hits.length<rows.length?hits.length+" of ":"")+rows.length+")",hits),box);out.push(s)}
  const at=date(data.generated),hub=me?str(me.timezone):"";
- out.push(el("div","foot",(at?"Updated "+at.toLocaleTimeString()+" · ":"")+"times in "+(viewerZone()||"this browser's zone")
-  +(hub?" · Hub: "+hub:"")+" · refreshes every 30 s"));
+ out.push(el("div","foot",(at?"Updated "+at.toLocaleTimeString()+" · ":"")+"times in your browser's zone"+(viewerZone()?" ("+viewerZone()+")":"")
+  +(hub?" · hub's Region: "+hub:"")+" · refreshes every 30 s"));
  $("#main").replaceChildren(...out);expLabel();if(focusNow)focusNow.focus({preventScroll:true})}
 // The viewer key was turned into a cookie when this page was served: take it out of the address bar.
 function dropKey(){const p=new URLSearchParams(location.search);if(!p.has("key"))return;p.delete("key");const rest=p.toString();

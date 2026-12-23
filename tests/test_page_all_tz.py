@@ -267,7 +267,7 @@ class AllZoneSlice(unittest.TestCase):
             title: whenTitle(l), zclock: zclock(AT, "America/New_York"), hmL: zhm(AT, "Europe/London"),
             fullNY: zfull(AT, "America/New_York"), fullL: zfull(AT, "Europe/London"), off: zoff(AT, "Europe/London"),
             numNY: num(AT, "America/New_York"), numL: num(AT, "Europe/London") }""", ny)
-        self.assertEqual(r["foot"], r["updated"] + " · times in America/New_York · Hub: Asia/Singapore · refreshes every 30 s")
+        self.assertEqual(r["foot"], r["updated"] + " · times in your browser's zone (America/New_York) · hub's Region: Asia/Singapore · refreshes every 30 s")
         self.assertEqual(r["cell"], r["zclock"] + " · " + r["hmL"] + " London")
         self.assertEqual(r["sender"], " · " + r["hmL"] + " London")
         self.assertEqual(r["kids"], [r["zclock"], "sender"])
@@ -282,8 +282,8 @@ class AllZoneSlice(unittest.TestCase):
           return { zone: z, foot: foot(), cell: whenText(l), sender: senderOf(l), zclock: zclock(AT, z), num: num(AT, z) }"""
         sg, ny = run_page(body, "Asia/Singapore"), run_page(body, "America/New_York")
         self.assertEqual((sg["zone"], ny["zone"]), ("Asia/Singapore", "America/New_York"))
-        self.assertIn(" · times in Asia/Singapore · Hub: Asia/Singapore · ", sg["foot"])
-        self.assertIn(" · times in America/New_York · Hub: Asia/Singapore · ", ny["foot"])
+        self.assertIn(" · times in your browser's zone (Asia/Singapore) · hub's Region: Asia/Singapore · ", sg["foot"])
+        self.assertIn(" · times in your browser's zone (America/New_York) · hub's Region: Asia/Singapore · ", ny["foot"])
         self.assertNotEqual(sg["foot"], ny["foot"])
         self.assertTrue(sg["cell"].startswith(sg["zclock"]), sg["cell"])
         self.assertTrue(ny["cell"].startswith(ny["zclock"]), ny["cell"])
@@ -427,7 +427,7 @@ class AllViewerTimes(unittest.TestCase):
                 r = run_page(body, tz)
                 self.assertEqual(r["cell"], r["zclock"])
                 self.assertEqual(r["num"], want)
-                self.assertIn(" · times in " + tz + " · ", r["foot"])
+                self.assertIn(" · times in your browser's zone (" + tz + ") · ", r["foot"])
 
     def test_daylight_saving_in_the_viewer_zone(self):
         r = run_page("""
@@ -657,8 +657,8 @@ class AllZoneFooter(unittest.TestCase):
             [mk("Asia/Tokyo"), Object.assign(own("spare laptop", []), { id: "x2", timezone: "UTC" })]];
           const outs = []; for (const c of cases) { give(c); await load(); outs.push(foot()); }
           return { outs, updated: updated("America/New_York") }""", "America/New_York")
-        plain = r["updated"] + " · times in America/New_York · refreshes every 30 s"
-        two = r["updated"] + " · times in America/New_York · Hub: Asia/Tokyo · refreshes every 30 s"
+        plain = r["updated"] + " · times in your browser's zone (America/New_York) · refreshes every 30 s"
+        two = r["updated"] + " · times in your browser's zone (America/New_York) · hub's Region: Asia/Tokyo · refreshes every 30 s"
         self.assertEqual(r["outs"], [plain] * 7 + [two])
 
     def test_zone_text_is_text(self):
@@ -669,8 +669,8 @@ class AllZoneFooter(unittest.TestCase):
             give([own("home desktop", [], { timezone: z })]); await load();
             out[k] = { foot: foot(), htmls: htmls(box("main")), tags: tagsOf() }; }
           return out""", "Asia/Singapore")
-        self.assertIn(" · Hub: <b>x</b> · ", r["markup"]["foot"])
-        self.assertIn(" · Hub: " + "A" * 300 + " · ", r["long"]["foot"])
+        self.assertIn(" · hub's Region: <b>x</b> · ", r["markup"]["foot"])
+        self.assertIn(" · hub's Region: " + "A" * 300 + " · ", r["long"]["foot"])
         allowed = {"B", "BUTTON", "DIV", "H2", "INPUT", "LABEL", "SECTION", "SPAN"}
         for k in ("markup", "long"):
             self.assertEqual(r[k]["htmls"], [])
@@ -685,7 +685,7 @@ class AllZoneFooter(unittest.TestCase):
           return { err, foot: foot(), n: lines().length, senders: lines().map(l => senderOf(l)), updated: updated("Europe/London") }""",
                      "Europe/London")
         self.assertIsNone(r["err"])
-        self.assertEqual(r["foot"], r["updated"] + " · times in this browser's zone · Hub: UTC · refreshes every 30 s")
+        self.assertEqual(r["foot"], r["updated"] + " · times in your browser's zone · hub's Region: UTC · refreshes every 30 s")
         self.assertEqual(r["n"], 4)
         self.assertEqual(r["senders"], [None] * 4)
 
@@ -693,8 +693,8 @@ class AllZoneFooter(unittest.TestCase):
         r = run_page("""
           give([own("home desktop", [], { timezone: "Asia/Singapore" })]); await load(); const one = foot();
           give([]); await load(); return { one, two: foot(), updated: updated("UTC") }""", "UTC")
-        self.assertEqual(r["one"], r["updated"] + " · times in UTC · Hub: Asia/Singapore · refreshes every 30 s")
-        self.assertEqual(r["two"], r["updated"] + " · times in UTC · refreshes every 30 s")
+        self.assertEqual(r["one"], r["updated"] + " · times in your browser's zone (UTC) · hub's Region: Asia/Singapore · refreshes every 30 s")
+        self.assertEqual(r["two"], r["updated"] + " · times in your browser's zone (UTC) · refreshes every 30 s")
 
     def test_poll_order_and_recompute(self):
         r = run_page("""
@@ -705,9 +705,9 @@ class AllZoneFooter(unittest.TestCase):
           const first = foot(), before = gets().length;
           give([own("home desktop", [], { timezone: "UTC" })]); await poll(); await settle();
           return { first, second: foot(), added: gets().length - before }""", "America/New_York")
-        self.assertIn("Hub: Europe/London", r["first"])
+        self.assertIn("hub's Region: Europe/London", r["first"])
         self.assertNotIn("Asia/Tokyo", r["first"])
-        self.assertIn("Hub: UTC", r["second"])
+        self.assertIn("hub's Region: UTC", r["second"])
         self.assertEqual(r["added"], 1)
 
     def test_nothing_stored_and_only_get_requests(self):
