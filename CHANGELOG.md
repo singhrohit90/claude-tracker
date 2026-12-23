@@ -45,14 +45,15 @@
   **Connections (never reset)**: moved once from `tracker-config.json` (at the next page server start, `install` or
   change of either, keeping the old file as `.bak-<time>` and `.last`), and never changed by either Reset (README
   "The page", "Notifications and the taskbar app", "Hubs (v2)").
-- Page: **⚙ Settings ▾ > Region** sets this machine's time zone (`timezone` in `tracker-machine.json`, the value
-  `python tracker.py machine --timezone` sets) from a list, a typed name or **Use this browser's zone**. Every time on
-  `/` is shown in it, with daylight saving per date; the footer names it, and shows UTC with the reason when it is
-  empty or unknown. It saves with no reload, and the next push carries it. The first page load sets it from the
+- Page: **Change Region** (**⚙ Settings ▾ > Settings**, section **Region**) sets this machine's time zone
+  (`timezone` in `tracker-machine.json`, the value `python tracker.py machine --timezone` sets) from a list, a typed
+  zone name, country or major city (`India`, `Delhi`, `Beijing`) or **Use this browser's zone**. Every time on `/` is
+  shown in it, with daylight saving per date; the footer names it, and shows UTC with the reason when it is empty or
+  unknown. It saves with no reload, and the next push carries it. The first page load sets it from the
   browser's zone when nobody chose one, so a Windows machine does not switch to UTC (README "This machine").
-- `/all`: times are in the viewing browser's time zone, and the footer names it with the hub's Region
-  (`Hub: Asia/Singapore`); a sender's time shows with its city when its clock differs, with the full zone and UTC
-  offset in the tooltip.
+- `/all`: times are in the viewing browser's time zone, and the footer says it is the browser's, beside the hub's
+  Region (`hub's Region: Asia/Singapore`); a sender's time shows with its city when its clock differs, with the full
+  zone and UTC offset in the tooltip.
 - Page: **⚙ Settings ▾ > Hub setup** connects machines with no terminal. On the hub, **Create hub** turns hub mode on
   and restarts the page server; on the other machine, **Join hub** with the hub's computer name checks that it
   answers, adds it, starts sending at once and shows a one-line pairing code with **Copy**; pasted into **Add a

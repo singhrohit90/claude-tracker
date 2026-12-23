@@ -696,8 +696,7 @@ return out;
         self.assertNotIn("Windows only", text)
         self.assertEqual(r["htmls"], [])
         self.assertIn("Hub setup", r["items"])
-        self.assertIn("Region", r["items"])
-        self.assertLess(r["items"].index("Settings"), r["items"].index("Region"))
+        self.assertNotIn("Region", r["items"])   # reached through Settings only
         self.assertIs(r["closed"], True)
         self.assertEqual(r["gets2"], 1)
 
@@ -1469,7 +1468,7 @@ class SettingsCss(unittest.TestCase):
 class SettingsMarkup(unittest.TestCase):
     def test_panel_div_menu_and_title(self):
         """P-6, P-7: the panel div sits after #region and before #main, outside the sidebar; two script blocks; the
-        Settings button's title names the new item."""
+        Settings button's title names it."""
         html = page_text()
         tag = tag_of(html, "div", "settingsp")
         self.assertIsNotNone(tag, "no <div id=\"settingsp\">")
@@ -1482,7 +1481,7 @@ class SettingsMarkup(unittest.TestCase):
         self.assertFalse(nav[0] < at < nav[1])
         self.assertEqual(html.count("<script"), 2)
         title = re.search(r'title="([^"]*)"', tag_of(html, "button", "settings")).group(1)
-        for word in ("Settings", "Hub setup", "Region"):
+        for word in ("Settings", "Hub setup"):
             self.assertIn(word, title)
 
 

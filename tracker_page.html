@@ -176,7 +176,7 @@ border-right:0;border-bottom:1px solid var(--line);flex-flow:row wrap;gap:8px 24
   <label class="small" title="Sessions closed with /close or dismissed"><input type="checkbox" id="done"> done</label>
   <label class="small" title="Automated runs (claude -p), and session IDs left behind by /clear"><input type="checkbox" id="headless"> headless</label>
   <label class="small" id="wslbox" hidden title="Show Claude sessions running in WSL. Reading them starts WSL if it has stopped, and keeps it running while this page is open."><input type="checkbox" id="wsl"> WSL</label>
-  <button class="btn" id="settings" aria-haspopup="menu" title="Colour theme, Settings, Hub setup, Region, and Restart or Stop the local page server">⚙ Settings ▾</button>
+  <button class="btn" id="settings" aria-haspopup="menu" title="Colour theme, Settings, Hub setup, and Restart or Stop the local page server">⚙ Settings ▾</button>
   </div></div>
 </header>
 <div id="askpanel" hidden><div class="hd">A reply counts as ❓ asks you when its last paragraph (the text after the last blank line; with <code>ask_paragraphs</code> set, any of the last N paragraphs) matches one of these <code>ask_patterns</code> from tracker-config.json (README, "Project areas"). Read-only: change them in that file; each test reads the file as it is now.</div>
@@ -368,11 +368,12 @@ function el(tag,cls,text){const e=document.createElement(tag);if(cls)e.className
 // The shown zone (plan 05-03, v2 phase 5): every absolute time on this page is formatted in this machine's Region
 // (tracker-machine.json "timezone", sent by /api/sessions), or in UTC when it is empty or not a zone this browser
 // knows. setRegion() is the one writer; the footer note says which zone is shown and why (D-01..D-04).
-let region="",ZONE="UTC",zoneNote="times in UTC (no Region set)";
+let region="",ZONE="UTC",zoneNote="times in UTC (this machine has no Region set)";
 let regionOpen=false,regionBusy=false,regionMsg=null,regionText=null,regionZones=[],regionFix=null,seedTried=false;
 function usableZone(z){if(typeof z!=="string"||!z)return false;try{new Intl.DateTimeFormat(undefined,{timeZone:z});return true}catch(e){return false}}
 function setRegion(raw){const s=typeof raw==="string"?raw:"",ok=usableZone(s),z=ok?s:"UTC",
- n=ok?"times in "+s:s===""?"times in UTC (no Region set)":'times in UTC (Region "'+s+'" is not a known zone)',
+ n=ok?"times in this machine's Region ("+s+")":s===""?"times in UTC (this machine has no Region set)":
+  'times in UTC (this machine\'s Region "'+s+'" is not a known zone)',
  changed=z!==ZONE||n!==zoneNote;region=s;ZONE=z;zoneNote=n;return changed}
 function ago(iso){if(!iso)return"";const d=new Date(iso),s=(Date.now()-d)/1000;
  if(s<90)return"just now";if(s<3600)return Math.round(s/60)+" min ago";if(s<86400)return Math.round(s/3600)+" h ago";
@@ -1083,13 +1084,32 @@ async function cancelJoinCode(ref){setupDone(await setupAct("cancel","/api/hub/c
 async function createHub(){if(setupBusy.has("create"))return;setupMsg=null;const a=await setupAct("create","/api/hub/create",{});
  if(a&&a.status===200&&a.j.restart===true){clearTimeout(setupTimer);waitForNewRun("Restarting as a hub… this page reloads when it is back.",20000);return}
  setupDone(a)}
-// Settings > Region (plan 05-03, D-16, D-17): a panel above the list, built only with el() / textContent / value / title
+// The Region panel (plan 05-03, D-16, D-17), opened by Change Region in Settings: it sits above the list, built only with el() / textContent / value / title
 // (the Region and the server's message are never HTML). Saving is a POST with the page token; on a 200 the page shows the
 // new zone at once (regionSaved), keeping filters, open rows and the Hub setup panel. regionFix stamps the save so a reply
 // requested before it cannot turn the zone back (like cmtFix). The panel's open state is not kept in pageState.
 function browserZone(){try{const z=Intl.DateTimeFormat().resolvedOptions().timeZone;return usableZone(z)?z:""}catch(e){return""}}
+// Words people type for a zone: the browser's list has zone names only, some of them old ones (Chrome lists India as
+// Asia/Calcutta). Each entry: the zone's names, the current one first, then the words. usableZone picks the name.
+const PLACES=[
+ [["Asia/Kolkata","Asia/Calcutta"],"India, Kolkata, Calcutta, Delhi, New Delhi, Mumbai, Bombay, Bangalore, Bengaluru, Chennai, Hyderabad, Pune"],
+ [["Asia/Kathmandu","Asia/Katmandu"],"Nepal, Kathmandu"],
+ [["Asia/Yangon","Asia/Rangoon"],"Myanmar, Burma, Yangon, Rangoon"],
+ [["Asia/Ho_Chi_Minh","Asia/Saigon"],"Vietnam, Ho Chi Minh, Ho Chi Minh City, Saigon, Hanoi"],
+ [["Europe/Kyiv","Europe/Kiev"],"Ukraine, Kyiv, Kiev"],
+ [["Asia/Dhaka","Asia/Dacca"],"Bangladesh, Dhaka"],
+ [["Asia/Shanghai"],"China, Beijing, Shanghai, Shenzhen"],
+ [["Asia/Dubai"],"UAE, Dubai, Abu Dhabi"],
+ [["America/Los_Angeles"],"Los Angeles, San Francisco, San Jose, Seattle"],
+ [["America/New_York"],"New York, Boston, Washington DC"]];
+const placeWord=s=>s.toLowerCase().replace(/[_\s]+/g," ");
+// What was typed, as a zone name: a word of PLACES, or the city part of a listed zone ("Tokyo"); else as typed.
+function zoneTyped(t){const w=placeWord(t),p=PLACES.find(p=>p[1].split(", ").some(a=>placeWord(a)===w));
+ if(p)return p[0].find(usableZone)||t;
+ return regionZones.find(z=>placeWord(z.split("/").pop())===w)||t}
 function openRegion(){regionOpen=true;regionMsg=null;regionText=null;
- try{regionZones=["UTC",...Intl.supportedValuesOf("timeZone").filter(z=>z!=="UTC")]}catch(e){regionZones=[]}
+ try{regionZones=["UTC",...Intl.supportedValuesOf("timeZone").filter(z=>z!=="UTC")
+  .map(z=>{const p=PLACES.find(p=>p[0].includes(z));return p&&p[0].find(usableZone)||z})]}catch(e){regionZones=[]}
  $("#region").hidden=false;renderRegion()}
 function closeRegion(){regionOpen=false;regionMsg=null;regionText=null;$("#region").hidden=true}
 function renderRegion(){if(!regionOpen)return;const p=$("#region"),old=p.querySelector("input"),had=!!old&&document.activeElement===old;let sel=null;
@@ -1097,22 +1117,23 @@ function renderRegion(){if(!regionOpen)return;const p=$("#region"),old=p.querySe
  p.replaceChildren();
  const why=ZONE===region?"":region===""?" (no Region set)":' (Region "'+region+'" is not a known zone)';
  p.append(el("div","sh","Region"),sl("Region of this machine: "+(region||"not set")),sl("Times on this page are in "+ZONE+why));
- const i=el("input");i.type="text";i.setAttribute("aria-label","Region");i.setAttribute("placeholder","Area/City, e.g. Asia/Singapore, or UTC");
+ const i=el("input");i.type="text";i.setAttribute("aria-label","Region");i.setAttribute("placeholder","Country, city or Area/City, e.g. India or Asia/Singapore");
  i.setAttribute("spellcheck","false");i.setAttribute("autocomplete","off");i.setAttribute("list","regionzones");
  i.value=regionText!=null?regionText:region;i.oninput=()=>{regionText=i.value};
  i.onkeydown=e=>{if(e.key==="Enter"&&!e.isComposing){e.preventDefault();saveRegion(i.value)}};
- const dl=el("datalist");dl.id="regionzones";for(const z of regionZones){const o=el("option");o.value=z;dl.append(o)}
+ const dl=el("datalist");dl.id="regionzones";for(const z of regionZones){const o=el("option"),p=PLACES.find(p=>p[0].includes(z));o.value=z;if(p)o.label=p[1];dl.append(o)}
  const save=el("button","btn","Save"),use=el("button","btn","Use this browser's zone"),close=el("button","btn","Close"),bz=browserZone();
  save.onclick=()=>saveRegion(i.value);use.onclick=()=>useBrowserZone();close.onclick=closeRegion;
  use.title="Set the Region to this browser's zone"+(bz?", "+bz:"");if(regionBusy)save.disabled=use.disabled=true;
- p.append(sb(i,save),dl,sb(use,close));if(regionMsg)p.append(sl(regionMsg[0],regionMsg[1]));
+ p.append(sb(i,save),dl,sl("Type a country or a major city (India, Delhi, Beijing), or a zone name such as Europe/London."),
+  sb(use,close));if(regionMsg)p.append(sl(regionMsg[0],regionMsg[1]));
  if(had){i.focus({preventScroll:true});try{if(sel)i.setSelectionRange(sel[0],sel[1])}catch(e){}}}
 // The success path of a save and of the seed: the zone is set on the list (held copy too), stamped against older replies,
 // and shown at once (list, Hub setup times, this panel); a person's save or a seed also ends this page's chance to seed.
 function regionSaved(z){for(const src of[data,pending])if(src)src.timezone=z;regionFix=[loadSeq,setupSeq,z];seedTried=true;setRegion(z);
  if(data)redraw();if(setupOpen)renderSetup();if(regionOpen)renderRegion();if(settingsOpen)renderSettings()}
-async function saveRegion(raw){if(regionBusy)return;const zone=String(raw==null?"":raw).trim();
- if(!zone){regionMsg=["Type or pick a Region first.",true];renderRegion();return}
+async function saveRegion(raw){if(regionBusy)return;const typed=String(raw==null?"":raw).trim(),zone=zoneTyped(typed);
+ if(!typed){regionMsg=["Type or pick a Region first.",true];renderRegion();return}
  if(!usableZone(zone)){regionMsg=["Not a time zone this browser knows: "+zone+".",true];renderRegion();return}
  regionBusy=true;renderRegion();let a=null;try{a=await setupPost("/api/timezone",{timezone:zone})}finally{regionBusy=false}
  if(a&&a.status===200&&a.j.ok===true){regionMsg=[String(a.j.message||""),false];regionText=null;regionSaved(typeof a.j.timezone==="string"?a.j.timezone:zone)}
@@ -1251,7 +1272,8 @@ function notifySection(p,s,reg){const n=notifyOf(data),busy=cfgBusy,cfg=s.config
 // Region (D-18): the phase 5 control, opened from here; the Resets never change it.
 function regionSection(p){const why=ZONE===region?"":region===""?" (no Region set)":' (Region "'+region+'" is not a known zone)';
  p.append(el("div","sg","Region"),sl("Region of this machine: "+(region||"not set")),sl("Times on this page are in "+ZONE+why),
-  sl("Kept in tracker-machine.json: Reset to last and Reset to default do not change it."),sb(cbtn("Change Region",()=>openRegion())))}
+  sl("Kept in tracker-machine.json: Reset to last and Reset to default do not change it."),sb(cbtn("Change Region",()=>{openRegion();const r=$("#region");r.scrollIntoView({block:"center"});
+   const i=r.querySelector("input");if(i){i.focus({preventScroll:true});i.select()}})))}
 // Every other key of tracker-config.json (D-15, D-16, D-40): the /api/config `keys` in their order, without the notify
 // keys (shown above) and without hubs and profiles (Connections only, even when an older file still holds a copy). When a
 // change takes effect was checked per key in the code: the notifier reads the config at every look; areas, ignore,
@@ -1354,10 +1376,8 @@ $("#settings").onclick=e=>{e.stopPropagation();const open=document.querySelector
  {const x=el("button","btn"," Hub setup");x.title="Connect this machine to a hub, or make it one";x.setAttribute("role","menuitem");
   x.onclick=ev=>{ev.stopPropagation();closeMenu();openSetup()};m.append(x)}
  m.append(el("div","hd","This machine"));
- {const x=el("button","btn","\u2003Settings");x.title="This machine's settings: notifications, project areas, every other setting, the Connections, and Reset";
+ {const x=el("button","btn","\u2003Settings");x.title="This machine's settings: notifications, project areas, the Region, every other setting, the Connections, and Reset";
   x.setAttribute("role","menuitem");x.onclick=ev=>{ev.stopPropagation();closeMenu();openSettings()};m.append(x)}
- {const x=el("button","btn","\u2003Region");x.title="This machine's time zone: every time on this page is shown in it";x.setAttribute("role","menuitem");
-  x.onclick=ev=>{ev.stopPropagation();closeMenu();openRegion()};m.append(x)}
  m.append(el("div","hd","Server"));
  for(const[label,fn,tip]of SERVER_ITEMS){const x=el("button","btn","\u2003"+label);x.title=tip;x.setAttribute("role","menuitem");
   x.onclick=ev=>{ev.stopPropagation();closeMenu();fn()};m.append(x)}

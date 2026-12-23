@@ -24,7 +24,7 @@ until dismissed), tracker-machine.json (this machine's id, label and time zone: 
 port is bound, in the default Claude folder when it does not exist; Join hub, Leave hub, the pending-join upkeep and
 the first-run choice change its "hubs", "hub_tokens", "hub_pending" and "setup_choice";
 "hubs" and "profiles" are kept in tracker-machine.json, and tracker.py moves them there from tracker-config.json once;
-Settings > Region (POST /api/timezone, like `tracker.py machine --timezone`) changes its
+Change Region in Settings (POST /api/timezone, like `tracker.py machine --timezone`) changes its
 "timezone", the Region, and sets its "timezone_set" (chosen)), tracker-config.json through Settings on the page (read by
 GET /api/config: the file's keys, a problem line, whether tracker-config.json.last exists, the defaults and the
 Connections block, refused from the network also in hub mode; POST /api/config saves or removes one key;

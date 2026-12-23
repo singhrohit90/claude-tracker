@@ -337,8 +337,7 @@ python tracker.py uninstall            # remove the hook and the session command
 - **⚙ Settings ▾** (in the bar above the list, after the checkboxes) opens one menu with the colour theme (Light,
   System or Dark; the current one is ticked), what **Last active** shows, **Settings** (every setting of this
   machine, see [Settings screen](#settings-screen)), **Hub setup** (connect machines:
-  [Hub mode](#hub-mode), [Hubs (v2)](#hubs-v2)), **Region** (this machine's time zone, see
-  [This machine](#this-machine)), and the server's **Restart server** and
+  [Hub mode](#hub-mode), [Hubs (v2)](#hubs-v2)), and the server's **Restart server** and
   **Stop server**. **System** (the
   default) follows the browser's light/dark mode, which by default is the Windows setting; Light or Dark is saved
   in this browser only. Opening or closing a row slides its details, with no animation when Windows animation
@@ -575,18 +574,19 @@ zone, `hubs` and `profiles` into `machines/<id>/machine-settings.json` ([Back up
 in that backup file), and save them there again afterwards. Never copy `machine-settings.json` onto another laptop:
 two machines would share one id.
 
-On the page, **⚙ Settings ▾ > Region** shows and changes the time zone (the Region): pick a zone from the list, type a
-name such as `Europe/London`, or press **Use this browser's zone**. A name that is not a zone, or one this browser cannot show, is
-refused and nothing is written. Every time on the page is shown in the Region, and the footer names it (`times in Asia/Singapore`); an empty
-or unknown Region shows UTC, and the footer says why.
+On the page, **⚙ Settings ▾ > Settings**, section **Region**, button **Change Region**, shows and changes the time zone
+(the Region): pick a zone from the list, type a country or a major city (`India`, `Delhi`, `Beijing`) or a zone name
+such as `Europe/London`, or press **Use this browser's zone**. A name that is not a zone, or one this browser cannot show, is
+refused and nothing is written. Every time on the page is shown in the Region, and the footer names it
+(`times in this machine's Region (Asia/Singapore)`); an empty or unknown Region shows UTC, and the footer says why.
 
 The first page load sets the Region from the browser's zone when nobody chose one, so a Windows machine does not
-switch to UTC after this update. From this version on, a save in Settings ▾ > Region or `python tracker.py machine
+switch to UTC after this update. From this version on, a save with **Change Region** or `python tracker.py machine
 --timezone` counts as a choice, and the browser never changes the Region after that. A machine file with no such
 mark (from before this version, or new) counts as chosen when it holds a zone other than `UTC` and other than the
 system's own zone (Linux and WSL start from it), so the first page load never replaces a zone set with `machine
 --timezone`. A file holding `UTC` or the system zone with no mark is filled from the browser once. The Region
-stays changeable in **⚙ Settings ▾ > Region**.
+stays changeable with **Change Region**.
 
 ### Check a work profile
 
@@ -780,7 +780,7 @@ the hub's error in brackets when there is one, and **Leave hub**, with no **Make
 with the hub's name then is answered with
 `The join code for office-laptop may still be on its way, so no new code is made yet. Wait for office-laptop to accept it, or for the code to expire.`
 After that a new code is offered again. Before that, a second join code whose check gets no answer either is answered
-the same way and the first code's token is kept; one that the hub answers connects as usual.
+the same way and the first code's token is kept; one that the hub accepts connects as usual.
 
 **First start.** On a brand-new install the page asks once: **Just this machine** (the normal page, nothing is
 sent), **Create hub** or **Join hub** (Hub setup). The answer is kept as `setup_choice` in `tracker-machine.json`.
@@ -1150,9 +1150,10 @@ opens it. It has the main page's layout: filters in a sidebar, and the list besi
   - Copy session id, Copy rename to Done and the artifact Copy link button: Copy resume is the only copy button (the
     text in the details can be selected);
   - the Views ⋯ menu: left out of this page, with Unhide all and Unpin all as buttons under Views.
-- The list reloads every 30 s. Times are in the viewing browser's time zone; the footer names it and the hub's Region
-  (`Hub: Asia/Singapore`). A row from a machine whose clock shows another time also shows that machine's time and city
-  (`14:05 London`), with its full zone and UTC offset when you point at it.
+- The list reloads every 30 s. Times are in the viewing browser's time zone; the footer says which is which
+  (`times in your browser's zone (Europe/London) · hub's Region: Asia/Singapore`). A row from a machine whose clock
+  shows another time also shows that machine's time and city (`14:05 London`), with its full zone and UTC offset when
+  you point at it.
 
 **Viewer key.** To open `/all` from another machine, print the key on the hub:
 ```powershell
