@@ -1008,7 +1008,9 @@ const setupCtls=()=>[...$("#setup").querySelectorAll("button,textarea")];
 const skey=(e,k)=>{e.dataset.sk=k;return e};
 let setupHeld=null;
 function keepInputs(){const fa=document.activeElement;
- setupHeld=null;if(fa&&fa.dataset&&fa.dataset.sk&&setupCtls().includes(fa)){setupHeld={k:fa.dataset.sk,sel:null};
+ // a disabled button (a request on its way) loses the focus: the key is kept until the control is back
+ if(fa&&fa!==document.body)setupHeld=null;
+ if(fa&&fa.dataset&&fa.dataset.sk&&setupCtls().includes(fa)){setupHeld={k:fa.dataset.sk,sel:null};
   if(typeof fa.selectionStart==="number")setupHeld.sel=[fa.selectionStart,fa.selectionEnd]}
  for(const k of Object.keys(setupIn)){const e=setupIn[k];if(!e)continue;setupVals[k]=e.value;
   if(fa===e){setupFocus=k;try{setupSel=[e.selectionStart,e.selectionEnd]}catch(x){}}setupIn[k]=null}}
@@ -1019,7 +1021,9 @@ function sinput(key,label,ph,onEnter){const i=el("input");i.type="text";i.setAtt
 function sfield(key,label,ph,onEnter){const l=el("label","sfl");l.append(el("span",null,label),sinput(key,label,ph,onEnter));return l}
 function restoreFocus(){const e=setupFocus&&setupIn[setupFocus];if(e){e.focus({preventScroll:true});try{if(setupSel)e.setSelectionRange(setupSel[0],setupSel[1])}catch(x){}}
  setupFocus="";setupSel=null;
- const held=setupHeld,h=held&&setupCtls().find(x=>x.dataset.sk===held.k);setupHeld=null;
+ const held=setupHeld,h=held&&setupCtls().find(x=>x.dataset.sk===held.k);
+ if(h&&h.disabled)return;
+ setupHeld=null;
  if(h){h.focus({preventScroll:true});if(held.sel)try{h.setSelectionRange(held.sel[0],held.sel[1])}catch(x){}}}
 function hhmm(iso){const t=Date.parse(iso);return isNaN(t)?"":new Date(t).toLocaleTimeString([],{hour:"2-digit",minute:"2-digit",timeZone:ZONE})}
 const sl=(t,err)=>el("div","sl"+(err?" err":""),t);
@@ -1452,8 +1456,9 @@ function removeKey(k){const body={key:k,remove:true};return SHARE_KEYS.includes(
 const SHARE_KEYS=["areas","exclude_areas","ignore"];
 async function shareSave(k,body){if(cfgBusy)return;const no=m=>{cfgMsg.set(k,[m,true]);renderSettings()};
  cfgBusy=true;renderSettings();let j;try{j=await freshConfig(no)}finally{cfgBusy=false}
+ renderSettings();   // on again, also when nothing is saved
  if(!j)return;const risk=sObj(j.config)?shareRisk(k,j.config,body.value):"";
- if(risk&&!confirm(risk)){renderSettings();return}
+ if(risk&&!confirm(risk))return;
  return cfgPost("/api/config",body,k)}
 // What the change (value; undefined = the key is removed) would newly let out, or "".
 function shareRisk(k,cfg,value){const cur=own(cfg,k)?cfg[k]:null,now=Array.isArray(value)?value:[];
@@ -1468,7 +1473,7 @@ function shareRisk(k,cfg,value){const cur=own(cfg,k)?cfg[k]:null,now=Array.isArr
  const bare=a.some(e=>e.hid&&e.folders.some(f=>!b.some(n=>n.hid&&n.env===e.env&&n.folders.some(g=>covers(g,f)))));
  // a project that is sent now stands before an excluded one over a folder they share (the first one wins)
  const shared=l=>{const out=[];l.forEach((e,i)=>{if(e.hid)return;for(const h of l.slice(i+1))if(h.hid&&h.env===e.env)
-   for(const f of e.folders)for(const g of h.folders)if(covers(f,g)||covers(g,f))out.push(e.env+"|"+(f.length>g.length?f:g))});return out},
+   for(const f of e.folders)for(const g of h.folders){const m=meet(f,g);if(m!==null)out.push(e.env+"|"+m)}});return out},
   before=shared(a),taken=shared(b).some(x=>!before.includes(x));
  return bare||taken?"Sessions in folders of a project that is not sent to hubs may be sent to hubs after this change. Save?":""}
 // Connections (never reset) (D-17, D-39, A-7): hubs and profiles of tracker-machine.json, from the answer's connections
@@ -1506,15 +1511,18 @@ function resetRow(p,s){const last=s.has_last===true,l=cbtn("Reset to last",()=>r
  d.title="Replace tracker-config.json with tracker-config.default.json; asks first. The Connections are kept";
  p.append(el("h4","sg","Reset"));if(!last)p.append(sl("No last backup yet: the first change makes one."));
  p.append(sb(l,d));say(p,cfgMsg,"reset")}
-function resetText(to,s){if(to==="last")return"Put back the settings from before the last change? Reset to last again undoes it.";
+function resetText(to,s){if(to==="last")return"Put back the settings from before the last change? "+
+  (sObj(s.config)?"exclude_areas, ignore and diff stay as they are now (areas too while exclude_areas is in use). ":"")+
+  "Reset to last again undoes it.";
  const kept="The hub link and the work profiles (Connections) are kept. Reset to last undoes it.";
  if(!sObj(s.config))return"Replace the settings with the defaults? The file that cannot be read becomes the last backup. "+kept;
  const defs=sObj(s.defaults)?s.defaults:{},
   truthy=v=>Array.isArray(v)?v.length>0:sObj(v)?Object.keys(v).length>0:!!v,   // Python truth, as the server tests it
   keep=truthy(s.config.exclude_areas)||truthy(s.config.ignore),   // the server keeps RESET_KEEPS then
-  gone=Object.keys(s.config).filter(k=>!own(defs,k)&&!CONN_KEYS.includes(k)&&!(keep&&RESET_KEEPS.includes(k)));
+  gone=Object.keys(s.config).filter(k=>!own(defs,k)&&k!=="diff"&&!CONN_KEYS.includes(k)&&!(keep&&RESET_KEEPS.includes(k)));
  return"Replace the settings with the defaults? "+(gone.length?"This removes: "+gone.join(", ")+". ":"")+
-  (keep?"areas, exclude_areas and ignore are kept, so the projects and folders they exclude are still not sent to a hub. ":"")+kept}
+  (keep?"areas, exclude_areas and ignore are kept, so the projects and folders they exclude are still not sent to a hub. ":"")+
+  (own(s.config,"diff")?"diff stays as it is. ":"")+kept}
 async function resetTo(to){const s=sObj(cfgState)?cfgState:null;if(cfgBusy||!s||(to==="last"&&s.has_last!==true))return;
  if(!confirm(resetText(to,s)))return;
  const a=await cfgPost("/api/config/reset",{to},"reset");
@@ -1534,9 +1542,19 @@ function profilesKnown(c){const v=c&&c.profiles;return!!c&&(v==null||Array.isArr
 // identical entries are told apart by their place among themselves
 function entryIds(list){const n=new Map();return list.map(e=>{const j=JSON.stringify(e);n.set(j,(n.get(j)||0)+1);return j+"#"+n.get(j)})}
 const lines=t=>String(t).split("\n").map(x=>x.trim()).filter(x=>x);
-// A folder as two folders are compared here: slashes, no trailing slash, lower case, a home folder as ~.
-const folderKey=f=>String(f).replace(/\\/g,"/").replace(/\/+$/,"").toLowerCase().replace(/^([a-z]:\/users\/[^/]+|\/home\/[^/]+)(?=\/|$)/,"~");
-const covers=(a,b)=>b===a||b.startsWith(a+"/");
+// A folder as two folders are compared here: slashes, no trailing slash, lower case. As the server matches them (areaRe),
+// only a ~ entry stands for any user's home folder; C:/Users/a/p and C:/Users/b/p are two folders.
+const folderKey=f=>String(f).replace(/\\/g,"/").replace(/\/+$/,"").toLowerCase();
+const HOME_DIR=/^([a-z]:\/users\/[^/]+|\/home\/[^/]+)(?=\/|$)/,isTilde=k=>k==="~"||k.startsWith("~/"),
+ within=(a,b)=>b===a||b.startsWith(a+"/");
+// a holds everything b holds
+const covers=(a,b)=>within(a,isTilde(a)?b.replace(HOME_DIR,"~"):b);
+// A name for what a and b both hold, or null. A parent of the home folders (C:, C:/Users, /home) shares every ~ folder.
+function meet(a,b){if(isTilde(a)===isTilde(b))return within(a,b)?b:within(b,a)?a:null;
+ const t=isTilde(a)?a:b,r=isTilde(a)?b:a;
+ if(/^([a-z]:(\/users)?|\/home)?$/.test(r))return r+" "+t;
+ const k=r.replace(HOME_DIR,"~");if(!isTilde(k))return null;
+ return within(t,k)?r:within(k,t)?r+t.slice(k.length):null}
 const hasName=(list,name)=>list.some(x=>areaKey(x)===areaKey(name));
 const without=(list,name)=>list.filter(x=>areaKey(x)!==areaKey(name));
 const isMutedArea=(env,name)=>notifyOf(data).mute.areas.some(a=>a.env===env&&areaKey(a.name)===areaKey(name));
@@ -1571,7 +1589,7 @@ function areaRisk(areas,ex,old,at,next,want){const was=!!old&&hasName(ex,old.nam
    return"Sessions in "+gone.join(", ")+" are no longer excluded and may be sent to hubs. "+(next?"Save?":"Remove?")}
  if(next&&!want&&at>=0){const before=old.env===next.env?old.folders.map(folderKey):[];
   for(const f of next.folders.map(folderKey)){if(before.includes(f))continue;
-   for(const e of areas.slice(at+1))if(e.env===next.env&&hasName(ex,e.name)&&e.folders.map(folderKey).some(g=>covers(f,g)||covers(g,f)))
+   for(const e of areas.slice(at+1))if(e.env===next.env&&hasName(ex,e.name)&&e.folders.map(folderKey).some(g=>meet(f,g)!==null))
     return"This project comes before “"+e.name+"”, which is not sent to hubs: sessions in the folders they share would be sent. Save?"}}
  return""}
 function tooLong(body){return new TextEncoder().encode(JSON.stringify(body)).length>POST_MAX}
@@ -1589,6 +1607,7 @@ async function runSteps(steps,msgKey,done){cfgBusy=true;renderSettings();let n=0
 async function saveArea(id,draftKey,msgKey,remove){if(cfgBusy)return;const d=areaDrafts.get(draftKey);
  const no=m=>{cfgMsg.set(msgKey,[m,true]);renderSettings()};
  cfgBusy=true;renderSettings();let j;try{j=await freshConfig(no)}finally{cfgBusy=false}
+ renderSettings();   // on again, also when nothing is saved
  if(!j)return;const cfg=sObj(j.config)?j.config:null;
  if(!cfg||!areasKnown(cfg)){cfgState=j;return no("The settings changed elsewhere; nothing saved.")}
  const areas=own(cfg,"areas")?cfg.areas:[],ex=cfg.exclude_areas||[],at=id===null?-1:entryIds(areas).indexOf(id);
@@ -1656,6 +1675,7 @@ function projectsSection(p,s,reg){const cfg=s.config;
 async function saveProfile(id,draftKey,msgKey,remove){if(cfgBusy)return;const d=profDrafts.get(draftKey);
  const no=m=>{cfgMsg.set(msgKey,[m,true]);renderSettings()};
  cfgBusy=true;renderSettings();let j;try{j=await freshConfig(no)}finally{cfgBusy=false}
+ renderSettings();   // on again, also when nothing is saved
  if(!j)return;const c=connOf(j);if(!profilesKnown(c)){cfgState=j;return no("The settings changed elsewhere; nothing saved.")}
  const list=c.profiles||[],at=id===null?-1:entryIds(list).indexOf(id);
  if(id!==null&&at<0){cfgState=j;return no("This profile changed elsewhere; nothing saved.")}

@@ -41,6 +41,17 @@ After `git pull`, follow README [Update](README.md#update), including **Coming f
 - Page: the Profiles section splits **WSL** from **No profile**; Hub setup keeps the focused button or selected code
   when it redraws; a text too long to save says so.
 - `uninstall` names the file a bad profile entry is in.
+- Settings: **Reset to last** and **Reset to default** keep `diff`; Reset to last also keeps `exclude_areas` and
+  `ignore` as they are now (and `areas` while `exclude_areas` is in use), so a Reset never sends more to a hub.
+- Security: the confirm before more is sent to a hub also sees a parent such as `C:\Users` or `/home`, and does not
+  treat two users' home folders as one.
+- Security: a resume command whose double-quoted text ends in a backslash is written in single quotes, and `/all`
+  shows `not copyable` for a sent command it does not accept.
+- Backup: without `profiles`, nothing is backed up when `CLAUDE_CONFIG_DIR` points at another folder and `~/.claude`
+  holds sessions too.
+- Page: the settings stay usable when reading them again fails or a confirm is cancelled; Hub setup keeps the focus
+  after a button that runs a request.
+- Hub setup: a join that could not connect is no longer reported as a refused code.
 - Backup: a lone surrogate escape in `tracker-config.json` no longer fails it.
 - Hub setup: the label box of **Make a join code** shows `Optional label, e.g. study laptop`.
 - Hub: the merged page `/all` now looks and works like the main page: filters in a sidebar, a done box, a search box, a

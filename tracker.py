@@ -2133,6 +2133,8 @@ RESET_DEFAULT_KEPT = ("Replaced the settings with the defaults, but kept areas, 
 # kept by Reset to default while exclude_areas or ignore is in use: both keep rows off the hub (privacy)
 RESET_KEEPS = ("areas", "exclude_areas", "ignore")
 RESET_SAME = "The settings already are the defaults; nothing changed."
+RESET_LAST_SAME = ("The last settings differ only in what a Reset keeps (areas, exclude_areas, ignore, diff); nothing "
+                   "changed.")
 RESET_STOPPED = "Reset to default stopped, so the hub link and the work profiles are not lost: "
 RESET_LAST_STOPPED = "Reset to last stopped, so the hub link and the work profiles are not lost: "
 RESET_STILL = "tracker-config.json still holds them and tracker-machine.json does not."
@@ -2270,15 +2272,35 @@ def _kept_as(err, bak):
     return err + f" The old file was kept as {bak}."
 
 
+def _config_bytes(cfg):
+    """cfg as the bytes of tracker-config.json (a lone surrogate, from a hand edit, is written as its escape)."""
+    try:
+        return (json.dumps(cfg, indent=2, ensure_ascii=False) + "\n").encode("utf-8")
+    except UnicodeEncodeError:
+        return (json.dumps(cfg, indent=2) + "\n").encode("ascii")
+
+
+def _keeping_now(prev, cfg):
+    """prev (the last settings) with what keeps sessions local, and the diff command, as cfg has them now: absent
+    stays absent. "areas" too while "exclude_areas" is in use, since its folders and order decide what is excluded."""
+    keys = ("exclude_areas", "ignore", "diff") + (("areas",) if cfg.get("exclude_areas") else ())
+    out = {k: v for k, v in prev.items() if k not in keys or k in cfg}
+    out.update({k: cfg[k] for k in keys if k in cfg})
+    return out
+
+
 def reset_config(to):
     """The page's resets: (ok, message). "last" swaps tracker-config.json and tracker-config.json.last byte for byte
-    (a second press undoes the first; with no config the .last bytes become it and .last stays). "default" first
+    (a second press undoes the first; with no config the .last bytes become it and .last stays), except that
+    "exclude_areas", "ignore" and "diff" (and "areas" while "exclude_areas" is in use) stay as they are now
+    (_keeping_now; nothing else to restore: nothing written). "default" first
     runs the one-time move (migrate_connections, no lock held), then replaces the config with
     tracker-config.default.json's settings, keeping the old bytes as .last. Both are refused, with nothing written,
     while the config still holds "hubs" or "profiles" that tracker-machine.json lacks (_unmoved), so the hub link
     and the work profiles are never lost (for "last" the swap would leave their only copy in .last, which the next
-    change replaces). While "exclude_areas" or "ignore" is in use, "areas", "exclude_areas" and "ignore" are kept
-    unchanged (RESET_KEEPS), so a reset never starts sending the excluded rows to a hub. Both are refused, with
+    change replaces). "default" keeps "diff", and while "exclude_areas" or "ignore" is in use, "areas",
+    "exclude_areas" and "ignore" are kept unchanged (RESET_KEEPS), so a reset never starts sending the excluded rows to a hub. Both are
+    refused, with
     nothing written, while the move has a problem (for "last" only checked, never run: a move would replace .last),
     except for a config that does not parse: that one is reset, its bytes kept in .last and in a .bak-<time> copy,
     unless its text names "hubs" or "profiles" that tracker-machine.json lacks (both refused) or "exclude_areas" or
@@ -2320,22 +2342,30 @@ def reset_config(to):
             bak, err = _keep_broken(file, old) if broken else ("", "")
             if err:
                 return False, err
-            ok, err = _reset_write(file, saved, last, old)
+            new = saved
+            prev = _old_config(saved)[0]
+            if isinstance(cfg, dict) and prev is not None:
+                merged = _keeping_now(prev, cfg)
+                if not _same_connection(merged, prev):
+                    if _same_connection(merged, cfg):
+                        return True, RESET_LAST_SAME
+                    new = _config_bytes(merged)
+            ok, err = _reset_write(file, new, last, old)
             return (True, RESET_LAST_DONE) if ok else (False, _kept_as(err, bak))
-        target = defaults
+        target, excluding = defaults, False
         if isinstance(cfg, dict):
-            if cfg.get("exclude_areas") or cfg.get("ignore"):   # never send excluded rows to a hub after a reset
-                target = dict(defaults, **{k: cfg[k] for k in RESET_KEEPS if k in cfg})
+            excluding = bool(cfg.get("exclude_areas") or cfg.get("ignore"))   # never send excluded rows to a hub
+            keeps = ("diff",) + (RESET_KEEPS if excluding else ())
+            target = dict(defaults, **{k: cfg[k] for k in keeps if k in cfg})
             if old is not None and _same_connection(cfg, target):
                 return True, RESET_SAME
         bak, err = _keep_broken(file, old) if broken else ("", "")
         if err:
             return False, err
-        new = (json.dumps(target, indent=2, ensure_ascii=False) + "\n").encode("utf-8")
-        ok, err = _reset_write(file, new, last, old)
+        ok, err = _reset_write(file, _config_bytes(target), last, old)
         if not ok:
             return False, _kept_as(err, bak)
-        return True, RESET_DEFAULT_KEPT if target is not defaults else RESET_DEFAULT_DONE
+        return True, RESET_DEFAULT_KEPT if excluding else RESET_DEFAULT_DONE
 
 
 # ---------------------------------------------------------------- hook
@@ -4320,7 +4350,8 @@ def quoted(text, posix=False):
     """text as one quoted argument of a PowerShell (posix: bash) command: "text", as ever, unless it holds a character
     the shell would act on there."""
     text = str(text)
-    if not any(c in text for c in (_SH_EXPANDS if posix else _PS_EXPANDS)):
+    # a last \ would escape the closing " when the command is pasted into bash, so such a text is single-quoted
+    if not text.endswith("\\") and not any(c in text for c in (_SH_EXPANDS if posix else _PS_EXPANDS)):
         return f'"{text}"'
     if posix:
         return "'" + text.replace("'", "'\"'\"'") + "'"
@@ -4341,7 +4372,8 @@ def _arg_shapes(no_dquote):
     """(PowerShell, bash) patterns of one quoted argument. no_dquote: it goes to a native program (claude, wsl.exe),
     whose command line a " would split, so it may hold none."""
     d = '"' if no_dquote else ""
-    ps = (rf'(?:"(?!-)[^$`"{_PS_DQUOTES}]*"'
+    # no \ before the closing ": bash, where this command may be pasted, would read on past it
+    ps = (rf'(?:"(?!-)[^$`"{_PS_DQUOTES}]*(?<!\\)"'
           rf"|'(?!-)(?:[^{_PS_SQUOTES}{d}]|" + "|".join(c * 2 for c in _PS_SQUOTES) + ")*')")
     # bash: the command may be pasted into PowerShell by mistake, so no literal holds a quote that would end it there
     part = rf"[^{_PS_SQUOTES}{d}]*"
@@ -4354,7 +4386,7 @@ _PS_CD, _SH_CD = _arg_shapes(False)        # cd and $env: are read by the shell 
 _PS_ARG, _SH_ARG = _arg_shapes(True)
 _PS_DIR = r"(?![\"'][\\/]{2})" + _PS_CD    # never a network folder as Claude Code's settings folder
 _NAME = r"[A-Za-z0-9_][A-Za-z0-9_.-]*"
-_CONTROL = re.compile("[\x00-\x1f\x7f-\x9f\u2028\u2029]")
+_CMD_CONTROL = re.compile("[\x00-\x1f\x7f-\x9f\u2028\u2029]")
 _RESUME_SHAPES = None
 
 
@@ -4362,7 +4394,7 @@ def is_resume_command(text):
     """True when text is a resume command as this tracker builds it (resume_cmd, legacy_resume), on one line and
     without control characters."""
     global _RESUME_SHAPES
-    if not isinstance(text, str) or _CONTROL.search(text):
+    if not isinstance(text, str) or _CMD_CONTROL.search(text):
         return False
     if _RESUME_SHAPES is None:
         prefix = (rf"(?:{re.escape(CLEAR_CONFIG_DIR)}|\$env:CLAUDE_CONFIG_DIR = {_PS_DIR}; )?")
@@ -4995,6 +5027,21 @@ def machine_for_backup():
     return info, ""
 
 
+def backup_folder_problem():
+    """Why this process must not back up, or "". Without "profiles" the sessions are read from Claude Code's own folder
+    (CLAUDE_CONFIG_DIR), but the clone and the machine id are the default folder's. A folder moved there for good (the
+    default one holds no sessions) is backed up; when the default folder holds sessions too, this is a shell for another
+    account, and its sessions must not go under this machine. No "backup failed: " prefix."""
+    if os.environ.get("TRACKER_HOME") or norm(claude_dir()) == norm(default_home()) or configured_profiles():
+        return ""
+    if not any(os.path.isfile(os.path.join(default_home(), n))
+               for n in ("session-events.jsonl", "session-intent.jsonl")):
+        return ""
+    return (f"CLAUDE_CONFIG_DIR is {claude_dir()}, but {default_home()} holds sessions too, so nothing was backed up; "
+            "list both folders as profiles (README, Profiles), or run it without CLAUDE_CONFIG_DIR if those "
+            "sessions are the ones to back up")
+
+
 def profile_folder(label):
     """The folder name of a non-root profile under machines/<id>/profiles/: "<slug>-<hash6>". slug: the label
     lower-cased, every character outside [a-z0-9._-] made a -, - and . stripped from both ends, cut to 24 characters
@@ -5200,6 +5247,10 @@ def run_backup():
         msg = "backup failed: tracker_backup.py is missing beside tracker.py"
         backup_log(msg)
         return False, msg
+    why = backup_folder_problem()
+    if why:
+        backup_log("backup failed: " + why)
+        return False, "backup failed: " + why
     info, why = machine_for_backup()   # never ensure_machine(): a backup never creates the machine file
     if info is None:
         msg = "backup failed: " + why

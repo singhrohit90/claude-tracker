@@ -964,7 +964,7 @@ class Reset(ConfigHome):
         self.assertEqual(self.tmp_files(), [])
 
     def test_reset_to_default_replaces_the_whole_config(self):
-        self.config(dict(OLD, exclude_areas=[], ignore=[], diff={"command": ""},   # else kept: test_notify_review*
+        self.config(dict(OLD, exclude_areas=[], ignore=[],   # else kept: test_notify_review*; "diff" is always kept
                          notify_mute={"areas": [{"env": "windows", "name": "alpha"}], "sessions": [SID1]}))
         x = read_bytes(self.cfile)
         self.assertEqual(self.reset("default"), (True, RESET_DEFAULT_DONE))

@@ -324,7 +324,7 @@ class HubCase(unittest.TestCase):
     def item(self, sid, name="Überprüfung 試験", **over):
         i = dict.fromkeys(ts.KEEP)
         i.update(kind="session", id=sid, name=name, cwd=os.path.join(self.proj_a, "sub"), state="running",
-                 start="2026-12-14T09:00:00+08:00", resume="claude --resume " + sid, headless=False, host="",
+                 start="2026-12-14T09:00:00+08:00", resume='claude --resume "%s"' % sid, headless=False, host="",
                  artifacts=[{"title": "report", "url": "https://claude.ai/public/artifacts/demo"}], cost=0.1 + 0.2,
                  prev=[], comments=[], machine="office laptop", profile="personal", asks=False)
         i.update(over)

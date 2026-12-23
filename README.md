@@ -388,7 +388,10 @@ python tracker.py uninstall            # remove the hook and the session command
   was typed stays in the box. The page and `python tracker.py selftest` check with the same rules.
 - **Reset to last** puts back the settings from before the tracker's last change, from `tracker-config.json.last`
   ([Files](#files)), and keeps the replaced file as the new last copy, so a second **Reset to last** undoes the
-  first: `Restored the last settings. Reset to last again undoes this.` With no last copy yet the button is off and
+  first: `Restored the last settings. Reset to last again undoes this.` `exclude_areas`, `ignore` and `diff` stay as
+  they are now, and `areas` too while `exclude_areas` is in use, so it never starts sending excluded sessions to a
+  hub or changes the diff command (a file that does not parse has nothing to keep). When the last copy differs only in
+  those, nothing changes. With no last copy yet the button is off and
   the panel says **No last backup yet: the first change makes one.** Only one last copy is kept, replaced at each
   change from the page or the CLI; the CLI's `areas --suggest --write` also keeps its dated `.bak-<time>` copies.
   While tracker-config.json still holds `hubs` or `profiles` that `tracker-machine.json` lacks, it stops with
@@ -397,7 +400,7 @@ python tracker.py uninstall            # remove the hook and the session command
   in the last backup; Reset to default stops the same way.
 - **Reset to default** writes `tracker-config.default.json` as the whole file:
   `Replaced the settings with the defaults. Reset to last undoes this.` It removes every key without a default,
-  such as `areas`, and every mute. While `exclude_areas` names an area or `ignore` holds a pattern, `areas`,
+  such as `areas`, and every mute, but keeps `diff`. While `exclude_areas` names an area or `ignore` holds a pattern, `areas`,
   `exclude_areas` and `ignore` are kept as they are, so the projects and folders they exclude are still not sent to a
   hub: `Replaced the settings with the defaults, but kept areas, exclude_areas and ignore, so the projects and
   folders they exclude are still not sent to a hub. Reset to last undoes this.`
@@ -743,6 +746,7 @@ key that has one:
 `{"notify": true, "notify_after": 5, "notify_kinds": {"prompt": true, "question": true}, "notify_mute": {"areas": [], "sessions": []}, "ask_patterns": ["default"], "ask_paragraphs": 1}`.
 It is what **Reset to default** on the [Settings screen](#settings-screen) writes as the whole file. The other keys,
 `areas`, `exclude_areas`, `ignore` and `diff`, are not in it, so Reset to default removes them, except that it keeps
+`diff`, and keeps
 `areas`, `exclude_areas` and `ignore` unchanged while `exclude_areas` names an area or `ignore` holds a pattern (so
 the excluded projects and folders are still not sent to a hub); it also clears every mute. `hubs` and `profiles` are never in it and Reset to default keeps them, because
 they live in `tracker-machine.json`. The settings can also be changed on the page, in **⚙ Settings**,
@@ -792,6 +796,8 @@ nothing to paste back on the hub. A code that is not whole is answered with
 code typed into Join hub with
 `This is a pairing code made by Join hub: paste it into Add a machine on the hub, not into Join hub.` A used, expired
 or cancelled code gives `office-laptop did not accept this join code (<why>): make a new join code on the hub and try again. Nothing was stored.`
+A code that never reached the hub (no connection) gives
+`The join code was not sent: not reachable. Nothing was stored.`
 A hub that still lists this machine (after **Leave hub**, or a new join code for a hub whose address changed) gives
 `office-laptop still lists this machine: on the hub, Remove its old entry (Settings, Hubs), then join again ...`.
 Pick the pairing code above when the hub's owner pastes, and the join code when everything should be done on this
@@ -1167,7 +1173,7 @@ has a **← This machine** link back to the main page.
 - A machine with no contact for 10 minutes is greyed, with its last contact.
 - The page is read-only: nothing on it runs anything on any machine. The one button that hands over a command is Copy
   resume. Its button shows the machine to run it on, `⧉ home desktop`, and its tooltip starts
-  `Copy resume (home desktop)`. A sent text that is not a resume command as the tracker writes it gets no button.
+  `Copy resume (home desktop)`. A sent text that is not a resume command as the tracker writes it gets no button, and shows `not copyable`.
   A command that holds a control character
   or a line break shows `Not copyable: it has a control character` instead, because many terminals run a pasted line
   break at once; point at it to see the command.
@@ -1279,6 +1285,9 @@ folder paths, next steps and resume commands, so the repo must stay private. To 
    `python tracker.py machine`, then back up again (the backup never makes an id itself). A task made by an earlier
    version stops a run after 5 minutes: run this step again (no `-Repo` needed once the clone exists) to get the
    10 minutes.
+   Without `profiles`, if `CLAUDE_CONFIG_DIR` points at another folder while `$env:USERPROFILE\.claude` holds
+   sessions too, nothing is backed up (`backup failed: CLAUDE_CONFIG_DIR is ...`): list both folders in
+   [Profiles](#profiles-optional), or run it without the variable if `~\.claude` holds the sessions to back up.
 3. Check: `Get-ScheduledTask -TaskName claude-tracker-backup` shows `Ready`. Each run adds a `backup: ...` line
    to `tracker.log`, and the page shows the last backup (red if it failed) and a **Back up now** button. Click
    the "Last backup ..." text to open the backup repo's page (the phone view) in the browser; it is built from the
@@ -1395,7 +1404,9 @@ until restarted.
 gets a 10-minute limit. The next backup writes into `machines/<id>/` in the backup repo, and its top `README.md`
 becomes a list of machines, with each machine's picture in its folder ([Back up](#back-up-optional)). The clone is
 now always `$env:USERPROFILE\.claude\tracker-backup`; if yours is in another folder because `CLAUDE_CONFIG_DIR` is set,
-move it there first. Settings are now one screen, **⚙ Settings**.
+move it there first. If you moved the folder with `CLAUDE_CONFIG_DIR` and `$env:USERPROFILE\.claude` still holds
+old session files, list both folders in [Profiles](#profiles-optional), or the backup stops with `backup failed:
+CLAUDE_CONFIG_DIR is ...`. Settings are now one screen, **⚙ Settings**.
 
 **After moving the clone or upgrading Python,** run the same steps from the new place, and run
 `install-shortcuts.ps1` and `install-backup-task.ps1` again if you use them: they also store both paths.

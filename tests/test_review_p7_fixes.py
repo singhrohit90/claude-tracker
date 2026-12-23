@@ -82,7 +82,7 @@ class StalledJoinCheck(join.JoinCase):
         self.assertIn(url, machine["hub_pending"])
 
     def not_sent(self, error):
-        """Guard (passes before the fix too): nothing left this machine, so the code is refused and nothing stored."""
+        """Nothing left this machine: the code is reported as not sent and nothing is stored."""
         def connect(address, *a, **kw):
             if address[1] == 47999:
                 raise error
@@ -92,7 +92,7 @@ class StalledJoinCheck(join.JoinCase):
         status, answer = self.join_by_code(47999, join.tok())
         self.assertEqual(status, 400, answer)
         self.assertEqual(answer["message"],
-                         tracker_web.SETUP_CODE_REFUSED.format(host="127.0.0.1", line="not reachable"))
+                         tracker_web.SETUP_NOT_SENT.format(line="not reachable"))
         machine = join.read_json(self.machine_file())
         self.assertNotIn("hubs", machine)
         self.assertNotIn("hub_pending", machine)

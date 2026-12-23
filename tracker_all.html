@@ -328,6 +328,8 @@ function rowLine(b,r,zc){const l=el("div","line"+(b.stale===true?" stale":"")),c
   x.setAttribute("aria-label","Copy resume ("+b.label+")");x.title="Copy resume ("+b.label+"): "+resume;
   x.onclick=e=>{e.stopPropagation();return copyResume(resume,b.label)};   // the row stays as it is
   mark(x,l.dataset.k+"|copy");c.append(x)}
+ else if(r.resume_refused===true){const x=el("span","nocopy","not copyable");
+  x.title="The resume command from "+b.label+" is not one as this tracker writes it, so it gets no copy button.";c.append(x)}
  else if(noConversation(r)){const x=el("span","nocon",NO_CONVERSATION);
   x.title="Claude Code has no saved conversation for this session: it ended before its first message, or its conversation was deleted (cleanupPeriodDays).";c.append(x)}
  return l}

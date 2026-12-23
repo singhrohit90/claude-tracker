@@ -2244,8 +2244,9 @@ class Handler(BaseHTTPRequestHandler):
         sent = []   # set when a push was tried at all: without it the hub never saw the code
 
         def send(*args):
-            sent.append(True)
             result = tp.post(*args)
+            if result[0] is not None or tp.sent_unanswered(result):   # a connect that failed never showed the code
+                sent.append(True)
             if tp.sent_unanswered(result):
                 unanswered.append(True)
             return result

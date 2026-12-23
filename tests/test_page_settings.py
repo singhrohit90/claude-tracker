@@ -979,11 +979,12 @@ BACKUP_LINE = "The text that cannot be read becomes the last backup when you use
 KEPT_SENTENCE = "The hub link and the work profiles (Connections) are kept. Reset to last undoes it."
 ASK_DEFAULT = "Replace the settings with the defaults? This removes: areas, ignore. " + KEPT_SENTENCE
 ASK_DEFAULT_NONE = "Replace the settings with the defaults? " + KEPT_SENTENCE
-ASK_DEFAULT_EXCLUDED = ("Replace the settings with the defaults? This removes: diff. areas, exclude_areas and ignore "
-                        "are kept, so the projects and folders they exclude are still not sent to a hub. "
+ASK_DEFAULT_EXCLUDED = ("Replace the settings with the defaults? areas, exclude_areas and ignore are kept, so the "
+                        "projects and folders they exclude are still not sent to a hub. diff stays as it is. "
                         + KEPT_SENTENCE)
 ASK_DEFAULT_BROKEN = "Replace the settings with the defaults? The file that cannot be read becomes the last backup. " + KEPT_SENTENCE
-ASK_LAST = "Put back the settings from before the last change? Reset to last again undoes it."
+ASK_LAST = ("Put back the settings from before the last change? exclude_areas, ignore and diff stay as they are now "
+            "(areas too while exclude_areas is in use). Reset to last again undoes it.")
 NO_LAST = "There is no last backup (tracker-config.json.last) yet; nothing changed."
 TEXTS = consts(HUBS_RULE=HUBS_RULE, SECRET=SECRET, ASK_RULE=ASK_RULE, BROKEN=BROKEN, NO_LAST=NO_LAST)
 
