@@ -136,24 +136,30 @@ overflow-wrap:anywhere;font-family:var(--mono);font-size:12px;max-height:240px;o
 #firstrun .sl,#setup .sl,#region .sl,#settingsp .sl{margin:3px 0}#firstrun .sl.err,#setup .sl.err,#region .sl.err,#settingsp .sl.err{color:var(--warn)}
 #firstrun .sb,#setup .sb,#region .sb,#settingsp .sb{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:4px 0}
 #setup input,#setup textarea,#region input,#settingsp input[type=text],#settingsp input[type=number],#settingsp textarea{box-sizing:border-box;width:100%;max-width:420px;font:12px/1.4 var(--mono);background:var(--bg);color:var(--ink);border:1px solid var(--line);border-radius:6px;padding:6px}
-#setup textarea,#settingsp textarea{max-width:640px;resize:vertical}#setup span.err{color:var(--warn)}
+#setup textarea,#settingsp textarea{max-width:640px;resize:vertical}#setup label.sfl,#region label.sfl{display:flex;flex-direction:column;flex-wrap:wrap;align-items:stretch;gap:2px;flex:1 1 260px;max-width:420px;min-width:0}
+#settingsp input[type=number]{width:120px}
+#setup span.err{color:var(--warn)}
 #settingsp code{font-family:var(--mono);font-size:12px;overflow-wrap:anywhere}#settingsp label{display:inline-flex;gap:4px;align-items:center;min-height:24px}
 #settingsp{scroll-margin-top:96px}#settingsp h2,#settingsp h3,#settingsp h4{margin:0}#settingsp h3.sg{font-size:15px;margin:0 0 4px}
 #settingsp h4.sg{font-size:13px;margin:14px 0 4px}#settingsp .sh{font-size:14px}#sethead>.sb{justify-content:space-between}
 #settingsp .setgrid{display:grid;grid-template-columns:150px minmax(0,1fr);gap:16px;align-items:start;margin-top:10px;padding-top:10px;border-top:1px solid var(--line)}
 #setnav{display:flex;flex-direction:column;flex-wrap:wrap;gap:2px;align-items:stretch}button.btn.snav{border-color:transparent;text-align:left;font-size:13px;padding:5px 10px;min-height:28px}
 button.btn.snav.on{background:var(--hover);font-weight:600;box-shadow:inset 3px 0 0 var(--accent)}
-#setcol{min-width:0}#setmain{min-height:240px}#settingsp #region,#settingsp #setup{margin:0;padding:0;border:0;width:auto;max-width:100%;background:none}
+#setcol{min-width:0;min-height:240px}#settingsp #region,#settingsp #setup{margin:0;padding:0;border:0;width:auto;max-width:100%;background:none}
 #settingsp #region:not([hidden]){margin-top:12px}#setraw:not([hidden]){margin-top:12px}
 #settingsp fieldset.set{display:flex;flex-wrap:wrap;gap:4px 16px;margin:10px 0 0;padding:0;border:0}#settingsp fieldset.set legend{font-weight:600;padding:0;margin:0 0 2px}
 #settingsp .rowname{flex:0 1 240px;min-width:0;overflow-wrap:anywhere}#settingsp .small{color:var(--muted);font-size:12px}
+#settingsp .card{margin:10px 0 0;padding:8px 10px;border:1px solid var(--line);border-radius:8px;min-width:0}#settingsp .card h4.sg{margin:0 0 4px}
+#settingsp .fld1{margin:6px 0 0}#settingsp .prow{flex-wrap:wrap;align-items:flex-end}#settingsp .prow .fld1{margin:0;flex:3 1 260px;min-width:0;max-width:420px}#settingsp .prow .fld1+.fld1{flex:1 1 150px}
+#settingsp .card button.last{margin-left:auto}#settingsp details{margin:12px 0 0}#settingsp summary{cursor:pointer;min-height:24px}
+#settingsp select{box-sizing:border-box;max-width:100%;font:inherit;font-size:12px;background:var(--bg);color:var(--ink);border:1px solid var(--muted);border-radius:6px;padding:4px}
 #settingsp .kb{margin:12px 0 0;padding-top:10px;border-top:1px solid var(--line)}#settingsp .fl{font-weight:600;display:block}
 #settingsp .fld{align-items:flex-end}#settingsp .fld textarea{flex:1 1 260px;width:auto}
 #settingsp input[type=text],#settingsp input[type=number],#settingsp textarea,#settingsp button.btn:not(.snav){border-color:var(--muted)}
 #settingsp button.btn{min-height:26px}#settingsp button.btn:disabled{opacity:.55;cursor:default}
 #settingsp input[type=checkbox],#settingsp input[type=radio]{width:16px;height:16px;margin:0;accent-color:var(--accent)}
-@media (max-width:700px){#settingsp .setgrid{grid-template-columns:minmax(0,1fr)}#setnav{flex-direction:row}#settingsp input[type=text],#settingsp input[type=number],#settingsp textarea{font-size:16px}}
-@media (pointer:coarse){#settingsp button.btn,#settingsp input[type=text],#settingsp input[type=number],#settingsp label{min-height:44px}}
+@media (max-width:700px){#settingsp .setgrid{grid-template-columns:minmax(0,1fr)}#setnav{flex-direction:row}#settingsp input[type=text],#settingsp input[type=number],#settingsp textarea,#settingsp select{font-size:16px}}
+@media (pointer:coarse){#settingsp button.btn,#settingsp input[type=text],#settingsp input[type=number],#settingsp select,#settingsp summary,#settingsp label{min-height:44px}}
 #toast{position:fixed;bottom:18px;left:50%;transform:translateX(-50%);background:var(--ink);color:var(--bg);
 padding:8px 14px;border-radius:8px;opacity:0;transition:opacity .2s;pointer-events:none}#toast.show{opacity:1}
 /* With the 244px sidebar beside the list the full grid needs a window of about 1465px (measured in Chrome).
@@ -1001,6 +1007,8 @@ function keepInputs(){const fa=document.activeElement;
 function sinput(key,label,ph,onEnter){const i=el("input");i.type="text";i.setAttribute("aria-label",label);i.setAttribute("placeholder",ph);
  i.setAttribute("spellcheck","false");i.setAttribute("autocomplete","off");i.value=setupVals[key]||"";
  i.onkeydown=e=>{if(e.key==="Enter"&&!e.isComposing){e.preventDefault();onEnter()}};setupIn[key]=i;return i}
+// The input with its name shown above it.
+function sfield(key,label,ph,onEnter){const l=el("label","sfl");l.append(el("span",null,label),sinput(key,label,ph,onEnter));return l}
 function restoreFocus(){const e=setupFocus&&setupIn[setupFocus];if(e){e.focus({preventScroll:true});try{if(setupSel)e.setSelectionRange(setupSel[0],setupSel[1])}catch(x){}}
  setupFocus="";setupSel=null}
 function hhmm(iso){const t=Date.parse(iso);return isNaN(t)?"":new Date(t).toLocaleTimeString([],{hour:"2-digit",minute:"2-digit",timeZone:ZONE})}
@@ -1026,9 +1034,9 @@ function renderSetup(){if(!setupOpen)return;keepInputs();const p=$("#setup");p.r
   if(typeof h.check==="string"&&h.check)p.append(sb(el("span",null,"Check from the other machine (PowerShell): "+h.check),
    sbtn("Copy",()=>copy(h.check,"PowerShell on the other machine"))));
   if(typeof h.firewall==="string"&&h.firewall)p.append(sl(h.firewall));
-  p.append(el("div","sg","Add a machine"),sb(sinput("pair","Pairing code","Pairing code from Join hub on the other machine",acceptCode),
+  p.append(el("div","sg","Add a machine"),sb(sfield("pair","Pairing code","Pairing code from Join hub on the other machine",acceptCode),
    sbtn("Add",acceptCode,"accept")));
-  p.append(el("div","sg","Make a join code"),sb(sinput("label","Label for the joining machine (optional)","Optional label, e.g. study laptop",makeJoinCode),
+  p.append(el("div","sg","Make a join code"),sb(sfield("label","Label for the joining machine (optional)","Optional label, e.g. study laptop",makeJoinCode),
    sbtn("Make a join code",makeJoinCode,"code")));
   if(joinMade){const j=joinMade;
    p.append(sl("Computer name: "+j.name),sl("IPv4 addresses: "+(Array.isArray(j.ipv4)&&j.ipv4.length?j.ipv4.join(", "):"none found, use the computer name")),
@@ -1043,8 +1051,8 @@ function renderSetup(){if(!setupOpen)return;keepInputs();const p=$("#setup");p.r
   for(const m of mach)p.append(sb(el("span",null,m.label+", "+(m.last_contact?"last contact "+ago(m.last_contact):"no contact yet")),
    sbtn("Remove",()=>removeMachine(m.label))))}
  const fromBox=()=>joinHub(setupIn.address?setupIn.address.value:"",setupIn.jcode?setupIn.jcode.value:"",true);
- p.append(el("div","sg","Join hub"),sb(sinput("address","Hub address","Hub name or address, e.g. HUB-PC or 192.168.1.20",fromBox),
-  sinput("jcode","Join code","Code from the hub: cthub-... (whole line) or ctjoin-...",fromBox),sbtn("Join hub",fromBox,"join")));
+ p.append(el("div","sg","Join hub"),sb(sfield("address","Hub address","Hub name or address, e.g. HUB-PC or 192.168.1.20",fromBox),
+  sfield("jcode","Join code","Code from the hub: cthub-... (whole line) or ctjoin-...",fromBox),sbtn("Join hub",fromBox,"join")));
  if(joinCode)p.append(codeBox("Pairing code to copy",joinCode.code,"Add a machine on "+joinCode.host));
  const lines=[];
  for(const e of Array.isArray(d.hubs)?d.hubs:[]){if(!sObj(e)||typeof e.address!=="string")continue;
@@ -1159,7 +1167,7 @@ function renderRegion(){if(!regionOpen)return;const p=$("#region"),old=p.querySe
  const save=el("button","btn","Save"),use=el("button","btn","Use this browser's zone"),close=el("button","btn","Close"),bz=browserZone();
  save.onclick=()=>saveRegion(i.value);use.onclick=()=>useBrowserZone();close.onclick=closeRegion;
  use.title="Set the Region to this browser's zone"+(bz?", "+bz:"");if(regionBusy)save.disabled=use.disabled=true;
- p.append(sb(i,save),dl,sl("Type a country or a major city (India, Delhi, Beijing), or a zone name such as Europe/London."),
+ const zl=el("label","sfl");zl.append(el("span",null,"Time zone"),i);p.append(sb(zl,save),dl,sl("Type a country or a major city (India, Delhi, Beijing), or a zone name such as Europe/London."),
   sb(use,close));if(regionMsg)p.append(sl(regionMsg[0],regionMsg[1]));
  if(had){i.focus({preventScroll:true});try{if(sel)i.setSelectionRange(sel[0],sel[1])}catch(e){}}}
 // The success path of a save and of the seed: the zone is set on the list (held copy too), stamped against older replies,
@@ -1241,11 +1249,11 @@ function openSettings(sec){if(sec)setSec=sec;settingsOpen=true;const p=$("#setti
  $("#settings").setAttribute("aria-expanded","true");buildNav();renderSettings();
  setNavBtns.get(setSec).focus({preventScroll:true});p.scrollIntoView({block:"nearest"});showHubSetup();return loadConfig()}
 // Typed and not saved, or a code that is shown only once: closing asks first.
-function unsaved(){return cfgDrafts.size>0||connDrafts.size>0}
+function unsaved(){return cfgDrafts.size>0||connDrafts.size>0||areaDrafts.size>0||profDrafts.size>0}
 function closeSettings(){if(!settingsOpen)return;
  if((unsaved()||joinMade||joinCode)&&!confirm(unsaved()?"Close Settings without saving what you typed?":
   "Close Settings? The code on screen is not shown again."))return;
- settingsOpen=false;for(const m of[cfgMsg,cfgDrafts,connMsg,connDrafts])m.clear();closeSetup();closeRegion();
+ settingsOpen=false;for(const m of[cfgMsg,cfgDrafts,connMsg,connDrafts,areaDrafts,profDrafts])m.clear();closeSetup();closeRegion();
  $("#settingsp").hidden=true;const b=$("#settings");b.setAttribute("aria-expanded","false");b.focus({preventScroll:true})}
 // Escape closes the screen while the cursor is in it (or nowhere); elsewhere Escape keeps its own meaning.
 function settingsKey(e){if(e.key!=="Escape"||!settingsOpen||e.defaultPrevented||e.isComposing)return;const t=e.target;
@@ -1293,7 +1301,7 @@ function labelFor(text,c,id){c.id=id;const l=el("label","fl",text);l.htmlFor=id;
 // Every control of the screen gets a key from where it sits, so a redraw puts the keyboard focus back on the same one.
 function keyControls(root,ctx,n){for(const c of root.children){if(typeof c==="string"||!c.dataset)continue;const d=c.dataset;
   const here=d.sec||d.key||d.conn||d.session||d.card||(d.env!=null?d.env+":"+d.name:"");
-  if(/^(BUTTON|INPUT|TEXTAREA|SUMMARY)$/.test(c.tagName)){if(!d.fk){const k=ctx+"|"+c.tagName;n.set(k,(n.get(k)||0)+1);d.fk=k+"|"+n.get(k)}}
+  if(/^(BUTTON|INPUT|TEXTAREA|SELECT|SUMMARY)$/.test(c.tagName)){if(!d.fk){const k=ctx+"|"+c.tagName;n.set(k,(n.get(k)||0)+1);d.fk=k+"|"+n.get(k)}}
   else keyControls(c,here?ctx+"/"+here:ctx,n)}}
 function findControl(root,fk){for(const c of root.children){if(typeof c==="string"||!c.dataset)continue;
   if(c.dataset.fk===fk)return c;const x=findControl(c,fk);if(x)return x}return null}
@@ -1314,12 +1322,13 @@ function renderSettings(){if(!settingsOpen)return;const head=$("#sethead"),main=
  const unread=p=>{if(s&&!cfg)p.append(sl("Not shown: tracker-config.json cannot be read. Reset it under Advanced."))};
  displaySection(sec("display"));
  const no=sec("notifications");if(cfg)notifySection(no,s,reg);else unread(no);
- const pr=sec("projects");if(cfg){title(pr,"Projects");keyList(pr,s,reg,PROJECT_KEYS)}else unread(pr);
- const pf=sec("profiles");title(pf,"Profiles");if(s)connSection(pf,s,reg,"profiles");
+ const pr=sec("projects");if(cfg)projectsSection(pr,s,reg);else unread(pr);
+ const pf=sec("profiles");if(s)profilesSection(pf,s,reg);
  title(sec("hubs"),"Hubs");if(s)connSection(raw,s,reg,"hubs");
  serverSection(sec("server"));
  const ad=sec("advanced");title(ad,"Advanced");
- if(s){if(cfg)keyList(ad,s,reg,null);resetRow(ad,s)}
+ if(s){if(cfg){keyList(asText(ad,"Projects as text",areasKnown(cfg),rawAreas,o=>{rawAreas=o}),s,reg,PROJECT_KEYS);keyList(ad,s,reg,null)}
+  const c=connOf(s);connSection(asText(ad,"Profiles as text",profilesKnown(c),rawProfiles,o=>{rawProfiles=o}),s,reg,"profiles");resetRow(ad,s)}
  settingsSig=settingsSigOf();buildNav();showSection();
  keyControls(head,"head",new Map());keyControls(main,"main",new Map());keyControls(raw,"raw",new Map());
  if(setFocusKey&&(!document.activeElement||!document.activeElement.dataset||!document.activeElement.dataset.fk||document.activeElement===fa)){
@@ -1347,7 +1356,7 @@ function notifySection(p,s,reg){const n=notifyOf(data),busy=cfgBusy,cfg=s.config
  ai.type="number";ai.setAttribute("aria-label","After seconds");if(d)ai.setAttribute("placeholder",d);
  ai.value=cfgDrafts.has("notify_after")?cfgDrafts.get("notify_after"):own(cfg,"notify_after")?String(cfg.notify_after):"";
  ai.oninput=()=>{cfgDrafts.set("notify_after",ai.value)};ai.onkeydown=e=>{if(e.key==="Enter"&&!e.isComposing){e.preventDefault();return saveAfter(ai.value)}};
- if(busy)ai.disabled=true;p.append(sb(el("span",null,"After"),ai,el("span",null,"seconds"),cbtn("Save",()=>saveAfter(ai.value),busy)));
+ if(busy)ai.disabled=true;p.append(sb(labelFor("After",ai,"set-after"),ai,el("span",null,"seconds"),cbtn("Save",()=>saveAfter(ai.value),busy)));
  say(p,cfgMsg,"notify_after");
  // Projects: the areas of the list in their order, then Others and Others (WSL), then muted names that match no area now
  p.append(el("h4","sg","Projects"));
@@ -1470,7 +1479,172 @@ function resetText(to,s){if(to==="last")return"Put back the settings from before
 async function resetTo(to){const s=sObj(cfgState)?cfgState:null;if(cfgBusy||!s||(to==="last"&&s.has_last!==true))return;
  if(!confirm(resetText(to,s)))return;
  const a=await cfgPost("/api/config/reset",{to},"reset");
- if(a&&a.status===200&&a.j.ok===true){cfgDrafts.clear();renderSettings();load()}}
+ if(a&&a.status===200&&a.j.ok===true){cfgDrafts.clear();areaDrafts.clear();renderSettings();load()}}
+// Projects (cards) and Profiles (rows): editors over the same values the text boxes under Advanced hold, saved through
+// the same endpoints. Only a shape they understand in full gets them (anything else is edited as text); members they do
+// not show are written back as they were. Typed values live in these maps, keyed by the entry as it was, so a redraw
+// keeps them and an entry changed elsewhere is never overwritten.
+const areaDrafts=new Map(),profDrafts=new Map();let rawAreas=false,rawProfiles=false;
+const POST_MAX=9900;   // the server reads at most 10,000 bytes of a POST
+const oneLine=v=>typeof v==="string"&&!!v.trim()&&!/[\r\n]/.test(v);
+function areasKnown(cfg){const a=own(cfg,"areas")?cfg.areas:[],x=own(cfg,"exclude_areas")?cfg.exclude_areas:[];
+ return Array.isArray(a)&&a.every(e=>sObj(e)&&oneLine(e.name)&&(e.env==="windows"||e.env==="wsl")&&Array.isArray(e.folders)&&e.folders.length>0&&e.folders.every(oneLine))&&
+  (x===null||Array.isArray(x)&&x.every(oneLine))}
+function profilesKnown(c){const v=c&&c.profiles;return!!c&&(v==null||Array.isArray(v)&&v.every(p=>sObj(p)&&oneLine(p.dir)&&oneLine(p.label)))}
+// identical entries are told apart by their place among themselves
+function entryIds(list){const n=new Map();return list.map(e=>{const j=JSON.stringify(e);n.set(j,(n.get(j)||0)+1);return j+"#"+n.get(j)})}
+const lines=t=>String(t).split("\n").map(x=>x.trim()).filter(x=>x);
+// A folder as two folders are compared here: slashes, no trailing slash, lower case, a home folder as ~.
+const folderKey=f=>String(f).replace(/\\/g,"/").replace(/\/+$/,"").toLowerCase().replace(/^([a-z]:\/users\/[^/]+|\/home\/[^/]+)(?=\/|$)/,"~");
+const covers=(a,b)=>b===a||b.startsWith(a+"/");
+const hasName=(list,name)=>list.some(x=>areaKey(x)===areaKey(name));
+const without=(list,name)=>list.filter(x=>areaKey(x)!==areaKey(name));
+const isMutedArea=(env,name)=>notifyOf(data).mute.areas.some(a=>a.env===env&&areaKey(a.name)===areaKey(name));
+// The writes that turn the stored areas and exclude_areas into the wanted ones, one key each. The order never lets a
+// project that stays excluded be sent, whatever step fails: a renamed excluded project exists under both names, both
+// excluded, until the new one stands first. old/at: the edited entry and its place (null, -1: a new one); next: the
+// entry to store (null: remove); want: excluded after the save.
+function areaPlan(areas,ex,old,at,next,want){const steps=[];let a=areas.slice(),x=ex.slice();
+ const put=(key,value)=>{const now=key==="areas"?a:x;if(JSON.stringify(now)===JSON.stringify(value))return;
+  if(key==="areas")a=value;else x=value;steps.push(["/api/config",{key,value}])};
+ const target=areas.slice();if(at<0)target.push(next);else if(next)target[at]=next;else target.splice(at,1);
+ const others=areas.filter((e,i)=>i!==at),shared=!!old&&others.some(e=>areaKey(e.name)===areaKey(old.name)),
+  renamed=!!old&&!!next&&areaKey(old.name)!==areaKey(next.name),was=!!old&&hasName(ex,old.name);
+ if(renamed&&was&&want){const both=areas.slice();both.splice(at+1,0,next);put("areas",both);
+  if(!hasName(x,next.name))put("exclude_areas",[...x,next.name]);
+  if(!shared){const swapped=both.slice();swapped[at]=next;swapped[at+1]=old;put("areas",swapped);put("exclude_areas",without(x,old.name))}
+  put("areas",target);return steps}
+ // an exclusion that would name no area is dropped first: the server refuses the areas save otherwise
+ const orphan=!!old&&was&&!shared&&(!next||renamed);if(orphan)put("exclude_areas",without(x,old.name));
+ if(next&&want&&!hasName(x,next.name)&&areas.some(e=>areaKey(e.name)===areaKey(next.name)))put("exclude_areas",[...x,next.name]);
+ put("areas",target);
+ if(next&&want&&!hasName(x,next.name))put("exclude_areas",[...x,next.name]);
+ if(next&&!want&&hasName(x,next.name))put("exclude_areas",without(x,next.name));
+ return steps}
+// What the save would newly send to hubs, or "" (each is asked about first).
+function areaRisk(areas,ex,old,at,next,want){const was=!!old&&hasName(ex,old.name);
+ if(next&&!want&&hasName(ex,next.name))return"Sessions of every project named “"+next.name+"” will be sent to hubs again. Save?";
+ if(next&&was&&!want)return"Sessions of “"+old.name+"” will be sent to hubs again. Save?";
+ if(old&&was){const kept=next&&next.env===old.env?next.folders.map(folderKey):[],
+   gone=old.folders.filter(f=>!kept.some(k=>covers(k,folderKey(f))));
+  if(gone.length&&(next||areas.some((e,i)=>i!==at&&areaKey(e.name)===areaKey(old.name))))
+   return"Sessions in "+gone.join(", ")+" are no longer excluded and may be sent to hubs. "+(next?"Save?":"Remove?")}
+ if(next&&!want&&at>=0){const before=old.env===next.env?old.folders.map(folderKey):[];
+  for(const f of next.folders.map(folderKey)){if(before.includes(f))continue;
+   for(const e of areas.slice(at+1))if(e.env===next.env&&hasName(ex,e.name)&&e.folders.map(folderKey).some(g=>covers(f,g)||covers(g,f)))
+    return"This project comes before “"+e.name+"”, which is not sent to hubs: sessions in the folders they share would be sent. Save?"}}
+ return""}
+function tooLong(body){return new TextEncoder().encode(JSON.stringify(body)).length>POST_MAX}
+// The current values, read again just before a write; null (with the message) when they cannot be.
+async function freshConfig(no){let j=null;try{const r=await fetch("/api/config",{cache:"no-store"});if(r.ok)j=await r.json()}catch(e){}
+ if(!sObj(j)){no("Could not read the settings again; nothing saved.");return null}return j}
+// Several writes as one action: the screen's controls stay off until the last one is answered.
+async function runSteps(steps,msgKey,done){cfgBusy=true;renderSettings();let n=0,bad="";
+ try{for(const[path,body]of steps){const a=await setupPost(path,body);
+   if(!(a&&a.status===200&&a.j.ok===true)){bad=setupText(a)[0];break}
+   n++;const s=notifyAfter(path,body);if(s)notifySaved(s)}}
+ finally{cfgBusy=false}
+ cfgMsg.set(msgKey,bad?[bad+(n?" Only part was saved: check the projects below. Nothing that was excluded is sent.":""),true]:[done,false]);
+ return!bad}
+async function saveArea(id,draftKey,msgKey,remove){if(cfgBusy)return;const d=areaDrafts.get(draftKey);
+ const no=m=>{cfgMsg.set(msgKey,[m,true]);renderSettings()};
+ cfgBusy=true;renderSettings();let j;try{j=await freshConfig(no)}finally{cfgBusy=false}
+ if(!j)return;const cfg=sObj(j.config)?j.config:null;
+ if(!cfg||!areasKnown(cfg)){cfgState=j;return no("The settings changed elsewhere; nothing saved.")}
+ const areas=own(cfg,"areas")?cfg.areas:[],ex=cfg.exclude_areas||[],at=id===null?-1:entryIds(areas).indexOf(id);
+ if(id!==null&&at<0){cfgState=j;return no("This project changed elsewhere; nothing saved.")}
+ const old=at<0?null:areas[at];let next=null,want=!!old&&hasName(ex,old.name);
+ if(!remove){const v=areaValues(old,ex,d);want=v.ex;
+  const name=old&&v.name===old.name?old.name:v.name.trim(),folders=old&&v.folders===old.folders.join("\n")?old.folders:lines(v.folders);
+  if(!name)return no("Type a project name first.");if(!folders.length)return no("Type at least one folder, one per line.");
+  next={...(old||{}),name,env:v.env,folders}}
+ else{if(want&&!areas.some((e,i)=>i!==at&&areaKey(e.name)===areaKey(old.name)))
+   return no("This project is not sent to hubs. To remove it, untick Don’t send to hubs and Save first.");
+  if(!confirm("Remove the project “"+old.name+"”? Its sessions move to Others. No folder is deleted."))return}
+ const risk=areaRisk(areas,ex,old,at,next,want);if(risk&&!confirm(risk))return;
+ const steps=areaPlan(areas,ex,old,at,next,want);
+ // a mute follows a new name: added before the save, the old one dropped after it
+ if(old&&next&&(old.env!==next.env||areaKey(old.name)!==areaKey(next.name))&&isMutedArea(old.env,old.name)){
+  if(!isMutedArea(next.env,next.name))steps.unshift(["/api/notify/mute",{area:{env:next.env,name:next.name},muted:true}]);
+  if(!areas.some((e,i)=>i!==at&&e.env===old.env&&areaKey(e.name)===areaKey(old.name)))
+   steps.push(["/api/notify/mute",{area:{env:old.env,name:old.name},muted:false}])}
+ if(steps.some(s=>tooLong(s[1])))return no("The project list is too long to save from this screen; edit tracker-config.json. Nothing saved.");
+ if(!steps.length){areaDrafts.delete(draftKey);return no("Nothing to save.")}
+ const after=areas.slice();if(at<0)after.push(next);else if(next)after[at]=next;else after.splice(at,1);
+ const newKey=next?"card:"+(at<0?after.length-1:at):"projects";
+ if(await runSteps(steps,newKey,next?"Saved “"+next.name+"”.":"Removed “"+old.name+"”.")){areaDrafts.delete(draftKey);if(msgKey!==newKey)cfgMsg.delete(msgKey)}
+ else if(msgKey!==newKey){cfgMsg.set(msgKey,cfgMsg.get(newKey));cfgMsg.delete(newKey)}
+ renderSettings();await loadConfig()}
+// What a card shows: the typed values, else the stored ones.
+function areaValues(e,ex,d){return{name:e?e.name:"",env:e?e.env:"windows",folders:e?e.folders.join("\n"):"",ex:!!e&&hasName(ex,e.name),...(d||{})}}
+function fieldIn(p,label,ctl,id){const f=el("div","fld1");f.append(labelFor(label,ctl,id),ctl);p.append(f);return ctl}
+function areaCard(p,e,i,id,ex,reg){const key=id===null?"new":id,n=id===null?"new":String(i),v=areaValues(e,ex,areaDrafts.get(key)),busy=cfgBusy;
+ const c=el("div","card");c.dataset.card=n;c.append(el("h4","sg",e?e.name+(e.env==="wsl"?" (WSL)":""):"Add a project"));
+ const set=(k,val)=>{areaDrafts.set(key,{...(areaDrafts.get(key)||{}),[k]:val})};
+ const name=reg(el("input"),"area-name:"+n);name.type="text";name.value=v.name;name.oninput=()=>set("name",name.value);fieldIn(c,"Name",name,"area-name-"+n);
+ const env=el("select");for(const[val,t]of[["windows","Windows"],["wsl","WSL"]]){const o=el("option",null,t);o.value=val;env.append(o)}
+ env.value=v.env;env.onchange=()=>set("env",env.value);fieldIn(c,"Where",env,"area-env-"+n);
+ const folders=reg(el("textarea"),"area-folders:"+n);folders.setAttribute("spellcheck","false");folders.value=v.folders;folders.rows=textRows(v.folders);
+ folders.oninput=()=>set("folders",folders.value);fieldIn(c,"Folders, one per line",folders,"area-folders-"+n);
+ const l=el("label"),x=el("input");x.type="checkbox";x.checked=v.ex;x.onchange=()=>set("ex",x.checked);l.append(x,"Don’t send to hubs");
+ c.append(sb(l),el("div","small","Hubs never get its sessions. This goes by name, so it covers Windows and WSL projects of the same name."));
+ const msgKey="card:"+n,row=sb(cbtn(e?"Save":"Add project",()=>saveArea(id,key,msgKey,false),busy));
+ if(e){const on=isMutedArea(e.env,e.name),m=cbtn(on?"Muted":"Mute",()=>setAreaMute(e.env,e.name,!on),busy);m.setAttribute("aria-pressed",String(on));
+  m.setAttribute("aria-label",(on?"Muted: ":"Mute ")+e.name);m.title=on?"No notifications for this project: click to get them again":"Stop notifications for this project";
+  const r=cbtn("Remove",()=>saveArea(id,key,msgKey,true),busy);r.setAttribute("aria-label","Remove "+e.name);r.className="btn last";row.append(m,r)}
+ c.append(row);say(c,cfgMsg,msgKey);p.append(c)}
+// Typed values of an entry that is no longer there (changed elsewhere) are shown, not dropped.
+function orphans(p,drafts,ids){for(const[k,d]of drafts)if(k!=="new"&&!ids.includes(k))
+ p.append(sl("An entry you were editing changed elsewhere; what you typed was not saved: "+Object.values(d).join(" · "),true),
+  sb(cbtn("Discard",()=>{drafts.delete(k);renderSettings()})))}
+function projectsSection(p,s,reg){const cfg=s.config;
+ p.append(el("h3","sg","Projects"),sl("A project groups sessions by folder; the first one that holds a session’s folder wins."));
+ if(!areasKnown(cfg)){p.append(sl("The project settings in tracker-config.json are not in a form these cards understand: edit them as text under Advanced.",true));return}
+ const areas=own(cfg,"areas")?cfg.areas:[],ex=cfg.exclude_areas||[],ids=entryIds(areas);say(p,cfgMsg,"projects");
+ areas.forEach((e,i)=>areaCard(p,e,i,ids[i],ex,reg));
+ orphans(p,areaDrafts,ids);areaCard(p,null,-1,null,ex,reg);
+ p.append(el("h4","sg","Sessions in no project"));
+ for(const[env,label]of[["windows","Others"],["wsl","Others (WSL)"]]){const on=isMutedArea(env,""),m=cbtn(on?"Muted":"Mute",()=>setAreaMute(env,"",!on),cfgBusy);
+  m.setAttribute("aria-pressed",String(on));m.setAttribute("aria-label",(on?"Muted: ":"Mute ")+label);const r=sb(el("span","rowname",label),m);r.dataset.card=label;p.append(r)}
+ say(p,cfgMsg,"notify_mute")}
+async function saveProfile(id,draftKey,msgKey,remove){if(cfgBusy)return;const d=profDrafts.get(draftKey);
+ const no=m=>{cfgMsg.set(msgKey,[m,true]);renderSettings()};
+ cfgBusy=true;renderSettings();let j;try{j=await freshConfig(no)}finally{cfgBusy=false}
+ if(!j)return;const c=connOf(j);if(!profilesKnown(c)){cfgState=j;return no("The settings changed elsewhere; nothing saved.")}
+ const list=c.profiles||[],at=id===null?-1:entryIds(list).indexOf(id);
+ if(id!==null&&at<0){cfgState=j;return no("This profile changed elsewhere; nothing saved.")}
+ const old=at<0?null:list[at],value=list.slice();
+ if(remove){if(!confirm("Remove the profile “"+old.label+"”? Its sessions are no longer listed. The folder is not deleted."))return;value.splice(at,1)}
+ else{const v=profValues(old,d),dir=old&&v.dir===old.dir?old.dir:v.dir.trim(),label=old&&v.label===old.label?old.label:v.label.trim();
+  if(!dir||!label)return no("Type a folder and a label first.");
+  if(at<0)value.push({dir,label});else value[at]={...old,dir,label}}
+ const body={key:"profiles",value};
+ if(tooLong(body))return no("The profile list is too long to save from this screen. Nothing saved.");
+ const newKey=remove?"profiles":"prof:"+(at<0?value.length-1:at);
+ cfgBusy=true;renderSettings();let a=null;try{a=await setupPost("/api/connections",body)}finally{cfgBusy=false}
+ if(a&&a.status===200&&a.j.ok===true){profDrafts.delete(draftKey);cfgMsg.delete(msgKey);cfgMsg.set(newKey,[String(a.j.message||""),false]);renderSettings();await loadConfig()}
+ else no(setupText(a)[0])}
+function profValues(p,d){return{dir:p?p.dir:"",label:p?p.label:"",...(d||{})}}
+function profileRow(p,x,i,id,reg){const key=id===null?"new":id,n=id===null?"new":String(i),v=profValues(x,profDrafts.get(key)),busy=cfgBusy;
+ const c=el("div","card");c.dataset.card=n;if(!x)c.append(el("h4","sg","Add a profile"));
+ const row=el("div","sb prow");
+ const set=(k,val)=>{profDrafts.set(key,{...(profDrafts.get(key)||{}),[k]:val})},msgKey="prof:"+n;
+ const save=()=>saveProfile(id,key,msgKey,false);
+ for(const[k,text]of[["dir","Folder (full path)"],["label","Label"]]){const t=reg(el("input"),"prof-"+k+":"+n);t.type="text";t.value=v[k];t.setAttribute("spellcheck","false");
+  t.oninput=()=>set(k,t.value);t.onkeydown=e=>{if(e.key==="Enter"&&!e.isComposing){e.preventDefault();return save()}};fieldIn(row,text,t,"prof-"+k+"-"+n)}
+ row.append(cbtn(x?"Save":"Add profile",save,busy));
+ if(x){const r=cbtn("Remove",()=>saveProfile(id,key,msgKey,true),busy);r.setAttribute("aria-label","Remove "+x.label);r.className="btn last";row.append(r)}
+ c.append(row);say(c,cfgMsg,msgKey);p.append(c)}
+function profilesSection(p,s,reg){p.append(el("h3","sg","Profiles"),sl("Claude Code folders whose sessions are listed, each with a label."));
+ const c=connOf(s);if(!c){p.append(sl("Not available: the page server sent no connection settings."));return}
+ if(c.problem)p.append(sl(c.problem,true));
+ if(!profilesKnown(c)){p.append(sl("The profiles are not in a form these rows understand: edit them as text under Advanced.",true));return}
+ p.append(sl("Takes effect after Restart server. Kept in tracker-machine.json: Reset to last and Reset to default do not change it."));
+ const list=c.profiles||[],ids=entryIds(list);say(p,cfgMsg,"profiles");
+ list.forEach((x,i)=>profileRow(p,x,i,ids[i],reg));orphans(p,profDrafts,ids);profileRow(p,null,-1,null,reg)}
+// The same values as text, under Advanced: folded away while the cards or rows understand them, open to view when not.
+function asText(p,summary,known,open,toggle){if(!known){const d=el("div");p.append(d);return d}
+ const d=el("details"),h=el("summary",null,summary);d.open=open;d.ontoggle=()=>toggle(!!d.open);d.append(h);p.append(d);return d}
 // The colour theme (System follows the browser). ⚙ Settings opens the screen at once, or closes it when open.
 const THEMES=[["light","Light","Light theme"],["system","System","Follow the Windows light or dark setting"],["dark","Dark","Dark theme"]];
 let theme="system";

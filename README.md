@@ -358,11 +358,17 @@ python tracker.py uninstall            # remove the hook and the session command
   **Change Region**, which opens the Region control ([This machine](#this-machine)). The Region is kept in
   `tracker-machine.json`, which neither Reset changes.
 - **Notifications**: the switches and mutes of [Notifications](#notifications-and-the-taskbar-app-windows).
-- **Projects**: `areas` (**Project areas**) and `exclude_areas` (**Projects not sent to a hub**)
-  ([Project areas](#project-areas-optional)).
+- **Projects**: one card per project of `areas` ([Project areas](#project-areas-optional)) with its name, Windows or
+  WSL, its folders (one per line), **Mute**, **Don't send to hubs** (`exclude_areas`), **Save** and **Remove**, a card
+  to add one, and the mutes of sessions in no project. Renaming a project keeps its mute and its hub exclusion (the
+  change is saved in a few steps, and no step sends what was excluded). Anything that would send more to a hub asks
+  first, and a project that is not sent to a hub cannot be removed while it is ticked. A new project goes last: the
+  first project that holds a folder wins.
+- **Profiles**: one row per profile (folder and label) with **Save** and **Remove**, and a row to add one.
 - **Profiles** and **Hubs**: the Connections below; **⚙ Settings > Hubs** also holds Hub setup.
 - **Server**: **Restart server** and **Stop server** (which asks first).
-- **Advanced**: every other one, and the two Resets.
+- **Advanced**: every other one, the project and profile settings as text (folded; open and in full when a
+  hand-edited file has a shape the cards cannot show), and the two Resets.
 - **Each setting** on the screen has a plain name, one line of explanation and its name in the file, and shows
   its value, its default (from `tracker-config.default.json`) and when a change takes effect: **at the next refresh**, or **Not used by the tracker** for a key the tracker does not know, which is kept
   as it is. True or false and numbers have plain controls; lists and objects are edited as JSON in a box, with

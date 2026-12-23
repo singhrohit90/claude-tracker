@@ -1,4 +1,4 @@
-"""The shown time zone on the sessions page and Settings > Region (v2 phase 5, plan 05-03: TZ-01, TZ-03).
+"""The shown time zone on the sessions page and Settings > Display > Region (v2 phase 5, plan 05-03: TZ-01, TZ-03).
 
 Two kinds of checks:
 - node tests run the page's main <script> in a `vm` context with a small fake DOM, per-URL fetch routes and recorded
@@ -611,7 +611,7 @@ class RegionDocs(unittest.TestCase):
                 self.assertIn(phrase, unreleased)
 
 
-# ---------------------------------------------------------------- Settings > Region (D-16, D-17) and the seed (D-23)
+# ---------------------------------------------------------------- Settings > Display > Region (D-16, D-17) and the seed (D-23)
 # A fixture used by the panel tests: the Region Asia/Singapore, rows r1 (kept by the filter "r1") and r2, Clock time.
 PANEL_FX = consts(START=START, GENERATED=GENERATED) + r"""
 function panelSnap(z, extra) { return snapOf(Object.assign({ timezone: z, generated: GENERATED,
