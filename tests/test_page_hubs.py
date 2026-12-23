@@ -11,6 +11,7 @@ The file reads only tracker_page.html (and the merge-base copy through git) and 
 TemporaryDirectory, so it never touches ~/.claude or ~/.claude-work and needs no TRACKER_HOME (it does not import
 tracker, D-27). Hosts in fixtures are made up: office-laptop, 127.0.0.1, hub.example.
 """
+import html.parser
 import json
 import os
 import re
@@ -688,6 +689,138 @@ return { lines: hubLines(), leak: LEAK, url: URL_ };
             for secret in (r["leak"], r["url"]):
                 self.assertNotIn(secret, l["text"])
                 self.assertNotIn(secret, l["title"])
+
+
+# ---------------------------------------------------------------- the footer's backup and hub groups (D-10)
+# The footer's two groups and the controls inside each, in screen order.
+BACKUP_IDS = ("bkinfo", "backup")
+HUB_IDS = ("alllink", "hubnote", "hubinfo", "sync", "check")
+FOOTER_IDS = ("footbackup",) + BACKUP_IDS + ("foothub",) + HUB_IDS
+
+# full(): a snapshot with everything the footer can show. load(): the page's own load() answered with `d`.
+# hid(): each element's `hidden`, null for one the page never set.
+GROUP_SETUP = "const IDS = " + json.dumps(FOOTER_IDS) + r""";
+const BK = { set: true, ok_at: T0, url: "", last: "" };
+const full = () => snapOf({ backup: BK, hub: { on: true, restart: true }, hubs: [hub("office-laptop")] });
+async function load1(d) { route("/api/sessions", () => Promise.resolve(answer(200, d))); await load(); return hid(); }
+function hid() { const o = {}; for (const i of IDS) o[i] = box(i).hidden ?? null; return o; }
+"""
+BACKUP_GROUP = ("footbackup",) + BACKUP_IDS
+HUB_GROUP = ("foothub",) + HUB_IDS
+
+
+@unittest.skipUnless(NODE, "node not installed")
+class FooterGroups(unittest.TestCase):
+    """A group of the footer shows when something in it shows, and takes no space otherwise; neither group's data
+    hides or shows the other."""
+
+    def groups(self, body):
+        return run_page(GROUP_SETUP + body)
+
+    def assert_group(self, seen, ids, hidden):
+        self.assertEqual({i: seen[i] for i in ids}, {i: hidden for i in ids})
+
+    def test_all_seven_items_in_two_groups(self):
+        r = self.groups(r"""
+const seen = await load1(full());
+return { seen, fails: loadFails };
+""")
+        self.assertEqual(r["fails"], 0)
+        self.assertEqual(r["seen"], {i: False for i in FOOTER_IDS})
+
+    def test_backup_only(self):
+        r = self.groups(r"""
+return await load1(snapOf({ backup: BK }));
+""")
+        self.assert_group(r, BACKUP_GROUP, False)
+        self.assert_group(r, HUB_GROUP, True)
+
+    def test_hub_only(self):
+        r = self.groups(r"""
+return await load1(snapOf({ hub: { on: true, restart: true }, hubs: [hub("office-laptop")] }));
+""")
+        self.assert_group(r, HUB_GROUP, False)
+        self.assert_group(r, BACKUP_GROUP, True)
+
+    def test_nothing(self):
+        r = self.groups(r"""
+return await load1(snapOf());
+""")
+        self.assertEqual(r, {i: True for i in FOOTER_IDS})
+
+    def test_hub_machine_without_hubs(self):
+        r = self.groups(r"""
+const out = [];
+for (const h of [{ on: true }, { restart: true }]) out.push(await load1(snapOf({ hub: h })));
+return out;
+""")
+        for seen, shown in zip(r, ("alllink", "hubnote")):
+            self.assertEqual((seen["foothub"], seen[shown], seen["hubinfo"], seen["footbackup"]),
+                             (False, False, True, True))
+
+    def test_each_group_follows_its_own_data(self):
+        r = self.groups(r"""
+const noBackup = full(); noBackup.backup = {};
+const noHub = snapOf({ backup: BK });
+const out = [];
+for (const d of [full(), noBackup, full(), noHub, full()]) {
+  const s = await load1(d); out.push([s.footbackup, s.foothub]); }
+return out;
+""")
+        self.assertEqual(r, [[False, False], [True, False], [False, False], [False, True], [False, False]])
+
+
+class FooterTree(html.parser.HTMLParser):
+    """For each element of the footer with an id: the ids (or "foot2") of the elements around it, outermost first."""
+    VOID = ("br", "img", "input", "hr", "meta", "link")
+
+    def __init__(self):
+        super().__init__()
+        self.stack, self.around, self.order, self.tags = [], {}, [], {}
+
+    def handle_starttag(self, tag, attrs):
+        a = dict(attrs)
+        name = a.get("id") or (a.get("class") if a.get("class") == "foot2" else None)
+        if a.get("id"):
+            self.around[name] = [x for x in self.stack if x]
+            self.order.append(name)
+            self.tags[name] = a
+        if tag not in self.VOID:
+            self.stack.append(name)
+
+    def handle_endtag(self, tag):
+        if tag not in self.VOID and self.stack:
+            self.stack.pop()
+
+
+class FooterGroupMarkup(unittest.TestCase):
+    """The backup group above the hub group, both direct children of the footer and hidden before the first load."""
+
+    def setUp(self):
+        self.page = page_text()
+        self.tree = FooterTree()
+        self.tree.feed(foot2(self.page))
+
+    def test_controls_sit_in_their_group(self):
+        want = {i: ["foot2", "footbackup"] for i in BACKUP_IDS}
+        want.update({i: ["foot2", "foothub"] for i in HUB_IDS})
+        want.update({g: ["foot2"] for g in ("footbackup", "foothub")})
+        self.assertEqual(self.tree.around, want)
+
+    def test_screen_order(self):
+        self.assertEqual(self.tree.order, list(FOOTER_IDS))
+
+    def test_groups_start_hidden(self):
+        for g in ("footbackup", "foothub"):
+            with self.subTest(group=g):
+                self.assertIn("hidden", self.tree.tags.get(g, {}))
+
+    def test_hidden_wins_over_the_group_display(self):
+        rules = css_rules(style_of(self.page))
+        for g in ("#footbackup", "#foothub"):
+            with self.subTest(group=g):
+                if "display" in rule_for(rules, g):
+                    self.assertEqual(rule_for(rules, g + "[hidden]").get("display"), "none")
 
 
 class StaticGuards(unittest.TestCase):

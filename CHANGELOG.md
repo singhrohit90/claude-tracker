@@ -2,6 +2,24 @@
 
 ## Unreleased
 
+- Hub setup: after a join code the hub has not answered (not in time, such as a push it took and did not answer within
+  10 s, or the connection dropped before the answer), no new code is offered or made until that code can no longer be
+  accepted, so a late send still connects this machine. A second join code that gets no answer does not replace the
+  first one's token.
+- Hub: an old pairing code can no longer replace a machine while `tracker-hub-snapshots.json` cannot be read.
+- Hub setup: `GET /api/setup` without the page token writes nothing to the tracker's data files and asks Windows
+  nothing.
+- Backup: a lone surrogate escape in `tracker-config.json` no longer fails it.
+- Hub setup: the label box of **Make a join code** shows `Optional label, e.g. study laptop`.
+- Hub: the merged page `/all` now looks and works like the main page: filters in a sidebar, a done box, a search box, a
+  theme choice, column names, the Windows and Ubuntu logos, row details, Expand all and folding groups; you can
+  hide and pin rows (kept in this browser only), and **Last active** switches between "2 h ago" (the default), Clock
+  time and Both. It is still read-only.
+- Page: the sidebar footer is two groups, the backup and the hub controls. It stays in view only in a window at least
+  1236 pixels wide and 800 tall, and scrolls with the filters otherwise.
+- Hubs: a push to a hub that has not accepted this machine yet carries the document with no session rows: the
+  machine id, name, time zone, tracker version and an empty row list. README said before that it carried only the
+  name and a heartbeat.
 - Page, `python tracker.py`, `/all` and the phone view: a session that is not running and has no conversation file
   (opened and closed before its first message, an id Claude Code ended without starting it, such as `claude mcp
   list` run inside a session or a failed `claude --resume`, or a conversation Claude Code deleted after

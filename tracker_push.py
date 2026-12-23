@@ -15,6 +15,7 @@ are injectable for tests; the constants below are read at call time, so tests pa
 """
 import datetime
 import hashlib
+import http.client
 import json
 import secrets
 import threading
@@ -32,6 +33,7 @@ SYNC_WAIT = 12           # seconds Sync now answers within, counted from the cal
 PUSH_JOIN = 15           # seconds a restart waits for the push thread and its sends
 PUSH_PATH = "/api/push"
 
+_SENT = "sent, no answer: "   # starts post()'s detail when the request left and no whole answer came back
 _ANSWER_MAX = 65536      # bytes of a hub's answer read at most
 _TOKEN_MAX = 512
 SAME_ID = "same machine id as this hub"   # tracker_hub.SAME_ID, the error text of that 403
@@ -112,8 +114,17 @@ def post(url, token, body, timeout=None):
         except Exception:
             pass
         return code, error, _scrub(repr(e), token)
-    except Exception as e:   # URLError, OSError (timeouts), http.client.HTTPException, anything else
+    except (urllib.error.URLError, http.client.InvalidURL) as e:   # not sent: urllib wraps a connect, TLS or send
+        return None, "not reachable", _scrub(repr(e), token)       # error in URLError
+    except (OSError, http.client.HTTPException) as e:   # raised bare only once the request left: a read timeout, a
+        return None, "not reachable", _SENT + _scrub(repr(e), token)   # closed or reset connection, a bad answer
+    except Exception as e:
         return None, "not reachable", _scrub(repr(e), token)
+
+
+def sent_unanswered(result):
+    """True for a post() result whose request was sent and got no whole answer: the hub may have taken it."""
+    return result[0] is None and str(result[2]).startswith(_SENT)
 
 
 # ---------------------------------------------------------------- per-hub state

@@ -28,6 +28,8 @@ on the hub's clock and works once. The join code is the hub's side of the same i
 tracker-hub-snapshots.json, the store: the latest snapshot of each machine, exactly as received:
     {"format": 1, "machines": {"<machine id>": {"doc": {...}, "hash": "<64 hex>", "received": "<UTC time>",
      "contact": "<UTC time>"}}}
+  A store that exists but cannot be read, or is not a store of this format, is not "never pushed": accept_code then
+  keeps the entry already bound to the code's machine. Only no store file at all means never pushed.
 
 Who writes what: the functions behind the CLI write only the hub file, and so do the page server's setup actions
 (Create hub, Stop being a hub, Add a machine with a pairing code, Remove, Make a join code, Cancel). Hub writes the store,
@@ -205,6 +207,19 @@ def _write_text(path, text, prefix):
             pass
         return str(e)
     return ""
+
+
+def _parse_store(text):
+    """(machines, "") for the text of a store of STORE_FORMAT, else (None, why). The one rule for a broken store: the
+    running Hub and accept_code judge it the same way."""
+    try:
+        obj = json.loads(text)
+    except (ValueError, RecursionError) as e:
+        return None, str(e)
+    if not isinstance(obj, dict) or type(obj.get("format")) is not int or obj["format"] != STORE_FORMAT \
+            or not isinstance(obj.get("machines"), dict):
+        return None, f"not a store of format {STORE_FORMAT}"
+    return obj["machines"], ""
 
 
 # ---------------------------------------------------------------- rows hidden by tracker-config.json
@@ -648,14 +663,13 @@ def _label_taken(label):
 
 
 def _never_pushed(mid):
-    """True when the store file holds no snapshot for this machine id: the hub never heard from it."""
-    text, _ = _read_text(store_path())
-    try:
-        store = json.loads(text or "")
-    except (ValueError, RecursionError):
-        return True
-    stored = store.get("machines") if isinstance(store, dict) else None
-    return not (isinstance(stored, dict) and mid in stored)
+    """True only when the hub knows it never heard from this machine id: there is no store file, or the store holds no
+    snapshot for it. A store that cannot be read or parsed is unknown, which is not "never pushed"."""
+    text, why = _read_text(store_path())
+    if text is None:
+        return not why   # "" is no file at all
+    machines, _ = _parse_store(text)
+    return machines is not None and mid not in machines
 
 
 def accept_code(text, now=None):
@@ -1090,16 +1104,11 @@ class Hub:
             if why:
                 self._store_unreadable(why)
             return
-        try:
-            obj = json.loads(text)
-        except (ValueError, RecursionError) as e:
-            self._store_unreadable(str(e))
+        machines, why = _parse_store(text)
+        if machines is None:
+            self._store_unreadable(why)
             return
-        if not isinstance(obj, dict) or type(obj.get("format")) is not int or obj["format"] != STORE_FORMAT \
-                or not isinstance(obj.get("machines"), dict):
-            self._store_unreadable(f"not a store of format {STORE_FORMAT}")
-            return
-        for mid, m in obj["machines"].items():
+        for mid, m in machines.items():
             if not isinstance(m, dict) or not isinstance(m.get("doc"), dict) or not _is_hash(m.get("hash")):
                 continue
             try:

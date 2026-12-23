@@ -6,73 +6,203 @@
 try{const t=localStorage.getItem("theme");if(t==="light"||t==="dark")document.documentElement.dataset.theme=t}catch(e){}</script>
 <style>
 :root{color-scheme:light dark}:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
-:root{--bg:#f6f7f9;--card:#fff;--ink:#1d2330;--muted:#667085;--line:#e4e7ec;--hover:#eef1f6;--accent:#3b5bdb;
---park:#f79009;--warn:#d92d20;--mono:ui-monospace,Consolas,monospace}
+:root{--ease:cubic-bezier(.2,.8,.2,1);--bg:#f6f7f9;--card:#fff;--ink:#1d2330;--muted:#667085;--line:#e4e7ec;--hover:#eef1f6;
+--accent:#3b5bdb;--run:#12b76a;--park:#f79009;--gone:#98a2b3;--warn:#d92d20;--mono:ui-monospace,Consolas,monospace}
 @media (prefers-color-scheme:dark){:root:not([data-theme=light]){--bg:#0f1218;--card:#171b23;--ink:#e6e9ef;--muted:#98a2b3;
 --line:#262c38;--hover:#1e2430;--accent:#7c95ff}}
 :root[data-theme=dark]{--bg:#0f1218;--card:#171b23;--ink:#e6e9ef;--muted:#98a2b3;
 --line:#262c38;--hover:#1e2430;--accent:#7c95ff}
 *{box-sizing:border-box}html{scrollbar-gutter:stable}body{margin:0;background:var(--bg);color:var(--ink);
 font:14px/1.45 system-ui,-apple-system,"Segoe UI",sans-serif}
-header{padding:12px 8px 4px}h1{font-size:18px;margin:0 0 8px}
+/* The shell of the main page: filters in a sidebar, the list beside it. Below 1236 px the sidebar sits above the list
+   as a wrapping row of sections; from 1236 px it is a column of its own (the rule further down). */
+#body{flex:1;min-width:0}
+#side{display:flex;flex-wrap:wrap;gap:8px 24px;padding:12px 8px;background:var(--card);border-bottom:1px solid var(--line)}
+#side h1{flex-basis:100%;padding:0 8px;margin:0}#side .sec{min-width:200px;max-width:100%}
+#side .sec h2{margin:0 0 4px;padding:0 8px;font-size:11px;font-weight:600;letter-spacing:.06em;text-transform:uppercase;color:var(--muted)}
+h1{font-size:18px}
 /* No display here: the script shows and hides this line with the hidden attribute, which a display value would beat. */
 #banner{background:var(--warn);color:#fff;padding:8px;font-size:13px;overflow-wrap:anywhere}
-.chips{display:flex;flex-wrap:wrap;gap:6px}
+.counts{display:flex;flex-wrap:wrap;gap:6px}
 .chip{display:inline-flex;align-items:center;gap:6px;min-width:0;max-width:100%;border:1px solid var(--line);border-radius:999px;
 padding:3px 8px;background:var(--card);cursor:pointer;font-size:12px}
-.chip.stale{opacity:.55}.chip input{flex:none;margin:0}.chip b{flex:none}
+.chip.stale,.chip.zero{opacity:.55}.chip input{flex:none;margin:0;accent-color:var(--accent)}.chip b{flex:none;font-variant-numeric:tabular-nums}
 .mlabel{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .lc{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--muted)}
+/* In the sidebar a chip is a full-width row with its count at the right; a silent machine's last contact takes a second line. */
+#side .counts{flex-direction:column;flex-wrap:nowrap;gap:1px}
+#side .chip{display:flex;flex-wrap:wrap;gap:0;border:0;border-radius:7px;padding:5px 8px;background:none;min-height:30px}
+#side .chip:hover{background:var(--hover)}#side .chip input{margin-right:6px}
+#side .chip .mlabel{flex:1 1 0}#side .chip b{padding-left:8px;color:var(--muted);font-weight:500}
+#side .chip .lc{flex-basis:100%;padding-left:19px}
+#side .chip.on{background:var(--hover);font-weight:600;box-shadow:inset 3px 0 0 var(--accent)}#side .chip.on b{color:var(--ink)}
+#side .chip:focus-within{outline:2px solid var(--accent);outline-offset:-2px}
+#side .sec:has(>.counts:empty){display:none}
+.chip.room{visibility:hidden}
+header{position:sticky;top:0;z-index:2;display:flex;flex-wrap:wrap;gap:12px;align-items:center;padding:12px 8px;
+background:var(--bg);border-bottom:1px solid var(--line)}
+.tools{display:flex;flex-wrap:wrap;gap:12px;align-items:center;margin-left:auto;min-width:0}
+input[type=search],select{border:1px solid var(--line);background:var(--card);color:var(--ink);border-radius:8px;
+padding:6px 10px;font:inherit}input[type=search]{width:260px;max-width:100%;min-width:0}
+label.small{color:var(--muted);font-size:12px}label.small input{margin:0 4px 0 0;vertical-align:-1px;accent-color:var(--accent)}
 main{padding:4px 8px 48px}
 .problem{color:var(--warn);font-size:13px;margin-top:8px;overflow-wrap:anywhere}
 .wslnote{color:var(--muted);font-size:13px;margin-top:8px;overflow-wrap:anywhere}
 .keymsg{margin:24px 0;overflow-wrap:anywhere}
 section h2{font-size:12px;text-transform:uppercase;letter-spacing:.06em;color:var(--muted);margin:20px 0 6px}
+/* A group's heading is a button that folds its list, with the total of the shown rows' costs. */
+section h2 button{all:unset;cursor:pointer;display:inline-flex;gap:8px;align-items:center;padding:2px 6px 2px 0;border-radius:4px}
+section h2 button:hover{color:var(--ink)}section h2 button:focus-visible{outline:2px solid var(--accent)}
+section h2 .caret{transform:rotate(90deg)}section.shut h2 .caret{transform:none}section.shut>.list{display:none}
+h2 .total{color:var(--muted);font-weight:400}
 .list{background:var(--card);border:1px solid var(--line);border-radius:10px;overflow:hidden}
-/* Layouts: the base is the narrowest (500 px up, no folder); each wider one is a min-width rule. The track minimums,
-   gaps and paddings must fit the window: tests/test_page_all.py adds them up on both sides of every breakpoint.
-   Write cell rules as .x, .x.y or .line>.x only, the forms that test reads. */
-.line{display:grid;grid-template-columns:minmax(56px,1fr) minmax(80px,1.5fr) 98px 92px minmax(96px,180px);
-gap:6px;align-items:center;padding:8px 8px}
-.line+.line{border-top:1px solid var(--line)}.line.stale{opacity:.55}
+/* Layouts: the base is the narrowest (500 px up: Session, machine, state, last active, copy); each wider one is a
+   min-width rule that shows more cells, kept in ascending order. The track minimums, gaps and paddings must fit the
+   window, the sidebar counted: .list hides what sticks out. tests/test_page_all.py adds them up on both sides of
+   every breakpoint. Write cell rules as .x, .x.y or .line>.x only, the forms that test reads. */
+.line{display:grid;grid-template-columns:minmax(94px,1.5fr) minmax(51px,1fr) 90px 92px minmax(106px,150px);
+gap:4px;align-items:center;padding:8px 8px}
+.row{border-top:1px solid var(--line)}.row:first-child{border-top:0}.line.stale{opacity:.55}
+/* A click on a row's line opens its details; the heading line above the rows is not clickable. */
+.row>.line{cursor:pointer}.row>.line:hover{background:var(--hover)}
+/* Details slide open as on the main page (grid 0fr to 1fr); closed ones have no height and are hidden, so Tab and
+   Ctrl+F skip them. A redrawn open row enters the page open, so it does not slide again. */
+.detail{display:grid;grid-template-rows:0fr;opacity:0;visibility:hidden;transition:grid-template-rows .22s var(--ease),opacity .18s,visibility 0s .22s}
+.row.open .detail{grid-template-rows:1fr;opacity:1;visibility:visible;transition-delay:0s}
+.detin{min-height:0;overflow:hidden;display:flex;padding:0 16px 0 62px;gap:8px;flex-direction:column;transition:padding .22s var(--ease)}
+.row.open .detin{padding:4px 16px 14px 62px}
+@media (prefers-reduced-motion:reduce){.caret,.detail,.detin{transition:none}}
+.kv{display:grid;grid-template-columns:110px 1fr;gap:4px 12px;font-size:13px}
+.kv .k{color:var(--muted)}.kv .v{overflow-wrap:anywhere}.mono{font-family:var(--mono);font-size:12px}
+.links{display:flex;flex-direction:column;gap:2px}.links a{color:var(--accent)}.links span{color:var(--muted);font-size:12px}
+.actions{display:flex;gap:8px;flex-wrap:wrap;margin-top:4px}
+/* The arrow is a chevron drawn with two borders, so it turns around its own centre; the dot has the state's colour. */
+.caret{width:12px;height:12px;display:inline-grid;place-items:center;vertical-align:-1px;color:var(--muted);
+transition:transform .22s var(--ease),color .15s}
+.caret::before{content:"";box-sizing:border-box;width:6px;height:6px;border:solid currentColor;border-width:1.8px 1.8px 0 0;
+transform:rotate(45deg)}
+.row.open .caret{transform:rotate(90deg);color:var(--ink)}
+.dot{width:10px;height:10px;border-radius:50%;background:var(--gone)}
+.running .dot{background:var(--run)}.parked .dot{background:var(--park)}.crashed .dot{background:var(--warn)}
+.colhead>.caret::before{content:none}.colhead>.dot{background:transparent}
+.caret,.dot{user-select:none}.row>.line .name,.row>.line .dir{cursor:text}
+.namec{display:flex;align-items:center;gap:4px;min-width:0}
+/* Pin and hide as on the main page: unseen until the line is hovered or the button has the keyboard; a pinned row's pin
+   always shows, a hidden row (shown while "Hidden" is ticked) is greyed. */
+button.pin{all:unset;cursor:pointer;flex:none;width:18px;text-align:center;font-size:12px;line-height:1;opacity:0;
+filter:grayscale(1);border-radius:4px}
+.line:hover button.pin{opacity:.45}.line:hover button.pin:hover{opacity:.9}
+button.pin:focus-visible{opacity:1;outline:2px solid var(--accent)}.row.pinned button.pin{opacity:1;filter:none}
+button.hidebtn{all:unset;cursor:pointer;flex:none;font-size:12px;line-height:1;opacity:0;border-radius:4px;padding:0 2px}
+.line:hover button.hidebtn,button.hidebtn:focus-visible{opacity:.7}.row.hid .line{opacity:.55}
+/* Unpin all and Unhide all, under the Views ticks; the script hides each while its list is empty. */
+#side .sec>.btn{margin:4px 8px 0}
+.cmt,.pend,.cost,.art{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.pend,.cost,.art{font-size:12px;color:var(--muted);text-align:right}.cost{font-variant-numeric:tabular-nums}
+.art{color:var(--accent)}
+.pill{display:inline-block;background:var(--accent);color:#fff;border-radius:999px;padding:1px 3px;font-size:10px;
+font-weight:600;line-height:16px;white-space:nowrap;max-width:100%;overflow:hidden;text-overflow:ellipsis;vertical-align:middle}
 .mach{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:12px;color:var(--muted)}
 .name{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:600}
 /* The state wraps: it must be readable whole at every width. */
 .sig{min-width:0;white-space:normal;overflow-wrap:anywhere;font-size:12px;color:var(--muted)}
 .dir{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:12px;color:var(--muted);font-family:var(--mono)}
 .when{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:12px;color:var(--muted)}
-/* The sender's time sits on a second line of the Last active cell and is cut there, so the shown time keeps its whole line. */
-.sender{display:block;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+/* In "Both" the clock time, and then the sender's time, each sit on a line of their own in the Last active cell and are
+   cut there, so the shown time keeps its whole line. */
+.sender,.abs{display:block;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .copy{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .nocon{display:block;white-space:normal;font-size:12px;color:var(--muted)}.nocopy{display:block;white-space:normal;overflow-wrap:anywhere;font-size:12px;color:var(--warn)}
-.line>.dir{display:none}
-@media (min-width:900px){.line{grid-template-columns:minmax(110px,1fr) minmax(150px,1.6fr) 120px minmax(140px,1.6fr) 110px minmax(150px,220px)}
-.line>.dir{display:block}}
-@media (min-width:1300px){.line{grid-template-columns:minmax(140px,1fr) minmax(200px,1.6fr) 150px minmax(200px,2fr) 130px minmax(210px,260px)}}
+.line>.caret,.line>.dot,.line>.dir,.line>.cmt,.line>.pend,.line>.cost,.line>.art{display:none}
+/* The Windows or Ubuntu drawing before the machine's name, from 900 px; a WSL row's cell is in the accent colour. */
+.logo{display:none;margin-right:4px;vertical-align:-2px}.mach.wsl{color:var(--accent);font-weight:600}
+@media (min-width:620px){.line{grid-template-columns:12px 10px minmax(130px,1.5fr) minmax(70px,1fr) 98px 92px minmax(106px,170px);
+gap:6px}
+.line>.caret{display:inline-grid}.line>.dot{display:block}}
+@media (min-width:900px){.line{grid-template-columns:12px 10px minmax(140px,1.5fr) minmax(90px,1fr) 100px minmax(120px,1.6fr) 96px 34px 56px minmax(110px,180px)}
+.line>.dir,.line>.cmt,.line>.cost{display:block}.logo{display:inline-flex}}
+@media (min-width:1080px){.line{grid-template-columns:12px 10px minmax(140px,1.5fr) minmax(90px,1fr) 100px minmax(120px,1.6fr) 96px 34px 64px 56px 72px minmax(110px,180px)}
+.line>.pend,.line>.art{display:block}}
+/* From 1236 px the sidebar is beside the list, so Tasks drops out again, as on the main page, until 1465 px. */
+@media (min-width:1236px){#shell{display:flex;align-items:flex-start}
+#side{flex:none;width:244px;position:sticky;top:0;height:100vh;overflow-y:auto;flex-direction:column;flex-wrap:nowrap;gap:16px;
+padding:16px 10px 12px;border-right:1px solid var(--line);border-bottom:0}
+#side h1{flex-basis:auto}
+.line{grid-template-columns:12px 10px minmax(140px,1.5fr) minmax(90px,1fr) 100px minmax(120px,1.6fr) 96px 34px 56px 72px minmax(110px,180px)}
+.line>.pend{display:none}}
+@media (min-width:1465px){.line{grid-template-columns:12px 10px minmax(170px,1.5fr) minmax(110px,1fr) 110px minmax(150px,2fr) 110px 40px 70px 60px 76px minmax(140px,220px)}
+.line>.pend{display:block}}
 .ask{color:var(--park);font-weight:600}
 .btn{border:1px solid var(--line);background:var(--card);color:var(--ink);border-radius:7px;padding:4px 10px;cursor:pointer;font:inherit;font-size:12px}
 .btn:hover{border-color:var(--accent)}.btn:focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
-.cpb{max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;vertical-align:middle}
+.cpb{padding:4px 5px;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;vertical-align:middle}
 .line.colhead{padding-top:6px;padding-bottom:6px}
 .colhead>span{font-size:11px;font-weight:600;font-family:inherit;color:var(--muted);text-transform:uppercase;letter-spacing:.04em}
+.colhead>.when{cursor:pointer}.colhead>.when:hover{color:var(--accent)}
 .empty{color:var(--muted);font-size:13px;padding:8px 12px}
 .foot{color:var(--muted);font-size:12px;margin-top:24px;overflow-wrap:anywhere}
 #toast{position:fixed;bottom:18px;left:50%;transform:translateX(-50%);background:var(--ink);color:var(--bg);
 padding:8px 14px;border-radius:8px;overflow-wrap:anywhere;opacity:0;transition:opacity .2s;pointer-events:none}#toast.show{opacity:1}
 </style></head><body>
-<header><h1>All machines</h1><div class="chips" id="machines"></div></header>
+<div id="shell">
+<nav id="side" aria-label="Filters">
+  <h1>All machines</h1>
+  <div class="sec"><h2>Views</h2><div class="counts" id="waits"></div><div class="counts" id="pins"></div><div class="counts" id="hids"></div>
+    <button type="button" class="btn" id="unpinall" title="Unpin every pinned row (pins are kept in this browser only)" hidden>Unpin all</button>
+    <button type="button" class="btn" id="unhideall" title="Show every hidden row again (the list of hidden rows is kept in this browser only)" hidden>Unhide all</button></div>
+  <div class="sec"><h2>State</h2><div class="counts" id="counts"></div></div>
+  <div class="sec"><h2>Where</h2><div class="counts" id="envs"></div></div>
+  <div class="sec"><h2>Machines</h2><div class="counts" id="machines"></div></div>
+  <div class="sec"><h2>Profiles</h2><div class="counts" id="profiles"></div></div>
+</nav>
+<div id="body">
+<header>
+  <div class="tools">
+    <button type="button" class="btn" id="expand" title="Open or close every shown row">Expand all</button>
+    <input type="search" id="q" placeholder="Filter by name or folder  ( / )" title="Press / or Ctrl+E to jump here, Esc to clear">
+    <label class="small" title="Sessions closed with /close or dismissed"><input type="checkbox" id="done"> done</label>
+    <label class="small" title="Colour theme, kept in this browser">theme <select id="theme">
+      <option value="light">Light</option><option value="system">System</option><option value="dark">Dark</option></select></label>
+  </div>
+</header>
 <div id="banner" hidden></div>
 <main id="main"></main>
+</div>
+</div>
 <div id="toast"></div>
+<template id="logo-win"><svg width="13" height="13" viewBox="0 0 16 16" aria-hidden="true"><rect x="0" y="0" width="7.5" height="7.5" fill="#0078d4"/><rect x="8.5" y="0" width="7.5" height="7.5" fill="#0078d4"/><rect x="0" y="8.5" width="7.5" height="7.5" fill="#0078d4"/><rect x="8.5" y="8.5" width="7.5" height="7.5" fill="#0078d4"/></svg></template>
+<template id="logo-wsl"><svg width="14" height="14" viewBox="0 0 32 32" aria-hidden="true"><circle cx="16" cy="16" r="16" fill="#e95420"/><circle cx="16" cy="16" r="7.2" fill="none" stroke="#fff" stroke-width="3.2"/><g fill="#fff" stroke="#e95420" stroke-width="1.6"><circle cx="24.6" cy="16" r="3.4"/><circle cx="11.7" cy="8.55" r="3.4"/><circle cx="11.7" cy="23.45" r="3.4"/></g></svg></template>
 <script>
 // The sessions of every machine, read-only. Every value below was written by another machine: it is type-checked and
 // reaches the page only as text (el, textContent, title), never as markup. The page only ever reads /api/all.
 const GROUPS=[["running","Running"],["parked","Parked"],["notparked","Ended without /park or /close"],["done","Done"]];
-const CELLS=[["mach","Machine · profile"],["name","Session"],["sig","State"],["dir","Project"],["when","Last active"],["copy",""]];
+const CELLS=[["caret",""],["dot",""],["namec","Session"],["mach","Machine · profile"],["sig","State"],["dir","Project"],
+ ["when","Last active"],["cmt",""],["pend","Tasks"],["cost","Cost"],["art","Artifacts"],["copy",""]];
 const POLL_MS=30000;
 const KEY_MESSAGE="Viewer key needed: open /all?key=<viewer key> (on the hub: python tracker.py hub-serve --viewer-key)";
 let data=null,loadSeq=0,newestSeq=0;   // the last good answer; the number of the last request and of the newest one answered
-const off=new Set();                   // keys of the machines whose chip is unticked (kept in memory only)
+// Hidden rows, pinned rows and folded groups are kept in this browser under this page's own keys: the main page shares
+// the storage on the hub and keeps lists of its own. Only what the viewer does writes them.
+const STORE_MAX=300;
+function readList(v){try{const a=JSON.parse(v||"[]");return Array.isArray(a)?a.filter(k=>typeof k==="string"):[]}catch(e){return[]}}
+function readStored(name){try{return readList(localStorage.getItem(name))}catch(e){return[]}}
+// The newest 300; a key of a machine block without a text id is its position, so it is not stored.
+function writeStored(name,list){try{localStorage.setItem(name,JSON.stringify(list.filter(k=>!k.startsWith("pos:")).slice(-STORE_MAX)))}catch(e){}}
+let pins=readStored("all-pins"),hidden=readStored("all-hidden"),onlyPinned=false,showHidden=false;
+const open=new Set(),shut=new Set(readStored("all-shut"));   // the keys of the open rows (memory only) and of the folded groups
+let shownKeys=[];   // the rows Expand all acts on: those on screen by the ticks and the search, folded or not
+// The control in the list that had the keyboard gets it back after a rebuild: mark() names each one.
+let focusWas=null,focusNow=null;
+function mark(e,f){e.dataset.f=f;if(f===focusWas)focusNow=e}
+function allOpen(){return shownKeys.length>0&&shownKeys.every(k=>open.has(k))}
+function expLabel(){$("#expand").textContent=allOpen()?"Collapse all":"Expand all"}
+// The ticks in the sidebar, as on the main page: empty means All. Kept in memory only.
+const only=new Set(),onlyEnv=new Set(),onlyMachine=new Set(),onlyProfile=new Set();let onlyAsks=false;
+// Where a session runs: Windows, or WSL (host "wsl"). A profile chip's key is "p:" and the name, so "" is never All.
+// Rows without a name: "w:" for WSL, "p:" for the rest (a machine with one profile sends none).
+const ENVS=[["win","Windows"],["wsl","WSL"]];
+function env(r){return r.host==="wsl"?"wsl":"win"}
+function prof(r){const p=str(r.profile);return p?"p:"+p:env(r)==="wsl"?"w:":"p:"}
 const $=s=>document.querySelector(s);
 const str=v=>typeof v==="string"?v:"",isObj=v=>v!==null&&typeof v==="object"&&!Array.isArray(v);
 function el(tag,cls,text){const e=document.createElement(tag);if(cls)e.className=cls;if(text!=null)e.textContent=text;return e}
@@ -113,48 +243,188 @@ function key(b,n){return typeof b.id==="string"?"id:"+b.id:"pos:"+n}
 // The usable blocks of an answer, each with its filter key, a label to show and its usable rows.
 function blocks(d){return d.machines.filter(isObj).map((b,n)=>({...b,key:key(b,n),label:str(b.label)||"(unnamed machine)",
  rows:Array.isArray(b.rows)?b.rows.filter(isObj):[]}))}
+function rowKey(b,r){return b.key+"|"+str(r.kind)+":"+(str(r.id)||str(r.name))}
+// After /clear a row has a new session id: a pin or hide made under an earlier one (prev) still counts.
+function rowKeys(b,r){const prev=r.kind==="session"&&Array.isArray(r.prev)?r.prev.filter(p=>typeof p==="string"&&p):[];
+ return[rowKey(b,r),...prev.map(p=>b.key+"|session:"+p)]}
+function listedIn(list,b,r){return rowKeys(b,r).some(k=>list.includes(k))}
+// The list with this row switched on or off; every key of the row goes first.
+function switched(list,b,r,on){const ks=rowKeys(b,r),out=list.filter(k=>!ks.includes(k));if(on)out.push(rowKey(b,r));
+ return out.slice(-STORE_MAX)}
+function setPin(b,r,on){pins=switched(pins,b,r,on);writeStored("all-pins",pins);render();
+ toast((on?"Pinned ":"Unpinned ")+(str(r.name)||"row"))}
+function setHidden(b,r,on){hidden=switched(hidden,b,r,on);writeStored("all-hidden",hidden);render();
+ const name=str(r.name)||"row";
+ toast(on?"Hidden: "+name+(showHidden?"":". Tick 🙈 Hidden to see it again"):"Shown again: "+name)}
+// Text selected in the list: a click then leaves the row as it is, and a timed refresh is not drawn over it.
+function selecting(){const s=getSelection();return!!s&&!s.isCollapsed&&$("#main").contains(s.anchorNode)}
+// How long ago (the main page's rule): past a day, date and time. "" for a missing time. An artifact's time reads so
+// whatever the Last active switch says.
+function ago(iso){const d=date(iso);if(!d)return"";const s=(Date.now()-d)/1000;
+ if(s<90)return"just now";if(s<3600)return Math.round(s/60)+" min ago";if(s<86400)return Math.round(s/3600)+" h ago";return clock(iso)}
+// Last active as on the main page: how long ago, date and time, or both; a click on the column name steps through them.
+// The key is the main page's own, with the same values, so on the hub one choice serves both pages.
+const TIMEFMTS=[["ago","2 h ago"],["clock","Clock time"],["both","Both"]];
+function knownFmt(v){return TIMEFMTS.some(f=>f[0]===v)?v:"ago"}
+let timeFmt="ago";try{timeFmt=knownFmt(localStorage.getItem("timefmt"))}catch(e){}
+function underADay(iso){const d=date(iso);return!!d&&Date.now()-d<86400000}
+function when(iso){return timeFmt==="clock"&&underADay(iso)?clock(iso):ago(iso)}
+function setTimeFmt(f){timeFmt=f;try{f==="ago"?localStorage.removeItem("timefmt"):localStorage.setItem("timefmt",f)}catch(e){}render()}
+// The artifacts of a row that may be linked: https on the host claude.ai, as the parsed address. No other is listed.
+function artifacts(r){const out=[];if(!Array.isArray(r.artifacts))return out;
+ for(const a of r.artifacts){if(!isObj(a))continue;let u;try{u=new URL(str(a.url))}catch(e){continue}
+  if(u.protocol==="https:"&&u.hostname==="claude.ai")out.push({url:u.href,title:str(a.title)||"(no title)",at:a.at})}
+ return out}
+// A cost as the main page shows it; "" for anything that is not a finite number.
+function usd(v){return typeof v==="number"&&isFinite(v)?"$"+v.toFixed(2):""}
+// RES-01: a sender leaves "resume" empty for a session with no conversation (an older sender always fills it)
+const NO_CONVERSATION="not resumable (no saved conversation)";
+function noConversation(r){return r.kind==="session"&&r.resume===""&&r.state!=="running"}
+// The Where, Machines and Profiles ticks: the State counts use these alone.
+function inArea(b,r){return(!onlyEnv.size||onlyEnv.has(env(r)))&&(!onlyMachine.size||onlyMachine.has(b.key))
+ &&(!onlyProfile.size||onlyProfile.has(prof(r)))}
+// match() adds "Asks you", "Pinned" and the search text, which is looked for in the session's name and folder.
+function match(b,r){if(!inArea(b,r)||(onlyAsks&&r.asks!==true)||(onlyPinned&&!listedIn(pins,b,r)))return false;
+ const q=$("#q").value.trim().toLowerCase();
+ return!q||(str(r.name)+" "+str(r.cwd)).toLowerCase().includes(q)}
 function rowLine(b,r,zc){const l=el("div","line"+(b.stale===true?" stale":"")),cell=(cls,text,title)=>{const c=el("span",cls,text);if(title)c.title=title;l.append(c);return c};
- const mach=b.label+(str(r.profile)?" · "+r.profile:""),name=str(r.name)||"(no name)",at=lastActive(r);
- cell("mach",mach,mach);cell("name",name,name);
+ l.dataset.k=rowKey(b,r);
+ const mach=[b.label,str(r.profile),env(r)==="wsl"?"WSL":""].filter(Boolean).join(" · "),name=str(r.name)||"(no name)",
+  at=lastActive(r);
+ cell("caret");cell("dot");const nm=el("span","name",name);nm.title=name;
+ const pinned=listedIn(pins,b,r),pin=el("button","pin","📌");pin.type="button";
+ pin.title=pinned?"Unpin: back to its place in the group":"Pin: show first in its group";
+ pin.setAttribute("aria-label",pinned?"Unpin":"Pin");pin.setAttribute("aria-pressed",String(pinned));
+ pin.onclick=e=>{e.stopPropagation();setPin(b,r,!pinned)};mark(pin,l.dataset.k+"|pin");
+ const hid=listedIn(hidden,b,r),hide=el("button","hidebtn",hid?"👁":"🙈");hide.type="button";
+ hide.title=hid?"Show this row again":"Hide this row (only on this screen)";hide.setAttribute("aria-label",hid?"Unhide":"Hide");
+ hide.onclick=e=>{e.stopPropagation();setHidden(b,r,!hid)};mark(hide,l.dataset.k+"|hide");
+ cell("namec").append(pin,nm,hide);
+ const m=cell("mach",mach,mach),logo=el("span","logo");if(env(r)==="wsl")m.classList.add("wsl");
+ logo.append($("#logo-"+env(r)).content.firstElementChild.cloneNode(true));m.prepend(logo);
  const sig=cell("sig");if(r.asks===true)sig.append(el("span","ask","❓ asks you")," · ");sig.append(stateText(r));sig.title=sig.textContent;
- cell("dir",str(r.cwd),str(r.cwd));const w=cell("when",clock(at),full(at)),sn=senderTime(at,b.timezone,zc);
+ cell("dir",str(r.cwd),str(r.cwd));const w=cell("when",when(at),full(at)),sn=senderTime(at,b.timezone,zc);
+ if(timeFmt==="both"&&underADay(at))w.append(el("span","abs",clock(at)));
  if(sn){w.title=full(at)+"\n"+sn.tip;w.append(el("span","sender",sn.text))}
+ // Comments (only their number is pushed), pending tasks, cost and artifacts: blank for none or a wrong-typed value.
+ const cm=cell("cmt"),n=r.comments;
+ if(Number.isInteger(n)&&n>0){cm.append(el("span","pill","💬 "+n));cm.title=n+(n>1?" comments":" comment")+", kept on "+b.label}
+ const pend=Number.isInteger(r.pending)&&r.pending>=0?r.pending+" pending":"";cell("pend",pend,pend&&"Tasks still pending");
+ const cost=usd(r.cost);cell("cost",cost,cost&&"Claude Code's cost estimate for this session at list price");
+ const k=artifacts(r).length;
+ cell("art",k?"↗ "+k:"",k&&k+(k>1?" artifacts":" artifact")+" (open the row for the links)");
  const c=cell("copy"),resume=str(r.resume);
  if(CONTROL.test(resume)){const x=el("span","nocopy","Not copyable: it has a control character");
   x.title="The resume command from "+b.label+" holds a control character, such as a line break, which a terminal could run: "+spell(resume);c.append(x)}
- else if(resume){const x=el("button","btn cpb","Copy resume ("+b.label+")");x.type="button";
-  x.title="Copy the resume command to run on "+b.label+": "+resume;x.onclick=()=>copyResume(resume,b.label);c.append(x)}
- // RES-01: a sender leaves "resume" empty for a session with no conversation (an older sender always fills it)
- else if(r.kind==="session"&&r.resume===""&&r.state!=="running"){const x=el("span","nocon","not resumable (no saved conversation)");
+ else if(resume){const x=el("button","btn cpb","⧉ "+b.label);x.type="button";
+  x.setAttribute("aria-label","Copy resume ("+b.label+")");x.title="Copy resume ("+b.label+"): "+resume;
+  x.onclick=e=>{e.stopPropagation();return copyResume(resume,b.label)};   // the row stays as it is
+  mark(x,l.dataset.k+"|copy");c.append(x)}
+ else if(noConversation(r)){const x=el("span","nocon",NO_CONVERSATION);
   x.title="Claude Code has no saved conversation for this session: it ended before its first message, or its conversation was deleted (cleanupPeriodDays).";c.append(x)}
  return l}
+// The details under a row, in the main page's order: text only, no line for a missing or wrong-typed value, and every
+// value spelled out, so a select-and-copy cannot carry a hidden line break.
+function details(b,r,k){const kv=el("div","kv"),add=(k,v,mono)=>{if(v)kv.append(el("div","k",k),el("div","v"+(mono?" mono":""),spell(v)))};
+ const resume=str(r.resume),end=full(r.end),why=str(r.end_reason),marked=full(r.marked);
+ add("Next step",str(r.next));add("Folder",str(r.cwd),true);
+ if(resume)add("Resume",resume,true);else if(noConversation(r))add("Resume",NO_CONVERSATION);
+ add("Session id",str(r.id),true);add("HANDOFF",str(r.handoff),true);add("Started",full(r.start));
+ add("Ended",end&&end+(why?" ("+why+")":""));add("Marked",marked&&(r.state==="done"?"done ":"parked ")+marked);
+ const arts=artifacts(r);
+ if(arts.length){const v=el("div","v links");
+  for(const x of arts){const d=el("div"),a=el("a",null,spell(x.title)),t=ago(x.at);a.href=x.url;a.target="_blank";
+   a.rel="noopener noreferrer";mark(a,k+"|art:"+x.url);d.append(a);if(t)d.append(el("span",null," "+t));v.append(d)}
+  kv.append(el("div","k",arts.length>1?"Artifacts":"Artifact"),v)}
+ const hid=listedIn(hidden,b,r),hide=el("button","btn",hid?"👁 Unhide":"🙈 Hide"),actions=el("div","actions");hide.type="button";
+ hide.title=hid?"Show this row again":"Hide this row (only on this screen)";
+ hide.onclick=()=>setHidden(b,r,!hid);mark(hide,k+"|detail-hide");actions.append(hide);
+ const box=el("div","detail"),into=el("div","detin");into.append(kv,actions);box.append(into);return box}
+// A row: its line, then its details. A click on the line opens or shuts them without a redraw.
+function rowEl(b,r,zc){const k=rowKey(b,r),state=["running","parked","done","exited"].includes(r.state)?r.state:"crashed";
+ const marks=(open.has(k)?" open":"")+(listedIn(pins,b,r)?" pinned":"")+(listedIn(hidden,b,r)?" hid":"");
+ const row=el("div","row "+state+marks),l=rowLine(b,r,zc);let flipped=false;
+ const flip=()=>{open.has(k)?open.delete(k):open.add(k);row.classList.toggle("open",open.has(k));expLabel()};
+ l.title="Click to expand, drag to select text";
+ // Drag selects text without opening; a double-click selects a word and undoes its first click.
+ l.onclick=e=>{if(e.detail===2){if(flipped)flip();flipped=false}else if(e.detail<2){flipped=!selecting();if(flipped)flip()}};
+ row.append(l,details(b,r,k));return row}
+// A group's heading: a button that folds its list, with the total of the shown rows' costs.
+function groupHead(s,g,text,hits){const h=el("h2"),f=el("button");f.type="button";f.append(el("span","caret"),text);
+ const sum=hits.reduce((n,x)=>n+(usd(x.r.cost)&&x.r.cost>0?x.r.cost:0),0);
+ if(sum>0&&isFinite(sum))f.append(el("span","total"," · "+usd(sum)));
+ const fold=()=>{s.classList.toggle("shut",shut.has(g));f.setAttribute("aria-expanded",String(!shut.has(g)))};
+ f.onclick=()=>{shut.has(g)?shut.delete(g):shut.add(g);writeStored("all-shut",[...shut]);fold()};fold();
+ mark(f,"group:"+g);h.append(f);return h}
 // Column names: the same cell classes, so a narrow layout hides a name with its column.
 function colHead(){const l=el("div","line colhead");l.setAttribute("aria-hidden","true");
- for(const[c,t]of CELLS)l.append(el("span",c,t));return l}
-// One tick box per machine, also for one without rows; a silent machine is greyed and says since when.
-function renderChips(list){const bar=$("#machines"),was=bar.contains(document.activeElement)?document.activeElement.dataset.k:null;
- let focus=null;
- bar.replaceChildren(...list.map(b=>{const stale=b.stale===true,c=el("label","chip"+(stale?" stale":"")),i=el("input"),m=el("span","mlabel",b.label);
-  i.type="checkbox";i.checked=!off.has(b.key);i.dataset.k=b.key;m.title=b.label;
-  i.onchange=()=>{i.checked?off.delete(b.key):off.add(b.key);render()};if(b.key===was)focus=i;
-  c.append(i,m,el("b",null,b.rows.length));
-  if(stale)c.append(el("span","lc","last contact "+(clock(b.last_contact)||"unknown")));return c}));
- if(focus)focus.focus()}   // the bar is rebuilt on every tick and poll: keep the keyboard where it was
-function render(){const list=blocks(data),out=[],zc=new Map();renderChips(list);
+ for(const[c,t]of CELLS){const x=el("span",c,t);l.append(x);if(c!=="when")continue;
+  x.title="Click: "+TIMEFMTS.map(f=>f[1]).join(" / ");
+  x.onclick=()=>setTimeFmt(TIMEFMTS[(TIMEFMTS.findIndex(f=>f[0]===timeFmt)+1)%TIMEFMTS.length][0])}
+ return l}
+// One chip: a tick box, the label and the count; a silent machine is greyed and says since when (note).
+function chip(k,label,n,on,change,note){const c=el("label","chip"+(on?" on":"")+(n?"":" zero")+(note?" stale":"")),
+  i=el("input"),m=el("span","mlabel",label);i.type="checkbox";i.checked=on;i.dataset.k=k;m.title=label;i.onchange=()=>change(i);
+ c.append(i,m,el("b",null,n));if(note)c.append(el("span","lc",note));return c}
+// A box is rebuilt on every tick and poll: keep the keyboard on the chip it was on (the key of All is "").
+function refill(box,made){const was=box.contains(document.activeElement)?document.activeElement.dataset.k:null;
+ box.replaceChildren(...made);const c=made.find(c=>c.querySelector("input").dataset.k===was);
+ if(c)c.querySelector("input").focus()}
+// One filter box, after the main page's: an All chip (key "") that clears the ticks, then one chip per option; ticks
+// combine. opts: [key, label, count, note].
+function chips(box,sel,opts){const total=opts.reduce((n,o)=>n+o[2],0);
+ refill(box,[["","All",total],...opts].map(([k,label,n,note])=>chip(k,label,n,k?sel.has(k):!sel.size,
+  ()=>{if(!k)sel.clear();else sel.has(k)?sel.delete(k):sel.add(k);render()},note)))}
+const listed=r=>GROUPS.some(g=>g[0]===r.group);
+function render(){if(!data)return;const list=blocks(data),out=[],zc=new Map(),done=!!$("#done").checked;
+ focusWas=$("#main").contains(document.activeElement)?document.activeElement.dataset.f:null;focusNow=null;shownKeys=[];
+ // Hidden rows leave here, unless "Hidden" is ticked, so no count, total or Expand all sees them. Which chips exist
+ // still follows every row of the answer: hiding a row takes no chip away.
+ const every=list.flatMap(b=>b.rows.filter(listed).map(r=>({b,r,pin:listedIn(pins,b,r),hid:listedIn(hidden,b,r)})));
+ const all=every.filter(x=>showHidden||!x.hid),shown=GROUPS.filter(g=>g[0]!=="done"||done);
+ // Profiles get chips with two or more names; rows without one are under the last chips, WSL and No profile.
+ const names=[...new Set(every.map(x=>str(x.r.profile)).filter(Boolean))].sort((a,b)=>a.localeCompare(b,undefined,{sensitivity:"base"}));
+ const profiles=names.length<2?[]:names.map(p=>["p:"+p,p]);
+ if(profiles.length)for(const[k,name]of[["w:","WSL"],["p:","No profile"]])if(every.some(x=>prof(x.r)===k))profiles.push([k,name]);
+ const wsl=every.some(x=>env(x.r)==="wsl");
+ // a tick the answer no longer offers goes first, so a tick that cannot be seen never empties the list
+ for(const[set,offered]of[[only,shown.map(g=>g[0])],[onlyEnv,wsl?ENVS.map(e=>e[0]):[]],[onlyMachine,list.map(b=>b.key)],
+   [onlyProfile,profiles.map(p=>p[0])]])for(const k of[...set])if(!offered.includes(k))set.delete(k);
+ const isShown=r=>shown.some(g=>g[0]===r.group),inGroup=g=>!only.size||only.has(g),count=(rows,test)=>rows.filter(test).length;
+ // State counts follow Where, Machines and Profiles; those three boxes follow the State ticks, not each other.
+ const picked=all.filter(x=>isShown(x.r)&&inGroup(x.r.group)),stateCount=g=>count(all,x=>x.r.group===g&&inArea(x.b,x.r));
+ chips($("#counts"),only,shown.map(([g,name])=>[g,name,stateCount(g)]));
+ // While done is unticked an invisible Done chip keeps its place, so nothing moves when it is ticked.
+ if(!done){const c=chip("done","Done",stateCount("done"),false,()=>{});c.classList.add("room");
+  c.querySelector("input").disabled=true;$("#counts").append(c)}
+ if(wsl)chips($("#envs"),onlyEnv,ENVS.map(([k,name])=>[k,name,count(picked,x=>env(x.r)===k)]));else $("#envs").replaceChildren();
+ chips($("#machines"),onlyMachine,list.map(b=>[b.key,b.label,count(picked,x=>x.b===b),
+  b.stale===true?"last contact "+(clock(b.last_contact)||"unknown"):""]));
+ if(profiles.length)chips($("#profiles"),onlyProfile,profiles.map(([k,name])=>[k,name,count(picked,x=>prof(x.r)===k)]));
+ else $("#profiles").replaceChildren();
+ refill($("#waits"),[chip("asks","❓ Asks you",count(all,x=>isShown(x.r)&&x.r.asks===true),onlyAsks,
+  i=>{onlyAsks=!!i.checked;render()})]);
+ // Both are built also at 0: a section with an empty box is hidden, which would take "Asks you" away with it.
+ refill($("#pins"),[chip("pinned","📌 Pinned",count(picked,x=>x.pin&&inArea(x.b,x.r)),onlyPinned,
+  i=>{onlyPinned=!!i.checked;render()})]);
+ refill($("#hids"),[chip("hidden","🙈 Hidden",count(every,x=>x.hid),showHidden,i=>{showHidden=!!i.checked;render()})]);
+ $("#unpinall").hidden=!pins.length;$("#unhideall").hidden=!hidden.length;
  for(const b of list)if(str(b.problem))out.push(el("div","problem",b.label+": "+b.problem));
  // The hub reads its own WSL sessions only while its main page is open with the WSL box ticked (approved as is).
  const me=list.find(b=>b.own===true);
  if(data.wsl_idle===true)out.push(el("div","wslnote",(me?me.label:"The hub")+": WSL sessions are not listed now. They are"
   +" read only while the main sessions page on that machine is open with its WSL box ticked, and leave this list about"
   +" 3 minutes after it closes."));
- for(const[g,head]of GROUPS){const s=el("section"),box=el("div","list"),found=[];let total=0;
-  for(const b of list)for(const r of b.rows)if(r.group===g){total++;if(!off.has(b.key))found.push(rowLine(b,r,zc))}
-  if(found.length)box.append(colHead(),...found);else box.append(el("div","empty",total?"No match for the filter.":"None."));
-  s.append(el("h2",null,head+" ("+(found.length<total?found.length+" of ":"")+total+")"),box);out.push(s)}
+ for(const[g,head]of shown){if(!inGroup(g))continue;const s=el("section"),box=el("div","list"),rows=all.filter(x=>x.r.group===g),
+   hits=rows.filter(x=>match(x.b,x.r)).sort((x,y)=>y.pin-x.pin);   // pinned first, else the server's order
+  if(hits.length)box.append(colHead(),...hits.map(x=>rowEl(x.b,x.r,zc)));
+  else box.append(el("div","empty",rows.length?"No match for the filter.":"None."));
+  for(const x of hits)shownKeys.push(rowKey(x.b,x.r));
+  s.append(groupHead(s,g,head+" ("+(hits.length<rows.length?hits.length+" of ":"")+rows.length+")",hits),box);out.push(s)}
  const at=date(data.generated),hub=me?str(me.timezone):"";
  out.push(el("div","foot",(at?"Updated "+at.toLocaleTimeString()+" · ":"")+"times in "+(viewerZone()||"this browser's zone")
   +(hub?" · Hub: "+hub:"")+" · refreshes every 30 s"));
- $("#main").replaceChildren(...out)}
+ $("#main").replaceChildren(...out);expLabel();if(focusNow)focusNow.focus({preventScroll:true})}
 // The viewer key was turned into a cookie when this page was served: take it out of the address bar.
 function dropKey(){const p=new URLSearchParams(location.search);if(!p.has("key"))return;p.delete("key");const rest=p.toString();
  history.replaceState(null,"",location.pathname+(rest?"?"+rest:"")+location.hash)}
@@ -166,9 +436,37 @@ async function load(){const my=++loadSeq;let r,d=null;
  dropKey();
  if(r.status===200)try{d=await r.json()}catch(e){}
  if(my<newestSeq)return;newestSeq=my;
- if(r.status===401){data=null;$("#main").replaceChildren(el("div","keymsg",KEY_MESSAGE));$("#machines").replaceChildren();$("#banner").hidden=true;return}
+ if(r.status===401){data=null;shownKeys=[];expLabel();$("#main").replaceChildren(el("div","keymsg",KEY_MESSAGE));for(const id of["#waits","#pins","#hids","#counts","#envs","#machines","#profiles"])$(id).replaceChildren();
+  $("#unpinall").hidden=$("#unhideall").hidden=true;$("#banner").hidden=true;return}
  if(!isObj(d)||!Array.isArray(d.machines))return unreachable();
- data=d;const now=new Set(blocks(d).map(b=>b.key));for(const k of[...off])if(!now.has(k))off.delete(k);   // a machine that left is forgotten
- $("#banner").hidden=true;render()}
+ data=d;$("#banner").hidden=true;if(!selecting())render()}
+$("#done").onchange=()=>render();
+// Expand all opens every shown row and unfolds the groups; when all of them are open it closes every row.
+$("#expand").onclick=()=>{if(!data)return;
+ if(allOpen())open.clear();else{shut.clear();writeStored("all-shut",[]);for(const k of shownKeys)open.add(k)}
+ render()};
+$("#unpinall").onclick=()=>{if(!confirm("Unpin all "+pins.length+" pinned rows?"))return;
+ pins=[];onlyPinned=false;writeStored("all-pins",pins);render()};
+$("#unhideall").onclick=()=>{if(!confirm("Show all "+hidden.length+" hidden rows again?"))return;
+ hidden=[];showHidden=false;writeStored("all-hidden",hidden);render()};
+$("#q").oninput=()=>render();
+// The main page's search keys: "/" when not typing in a box, or Ctrl+E / Cmd+E; Esc in the box empties it.
+document.addEventListener("keydown",e=>{const t=e.target,q=$("#q"),
+  typing=t&&t.matches&&t.matches("textarea,select,[contenteditable],input:not([type=checkbox]):not([type=radio]):not([type=button])");
+ const slash=e.key==="/"&&!e.ctrlKey&&!e.metaKey&&!e.altKey&&!typing,
+  ctrlE=(e.ctrlKey||e.metaKey)&&!e.altKey&&!e.shiftKey&&e.key.toLowerCase()==="e";
+ if(slash||ctrlE){e.preventDefault();q.focus();q.select()}
+ else if(e.key==="Escape"&&t===q&&q.value){q.value="";render()}});
+// A time format chosen in another tab, or on the main page in the hub's own browser, and a pin or hide made in another
+// /all tab, are followed here.
+window.addEventListener("storage",e=>{if(e.key==="timefmt")timeFmt=knownFmt(e.newValue);
+ else if(e.key==="all-pins")pins=readList(e.newValue);else if(e.key==="all-hidden")hidden=readList(e.newValue);
+ else return;render()});
+// The theme, by the main page's rule: light and dark are kept under the key theme, System removes the key. This page
+// writes five keys: theme, timefmt, all-pins, all-hidden and all-shut.
+$("#theme").value=document.documentElement.dataset.theme||"system";
+$("#theme").onchange=()=>{const v=$("#theme").value,h=document.documentElement,own=v==="light"||v==="dark";
+ if(own)h.dataset.theme=v;else delete h.dataset.theme;
+ try{own?localStorage.setItem("theme",v):localStorage.removeItem("theme")}catch(e){}};
 load();setInterval(load,POLL_MS);
 </script></body></html>
