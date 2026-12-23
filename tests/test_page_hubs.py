@@ -282,6 +282,25 @@ return { lines: hubLines().map(l => l.text), fails: loadFails, held: pending ===
         self.assertIs(r["held"], True)          # the held branch ran, not render()
         self.assertEqual(r["lines"], ["office-laptop: last contact 2 min ago", "hub.example: no token"])
 
+    def test_a_hub_that_is_not_reachable_brings_a_hint_about_its_address(self):
+        r = run_page(r"""
+const hint = () => box("hubhint").hidden ? "" : box("hubhint").textContent;
+const out = {};
+showSnap(snapOf({ hubs: [hub("office-laptop", { error: "not reachable" }), hub("hub.example")] }));
+out.down = hint();
+for (const [k, h] of [["ok", hub("office-laptop", { last_ok: ago_iso(30) })],
+  ["no token", hub("office-laptop", { token: false })],
+  ["refused", hub("office-laptop", { error: "token refused (HTTP 401)" })]]) {
+  showSnap(snapOf({ hubs: [h] })); out[k] = hint(); }
+showSnap(snapOf({ hubs: [hub("office-laptop", { error: "not reachable" })] })); showSnap(snapOf());
+out.none = hint();
+return out;
+""")
+        self.assertIn("old address", r["down"])
+        self.assertIn("new code", r["down"])
+        self.assertNotIn("\n", r["down"])
+        self.assertEqual([r[k] for k in ("ok", "no token", "refused", "none")], [""] * 4)
+
     def test_text_only(self):
         r = run_page(r"""
 showSnap(snapOf({ hubs: [hub("<img src=x onerror=alert(1)>", { error: "<b>x</b>" })] }));
@@ -694,14 +713,15 @@ return { lines: hubLines(), leak: LEAK, url: URL_ };
 # ---------------------------------------------------------------- the footer's backup and hub groups (D-10)
 # The footer's two groups and the controls inside each, in screen order.
 BACKUP_IDS = ("bkinfo", "backup")
-HUB_IDS = ("alllink", "hubnote", "hubinfo", "sync", "check")
+HUB_IDS = ("alllink", "hubnote", "hubinfo", "hubhint", "sync", "check")
 FOOTER_IDS = ("footbackup",) + BACKUP_IDS + ("foothub",) + HUB_IDS
 
 # full(): a snapshot with everything the footer can show. load(): the page's own load() answered with `d`.
 # hid(): each element's `hidden`, null for one the page never set.
 GROUP_SETUP = "const IDS = " + json.dumps(FOOTER_IDS) + r""";
 const BK = { set: true, ok_at: T0, url: "", last: "" };
-const full = () => snapOf({ backup: BK, hub: { on: true, restart: true }, hubs: [hub("office-laptop")] });
+const DOWN = () => [hub("office-laptop", { error: "not reachable" })];   // also shows the old-address hint
+const full = () => snapOf({ backup: BK, hub: { on: true, restart: true }, hubs: DOWN() });
 async function load1(d) { route("/api/sessions", () => Promise.resolve(answer(200, d))); await load(); return hid(); }
 function hid() { const o = {}; for (const i of IDS) o[i] = box(i).hidden ?? null; return o; }
 """
@@ -737,7 +757,7 @@ return await load1(snapOf({ backup: BK }));
 
     def test_hub_only(self):
         r = self.groups(r"""
-return await load1(snapOf({ hub: { on: true, restart: true }, hubs: [hub("office-laptop")] }));
+return await load1(snapOf({ hub: { on: true, restart: true }, hubs: DOWN() }));
 """)
         self.assert_group(r, HUB_GROUP, False)
         self.assert_group(r, BACKUP_GROUP, True)
