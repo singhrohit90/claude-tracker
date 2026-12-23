@@ -305,12 +305,14 @@ class SetupCase(unittest.TestCase):
         except ValueError:
             return status, text
 
-    def setup(self, host=None):
-        """(status, parsed body) of GET /api/setup."""
-        return self.get("/api/setup", host=host)
+    def setup(self, host=None, token=tracker_web.TOKEN):
+        """(status, parsed body) of GET /api/setup, with the page token as the page sends it; None sends none."""
+        headers = {} if token is None else {"X-Tracker-Token": token}
+        return self.get("/api/setup", headers, host)
 
-    def setup_text(self):
-        return self.raw("GET", "/api/setup")[3].decode("utf-8", "replace")
+    def setup_text(self, token=tracker_web.TOKEN):
+        headers = {} if token is None else {"X-Tracker-Token": token}
+        return self.raw("GET", "/api/setup", headers=headers)[3].decode("utf-8", "replace")
 
     def allow_restart(self):
         self.patch(tracker_web, "restart_self", lambda: self.order.append("restart") or True)
@@ -1009,6 +1011,28 @@ class CliBothWays(SetupCase):
         self.assertEqual(self.post("/api/hub/remove", {"label": "office laptop"})[0], 200)
         self.assertFalse([ln for ln in cli()[1].splitlines() if ln.startswith("office laptop")])
         self.assertEqual(self.push(token), 401)
+
+
+class SetupReadWithoutToken(SetupCase):
+    def test_the_same_answer_without_the_firewall_line(self):
+        self.assertEqual(th.set_hub_flag(True), "")
+        self.firewall.return_value = PRODUCT_LINE
+        self.server()
+        answers = [self.setup(token=token) for token in (None, "wrong")]
+        for status, without in answers:
+            self.assertEqual(status, 200)
+            self.assertIsNone(without["hub"]["firewall"])
+        self.assertEqual(self.firewall.call_count, 0)
+        status, full = self.setup()
+        self.assertEqual(status, 200)
+        self.assertEqual(full["hub"]["firewall"], PRODUCT_LINE)
+        for _, without in answers:
+            self.assertEqual(set(without), set(full))
+            self.assertEqual(set(without["hub"]), set(full["hub"]))
+        status, after = self.setup(token=None)
+        self.assertEqual(status, 200)
+        self.assertIsNone(after["hub"]["firewall"])
+        self.assertEqual(self.firewall.call_count, 1)
 
 
 class NetworkGate(SetupCase):

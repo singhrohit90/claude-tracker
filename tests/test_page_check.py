@@ -912,6 +912,136 @@ class HubCss(unittest.TestCase):
         self.assertIn("button.btn[hidden]{display:none!important}", page_text())
 
 
+# ---------------------------------------------------------------- where the footer sits, by window size (D-11)
+# A height-aware reading of the style block for one selector: css_rules() above skips height queries.
+MEDIA_FEATURE = re.compile(r"\(\s*(min|max)-(width|height)\s*:\s*(\d+)px\s*\)")
+
+
+def media_applies(head, w, h):
+    """True for an `@media` head made only of min/max width and height features joined by "and" that all hold in a
+    w x h window; False for every other @ block."""
+    if not head.startswith("@media "):
+        return False
+    for part in head[len("@media "):].split(" and "):
+        m = MEDIA_FEATURE.fullmatch(part.strip())
+        if not m:
+            return False
+        size, n = w if m.group(2) == "width" else h, int(m.group(3))
+        if (size < n) if m.group(1) == "min" else (size > n):
+            return False
+    return True
+
+
+def computed(css, selector, w, h):
+    """The declarations of `selector` in a w x h window: every rule whose selector list holds it, in source order."""
+    out = {}
+
+    def walk(text):
+        i = 0
+        while i < len(text):
+            j = text.find("{", i)
+            if j < 0:
+                break
+            head = text[i:j].strip()
+            depth, k = 1, j + 1
+            while depth:
+                depth += {"{": 1, "}": -1}.get(text[k], 0)
+                k += 1
+            inner = text[j + 1:k - 1]
+            if head.startswith("@"):
+                if media_applies(head, w, h):
+                    walk(inner)
+            elif selector in [s.strip() for s in head.split(",")]:
+                for part in inner.split(";"):
+                    if ":" in part:
+                        prop, value = part.split(":", 1)
+                        out[prop.strip().lower()] = value.strip().lower()
+            i = k
+    walk(re.sub(r"/\*.*?\*/", "", css, flags=re.S))
+    return out
+
+
+STICKY_SIZES = ((1680, 983), (1680, 800), (1236, 800))
+STATIC_SIZES = ((1680, 799), (1280, 600), (1236, 500), (1236, 799), (1235, 800), (1235, 500), (990, 600), (500, 500))
+
+
+class FooterSizes(unittest.TestCase):
+    """The footer sticks to the bottom of the sidebar only in a window that is wide and tall enough, so it never
+    covers filters in a short one; above the list it takes a row of its own. Pure Python."""
+
+    def foot(self, w, h):
+        return computed(style_of(page_text()), "#side .foot2", w, h)
+
+    def test_sticky_only_when_wide_and_tall(self):
+        got = {"%dx%d" % s: self.foot(*s).get("position", "static") for s in STICKY_SIZES + STATIC_SIZES}
+        want = {"%dx%d" % s: "sticky" for s in STICKY_SIZES}
+        want.update({"%dx%d" % s: "static" for s in STATIC_SIZES})
+        self.assertEqual(got, want)
+
+    def test_own_row_when_above_the_list(self):
+        def own_row(w, h):
+            d = self.foot(w, h)
+            return "100%" in (d.get("flex-basis"), d.get("width"))
+        got = {(w, h): own_row(w, h) for w in (500, 990, 1235, 1236, 1680) for h in (500, 983)}
+        self.assertEqual(got, {(w, h): w <= 1235 for w, h in got})
+
+    def test_model_reads_height_queries(self):
+        css = """#x{position:sticky;top:0}
+@media (max-height:799px){#x{position:static}}
+@media (min-height:900px){#x{top:1px}}
+@media (min-width:600px) and (max-height:500px){a,#x{top:2px}}
+@media (prefers-reduced-motion:reduce){#x{position:fixed}}
+@keyframes k{to{top:9px}}"""
+        got = [computed(css, "#x", w, h) for w, h in ((700, 799), (700, 800), (700, 900), (700, 500), (599, 500))]
+        self.assertEqual([(d["position"], d["top"]) for d in got],
+                         [("static", "0"), ("sticky", "0"), ("sticky", "1px"), ("static", "2px"), ("static", "0")])
+
+
+# grp(): the hidden flags of the two footer groups. full(): a backup set and three made-up hubs.
+GROUPS_SETUP = r"""
+const BK = { set: true, ok_at: T0, url: "", last: "" };
+const HOSTS = ["office-laptop", "home-desktop", "hub.example"];
+const full = (backup, extra) => snapOf(Object.assign({ backup, hub: { on: true }, hubs: HOSTS.map(h => hub(h)) }, extra || {}));
+const grp = () => [box("footbackup").hidden, box("foothub").hidden];
+"""
+
+
+@unittest.skipUnless(NODE, "node not installed")
+class FooterGroupUpdates(unittest.TestCase):
+    """Every way the footer is redrawn shows each group from its own data."""
+
+    def test_held_refresh(self):
+        r = run_page(GROUPS_SETUP + r"""
+showSnap(full(BK)); const out = [{ g: grp() }];
+holding = () => true;
+for (const d of [full({}), snapOf({ backup: BK }), full(BK)]) {
+  route("/api/sessions", () => Promise.resolve(answer(200, d)));
+  await load(true); out.push({ g: grp(), held: pending === d }); }
+return { out, fails: loadFails };
+""")
+        self.assertEqual(r["fails"], 0)
+        self.assertEqual([o["g"] for o in r["out"]], [[False, False], [True, False], [False, True], [False, False]])
+        self.assertEqual([o["held"] for o in r["out"][1:]], [True, True, True])
+
+    def test_check_and_sync_results(self):
+        r = run_page(GROUPS_SETUP + r"""
+route("/api/check", () => Promise.resolve(answer(200, { ok: false,
+  hubs: HOSTS.map(h => check(h, false, "not reachable")) })));
+route("/api/sync", () => Promise.resolve(answer(200, { ok: true,
+  hubs: HOSTS.map(h => ({ host: h, ok: true, status: 200, at: ago_iso(1) })) })));
+const out = [];
+for (const backup of [BK, {}]) {
+  showSnap(full(backup)); const seen = [];
+  for (const id of ["check", "sync"]) {
+    await box(id).onclick(); seen.push([grp(), hubLines().length]);
+    fire(10000); seen.push([grp(), hubLines().length]); }
+  out.push(seen); }
+return out;
+""")
+        self.assertEqual(r[0], [[[False, False], 3]] * 4)
+        self.assertEqual(r[1], [[[True, False], 3]] * 4)
+
+
 class StaticGuards(unittest.TestCase):
 
     def test_two_script_blocks(self):

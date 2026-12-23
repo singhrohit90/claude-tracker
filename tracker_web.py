@@ -9,7 +9,9 @@ network is answered 403, whatever its Host header. Requests from this machine ar
 their POSTs need the per-run token in the page (/api/push its machine token instead). See README "Hub mode" for
 set-up, the viewer key and the firewall. GET /api/setup gives the Hub setup screen its state (hub mode, the hub flag,
 this machine's name, the Test-NetConnection check, the firewall line, the machines and the pending join codes; never a
-token, hash, pairing code or join code); POST /api/hub/create and /api/hub/stop set and clear the hub flag and then
+token, hash, pairing code or join code). Only a GET /api/setup with the page token settles pending joins and asks the
+firewall; without it the answer has the same keys, nothing is written or started and hub.firewall is null.
+POST /api/hub/create and /api/hub/stop set and clear the hub flag and then
 restart like Restart server; POST /api/hub/accept adds a machine from a pairing code, only while hub mode is on;
 POST /api/hub/remove removes one; POST /api/hub/code makes a join code, only while hub mode is on (this machine's
 name, its IPv4 addresses, the port and a one-time token, shown once in that answer and never logged; the joining
@@ -67,11 +69,14 @@ contact, error and the token flag, never the URL or the token). Every such send 
 that hub's URL and to nothing else, except that Join hub first sends one request through tracker_push.probe_hub to the
 address the owner typed (a throwaway token, the body {}: no machine data). POST /api/hub/join stores the hub, a new
 token and the pending join ("hub_pending" in tracker-machine.json: the creation time of the code, never the token) and
-answers the pairing code, which no other answer, file or log line holds; every push tick and GET /api/setup clear the
-pending join once the hub accepts the token, and remove the hub and its token after the hub's 401 past the code's 15
-minutes plus the 2-minute clock allowance. Join hub also takes a join code made by the hub (the whole line, or the
-hub's address and the code): it probes the line's addresses at once, sends one check push with that token before it
-stores anything, and then stores the hub and token with no pending join and no code to paste back. POST /api/hub/leave
+answers the pairing code, which no other answer, file or log line holds; every push tick, and every GET /api/setup
+with the page token, clear the pending join once the hub accepts the token, and remove the hub and its token after the
+hub's 401 past the code's 15 minutes plus the 2-minute clock allowance. Join hub also takes a join code made by the hub
+(the whole line, or the hub's address and the code): it probes the line's addresses at once, sends one check push with
+that token before it stores anything, and then stores the hub and token with no pending join and no code to paste back.
+A join code whose check got no answer is stored as a waiting join instead, and while that code may still be accepted
+(the 15 minutes plus the 2-minute allowance) GET /api/setup marks the hub "new_code" false and Join hub by its address
+is refused, so no new code replaces the token that send carries; Leave hub stays. POST /api/hub/leave
 removes a hub like `tracker.py hub --remove`; POST /api/setup-choice records the first-run choice ("setup_choice"),
 which /api/sessions offers ("first_run") on a new install's first start until it is answered. GET /api/sessions and GET /api/setup carry the Region as stored ("timezone", "" when
 there is none) and "timezone_set" (true only when a person, or the one seed, chose it); POST /api/timezone writes it
@@ -80,7 +85,8 @@ and with "seed": true writes only while the Region was not chosen (409 otherwise
 first load. With no tokened hub (and
 no Join hub since the server started) there is no push thread and no connection. Nothing else
 calls out, starts or ends a process, except one read-only firewall product query (Windows PowerShell, Security Center,
-through tracker.firewall_line), run at most once per server run when the Hub setup screen of a hub is read. Runs until log-off or the page's Stop server button (POST /api/stop). If a tracker page is already
+through tracker.firewall_line), run at most once per server run when the Hub setup screen of a hub is read with the
+page token. Runs until log-off or the page's Stop server button (POST /api/stop). If a tracker page is already
 running on the port, it just shows the page and exits.
 """
 import base64
@@ -151,6 +157,8 @@ SETUP_NOT_SENDING = "This machine does not send to {host}."
 SETUP_JOINED = "Sending to {host}: this machine's sessions are on its /all now and are sent every {every} seconds."
 SETUP_CODE_SLOW = ("{host} has not answered yet. This machine keeps trying and Hub setup shows it as waiting: if the "
                    "join code was meant for it, it connects by itself; otherwise press Leave hub.")
+SETUP_CODE_ON_ITS_WAY = ("The join code for {host} may still be on its way, so no new code is made yet. Wait for {host} "
+                         "to accept it, or for the code to expire.")
 SETUP_CODE_REFUSED = ("{host} did not accept this join code ({line}): make a new join code on the hub and try again. "
                       "Nothing was stored.")
 RESTART_BUSY = {"error": "close the open diff viewer first (or press \u25a0 stop), then restart"}
@@ -371,6 +379,14 @@ def _pending():
         return {}
 
 
+def _code_on_its_way(entry):
+    """Is a join code still on its way to the hub of this pending_joins() entry (None: no entry)? Its check got no
+    answer and the send goes on, so no new pairing code may replace the token that send carries (D-14). Until the
+    code can no longer be accepted: the same deadline after which pending_upkeep expires a refused join."""
+    return (entry is not None and not entry["expired"] and entry.get("join_code") is True
+            and time.time() < entry["created"] + th.PAIR_CODE_TTL + th.PAIR_CODE_FUTURE)
+
+
 def _upkeep_log(text):
     """One tracker.log line per distinct text for the whole run: the upkeep runs every tick and every GET."""
     if text not in _upkeep_seen:
@@ -380,8 +396,8 @@ def _upkeep_log(text):
 
 def pending_upkeep():
     """Settle the page joins the hub has not accepted yet (D-12), from what this run's pushes saw: a 2xx for the
-    pending token clears the join (the hub and token stay). Runs first in every push tick and on GET /api/setup, one
-    call at a time; the join itself lives in tracker-machine.json, so a restart keeps it. Never raises, never logs a
+    pending token clears the join (the hub and token stay). Runs first in every push tick, before Join hub and on a
+    GET /api/setup with the page token, one call at a time; the join itself lives in tracker-machine.json, so a restart keeps it. Never raises, never logs a
     token."""
     try:
         with _upkeep_lock:
@@ -1866,9 +1882,11 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(200, json.dumps(t.live_status(wsl=wsl)))
         if self.path == "/ping":
             return self._send(200, json.dumps({"app": "claude-tracker", "run": RUN}))
-        if route == "/api/setup":   # the Hub setup screen's one state read (D-05): no token, never a secret
+        # the Hub setup screen's one state read (D-05), never a secret. It answers without the page token too, but only
+        # a read with it settles pending joins and asks the firewall: any page in this browser can send a plain GET.
+        if route == "/api/setup":
             try:
-                return self._send(200, json.dumps(setup_state()))
+                return self._send(200, json.dumps(setup_state(self.headers.get("X-Tracker-Token") == TOKEN)))
             except Exception as e:   # the type only
                 t.log(f"web /api/setup error: {type(e).__name__}")
                 return self._send(500, '{"error":"error, see tracker.log"}')
@@ -2034,6 +2052,8 @@ class Handler(BaseHTTPRequestHandler):
         pending_upkeep()   # a join the hub has accepted is cleared first: Make a new code never replaces its token
         if self._sending_to(url):
             return 400, {"ok": False, "message": SETUP_ALREADY_SENDING.format(host=host)}
+        if _code_on_its_way(_pending().get(url)):
+            return 400, {"ok": False, "message": SETUP_CODE_ON_ITS_WAY.format(host=host)}
         info = t.read_machine()[0]
         if info is None:
             return 400, {"ok": False, "message": SETUP_NO_MACHINE}
@@ -2216,13 +2236,27 @@ class Handler(BaseHTTPRequestHandler):
             if problem != t.CONFIG_MISSING:
                 return 400, {"ok": False, "message": problem}
             cfg = {}
-        [r] = tp.check_now(PUSH, lambda: push_doc(cfg), [{"url": url, "host": host, "token": token, "waiting": True}])   # no rows in the bind push
-        slow = not r.get("ok") and str(r.get("line", "")).startswith("no answer within")
+        unanswered = []   # set when the push left and got no answer: the hub may take it and use up the code (D-14)
+
+        def send(*args):
+            result = tp.post(*args)
+            if tp.sent_unanswered(result):
+                unanswered.append(True)
+            return result
+        [r] = tp.check_now(PUSH, lambda: push_doc(cfg), [{"url": url, "host": host, "token": token, "waiting": True}],
+                           send=send)   # no rows in the bind push
+        slow = not r.get("ok") and (bool(unanswered) or str(r.get("line", "")).startswith("no answer within"))
         if not r.get("ok") and not slow:
             return 400, {"ok": False, "message": SETUP_CODE_REFUSED.format(host=host, line=r.get("line"))}
+        # an unanswered code must not replace a token the hub may hold: an earlier join code still on its way, or one
+        # accepted while this check was out. An answered check (above) replaces either.
+        if slow and self._sending_to(url):
+            return 400, {"ok": False, "message": SETUP_ALREADY_SENDING.format(host=host)}
+        if slow and _code_on_its_way(_pending().get(url)):
+            return 400, {"ok": False, "message": SETUP_CODE_ON_ITS_WAY.format(host=host)}
         # a send that is still running can reach the hub after this answer and use up the code: store the hub and
         # the token as a waiting join, so the late success is not lost (the upkeep settles it as for Join hub)
-        _, problem = t.hub_store(url, token, pending=int(time.time()) if slow else None)
+        _, problem = t.hub_store(url, token, pending=int(time.time()) if slow else None, join_code=True)
         if problem:
             return 400, {"ok": False, "message": problem}
         start_push()
@@ -2433,7 +2467,8 @@ def setup_hubs():
     """The "hubs" list of GET /api/setup (D-05, D-12): this machine as a sender. state is "sending" (a token here and
     no waiting join), "waiting" (a waiting join: valid_until is when its code stops working), "no token" (listed with
     no token here) or "expired" (a join the hub never accepted: the hub and token are already removed). Configured
-    hubs in config order, then expired joins by URL. Never a token or a code."""
+    hubs in config order, then expired joins by URL. A waiting entry whose join code may still be accepted also has
+    "new_code": False (no new code for it, D-14); the key is never there otherwise. Never a token or a code."""
     hubs = t.hub_list()
     pending = _pending()
     out = []
@@ -2444,6 +2479,8 @@ def setup_hubs():
                     "state": "no token" if not h["token"] else "waiting" if waiting else "sending",
                     "last_ok": s["last_ok"], "error": s["error"],
                     "valid_until": tp.utc_iso(entry["created"] + th.PAIR_CODE_TTL) if waiting else None})
+        if waiting and _code_on_its_way(entry):
+            out[-1]["new_code"] = False
     configured = {h["url"] for h in hubs}
     for url in sorted(pending):
         if pending[url]["expired"] and url not in configured:
@@ -2465,9 +2502,11 @@ def region():
         return {"timezone": "", "timezone_set": False}
 
 
-def setup_state():
-    """The answer of GET /api/setup: never a token, a hash, a pairing code or the viewer key."""
-    pending_upkeep()
+def setup_state(effects=True):
+    """The answer of GET /api/setup: never a token, a hash, a pairing code or the viewer key. effects false (a read
+    without the page token) writes nothing and starts nothing: pending joins are not settled and "firewall" is None."""
+    if effects:
+        pending_upkeep()
     choice = t.setup_choice()
     entries, problem = th.machine_list()
     machines = [{"label": e["label"], "created": e["created"], "last_contact": e["last_contact"],
@@ -2481,7 +2520,8 @@ def setup_state():
             "hub": {"on": HUB_ON, "flag": th.hub_flag(), "restart": th.hub_mode() != HUB_ON, "name": name,
                     "port": PORT, "address": name if PORT == DEFAULT_PORT else f"http://{name}:{PORT}",
                     "check": f"Test-NetConnection {name} -Port {PORT}",
-                    "firewall": _setup_firewall_line() if on else None, "machines": machines, "problem": problem},
+                    "firewall": _setup_firewall_line() if on and effects else None, "machines": machines,
+                    "problem": problem},
             "codes": th.pending_codes()[0], "hubs": setup_hubs(), "first_run": bool(FIRST_RUN and choice is None),
             "choice": choice, **region()}
 

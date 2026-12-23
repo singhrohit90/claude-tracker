@@ -36,7 +36,7 @@ def page_text():
 # the fake storages list their entries().
 HARNESS_JS = r"""
 const fs = require("fs"), vm = require("vm");
-const [pageFile, scenarioFile] = process.argv.slice(2);
+const [pageFile, scenarioFile, setupFile] = process.argv.slice(2);
 const html = fs.readFileSync(pageFile, "utf8");
 const blocks = [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)].map(m => m[1]);
 const main = blocks[blocks.length - 1];   // an early theme block may come first
@@ -62,7 +62,10 @@ class FakeEl {
   focus() { document.activeElement = this; }
   remove() {} replaceWith() {} scrollIntoView() {} addEventListener() {} select() {}
   contains(x) { if (x === this) return true; for (const e of this.walk()) if (e === x) return true; return false; }
-  matches() { return false; } closest() { return null; }
+  // only the selector for "typing in a box" is answered: it names text boxes, so it holds "textarea"
+  matches(sel) { return sel.includes("textarea") && (["TEXTAREA", "SELECT"].includes(this.tagName)
+    || (this.tagName === "INPUT" && !["checkbox", "radio", "button"].includes(this.type))); }
+  closest() { return null; }
   getBoundingClientRect() { return { top: 0, bottom: 0, left: 0, right: 0, width: 0, height: 0 }; }
   get offsetHeight() { return 0; } get offsetWidth() { return 0; }
   *walk() { for (const c of this.children) if (typeof c !== "string") { yield c; yield* c.walk(); } }
@@ -71,19 +74,24 @@ class FakeEl {
   querySelector(sel) { if (!/^\.?[\w-]+$/.test(sel)) return null; for (const e of this.walk()) if (e._test(sel)) return e; return null; }
   querySelectorAll() { return []; }
 }
-const ids = {}, execs = [];
+const ids = {}, execs = [], docKeys = [], winOn = {};
 const document = {
   querySelector(sel) { if (!/^#[\w-]+$/.test(sel)) return null; return ids[sel] || (ids[sel] = new FakeEl("div")); },
   querySelectorAll() { return []; }, createElement(t) { return new FakeEl(t); },
   documentElement: new FakeEl("html"), body: new FakeEl("body"), activeElement: null, title: "initial title", hidden: false,
-  addEventListener() {}, execCommand(cmd) { execs.push(cmd); return true; },
+  addEventListener(type, fn) { if (type === "keydown") docKeys.push(fn); },
+  execCommand(cmd) { execs.push(cmd); return true; },
 };
+// The two logo drawings are static markup, which this harness does not parse: templates with a fake svg to clone.
+for (const name of ["logo-win", "logo-wsl"]) {
+  const drawing = () => { const s = new FakeEl("svg"); s.className = name; s.cloneNode = drawing; return s; };
+  const template = new FakeEl("template"); template.content = { firstElementChild: drawing() }; ids["#" + name] = template; }
 const store = () => { const m = new Map(); return { getItem: k => m.has(k) ? m.get(k) : null,
   setItem: (k, v) => { m.set(k, String(v)); }, removeItem: k => { m.delete(k); }, entries: () => [...m] }; };
 const calls = [], routes = {}, timers = [], cleared = [], intervals = [], replaced = [];
 let timerId = 0;
 const ctx = { document, localStorage: store(), sessionStorage: store(), navigator: {}, calls, routes, timers, cleared,
-  intervals, replaced, execs, __ids: ids,
+  intervals, replaced, execs, docKeys, winOn, __ids: ids,
   fetch: (url, opts) => { calls.push([url, opts || null]); const f = routes[String(url).split("?")[0]];
     return f ? f(opts) : new Promise(() => {}); },
   setTimeout: (fn, ms) => { const id = ++timerId; timers.push({ id, fn, ms }); return id; },
@@ -94,10 +102,13 @@ const ctx = { document, localStorage: store(), sessionStorage: store(), navigato
   location: { pathname: "/all", search: "", hash: "", reload() {} },
   history: { replaceState: (...a) => { replaced.push(a.map(x => x === null ? null : String(x))); } },
   confirm: () => true, CSS: { escape: s => s }, getSelection: () => ({ isCollapsed: true }), innerHeight: 800,
-  innerWidth: 1500, scrollY: 0, scrollTo() {}, addEventListener() {}, console, Event: class {}, FakeEl };
+  innerWidth: 1500, scrollY: 0, scrollTo() {}, console, Event: class {}, FakeEl,
+  addEventListener: (type, fn) => { (winOn[type] = winOn[type] || []).push(fn); } };
 ctx.window = ctx;
 vm.createContext(ctx);
 vm.runInContext("Date.now=()=>Date.UTC(2026,11,12,12,0,0);", ctx);
+// stands in for the head script, which this harness does not run, or breaks storage
+if (setupFile) vm.runInContext(fs.readFileSync(setupFile, "utf8"), ctx, { filename: "setup.js" });
 vm.runInContext(main, ctx, { filename: "page.js" });
 const out = vm.runInContext(fs.readFileSync(scenarioFile, "utf8"), ctx, { filename: "scenario.js" });
 Promise.resolve(out).then(
@@ -134,7 +145,9 @@ function lines() { return ofLine(false); }
 function heads() { return ofLine(true); }
 function kids(e) { return e.children.filter(c => typeof c !== "string"); }
 function cellTexts(l) { return kids(l).map(c => c.textContent); }
-function cell(l, cls) { return kids(l).find(c => c.className.split(" ")[0] === cls); }
+// a cell of a line by its class; a class inside a cell (the name in the Session cell) is found too
+function cell(l, cls) { return kids(l).find(c => c.className.split(" ")[0] === cls)
+  || [...l.walk()].find(c => c.classList.contains(cls)); }
 function names() { return lines().map(l => cell(l, "name").textContent); }
 function controls(e) { return [...e.walk()].filter(x => ["BUTTON", "A", "INPUT", "TEXTAREA", "SELECT"].includes(x.tagName)); }
 function buttons(e) { return [...e.walk()].filter(x => x.tagName === "BUTTON"); }
@@ -151,15 +164,40 @@ function three() { return [
     row("s3", { group: "done", state: "done", profile: "", marked: iso(31 * 60) })]),
   block("m3", "work", [row("s4", { group: "notparked", state: "exited", end: iso(42 * 60) })],
     { stale: true, last_contact: iso(900) })]; }
+// a click as the browser delivers it (detail 1: a single click); "missing" is set when nothing listens
+async function click(el, extra) { const e = Object.assign({ detail: 1, stopped: false, target: el,
+    stopPropagation() { this.stopped = true; }, preventDefault() {} }, extra || {});
+  if (!el || !el.onclick) { e.missing = true; return e; } await el.onclick(e); return e; }
+function rowEls() { return [...box("main").walk()].filter(e => e.classList.contains("row")); }
+// label -> value text of a row's details
+function kvOf(rowEl) { const kv = rowEl && [...rowEl.walk()].find(e => e.classList.contains("kv")), out = {};
+  for (let n = 0; kv && n < kids(kv).length; n += 2) out[kids(kv)[n].textContent] = kids(kv)[n + 1].textContent;
+  return out; }
+// Last active as date and time, for the tests that assert it
+function useClockTime() { if (typeof setTimeFmt === "function") setTimeFmt("clock"); }
+box("done").checked = true;   // the real page starts unticked (SidebarLayout pins that); ticked here: every row shows
+// types in the search box, picks a theme: each says so when the page does not listen
+function type(text) { const q = box("q"); q.value = text; if (!q.oninput) return "no input handler"; q.oninput(); }
+function pick(value) { const s = box("theme"); s.value = value; if (!s.onchange) return "no theme handler"; s.onchange(); }
+// a key press as the page's keydown listeners get it; returns whether one of them prevented the default
+function press(key, opts) { const e = Object.assign({ key, ctrlKey: false, metaKey: false, altKey: false, shiftKey: false,
+  target: document.body, defaultPrevented: false, preventDefault() { this.defaultPrevented = true; } }, opts || {});
+  for (const f of docKeys) f(e); return e.defaultPrevented; }
 """
 
 
 # HARNESS_JS, PRELUDE_JS and CHIPS_JS: copied from tests/test_page_all.py with no change.
 CHIPS_JS = r"""
-function chipEls() { return kids(box("machines")); }
-function chipOf(label) { return chipEls().find(c => c.querySelector(".mlabel").textContent === label); }
-function tick(label, on) { const i = chipOf(label).querySelector("input"); i.checked = on; i.onchange(); }
-function ticks() { return Object.fromEntries(chipEls().map(c => [c.querySelector(".mlabel").textContent, !!c.querySelector("input").checked])); }
+function chipEls(boxId) { return kids(box(boxId || "machines")).filter(c => !c.classList.contains("room")); }
+function chipOf(label, boxId) { return chipEls(boxId).find(c => c.querySelector(".mlabel").textContent === label); }
+// flips the chip's tick box, as a click does; says so when there is no such chip
+function tick(boxId, label) { const c = chipOf(label, boxId); if (!c) return "no chip " + label + " in " + boxId;
+  const i = c.querySelector("input"); i.checked = !i.checked; i.onchange(); }
+function chipTexts(boxId) { return chipEls(boxId).map(c => c.textContent); }
+function ticked(boxId) { return chipEls(boxId).filter(c => c.querySelector("input").checked)
+  .map(c => c.querySelector(".mlabel").textContent); }
+// ticks or unticks done; says so when the page does not listen
+function done(on) { const d = box("done"); d.checked = on; if (!d.onchange) return "no done handler"; d.onchange(); }
 function poll() { return intervals[0].fn(); }
 function banner() { const b = box("banner"); return [b.hidden, b.textContent]; }
 """
@@ -213,7 +251,8 @@ def run_page(body, tz, page=None):
 
 # the hub's own block (Singapore) and one machine in London with a row at AT
 SLICE = """give([own("home desktop", [], { timezone: "Asia/Singapore" }),
-  block("m2", "office laptop", [row("s1", { marked: AT })], { timezone: "Europe/London" })]); await load();"""
+  block("m2", "office laptop", [row("s1", { marked: AT })], { timezone: "Europe/London" })]);
+  useClockTime(); await load();"""
 
 
 @unittest.skipUnless(NODE, "node not installed")
@@ -258,7 +297,8 @@ class AllZoneSlice(unittest.TestCase):
 @unittest.skipUnless(NODE, "node not installed")
 class AllSenderTime(unittest.TestCase):
     """D-13, D-14, D-15: the sender's time shows only when the machine's clock reads differently; bad zones give one time."""
-    ROWS = """const rowsOf = () => lines().map(l => [cell(l, "name").textContent, whenText(l), senderOf(l), whenTitle(l)]);"""
+    ROWS = """const rowsOf = () => lines().map(l => [cell(l, "name").textContent, whenText(l), senderOf(l), whenTitle(l)]);
+    useClockTime();"""
 
     def test_same_clock_is_one_time(self):
         r = run_page(self.ROWS + """
@@ -364,7 +404,8 @@ class AllSenderTime(unittest.TestCase):
         self.assertEqual(len(zoned["names"]), 4)
         for shape in (plain, zoned):
             for cells in shape["cells"]:
-                self.assertEqual(cells, ["mach", "name", "sig", "dir", "when", "copy"])
+                self.assertEqual(cells, ["caret", "dot", "namec", "mach", "sig", "dir", "when", "cmt", "pend", "cost",
+                                         "art", "copy"])
         self.assertEqual(plain["sender"], [None] * 4)
         for sender, kids, text in zip(zoned["sender"], zoned["kids"], zoned["text"]):
             self.assertIsNotNone(sender)
@@ -378,7 +419,7 @@ class AllViewerTimes(unittest.TestCase):
     """D-05 and D-10: every time is in the viewer's zone, across midnight and the London daylight-saving change."""
 
     def test_midnight_in_the_viewer_zone(self):
-        body = """give([block("m2", "office laptop", [row("a1", { marked: MID })])]); await load();
+        body = """give([block("m2", "office laptop", [row("a1", { marked: MID })])]); useClockTime(); await load();
           const z = Intl.DateTimeFormat().resolvedOptions().timeZone;
           return { cell: whenText(lines()[0]), zclock: zclock(MID, z), num: num(MID, z), foot: foot() }"""
         for tz, want in (("Asia/Singapore", {"day": 20, "hour": 0, "minute": 30}), ("UTC", {"day": 19, "hour": 16, "minute": 30})):
@@ -391,8 +432,8 @@ class AllViewerTimes(unittest.TestCase):
     def test_daylight_saving_in_the_viewer_zone(self):
         r = run_page("""
           give([block("m2", "office laptop", [row("a1", { marked: DST0 }), row("a2", { marked: DST1 })]),
-            block("m3", "work", [row("a3", { marked: DST0 }), row("a4", { marked: DST1 })], { timezone: "UTC" })]); await load();
-          const ls = lines();
+            block("m3", "work", [row("a3", { marked: DST0 }), row("a4", { marked: DST1 })], { timezone: "UTC" })]);
+          useClockTime(); await load(); const ls = lines();
           return { cells: ls.map(l => whenText(l)), senders: ls.map(l => senderOf(l)), titles: ls.map(l => whenTitle(l)),
             zc0: zclock(DST0, "Europe/London"), zc1: zclock(DST1, "Europe/London"), n0: num(DST0, "Europe/London"),
             n1: num(DST1, "Europe/London"), hmU: zhm(DST1, "UTC"), nU: num(DST1, "UTC") }""", "Europe/London")
@@ -418,9 +459,29 @@ class AllViewerTimes(unittest.TestCase):
         self.assertEqual(r["banner"], "Hub not reachable - showing the list from " + r["zT1"])
 
 
+# ---------------------------------------------------------------- the sender's time in the three Last active formats
+@unittest.skipUnless(NODE, "node not installed")
+class AllZoneTimeFormat(unittest.TestCase):
+    """D-23: the sender's time follows the shown time in "2 h ago", "Clock time" and "Both", on its own line."""
+
+    def test_the_senders_time_stays_in_all_three_formats(self):
+        r = run_page("""
+          const at = iso(7200);
+          give([block("m2", "office laptop", [row("s1", { marked: at })], { timezone: "Europe/London" }),
+            block("m3", "work", [row("s2", { marked: at })], { timezone: "America/New_York" })]); await load();
+          const parts = () => lines().map(l => whenOf(l).children.map(c => typeof c === "string" ? c
+            : c.className + ": " + c.textContent));
+          const out = [parts()];
+          for (let n = 0; n < 2; n++) { await click(cell(heads()[0], "when")); out.push(parts()); }
+          return { out, zclock: zclock(at, "America/New_York"), hm: zhm(at, "Europe/London") }""", "America/New_York")
+        clock, sender = r["zclock"], "sender:  · " + r["hm"] + " London"
+        self.assertEqual(r["out"], [[["2 h ago", sender], ["2 h ago"]], [[clock, sender], [clock]],
+                                    [["2 h ago", "abs: " + clock, sender], ["2 h ago", "abs: " + clock]]])
+
+
 # ---------------------------------------------------------------- Task 3: the cut line, footer edges, nothing stored or sent
 # CSS helpers: copied from tests/test_page_all.py with no change.
-CELLS = ("mach", "name", "sig", "dir", "when", "copy")   # AllPageTracer checks this against the DOM order
+CELLS = ("caret", "dot", "namec", "mach", "sig", "dir", "when", "cmt", "pend", "cost", "art", "copy")   # as in the DOM
 GUTTER = 17          # Chrome's scrollbar gutter (html{scrollbar-gutter:stable})
 SIMPLE = re.compile(r"^(\.line>)?((?:\.[\w-]+)+)$")
 MIN_WIDTH = re.compile(r"@media\s*\(\s*min-width\s*:\s*(\d+)px\s*\)")
@@ -650,21 +711,35 @@ class AllZoneFooter(unittest.TestCase):
         self.assertEqual(r["added"], 1)
 
     def test_nothing_stored_and_only_get_requests(self):
+        """Copy resume writes nothing; hide, pin, fold and their controls write only the three all- keys."""
         r = run_page("""
           const wrote = [];
-          for (const s of [localStorage, sessionStorage]) { const was = s.setItem; s.setItem = (k, v) => { wrote.push(k); was(k, v); }; }
+          for (const s of [localStorage, sessionStorage]) { const set = s.setItem, remove = s.removeItem;
+            s.setItem = (k, v) => { wrote.push(k); set(k, v); }; s.removeItem = k => { wrote.push(k); remove(k); }; }
           const list = three(); list[0].timezone = "Asia/Singapore"; list[1].timezone = "Europe/London"; list[2].timezone = "UTC";
-          give(list); await load(); await poll(); tick("office laptop", false); tick("office laptop", true);
+          give(list); await load(); await poll(); tick("machines", "office laptop"); tick("machines", "office laptop");
           navigator.clipboard = { writeText: async () => {} };
-          for (const b of buttons(box("main"))) await b.onclick();
-          return { wrote, stored: [...localStorage.entries(), ...sessionStorage.entries()], calls }""", "Asia/Singapore")
-        self.assertEqual(r["wrote"], [])
-        self.assertEqual(r["stored"], [])
+          for (const b of buttons(box("main")).filter(b => b.classList.contains("cpb"))) await click(b);
+          const copied = wrote.splice(0), missed = [];
+          const hit = async (what, e) => { if ((await click(e)).missing) missed.push(what); };
+          const part = cls => [...lines()[0].walk()].find(e => e.classList.contains(cls));
+          await hit("pin", part("pin")); await hit("hide", part("hidebtn"));
+          await hit("hide in the details", buttons(rowEls()[0]).pop());
+          for (const h of [...box("main").walk()].filter(e => e.tagName === "H2")) await hit("fold", buttons(h)[0]);
+          await hit("expand", box("expand"));
+          for (const [b, l] of [["pins", "\U0001F4CC Pinned"], ["hids", "\U0001F648 Hidden"]])
+            for (let n = 0; n < 2; n++) { const no = tick(b, l); if (no) missed.push(no); }
+          await hit("unpin all", box("unpinall")); await hit("unhide all", box("unhideall"));
+          return { copied, missed, wrote, stored: [...localStorage.entries(), ...sessionStorage.entries()].map(e => e[0]),
+            calls }""", "Asia/Singapore")
+        own = ["all-hidden", "all-pins", "all-shut"]
+        self.assertEqual((r["copied"], r["missed"]), ([], []))
+        self.assertEqual(sorted(set(r["wrote"])), own)
+        self.assertEqual(sorted(r["stored"]), own)
         for url, opts in r["calls"]:
             self.assertEqual(url, "/api/all")
             self.assertEqual((opts or {}).get("method", "GET"), "GET")
             self.assertNotIn("body", opts or {})
-
 
 if __name__ == "__main__":
     unittest.main()

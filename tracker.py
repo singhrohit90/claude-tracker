@@ -51,7 +51,8 @@ Data (all in ~/.claude, override the folder with env TRACKER_HOME):
                          tracker-config.json until the one-time move at the next page server start, install or
                          hub change; and "hub_tokens" (one token per hub, never in
                          tracker-config.json) and "hub_pending" (a Join hub from the page that the hub has not
-                         accepted yet: hub address and code time, never the token), "setup_choice" (the answer to
+                         accepted yet: hub address, code time and whether the code was a hub's join code, never the
+                         token), "setup_choice" (the answer to
                          the page's one-time first-run choice: single, create or join) and "new_install" (written
                          once when the file is created: true when none of the tracker's data files existed yet);
                          created by serve, install,
@@ -461,8 +462,9 @@ def first_run_due(hub_on, cfg=None):
 # never carries one. Nothing here opens a connection: the page server sends (tracker_push.py); this file only reads
 # and writes the two JSON files.
 # "hub_pending" in tracker-machine.json ({url: {"created": <UTC seconds>, "expired": <bool>}}) records a Join hub from
-# the page that the hub has not accepted yet; it never holds the token. hub_store and hub_unstore are the bodies of
-# `hub --add` and `hub --remove`, so the page and the CLI write the same files the same way.
+# the page that the hub has not accepted yet; a waiting entry made from a hub's join code also holds "join_code": true.
+# It never holds the token. hub_store and hub_unstore are the bodies of `hub --add` and `hub --remove`, so the page and
+# the CLI write the same files the same way.
 
 CONNECTION_KEYS = ("hubs", "profiles")   # this order everywhere (selftest, the page's Connections block)
 _UNREAD = object()   # connection()'s "info not given": None means "read, and no usable machine file"
@@ -1080,7 +1082,8 @@ def _valid_created(n):
 
 def _pending_of(info):
     """{normalised url: {"created", "expired"}} from a machine file's "hub_pending"; malformed entries skipped, the
-    first spelling of a URL wins. {} for anything else. Never raises."""
+    first spelling of a URL wins. A waiting entry whose "join_code" is true (nothing else counts) also gets
+    "join_code": True. {} for anything else. Never raises."""
     try:
         raw = info.get("hub_pending") if isinstance(info, dict) else None
         if not isinstance(raw, dict):
@@ -1093,6 +1096,8 @@ def _pending_of(info):
             created, expired = v.get("created"), v.get("expired")
             if _valid_created(created) and isinstance(expired, bool):
                 out[u] = {"created": created, "expired": expired}
+                if v.get("join_code") is True and not expired:
+                    out[u]["join_code"] = True
         return out
     except Exception:
         return {}
@@ -1100,15 +1105,16 @@ def _pending_of(info):
 
 def pending_joins():
     """{url: {"created": int UTC seconds, "expired": bool}}: the page joins the hub has not accepted yet, from
-    tracker-machine.json "hub_pending" (never the token). {} when the file or the key is missing or unusable. Never
-    creates or writes the file; never raises."""
+    tracker-machine.json "hub_pending" (never the token); a waiting join stored as a hub's join code (hub_store) also
+    has "join_code": True. {} when the file or the key is missing or unusable. Never creates or writes the file; never
+    raises."""
     try:
         return _pending_of(read_machine()[0])
     except Exception:
         return {}
 
 
-def _hub_store_core(u, token, pending):
+def _hub_store_core(u, token, pending, join_code=False):
     """The body of `hub --add` for a normalised URL and a valid token: (outcome, problem) as hub_store. The caller
     holds _machine_lock and has run the move. Writes only tracker-machine.json, in one write ("hubs", "hub_tokens"
     and "hub_pending" together); a first add on a fresh install first creates tracker-config.json as {} so the page
@@ -1125,6 +1131,8 @@ def _hub_store_core(u, token, pending):
     present = any(_hub_entry_url(e) == u for e in hubs)
     token_set = same == [u] and tokens[u] == token
     want = None if pending is None else {"created": pending, "expired": False}
+    if want is not None and join_code:
+        want["join_code"] = True
     if want is None:
         pending_ok = not same_pending
     else:
@@ -1173,14 +1181,15 @@ def _create_empty_config():
     return f"Cannot write {file}: {err}" if err else ""
 
 
-def hub_store(url, token, pending=None):
+def hub_store(url, token, pending=None, join_code=False):
     """What `hub --add` writes, without printing: the URL into "hubs" and the token into "hub_tokens", both in
     tracker-machine.json (after the one-time move of "hubs" and "profiles" there; _move_before: a move problem
     refuses only while the machine file has no "hubs"). Returns ("added" | "already", "")
     or (None, problem); a bad URL, token or pending writes nothing (checked before the move). With pending (the
     creation time of a join code, UTC seconds) a "hub_pending" entry {"created", "expired": False} is set for the
     page's Join hub; without it any "hub_pending" entry of this URL is dropped, so a token from a hub-made join code
-    replaces a waiting page join. Never holds the token in a problem."""
+    replaces a waiting page join. join_code (only with pending) marks the waiting join as made from a hub's join code
+    ("join_code": true); a later store without it drops the mark. Never holds the token in a problem."""
     u = hub_url(url)
     if u is None:
         return None, _bad_hub_text(url)
@@ -1192,7 +1201,7 @@ def hub_store(url, token, pending=None):
         stop = _move_before("hubs")[0]
         if stop:
             return None, stop
-        return _hub_store_core(u, token, pending)
+        return _hub_store_core(u, token, pending, join_code)
 
 
 def _hub_add(raw, token):
@@ -4886,9 +4895,10 @@ def profile_folder(label):
     lower-cased, every character outside [a-z0-9._-] made a -, - and . stripped from both ends, cut to 24 characters
     (lower() can make a label longer) and stripped again, "profile" when empty; hash6: the first 6 hex of the sha256
     of the casefolded label. Depends on the label only, never on list order; the hash keeps labels that slug alike
-    apart, and a raw label (.., con, a trailing dot) can never become the folder name itself."""
+    apart, and a raw label (.., con, a trailing dot) can never become the folder name itself. A label with a lone
+    surrogate (a hand edit) hashes too ("surrogatepass"); every other label gives the same bytes as plain UTF-8."""
     slug = re.sub(r"[^a-z0-9._-]", "-", str(label).lower()).strip("-.")[:24].strip("-.") or "profile"
-    return f"{slug}-{hashlib.sha256(str(label).casefold().encode('utf-8')).hexdigest()[:6]}"
+    return f"{slug}-{hashlib.sha256(str(label).casefold().encode('utf-8', 'surrogatepass')).hexdigest()[:6]}"
 
 
 def backup_sources():
@@ -4933,6 +4943,18 @@ def backup_config(file):
     if not isinstance(cfg, dict):
         return None
     return {k: v for k, v in cfg.items() if k in CONFIG_KEYS}
+
+
+def _backup_json(obj):
+    """The text of a JSON file of the backup clone: indent 2, non-ASCII characters as they are, a final newline. When
+    UTF-8 cannot hold that text (a lone surrogate, left by a hand edit), every non-ASCII character is written as an
+    escape instead: the JSON value is the same, so nothing is dropped."""
+    text = json.dumps(obj, indent=2, ensure_ascii=False)
+    try:
+        text.encode("utf-8")
+    except UnicodeEncodeError:
+        text = json.dumps(obj, indent=2)
+    return text + "\n"
 
 
 def safe_machine_settings(info):
@@ -5036,7 +5058,8 @@ def run_backup():
     the WSL user's session files under wsl/ (skipped with a note, not failed, when WSL cannot be reached),
     tracker-comments.json and tracker-legacy.json as they are, and tracker-config.json's own settings only
     (backup_config: never "hubs" or "profiles"; a file that cannot be read or does not parse as UTF-8 JSON is not
-    copied, with a note); a missing source is skipped, never created (backup_sources). It writes
+    copied, with a note; a lone surrogate escape is kept: that file is then written with ASCII escapes,
+    _backup_json); a missing source is skipped, never created (backup_sources). It writes
     machines/<id>/machine-settings.json from the allow-list (safe_machine_settings: never a token or a pending join)
     and the phone view, stages only the files it wrote (never a folder, never another machine's folder or an old
     top-level file) and pushes through tracker_backup (one rebase and retry when another machine pushed first, never
@@ -5081,10 +5104,11 @@ def run_backup():
         cfg = backup_config(src)
         if cfg is None:
             return BACKUP_CONFIG_SKIPPED
+        text = _backup_json(cfg)   # built first: a failure never leaves a cut file behind
         dst = os.path.join(top, *rel.split("/"))
         os.makedirs(os.path.dirname(dst), exist_ok=True)
         with open(dst, "w", encoding="utf-8", newline="\n") as f:
-            f.write(json.dumps(cfg, indent=2, ensure_ascii=False) + "\n")
+            f.write(text)
         files.append(f"machines/{mid}/{rel}")
         return ""
 
@@ -5109,8 +5133,9 @@ def run_backup():
             except OSError as e:
                 note += f" (WSL files skipped: {e})"
             os.makedirs(top, exist_ok=True)
+            text = _backup_json(safe_machine_settings(info))
             with open(os.path.join(top, MACHINE_SETTINGS), "w", encoding="utf-8", newline="\n") as f:
-                f.write(json.dumps(safe_machine_settings(info), indent=2, ensure_ascii=False) + "\n")
+                f.write(text)
             files.append(f"machines/{mid}/{MACHINE_SETTINGS}")
             viewed = False
             try:

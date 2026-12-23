@@ -238,10 +238,10 @@ class AllPage(unittest.TestCase):
             row("s3", { group: "notparked", state: "exited", resume: null }),
             row("s4", { group: "running", state: "running", resume: "" })])]); await load();
           return lines().map(l => [cell(l, "name").textContent, cell(l, "copy").textContent,
-                                   buttons(l).map(b => b.textContent)])""")
+                                   buttons(cell(l, "copy")).map(b => b.textContent)])""")
         got = {n: (text, b) for n, text, b in out}
         self.assertEqual(got["session s1"], (LABEL, []))
-        self.assertEqual(got["session s2"], ("Copy resume (home)", ["Copy resume (home)"]))
+        self.assertEqual(got["session s2"], ("\u29c9 home", ["\u29c9 home"]))
         self.assertEqual(got["session s3"], ("", []))
         self.assertEqual(got["session s4"], ("", []))
 

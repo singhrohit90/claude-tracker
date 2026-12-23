@@ -240,8 +240,11 @@ python tracker.py uninstall            # remove the hook and the session command
   **Unpin all** and **Unhide all**); under **State** the groups; under
   **Where** Windows / WSL (shown once WSL is set up or has sessions); under **Project** the project areas (see
   below; Windows areas, then WSL areas, and filters with no sessions are dimmed). Each filter is a tick box, and
-  several can be ticked; **All** clears the others. The last backup and **Back up now** are at the bottom of the
-  sidebar (it stays in view when the sidebar scrolls). **Expand all** (it reads **Collapse all** while every shown row is open), the search box, the done / headless /
+  several can be ticked; **All** clears the others. The bottom of the sidebar holds two groups, each shown only when it
+  has something to show: the backup (last backup, **Back up now**) and the hub controls (**All machines**, the restart
+  note, the last send to each hub, **Sync now**, **Check connection**). In a window at least 1236 pixels wide and 800
+  pixels tall they stay in view while the sidebar scrolls; in a narrower or shorter one they scroll with the filters,
+  below them. **Expand all** (it reads **Collapse all** while every shown row is open), the search box, the done / headless /
   WSL boxes and **⚙ Settings ▾** stay in the bar above the list. Press **/** (when not typing in a box) or
   **Ctrl+E** to jump to the search box; **Esc** there clears it. In a normal Chrome tab Ctrl+E may go to the
   address bar instead, so use /.
@@ -741,8 +744,9 @@ The other machine must be a hub first: **Create hub** in **⚙ Settings ▾ > Hu
    Paste it into **Add a machine** on the hub.
 3. Until the hub accepts it, Hub setup shows `Waiting for office-laptop to accept this machine (code valid until hh:mm)`,
    then `Sending to office-laptop` with the last contact, and this machine's sessions show on the hub's `/all` within
-   30 s. While the hub has not accepted, the pushes to it carry no session rows (only this machine's name and
-   a heartbeat), so a mistyped name that reaches some other web server learns nothing about your sessions.
+   30 s. While the hub has not accepted, a push to it carries the document with no session rows (the machine id,
+   name, time zone, tracker version and an empty row list), so a mistyped name that reaches some other web server
+   learns nothing about your sessions.
 
 If the hub cannot be used, nothing is stored, and the page says
 `Cannot use office-laptop as a hub (not reachable): check the name, that Hub setup on that machine says it is a hub, and run the check it shows. Nothing was stored.`
@@ -752,7 +756,7 @@ A code the hub has not accepted when it expires (15 minutes, judged by the hub's
 token again, as `hub --remove` does, and Hub setup offers **Make a new code**: it joins again with the same name. A
 hub that never answers (switched off) keeps the Waiting line with the hub's error, plus **Make a new code** and
 **Leave hub**. **Leave hub** stops sending to that hub, the same as `hub --remove`, and either removes what the other
-added.
+added. After a join code, **Make a new code** appears only once that code can no longer be accepted (below).
 
 **Or use a join code from the hub.** Paste the whole `cthub-` line from the hub's **Make a join code** into the right
 box of Join hub (the **Join code** box) and leave the left box empty (the left box takes it too), or type one of the
@@ -766,6 +770,17 @@ code typed into Join hub with
 or cancelled code gives `office-laptop did not accept this join code (<why>): make a new join code on the hub and try again. Nothing was stored.`
 Pick the pairing code above when the hub's owner pastes, and the join code when everything should be done on this
 machine.
+
+When the join code's check is sent and the hub does not answer it in time (10 s for the push, 12 s for the whole
+check), or the connection drops before the answer, the page says
+`office-laptop has not answered yet. This machine keeps trying and Hub setup shows it as waiting: if the join code was meant for it, it connects by itself; otherwise press Leave hub.`
+While that code may still be accepted (about 17 minutes: the code's 15, plus 2 for a clock that runs ahead), Hub setup
+shows `Waiting for office-laptop to accept this machine: the join code may still be on its way to office-laptop`, with
+the hub's error in brackets when there is one, and **Leave hub**, with no **Make a new code**. Pressing **Join hub**
+with the hub's name then is answered with
+`The join code for office-laptop may still be on its way, so no new code is made yet. Wait for office-laptop to accept it, or for the code to expire.`
+After that a new code is offered again. Before that, a second join code whose check gets no answer either is answered
+the same way and the first code's token is kept; one that the hub answers connects as usual.
 
 **First start.** On a brand-new install the page asks once: **Just this machine** (the normal page, nothing is
 sent), **Create hub** or **Join hub** (Hub setup). The answer is kept as `setup_choice` in `tracker-machine.json`.
@@ -794,7 +809,8 @@ why. `python tracker.py hub --remove http://office-laptop:47321` removes the hub
   one hub list per machine, in the default folder's file, also when the page server runs inside a work profile
   (`CLAUDE_CONFIG_DIR` set).
 - A join made on the page also keeps the waiting join under `"hub_pending"` in `tracker-machine.json` (the hub
-  address, the code's creation time and whether it expired; never the token) until the hub accepts it.
+  address, the code's creation time and whether it expired; never the token) until the hub accepts it. A waiting join
+  that began with a hub's join code that got no answer also records `join_code`.
 - The token only in `~/.claude/tracker-machine.json`, under `"hub_tokens"`. That file belongs to this laptop, the
   token is never backed up (a backup keeps only the allow-listed part of the file, as `machine-settings.json`), and
   on Linux / WSL the file is readable only by you. A hub listed without a token here (one typed under
@@ -953,7 +969,7 @@ became a hub the old way (`hub-serve --add-machine`, no hub flag) and has no mac
 `A restart turns hub mode off unless you press Create hub.` with **Create hub** and **Restart server** buttons.
 
 **Or let the hub make the code.** On the hub, press **Make a join code** (with an optional label for the joining
-machine). Hub setup shows this computer's name, its IPv4 addresses (for example `192.0.2.10`, never written as a
+machine; the empty box shows the sample `Optional label, e.g. study laptop`, which is never sent). Hub setup shows this computer's name, its IPv4 addresses (for example `192.0.2.10`, never written as a
 URL; the address of the default route comes first, and on Windows the virtual `vEthernet` adapters without a default gateway (WSL, Hyper-V internal switches) are left out; an
 external Hyper-V switch with a gateway stays), the port, and first, as the main item, the `cthub-` line that holds all of them, labelled
 `Paste this whole line into Join hub on the other machine (right box), leave the left box empty`; then, smaller, the
@@ -1078,9 +1094,9 @@ tries again within 30 s. `tracker.log` gets `web: too many network requests at o
 of a push with an unknown token is never kept. Requests from the hub itself have no such limit and are not counted.
 
 **The merged page `/all`.** While hub mode is on, the **All machines** link at the bottom of the main page's sidebar
-opens it.
-- The groups are those of the main page. In each group this machine's own rows come first, read live, then each other
-  machine's rows, under the label you gave it with `--add-machine`.
+opens it. It has the main page's layout: filters in a sidebar, and the list beside it.
+- The groups are those of the main page. In each group pinned rows come first, then this machine's own rows, read
+  live, then each other machine's rows, under the label you gave it with `--add-machine`.
 - Own rows in an area listed in `"exclude_areas"` ([Hubs (v2)](#hubs-v2)) are hidden on `/all` too, as are sessions in
   an `"ignore"` folder. While the `tracker-config.json` that hid them is missing, blank or not valid JSON (an editor
   saving it, or a deleted file), `/all` shows none of this machine's rows, and the reason instead:
@@ -1090,15 +1106,50 @@ opens it.
   cannot be opened, a valid `~/.claude/tracker-config.json` is used instead, with its own `exclude_areas`.
 - This machine's own WSL sessions are on `/all` only while its main page, with the WSL box ticked, asked for the list in
   the last 3 minutes, so that a viewer never starts the WSL distro. While they are not read, `/all` opened on this
-  machine says so in one line under the machine chips (`WSL sessions are not listed now`). A viewer on another machine
+  machine says so in one line at the top of the list (`WSL sessions are not listed now`). A viewer on another machine
   gets no such line, but sees this machine's WSL rows come and go with it, so `/all` does show other machines roughly
   when the main page is open here.
-- Each row shows its machine and profile, and the Machines filter at the top shows or hides a machine.
+- The sidebar is on the left in a window at least 1236 pixels wide, and above the list in a narrower one. It holds,
+  under **Views**, "📌 Pinned", "🙈 Hidden" and "❓ Asks you"; under **State** the groups (**Done** only while the done
+  box is ticked, which starts unticked); under **Where** Windows and WSL (shown when a WSL row is listed); under
+  **Machines** every machine, also one without rows; under **Profiles** the profile names (shown with two or more).
+  Several boxes can be ticked. Under State, Where, Machines and Profiles a tick shows only what is ticked, and **All**
+  clears the ticks of its section. Under Views, "Pinned" and "Asks you" show only those rows, and "Hidden" also shows
+  the hidden rows, greyed.
+- Above the list are **Expand all** (it reads **Collapse all** while every shown row is open), a search box for the
+  session name and folder (**/** or **Ctrl+E** jumps to it, **Esc** clears it), the done box and a theme choice
+  (**Light**, **System**, **Dark**).
+- The columns are named **Session**, **Machine · profile**, **State**, **Project** (the folder), **Last active**,
+  **Tasks**, **Cost** and **Artifacts**; a row also shows its number of comments and its **Copy resume** button. Which
+  columns show depends on the window width; Session, Machine · profile, State, Last active and Copy resume always do.
+  A click on a group heading folds the group. A click on a row opens its details: next step, folder, resume command,
+  session id, HANDOFF, the times it started, ended and was marked, and its artifact links (only `https` links to
+  claude.ai).
+- A row can be hidden or pinned, as on the main page, and **Unhide all** and **Unpin all** under Views ask first. This
+  is kept only in this browser, under `all-hidden` and `all-pins`, and folded groups under `all-shut`: apart from the
+  main page's own lists, and other viewers do not see them. The theme choice is kept under `theme`, the main page's own
+  key, so in the hub's own browser it is one choice for both pages.
+- **Last active** shows how long ago by default (past a day, the date and time). A click on the column name steps to
+  **Clock time**, then **Both**, then back. The sender's time (below) stays beside it, and the artifact times in the
+  details always say how long ago. The choice is kept under `timefmt`, the main page's own key, so like the theme it
+  is one choice for both pages in the hub's own browser.
 - A row whose session asks you something has the ❓ asks you badge. There are no notifications about other machines.
 - A machine with no contact for 10 minutes is greyed, with its last contact.
-- The page is read-only. Its only button copies a row's resume command, and names the machine to run it on:
-  `Copy resume (home desktop)`. A command that holds a control character or a line break shows `Not copyable: it has a
-  control character` instead, because many terminals run a pasted line break at once; point at it to see the command.
+- The page is read-only: nothing on it runs anything on any machine. The one button that hands over a command is Copy
+  resume. Its button shows the machine to run it on, `⧉ home desktop`, and its tooltip starts
+  `Copy resume (home desktop)`. A command that holds a control character
+  or a line break shows `Not copyable: it has a control character` instead, because many terminals run a pasted line
+  break at once; point at it to see the command.
+- Not on `/all`, and why:
+  - a Project filter: project areas are each machine's own, and a sent row holds only its folder;
+  - waiting for a permission prompt, and the live status: they are not sent, only "asks you" is;
+  - search in comment text, and comment text and editing: only the number of comments is sent;
+  - headless runs: they are not sent;
+  - the WSL box, Settings and the ❓ patterns panel: they change the machine that runs the page;
+  - open folder, diff and stop, restart, dismiss and mute: they act on a machine;
+  - Copy session id, Copy rename to Done and the artifact Copy link button: Copy resume is the only copy button (the
+    text in the details can be selected);
+  - the Views ⋯ menu: left out of this page, with Unhide all and Unpin all as buttons under Views.
 - The list reloads every 30 s. Times are in the viewing browser's time zone; the footer names it and the hub's Region
   (`Hub: Asia/Singapore`). A row from a machine whose clock shows another time also shows that machine's time and city
   (`14:05 London`), with its full zone and UTC offset when you point at it.
@@ -1140,7 +1191,10 @@ and a page server started then starts with hub mode off.
 
 **The store.** `~/.claude/tracker-hub-snapshots.json` keeps the latest list of each machine and nothing older. Only the
 page server writes it, the last contact at most once a minute. If it is deleted or broken, the hub starts empty and
-each machine sends its full list again after its next heartbeat (409).
+each machine sends its full list again after its next heartbeat (409). While the file is there but cannot be read, or
+is not a store the tracker wrote, the hub does not take a listed machine for one that never pushed: a new pairing code
+of that machine is refused until you **Remove** it, for "home desktop" with
+`The joining machine is already on this hub as "home desktop": Remove it first, then make a new code.`
 
 **Unencrypted.** The hub speaks plain `http://`, so tokens, the viewer key and the session lists travel unencrypted. Use
 hub mode only on a network you trust.
@@ -1166,7 +1220,8 @@ machines can back up into one repo. One backup copies into `machines/<id>/`:
   repo's history), `tracker-legacy.json` (the old Notion rows) and `tracker-config.json` with the tracker's own
   settings only (never `hubs` or `profiles`, which an older file may still hold, with a hub login in an address; a
   file that cannot be read or does not parse as UTF-8 JSON, such as one Windows PowerShell 5 saved as UTF-16, is not
-  copied, and the `backup:` line says so);
+  copied, and the `backup:` line says so; a lone surrogate escape anywhere in the file, also in a profile or hub
+  label, does not fail the backup: the values are kept and the backup's file is written with ASCII escapes);
 - `machine-settings.json`, the safe part of `tracker-machine.json`, built fresh from a fixed list of keys: `id`,
   `label`, `timezone`, `hubs` (the address and label of each hub) and `profiles` (each profile's `dir` and `label`).
   It never holds `hub_tokens`, `hub_pending`, a hub token, a join code or anything from `tracker-hub.json`; a restore
@@ -1396,7 +1451,7 @@ Check: `tracker.py hook` no longer appears in `settings.json`, and a new session
 | `~/.claude/session-cost/<id>.json` | Each session's cost, saved by the status-line script (created empty by `install` / `wsl-setup`) |
 | `~/.claude/tracker-config.json` | Your settings: `areas`, `ignore`, `diff`, `notify`, `notify_after`, `notify_kinds`, `notify_mute`, `ask_patterns`, `ask_paragraphs`, `exclude_areas` (all optional; shown and changed in **⚙ Settings ▾ > Settings**) |
 | `~/.claude/tracker-config.json.last` | The settings as they were before the tracker's last change of `tracker-config.json`: a save, a mute or a Reset on the page, the one-time move of `hubs` and `profiles`, or `areas --suggest --write`. One copy, replaced at each change and only when something changed. **Reset to last** swaps the two files, so a second Reset to last undoes the first. The one-time move and the CLI's `areas --suggest --write` also keep a dated `tracker-config.json.bak-<time>` copy |
-| `~/.claude/tracker-machine.json` | This machine's id, label and time zone ([This machine](#this-machine)), `hub_tokens` ([Hubs (v2)](#hubs-v2)), the hub list `hubs` and the work profiles `profiles`; also `hub_pending` (a Join hub waiting for the hub: hub address, code creation time, expired; never the token), `setup_choice` (the first-start answer: single, create or join) and `new_install` (written once when the file is created: true when no tracker data file existed yet); created by the page server, `install`, `python tracker.py machine` or `hub --add`; backed up only in part, as `machines/<id>/machine-settings.json` (id, label, time zone, `hubs`, `profiles`; never `hub_tokens`, `hub_pending`, `setup_choice` or `new_install`), so deleting it drops `hubs` and `profiles` here (copy them from Connections (never reset) first) |
+| `~/.claude/tracker-machine.json` | This machine's id, label and time zone ([This machine](#this-machine)), `hub_tokens` ([Hubs (v2)](#hubs-v2)), the hub list `hubs` and the work profiles `profiles`; also `hub_pending` (a Join hub waiting for the hub: hub address, code creation time, expired, and `join_code` for a join code that got no answer; never the token), `setup_choice` (the first-start answer: single, create or join) and `new_install` (written once when the file is created: true when no tracker data file existed yet); created by the page server, `install`, `python tracker.py machine` or `hub --add`; backed up only in part, as `machines/<id>/machine-settings.json` (id, label, time zone, `hubs`, `profiles`; never `hub_tokens`, `hub_pending`, `setup_choice` or `new_install`), so deleting it drops `hubs` and `profiles` here (copy them from Connections (never reset) first) |
 | `~/.claude/tracker-hub.json` | [Hub mode](#hub-mode) only: the machines that may send here (label, SHA-256 of the token, the machine id it is bound to), the viewer key, the hub flag (`"hub": true`, set by Create hub, cleared by Stop being a hub) and pending join codes (label, SHA-256, creation time and a short ref, never the token; removed when used, cancelled or expired); written by `python tracker.py hub-serve` and by the page server (Create hub, Stop being a hub, Add a machine, Remove, Make a join code, Cancel and the bound id); never backed up; on Linux / WSL readable only by you |
 | `~/.claude/tracker-hub.lock` | [Hub mode](#hub-mode) only: an empty file that `hub-serve` and the page server lock while they change `tracker-hub.json`; never deleted by the tracker, and no harm when it stays |
 | `~/.claude/tracker-hub-exclude.txt` | [Hub mode](#hub-mode) only, while `exclude_areas` or `ignore` is in use: the path of the `tracker-config.json` that hides rows, so that `/all` shows none of this machine's rows when that file is missing; written and removed by the page server |
@@ -1540,7 +1595,8 @@ opening a browser.
     PowerShell (`notify.ps1`, run as `-EncodedCommand`, text in environment variables only), and only when a session is blocked; `uninstall` starts one Windows
     PowerShell for a read-only lookup of the hub's firewall rule (at most 5 s); on a hub the page server starts one
     Windows PowerShell for a read-only lookup of the firewall products (Windows Security Center) the first time Hub
-    setup is read in a server run (at most 5 s); Make a join code looks up this machine's own addresses with
+    setup is read by the page in a server run (at most 5 s); a `GET /api/setup` without the page token writes nothing to
+    the tracker's data files and starts nothing; Make a join code looks up this machine's own addresses with
     `socket.getaddrinfo` of its name;
     **Restart server** starts one `tracker.py serve --no-browser` the same way, after the old server has closed its port;
   - the service worker caches nothing (the page holds a per-run token);

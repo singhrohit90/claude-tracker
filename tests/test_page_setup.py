@@ -1112,5 +1112,147 @@ return { ok: true, out };
             self.assertIs(got["code"], False)
 
 
+# ---------------------------------------------------------------- the setup read carries the page token (D-12)
+@unittest.skipUnless(NODE, "node is not installed")
+class SetupReadToken(unittest.TestCase):
+    def test_every_setup_read_sends_the_token(self):
+        r = run_page(r"""
+if (!await openScreen(setupOf())) return { ok: false };
+fire(5000); await settle();
+const reads = posts("/api/setup").map(c => { const o = c[1] || {}; return { url: c[0],
+  token: (o.headers || {})["X-Tracker-Token"] || null, cache: o.cache || null, method: "method" in o,
+  body: "body" in o }; });
+return { ok: true, reads, tok: TOKEN };
+""")
+        self.assertIs(r["ok"], True)
+        self.assertTrue(r["tok"])
+        want = {"url": "/api/setup", "token": r["tok"], "cache": "no-store", "method": False, "body": False}
+        self.assertEqual(r["reads"], [want, want])   # the first read and the 5 s refresh
+
+
+# ---------------------------------------------------------------- a join code still on its way to the hub (D-14)
+ON_ITS_WAY = "Waiting for %s to accept this machine: the join code may still be on its way to %s"
+# waiting(extra): one waiting entry. waitLine(): the waiting line's text and buttons. shot(): the screen with `hubs`.
+WAIT_FX = SEND_FX + r"""
+const waiting = extra => entry(U, "office-laptop", "waiting", Object.assign({ valid_until: isoIn(600) }, extra || {}));
+function waitLine() { const r = [...box("setup").walk()].find(e => e.classList.contains("sb")
+  && e.textContent.startsWith("Waiting for")); return r ? { text: r.children[0].textContent, names: names(r) } : null; }
+async function shot(hubs) { serveSetup(setupOf(null, hubs)); fire(5000); await settle();
+  return { text: screen(), names: names() }; }
+"""
+
+
+@unittest.skipUnless(NODE, "node is not installed")
+class JoinOnItsWay(unittest.TestCase):
+    """`new_code: false` on a waiting entry: the line says the code may still arrive and offers Leave hub only, as a new
+    code would replace the token that send carries."""
+    LINE = ON_ITS_WAY % ("office-laptop", "office-laptop")
+
+    def test_no_new_code_while_on_its_way(self):
+        r = run_page(WAIT_FX + r"""
+if (!await openScreen(setupOf(null, [waiting({ new_code: false })]))) return { ok: false };
+const out = { ok: true, line: waitLine(), all: names() };
+route("/api/hub/leave", () => Promise.resolve(answer(200, { ok: true, message: LEFT })));
+const l = btn("Leave hub"); if (l) await l.onclick(ev); await settle();
+out.left = bodies("/api/hub/leave"); out.address = U;
+return out;
+""")
+        self.assertIs(r["ok"], True)
+        self.assertEqual(r["line"], {"text": self.LINE, "names": ["Leave hub"]})
+        self.assertNotIn("Make a new code", r["all"])
+        self.assertEqual(r["left"], [{"address": r["address"]}])
+
+    def test_error_and_passed_time(self):
+        r = run_page(WAIT_FX + r"""
+const e = waiting({ new_code: false, error: "not reachable", valid_until: ago_iso(60) });
+if (!await openScreen(setupOf(null, [e]))) return { ok: false };
+return { ok: true, line: waitLine(), text: screen() };
+""")
+        self.assertIs(r["ok"], True)
+        self.assertEqual(r["line"], {"text": self.LINE + " (not reachable)", "names": ["Leave hub"]})
+        self.assertNotIn("code expired", r["text"])
+
+    def test_offered_again(self):
+        r = run_page(WAIT_FX + r"""
+if (!await openScreen(setupOf(null, [waiting({ new_code: false })]))) return { ok: false };
+const before = waitLine();
+await shot([waiting()]);
+return { ok: true, before, after: waitLine(), time: clockOf(isoIn(600)) };
+""")
+        self.assertIs(r["ok"], True)
+        self.assertEqual(r["before"]["names"], ["Leave hub"])
+        self.assertEqual(r["after"], {"text": "Waiting for office-laptop to accept this machine (code valid until %s)"
+                                              % r["time"], "names": ["Make a new code", "Leave hub"]})
+
+    def test_only_false_on_waiting(self):
+        r = run_page(WAIT_FX + r"""
+if (!await openScreen(setupOf())) return { ok: false };
+const pairs = [];
+for (const v of ["false", 0, null, true])
+  pairs.push([await shot([waiting({ new_code: v })]), await shot([waiting()])]);
+for (const state of ["sending", "expired", "no token"])
+  pairs.push([await shot([entry(U, "office-laptop", state, { new_code: false })]),
+    await shot([entry(U, "office-laptop", state)])]);
+return { ok: true, pairs };
+""")
+        self.assertIs(r["ok"], True)
+        self.assertEqual(len(r["pairs"]), 7)
+        for i, (got, as_today) in enumerate(r["pairs"]):
+            with self.subTest(case=i):
+                self.assertEqual(got, as_today)
+        self.assertIn("Make a new code", r["pairs"][5][0]["names"])   # expired still offers it
+
+    def test_text_only(self):
+        host, err = "<img src=x onerror=alert(1)>", "<b>x</b>"
+        r = run_page(WAIT_FX + consts(EVIL=host, ERR=err) + r"""
+const e = entry(U, EVIL, "waiting", { new_code: false, error: ERR, valid_until: isoIn(600) });
+if (!await openScreen(setupOf(null, [e]))) return { ok: false };
+return { ok: true, line: waitLine(), htmls: htmls(box("setup")) };
+""")
+        self.assertIs(r["ok"], True)
+        self.assertEqual(r["line"]["text"], ON_ITS_WAY % (host, host) + " (" + err + ")")
+        self.assertEqual(r["htmls"], [])
+
+
+# ---------------------------------------------------------------- the sample in the label box (D-17)
+SAMPLE = "Optional label, e.g. study laptop"
+
+
+@unittest.skipUnless(NODE, "node is not installed")
+class JoinLabelSample(unittest.TestCase):
+    """The sample is a placeholder: never the box's value, never sent."""
+
+    def test_sample(self):
+        r = run_page(JOIN_FX + r"""
+if (!await openScreen(setupOf(HUB2))) return { ok: false };
+const see = () => { const f = field(LABEL); return f ? [f.attrs.placeholder, f.value] : null; };
+const out = { ok: true, first: see() };
+fire(5000); await settle(); out.refreshed = see();
+route("/api/hub/code", () => Promise.resolve(answer(409, { ok: false, message: CODE_NOT_HUB })));
+await btn("Make a join code").onclick(ev); await settle();
+fire(5000); await settle();
+out.bodies = bodies("/api/hub/code"); out.after = see();
+return out;
+""")
+        self.assertIs(r["ok"], True)
+        self.assertEqual((r["first"], r["refreshed"], r["after"]), ([SAMPLE, ""],) * 3)
+        self.assertLessEqual(len(SAMPLE), 60)
+        self.assertEqual(r["bodies"], [{}])
+
+    def test_typed_label(self):
+        typed = "  Bürö <b> laptop  "
+        r = run_page(JOIN_FX + consts(TYPED=typed) + r"""
+if (!await openScreen(setupOf(HUB2))) return { ok: false };
+field(LABEL).value = TYPED;
+route("/api/hub/code", () => Promise.resolve(answer(409, { ok: false, message: CODE_NOT_HUB })));
+await btn("Make a join code").onclick(ev); await settle();
+fire(5000); await settle();
+return { ok: true, bodies: bodies("/api/hub/code"), value: field(LABEL).value };
+""")
+        self.assertIs(r["ok"], True)
+        self.assertEqual(r["bodies"], [{"label": "Bürö <b> laptop"}])
+        self.assertEqual(r["value"], typed)
+
+
 if __name__ == "__main__":
     unittest.main()

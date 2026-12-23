@@ -49,6 +49,7 @@ button.primary{background:var(--accent);border-color:var(--accent);color:#fff}
 #bkinfo.old,#bkinfo.stale{color:var(--warn)}#bkinfo.stale{animation:blink 1s steps(2,start) infinite}
 #bkinfo .fail{color:var(--warn)}#bkinfo a{color:inherit;text-decoration:none}#bkinfo a:hover{text-decoration:underline}@keyframes blink{to{visibility:hidden}}
 @media (prefers-reduced-motion:reduce){#bkinfo.stale{animation:none;text-decoration:underline wavy}}
+#footbackup,#foothub{display:flex;flex-direction:column;gap:6px;align-items:flex-start;align-self:stretch;min-width:0;max-width:100%}#footbackup[hidden],#foothub[hidden]{display:none}
 #side .foot2{min-width:0;max-width:100%}#hubinfo{align-self:stretch;min-width:0;max-width:100%;font-size:11px;line-height:16px;color:var(--muted)}.hubline{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:100%}.hubline.err{color:var(--warn)}
 .hubline.chk{white-space:normal;overflow-wrap:anywhere}#alllink{font-size:12px;font-weight:600;color:var(--accent);text-decoration:none;max-width:100%;overflow-wrap:anywhere}#alllink:hover{text-decoration:underline}#hubnote{min-width:0;max-width:100%;font-size:11px;line-height:16px;color:var(--park);overflow-wrap:anywhere}
 #banner{display:none;background:var(--warn);color:#fff;padding:8px 24px;font-size:13px}#banner.show{display:block}
@@ -146,8 +147,11 @@ padding:8px 14px;border-radius:8px;opacity:0;transition:opacity .2s;pointer-even
 /* A-03: at these widths the Machine · profile cell is hidden, so the profile shows as a tag under the session name */@media (min-width:1253px) and (max-width:1464px){.ptag{display:block}}
 @media (max-width:1252px){.line{grid-template-columns:16px 14px minmax(140px,1fr) 118px 120px 150px 40px 75px 60px 75px}.dirc{display:none}}
 @media (max-width:1235px){#shell{display:block}#side{position:static;width:auto;height:auto;overflow:visible;
-border-right:0;border-bottom:1px solid var(--line);flex-flow:row wrap;gap:8px 24px}#side .sec{min-width:200px}#side .foot2{margin-top:0;border-top:0;padding-top:0;position:static}}
+border-right:0;border-bottom:1px solid var(--line);flex-flow:row wrap;gap:8px 24px}#side .sec{min-width:200px}#side .foot2{flex-basis:100%;margin-top:0;border-top:0;padding-top:0;position:static}}
 @media (max-width:990px){.line{grid-template-columns:16px 14px 1fr 110px 110px}.dirc,.pend,.cost,.art,.env,.cmt{display:none}}
+/* In a short window a sticky footer (up to about 240px) covers filters, so it scrolls with the sidebar there. Only
+   position goes in a height block: the tests' width readers skip these blocks. */
+@media (max-height:799px){#side .foot2{position:static}}
 </style></head><body>
 <div id="shell">
 <nav id="side" aria-label="Filters">
@@ -158,9 +162,10 @@ border-right:0;border-bottom:1px solid var(--line);flex-flow:row wrap;gap:8px 24
   <div class="sec"><h2>Machines</h2><div class="counts" id="machines"></div></div>
   <div class="sec"><h2>Profiles</h2><div class="counts" id="profiles"></div></div>
   <div class="sec"><h2>Project</h2><div class="counts" id="areas"></div></div>
-  <div class="foot2"><a id="alllink" href="/all" hidden>All machines</a><div class="small" id="hubnote" hidden></div><span class="small" id="bkinfo"></span>
-  <button class="btn" id="backup" title="Copy the session files to your private backup repo now (README, Back up). The scheduled task does this every day at 13:00." hidden>Back up now</button>
-  <div class="small" id="hubinfo" hidden></div><button class="btn" id="sync" title="Send this machine's sessions to every hub now (README, Hubs). The tracker also sends them by itself every 30 s when they change." hidden>Sync now</button><button class="btn" id="check" hidden>Check connection</button></div>
+  <div class="foot2"><div id="footbackup" hidden><span class="small" id="bkinfo"></span>
+  <button class="btn" id="backup" title="Copy the session files to your private backup repo now (README, Back up). The scheduled task does this every day at 13:00." hidden>Back up now</button></div>
+  <div id="foothub" hidden><a id="alllink" href="/all" hidden>All machines</a><div class="small" id="hubnote" hidden></div>
+  <div class="small" id="hubinfo" hidden></div><button class="btn" id="sync" title="Send this machine's sessions to every hub now (README, Hubs). The tracker also sends them by itself every 30 s when they change." hidden>Sync now</button><button class="btn" id="check" hidden>Check connection</button></div></div>
 </nav>
 <div id="body">
 <header>
@@ -775,7 +780,7 @@ function colHead(){const l=el("div","line colhead");l.setAttribute("aria-hidden"
  // more than one profile or machine: the Where column names them (set here, so the column list above stays as is)
  if(multi(data)){const x=l.querySelector(".env");x.textContent="Machine · profile";x.classList.add("two")}return l}
 // Age of the last good backup: up to 12 h green, 12-24 h amber, 24-48 h red, over 48 h (or none) blinking red.
-function showBackup(){const b=data&&data.backup||{},s=$("#bkinfo");$("#backup").hidden=s.hidden=!b.set;if(!b.set)return;
+function showBackup(){const b=data&&data.backup||{},s=$("#bkinfo");$("#footbackup").hidden=$("#backup").hidden=s.hidden=!b.set;if(!b.set)return;
  const bad=b.last&&b.last.startsWith("backup failed"),h=b.ok_at?(Date.now()-new Date(b.ok_at))/3600000:Infinity;
  s.className=h<12?"fresh":h<24?"aging":h<48?"old":"stale";
  const t=b.ok_at?"Last backup "+ago(b.ok_at):"No backup yet";s.replaceChildren();
@@ -813,6 +818,8 @@ function showHub(){const h=data&&data.hub,o=!!h&&typeof h==="object",n=$("#hubno
  $("#alllink").hidden=!(o&&h.on===true);n.hidden=!(o&&h.restart===true);
  if(n.hidden)n.replaceChildren();else n.textContent="Hub mode changes after Settings > Restart server"}
 function showHubs(){showHub();const l=data&&Array.isArray(data.hubs)?data.hubs:[],s=$("#hubinfo");$("#sync").hidden=$("#check").hidden=s.hidden=!l.length;
+ // the group goes only when all of it is hidden: a hub machine can have the link or the note and no hubs of its own
+ $("#foothub").hidden=$("#alllink").hidden&&$("#hubnote").hidden&&!l.length;
  if(!l.length){s.replaceChildren();return}
  s.replaceChildren(...(Array.isArray(checkRes)?checkRes.map(checkLine):Array.isArray(syncRes)?syncRes.map(resLine):l.map(hubLine)).filter(Boolean))}
 // Redraw when Check lines come or go: they wrap, so the footer's height changes and can move buttons and rows under
@@ -929,7 +936,7 @@ const sObj=v=>v!==null&&typeof v==="object"&&!Array.isArray(v);
 function openSetup(){setupOpen=true;$("#setup").hidden=false;renderSetup();loadSetup()}
 function closeSetup(){setupOpen=false;clearTimeout(setupTimer);setupMsg=null;joinMade=null;joinCode=null;$("#setup").hidden=true}
 async function loadSetup(){if(!setupOpen||stopped)return;clearTimeout(setupTimer);const my=++setupSeq;
- try{const r=await fetch("/api/setup",{cache:"no-store"});let j={};try{j=await r.json()}catch(e){}
+ try{const r=await fetch("/api/setup",{cache:"no-store",headers:{"X-Tracker-Token":TOKEN}});let j={};try{j=await r.json()}catch(e){}
   if(my<setupNewest)return;setupNewest=my;
   if(!r.ok)setupGetErr="Could not read the hub setup: "+(sObj(j)&&j.error||"error "+r.status);
   else{if(sObj(j)&&typeof j.run==="string"&&j.run!==RUN&&reloadFor(j.run))return;if(regionFix&&my<=regionFix[1]&&sObj(j))j.timezone=regionFix[2];
@@ -991,7 +998,7 @@ function renderSetup(){if(!setupOpen)return;keepInputs();const p=$("#setup");p.r
   if(typeof h.firewall==="string"&&h.firewall)p.append(sl(h.firewall));
   p.append(el("div","sg","Add a machine"),sb(sinput("pair","Pairing code","Pairing code from Join hub on the other machine",acceptCode),
    sbtn("Add",acceptCode,"accept")));
-  p.append(el("div","sg","Make a join code"),sb(sinput("label","Label for the joining machine (optional)","Label for the joining machine (optional)",makeJoinCode),
+  p.append(el("div","sg","Make a join code"),sb(sinput("label","Label for the joining machine (optional)","Optional label, e.g. study laptop",makeJoinCode),
    sbtn("Make a join code",makeJoinCode,"code")));
   if(joinMade){const j=joinMade;
    p.append(sl("Computer name: "+j.name),sl("IPv4 addresses: "+(Array.isArray(j.ipv4)&&j.ipv4.length?j.ipv4.join(", "):"none found, use the computer name")),
@@ -1014,6 +1021,9 @@ function renderSetup(){if(!setupOpen)return;keepInputs();const p=$("#setup");p.r
   const host=typeof e.host==="string"&&e.host?e.host:e.address,err=typeof e.error==="string"&&e.error?e.error:"",
    mk=sbtn("Make a new code",()=>joinHub(e.address,"")),lv=sbtn("Leave hub",()=>leaveHub(e.address,host)),v=Date.parse(e.valid_until);
   if(e.state==="sending")lines.push(sb(el("span",err?"err":null,"Sending to "+host+(err?": "+err:"")+(e.last_ok?", last contact "+ago(e.last_ok):", no contact yet")),lv));
+  // new_code false: a join code may still be on its way, and a new code would replace the token that send carries.
+  // No valid-until time there: it counts from the check, and the hub's window runs past it.
+  else if(e.state==="waiting"&&e.new_code===false)lines.push(sb(el("span",null,"Waiting for "+host+" to accept this machine: the join code may still be on its way to "+host+(err?" ("+err+")":"")),lv));
   else if(e.state==="waiting")lines.push(sb(el("span",null,"Waiting for "+host+" to accept this machine"+(isNaN(v)?"":v>Date.now()?" (code valid until "+hhmm(e.valid_until)+")":
    " (code expired at "+hhmm(e.valid_until)+"; "+host+" has not answered"+(err?": "+err:"")+")")),mk,lv));
   else if(e.state==="expired")lines.push(sb(el("span",null,"The pairing code for "+host+" expired before "+host+" accepted it: make a new code and paste it into Add a machine there."),mk,lv));

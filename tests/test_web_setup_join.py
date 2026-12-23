@@ -379,18 +379,19 @@ class JoinCase(unittest.TestCase):
         except ValueError:
             return status, text
 
-    def get(self, path, host=None):
-        """(status, parsed body, text) of a GET."""
-        status, data = self.raw("GET", path, b"", {}, host)
+    def get(self, path, host=None, token=None):
+        """(status, parsed body, text) of a GET; token: sent as X-Tracker-Token, None sends no header."""
+        headers = {} if token is None else {"X-Tracker-Token": token}
+        status, data = self.raw("GET", path, b"", headers, host)
         text = data.decode("utf-8", "replace")
         try:
             return status, json.loads(text), text
         except ValueError:
             return status, text, text
 
-    def setup(self):
-        """(status, body, text) of GET /api/setup."""
-        return self.get("/api/setup")
+    def setup(self, token=tracker_web.TOKEN):
+        """(status, body, text) of GET /api/setup, with the page token as the page sends it."""
+        return self.get("/api/setup", token=token)
 
     def hubs(self):
         return self.setup()[1].get("hubs")
@@ -995,6 +996,167 @@ class HubDeniesCode(JoinCase):
         status, answer = self.post("/api/hub/join", {"address": line})
         self.assertEqual(status, 200, answer)
         self.assertEqual(check.call_args[0][2], [{"url": U, "host": "office-laptop", "token": T, "waiting": True}])
+
+
+# ---------------------------------------------------------------- plan 07-06: a read without the token (D-12)
+
+FIREWALL = "Acme Guard runs the firewall here: no Windows rule is needed; run the check above"
+
+
+class SetupRead(JoinCase):
+    def test_a_read_without_the_page_token_changes_nothing(self):
+        self.assertEqual(th.set_hub_flag(True), "")
+        firewall = tracker.firewall_line   # the Mock of setUp
+        firewall.return_value = FIREWALL
+        C = int(time.time())
+        T1, T2 = tok(), tok()
+        self.assertEqual(tracker.hub_store(U, T1, pending=C), ("added", ""))
+        self.server()
+        tick(U, T1, C + 5, OK)   # the hub accepted the token: the next upkeep would clear the join
+        before = self.files()
+        status, body, _ = self.setup(token=None)
+        self.assertEqual(status, 200)
+        self.assertEqual(tracker.pending_joins(), {U: {"created": C, "expired": False}})
+        self.assertIsNone(body["hub"]["firewall"])
+        self.assertEqual(firewall.call_count, 0)
+        self.assertTrue(self.files() == before, "the read without a token changed a file")
+        status, body, _ = self.setup()
+        self.assertEqual(status, 200)
+        self.assertEqual(tracker.pending_joins(), {})
+        self.assertEqual(body["hub"]["firewall"], FIREWALL)
+        self.assertEqual(firewall.call_count, 1)
+        status, body, _ = self.setup(token=None)
+        self.assertEqual(status, 200)
+        self.assertIsNone(body["hub"]["firewall"])   # also when a line is already cached
+        self.assertEqual(firewall.call_count, 1)
+        # a direct call with no argument settles the join and names the line, as before
+        self.assertEqual(tracker.hub_store(V, T2, pending=C), ("added", ""))
+        tick(V, T2, C + 6, OK)
+        state = tracker_web.setup_state()
+        self.assertEqual(tracker.pending_joins(), {})
+        self.assertEqual(state["hub"]["firewall"], FIREWALL)
+
+
+# ---------------------------------------------------------------- plan 07-06: a join code with no answer (D-14)
+
+SLOW_URL = "http://127.0.0.1:47999"
+SLOW_ADDRESS = {"address": "127.0.0.1:47999"}   # the same hub typed by its address
+ON_ITS_WAY = ("The join code for 127.0.0.1 may still be on its way, so no new code is made yet. Wait for 127.0.0.1 to "
+              "accept it, or for the code to expire.")
+
+
+class SlowJoin(JoinCase):
+    """A base without tests: a join line for 127.0.0.1 whose check got no answer, so the route itself stored a waiting
+    join with the line's token (self.token). self.probe is the patched probe; no push thread runs."""
+
+    def slow_join(self, port=47999):
+        self.probe = self.probe_ok()
+        self.patch(tp, "check_now", unittest.mock.Mock(return_value=[
+            {"host": "127.0.0.1", "ok": False, "line": "no answer within 12 s", "last_ok": None, "at": "x"}]))
+        self.recorder()
+        self.token = tok()
+        self.server()
+        status, _ = self.post("/api/hub/join", {"address": th.make_join_line(["127.0.0.1"], port, self.token)})
+        self.assertEqual(status, 200)
+
+
+class LateSend(SlowJoin):
+    def test_the_late_send_lands_after_a_refused_new_code(self):
+        self.slow_join()
+        make = unittest.mock.Mock(wraps=th.make_pair_code)
+        self.patch(th, "make_pair_code", make)
+        probes = self.probe.call_count
+        before = self.files()
+        status, answer = self.post("/api/hub/join", SLOW_ADDRESS)
+        self.assertEqual(status, 400)   # first: a 200 answer holds a new pairing code
+        self.assertEqual(answer, {"ok": False, "message": ON_ITS_WAY})
+        self.assertEqual(self.probe.call_count, probes)
+        self.assertEqual(make.call_count, 0)
+        self.assertTrue(self.files() == before, "the refused request changed a file")
+        tick(SLOW_URL, self.token, int(time.time()), OK)   # the late send lands
+        status, body, _ = self.setup()
+        self.assertEqual(status, 200)
+        self.assertTrue(tracker.hub_tokens() == {SLOW_URL: self.token}, "the stored token is not the join code's")
+        self.assertEqual(tracker.pending_joins(), {})
+        self.assertEqual([h["state"] for h in body["hubs"]], ["sending"])
+
+
+class JoinCodeWindow(SlowJoin):
+    """How long no new code is made: until the stored time plus PAIR_CODE_TTL + PAIR_CODE_FUTURE (60 + 30 s here), or
+    until the join is expired or the hub left. Stored ages stand in for waiting."""
+
+    def stored(self, age, **kw):
+        """A waiting join for SLOW_URL made age seconds ago, stored with kw."""
+        self.patch(th, "PAIR_CODE_TTL", 60)
+        self.patch(th, "PAIR_CODE_FUTURE", 30)
+        self.probe = self.probe_ok()
+        self.recorder()
+        self.server()
+        self.assertEqual(tracker.hub_store(SLOW_URL, tok(), pending=int(time.time()) - age, **kw), ("added", ""))
+
+    def entry(self):
+        [entry] = self.hubs()
+        return entry
+
+    def refused(self):
+        status, answer = self.post("/api/hub/join", SLOW_ADDRESS)
+        self.assertEqual(status, 400)
+        self.assertEqual(answer, {"ok": False, "message": ON_ITS_WAY})
+
+    def new_pairing_code(self):
+        status, answer = self.post("/api/hub/join", SLOW_ADDRESS)
+        self.assertEqual(status, 200)
+        self.assertTrue(set(answer) == JOIN_KEYS, "the answer is not a pairing code's")
+
+    def test_marked_past_valid_until_while_the_hub_may_still_accept(self):
+        self.stored(75, join_code=True)
+        entry = self.entry()
+        self.assertIs(entry.get("new_code"), False)
+        self.assertEqual(entry["state"], "waiting")
+        self.refused()
+
+    def test_a_new_code_again_after_the_window(self):
+        self.stored(95, join_code=True)
+        self.assertEqual(set(self.entry()), HUB_ENTRY_KEYS)
+        self.new_pairing_code()
+
+    def test_an_expired_join_offers_a_new_code(self):
+        self.stored(75, join_code=True)
+        self.assertEqual(tracker.expire_pending(SLOW_URL), "")
+        entry = self.entry()
+        self.assertEqual(entry["state"], "expired")
+        self.assertNotIn("new_code", entry)
+        self.new_pairing_code()
+
+    def test_a_wait_without_the_mark_is_as_before(self):
+        self.stored(10)   # a pairing code's wait, or one stored by an earlier version
+        self.assertNotIn("new_code", self.entry())
+        self.new_pairing_code()
+
+    def test_a_restart_keeps_the_refusal(self):
+        self.slow_join()
+        fresh = tp.PushState()   # what a new process starts with
+        self.addCleanup(tp.join, fresh, None, 5)
+        self.patch(tracker_web, "PUSH", fresh)
+        self.assertIs(self.entry().get("new_code"), False)
+        self.refused()
+
+    def test_leave_hub_stays_and_join_hub_works_after_it(self):
+        self.slow_join()
+        self.assertEqual(self.post("/api/hub/leave", {"address": SLOW_URL}),
+                         (200, {"ok": True, "message": LEFT("127.0.0.1")}))
+        self.new_pairing_code()
+
+    def test_a_second_join_code_is_still_accepted(self):
+        real = tp.check_now
+        hub = self.fake_hub()
+        self.slow_join(hub.port)   # the wait is for this hub
+        self.patch(tp, "check_now", real)
+        hub.token = tok()
+        line = th.make_join_line(["127.0.0.1"], hub.port, hub.token)
+        self.assertEqual(self.post("/api/hub/join", {"address": line})[0], 200)
+        self.assertEqual(tracker.pending_joins(), {})
+        self.assertTrue(tracker.hub_tokens() == {hub.url: hub.token}, "the second code's token is not stored")
 
 
 # ---------------------------------------------------------------- Task 3: Leave, rules, first run, gate, docstring
