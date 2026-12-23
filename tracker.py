@@ -1775,8 +1775,8 @@ CONFIG_PROBLEM_EXCLUDE = ("tracker-config.json {}. Saves are refused until it is
                           "Reset to default is refused, since the file may name exclude_areas or ignore.")
 CONFIG_BROKEN = ("tracker-config.json is not valid, so nothing was saved. Fix the file, or use Reset to last or Reset "
                  "to default.")
-DIFF_BY_HAND = ("diff is a command this computer runs, so it cannot be changed from the page: edit tracker-config.json; "
-                "nothing saved.")
+DIFF_BY_HAND = ("diff is a command this computer runs, so it cannot be changed from the page: edit "
+                "tracker-config.json; nothing saved.")
 _MISSING = object()   # set_config_key's "no value given"
 MUTE_SESSIONS_MAX = 500   # notify_mute "sessions" holds at most this many ids
 
@@ -5185,9 +5185,9 @@ def run_backup():
     repo it is pushed only after the first push made the data branch, and a second commit then adds the README image
     lines (its push failing is a note: the commit goes out with the next backup). A machine without a usable id is
     refused and its machine file is never created; a missing tracker_backup.py (a single-file copy) and a clone not
-    on a branch are refused too. Every result is one "backup: ..." or "backup failed: ..." line in backup_log_file(), also
-    for an exception nobody expected, since the scheduled task has no window; last_backup() reads it back for the
-    page."""
+    on a branch are refused too. Every result is one "backup: ..." or "backup failed: ..." line in
+    backup_log_file(), also for an exception nobody expected, since the scheduled task has no window; last_backup()
+    reads it back for the page."""
     d = backup_dir()
     if not os.path.isdir(os.path.join(d, ".git")):
         msg = (f"backup failed: no clone at {d}; set it up with: git clone <your private repo URL> \"{d}\" "
