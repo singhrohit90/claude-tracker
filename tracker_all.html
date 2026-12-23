@@ -56,12 +56,14 @@ section h2 button:hover{color:var(--ink)}section h2 button:focus-visible{outline
 section h2 .caret{transform:rotate(90deg)}section.shut h2 .caret{transform:none}section.shut>.list{display:none}
 h2 .total{color:var(--muted);font-weight:400}
 .list{background:var(--card);border:1px solid var(--line);border-radius:10px;overflow:hidden}
-/* Layouts: the base is the narrowest (500 px up: Session, machine, state, last active, copy); each wider one is a
+/* Layouts: the base is the narrowest, two lines per row (the name and the copy button, then machine, state, last
+   active); from 500 px the same five cells are one line, and each wider one is a
    min-width rule that shows more cells, kept in ascending order. The track minimums, gaps and paddings must fit the
    window, the sidebar counted: .list hides what sticks out. tests/test_page_all.py adds them up on both sides of
    every breakpoint. Write cell rules as .x, .x.y or .line>.x only, the forms that test reads. */
-.line{display:grid;grid-template-columns:minmax(94px,1.5fr) minmax(51px,1fr) 90px 92px minmax(106px,150px);
-gap:4px;align-items:center;padding:8px 8px}
+.line{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr) minmax(0,1fr);gap:4px;align-items:center;padding:8px 8px}
+.line>.namec{grid-column:1/3;grid-row:1}.line>.copy{grid-column:3;grid-row:1;text-align:right}
+.line>.mach{grid-column:1;grid-row:2}.line>.sig{grid-column:2;grid-row:2}.line>.when{grid-column:3;grid-row:2}
 .row{border-top:1px solid var(--line)}.row:first-child{border-top:0}.line.stale{opacity:.55}
 /* A click on a row's line opens its details; the heading line above the rows is not clickable. */
 .row>.line{cursor:pointer}.row>.line:hover{background:var(--hover)}
@@ -116,6 +118,8 @@ font-weight:600;line-height:16px;white-space:nowrap;max-width:100%;overflow:hidd
 .line>.caret,.line>.dot,.line>.dir,.line>.cmt,.line>.pend,.line>.cost,.line>.art{display:none}
 /* The Windows or Ubuntu drawing before the machine's name, from 900 px; a WSL row's cell is in the accent colour. */
 .logo{display:none;margin-right:4px;vertical-align:-2px}.mach.wsl{color:var(--accent);font-weight:600}
+@media (min-width:500px){.line{grid-template-columns:minmax(94px,1.5fr) minmax(51px,1fr) 90px 92px minmax(106px,150px)}
+.line>.namec,.line>.mach,.line>.sig,.line>.when,.line>.copy{grid-column:auto;grid-row:auto}.line>.copy{text-align:left}}
 @media (min-width:620px){.line{grid-template-columns:12px 10px minmax(130px,1.5fr) minmax(70px,1fr) 98px 92px minmax(106px,170px);
 gap:6px}
 .line>.caret{display:inline-grid}.line>.dot{display:block}}
