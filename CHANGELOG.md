@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Profiles: with `"profiles"` set, the default folder's resume command starts with
+  `Remove-Item Env:CLAUDE_CONFIG_DIR -ErrorAction SilentlyContinue; `. Before, pasting it into a PowerShell window
+  after a work resume looked in the work folder and failed. Run `python tracker.py install` for the `/park` cards.
+  An old Notion row whose conversation is saved in a work folder now resumes with that folder.
 - Hub setup: after a join code the hub has not answered (not in time, such as a push it took and did not answer within
   10 s, or the connection dropped before the answer), no new code is offered or made until that code can no longer be
   accepted, so a late send still connects this machine. A second join code that gets no answer does not replace the

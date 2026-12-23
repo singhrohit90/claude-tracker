@@ -554,8 +554,13 @@ is no page yet; `install` moves them to `tracker-machine.json` (see [Hubs (v2)](
 
 Then run `python tracker.py install` (every profile; a profile folder must already exist, so start Claude Code
 once with `CLAUDE_CONFIG_DIR` set to it first) or `python tracker.py install --profile work` (only that one).
-A work row's resume command, on the page and on its `/park` card, starts with
-`$env:CLAUDE_CONFIG_DIR = "<folder>"; `. `python tracker.py uninstall` removes the setup from every profile.
+With `"profiles"` set, the folder a session is saved in decides its resume command (the project never does),
+wherever the command is shown, `/park` card included. A work folder's starts with
+`$env:CLAUDE_CONFIG_DIR = "<folder>"; `. That variable stays set in the PowerShell window, so the default folder's
+starts with `Remove-Item Env:CLAUDE_CONFIG_DIR -ErrorAction SilentlyContinue; `, and either can be pasted into any
+window. An old Notion row with no conversation file counts as the default folder's. WSL rows, and everything without
+`"profiles"`, have no prefix. After changing `"profiles"`, run `install` again for the `/park` cards.
+`python tracker.py uninstall` removes the setup from every profile.
 
 On the page, the Machines and Profiles sections of the sidebar and the profile label under the Windows / WSL tag
 in the Where column appear only with more than one profile (that column is hidden from about 1253 to 1464 pixels

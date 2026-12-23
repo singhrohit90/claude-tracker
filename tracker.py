@@ -2647,7 +2647,7 @@ def cmd_install(args):
             continue
         os.makedirs(os.path.join(cd, COST_DIR), exist_ok=True)  # the status line saves session costs here if it exists
         rules = os.path.join(cd, "tracker", "session-rules.md").replace("\\", "/")
-        resume = RESUME_WIN if src["home"] else config_dir_prefix(cd) + RESUME_WIN
+        resume = profile_prefix(cd) + RESUME_WIN if with_profiles else RESUME_WIN
         written = install_commands(cd, f"python {repo}/tracker.py", rules, resume, COMMANDS)
         print(pre + (f"Wrote {', '.join(written)} to {os.path.join(cd, 'commands')} and {os.path.join(cd, 'tracker')}. "
                      if written else "Session commands already up to date. ")
@@ -4184,6 +4184,8 @@ def collect(show_all=False, wsl=True):
             r["machine"] = label
             r["profile"] = src["label"] if len(sources) > 1 and r["host"] != "wsl" else ""
             r["source_dir"] = src["dir"]
+            if sources[0]["label"]:   # without profiles a row keeps today's keys (list --json)
+                r["with_profiles"] = True
         rows += got
     _alias = aliases
     _prev = {r["id"]: list(r["prev"]) for s in folded for r in s.values() if not r["hidden"] and r["prev"]}
@@ -4276,8 +4278,18 @@ def is_batch(l):
 
 
 def legacy_resume(l):
+    """An old Notion row has no folder of its own. With profiles, its conversation file says where it is saved;
+    without one (no session ID, or no transcript) it counts as the default folder's: those rows are older than
+    profiles. A WSL conversation, and every row without profiles, gets no prefix."""
     target = l.get("session_id") or l.get("name")
-    return f'cd "{l.get("cwd")}"; claude --resume "{target}"' if l.get("cwd") else f'claude --resume "{target}"'
+    cmd = f'cd "{l.get("cwd")}"; claude --resume "{target}"' if l.get("cwd") else f'claude --resume "{target}"'
+    if not configured_profiles():
+        return cmd
+    f = transcript_of(legacy_id(l), "")   # <folder>/projects/<project>/<id>.jsonl
+    saved = os.path.dirname(os.path.dirname(os.path.dirname(f))) if f else default_home()
+    if norm(os.path.join(saved, "projects")) in [norm(p) for p in _wsl_projects]:
+        return cmd
+    return profile_prefix(saved) + cmd
 
 
 def save_legacy(rows):
@@ -4293,6 +4305,17 @@ def config_dir_prefix(d):
     return '$env:CLAUDE_CONFIG_DIR = "' + d + '"; '
 
 
+# The variable config_dir_prefix sets stays in the PowerShell window: a later resume of a default folder's session
+# pasted there would look in that other folder.
+CLEAR_CONFIG_DIR = "Remove-Item Env:CLAUDE_CONFIG_DIR -ErrorAction SilentlyContinue; "
+
+
+def profile_prefix(d):
+    """What goes before a PowerShell resume command of a session saved in folder d, with profiles configured: the
+    default folder clears CLAUDE_CONFIG_DIR, any other folder sets it."""
+    return CLEAR_CONFIG_DIR if norm(d) == norm(default_home()) else config_dir_prefix(d)
+
+
 def resume_cmd(r):
     """The command that resumes the row's session: its "resume_id" (set by collect: after /clear the newest earlier
     id with a conversation, when the row's own id has none), else its id; "" for a row with no conversation
@@ -4304,12 +4327,16 @@ def resume_cmd(r):
     if r.get("host") == "wsl" and w:  # claude is on PATH only in a login shell there
         cd = f' --cd "{r["cwd"]}"' if r["cwd"] else ""
         return f'wsl -d {w["distro"]} -u {w["user"]}{cd} -- bash -lic "claude --resume {sid}"'
-    # a row of a profile folder other than the default one resumes with that folder as Claude's config folder.
-    # Without profiles, home() (CLAUDE_CONFIG_DIR) is the one folder and gets none, as before; with profiles it is
-    # decided against default_home() only, so a run from a work shell prints the same command as any other.
+    # With profiles, the folder the session is saved in decides (profile_prefix), against default_home() only, so
+    # a run from a work shell prints the same command as any other. Without profiles, home() (CLAUDE_CONFIG_DIR)
+    # is the one folder and gets no prefix.
     src = r.get("source_dir")
-    skip = src and (norm(src) == norm(default_home()) or (norm(src) == norm(home()) and not configured_profiles()))
-    pre = config_dir_prefix(src) if src and r.get("host") != "wsl" and not skip else ""
+    pre = ""
+    if src and r.get("host") != "wsl":
+        if r.get("with_profiles"):
+            pre = profile_prefix(src)
+        elif norm(src) not in (norm(default_home()), norm(home())):
+            pre = config_dir_prefix(src)
     if r["cwd"]:
         return pre + f'cd "{r["cwd"]}"; claude --resume "{sid}"'
     return pre + f'claude --resume "{sid}"'
