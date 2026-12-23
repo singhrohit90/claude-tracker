@@ -33,12 +33,12 @@ key read its `/all` page.
 [Using it](#using-it) · [The page](#the-page) ·
 [Notifications](#notifications-and-the-taskbar-app-windows) · [Add WSL](#add-wsl-optional) ·
 [Project areas](#project-areas-optional) · [Hubs (v2)](#hubs-v2) · [Hub mode](#hub-mode) ·
-[Back up](#back-up-optional) · [Update](#update) · [Uninstall](#uninstall) · [Files](#files) · [Troubleshooting](#troubleshooting) · [Develop](#develop)
+[Profiles](#profiles-optional) · [Back up](#back-up-optional) · [Update](#update) · [Uninstall](#uninstall) · [Files](#files) · [Troubleshooting](#troubleshooting) · [Develop](#develop) · [Release](#release)
 
 ## Requirements
 
 - Windows 10 or 11, with the [Claude Code CLI](https://github.com/anthropics/claude-code)
-  (`claude`) installed and run at least once.
+  (`claude`) installed, signed in and run at least once.
 - Python 3.8 or newer on the PATH as `python` and `pythonw` (standard library only, nothing to `pip install`).
   The python.org installer with "Add python.exe to PATH" ticked is enough. The Microsoft Store shortcut is not.
 - [Git for Windows](https://git-scm.com/download/win). The optional backup also needs `git config --global user.name` / `user.email` set.
@@ -238,7 +238,8 @@ python tracker.py uninstall            # remove the hook and the session command
 - **Filters** in the sidebar on the left (above the list in a window narrower than about 1236 pixels): under
   **Views** "✋ Waiting for me", "📌 Pinned" and "🙈 Hidden" (the **⋯** after VIEWS opens **❓ patterns**,
   **Unpin all** and **Unhide all**); under **State** the groups; under
-  **Where** Windows / WSL (shown once WSL is set up or has sessions); under **Project** the project areas (see
+  **Where** Windows / WSL (shown once WSL is set up or has sessions); under **Machines** and **Profiles** (each shown
+  with more than one); under **Project** the project areas (see
   below; Windows areas, then WSL areas, and filters with no sessions are dimmed). Each filter is a tick box, and
   several can be ticked; **All** clears the others. The bottom of the sidebar holds two groups, each shown only when it
   has something to show: the backup (last backup, **Back up now**) and the hub controls (**All machines**, the restart
@@ -274,8 +275,8 @@ python tracker.py uninstall            # remove the hook and the session command
   it shows again when the row comes back.
 - **Columns.** Each group's rows sit under column names: Session, Where, State (the live status: working, ✋, ❓, new reply), Project, Last active, Tasks (the
   **N pending** count), Cost
-  and Artifacts (in a narrower window some columns drop out with their names: below about 1465 pixels Where and Tasks, below
-  about 1253 pixels Project). In the Project column the ⧉ before
+  and Artifacts (in a narrower window some columns drop out with their names: between about 1253 and 1465 pixels Where and Tasks,
+  below about 1253 pixels Project, and below about 990 pixels more). In the Project column the ⧉ before
   the folder copies the session's resume command (not while it runs) and a click on the folder opens it in File Explorer; **diff**
   follows the folder. **Artifacts** shows ↗ and how many pages the session published; open the row for the links.
   **Last active** shows how long ago (default), the clock time, or both: click the column name, or choose in
@@ -366,7 +367,8 @@ python tracker.py uninstall            # remove the hook and the session command
   first, and a project that is not sent to a hub cannot be removed while it is ticked. A new project goes last: the
   first project that holds a folder wins.
 - **Profiles**: one row per profile (folder and label) with **Save** and **Remove**, and a row to add one.
-- **Profiles** and **Hubs**: the Connections below; **⚙ Settings > Hubs** also holds Hub setup.
+- **Hubs**: **⚙ Settings > Hubs** holds Hub setup and the hub list as text (**Connections**, below); the profile list as text is under
+  **Advanced**.
 - **Server**: **Restart server** and **Stop server** (which asks first).
 - **Advanced**: every other one, the project and profile settings as text (folded; open and in full when a
   hand-edited file has a shape the cards cannot show), and the two Resets.
@@ -540,7 +542,8 @@ Notes:
 
 A profile is a Claude Code config folder that you use by setting `CLAUDE_CONFIG_DIR`, for example a work login
 in `$env:USERPROFILE\.claude-work` next to your personal `$env:USERPROFILE\.claude`. To track several, list them
-on the page under **⚙ Settings > Profiles**, under **Connections (never reset)**, which keeps them in
+on the page under **⚙ Settings > Profiles**, one row each (or as text under **Advanced**, **Profiles as text**, the profile part of
+**Connections (never reset)**), which keeps them in
 `~/.claude/tracker-machine.json` (always the default folder, also when `CLAUDE_CONFIG_DIR` is set):
 
 ```json
@@ -586,8 +589,8 @@ zone as `"UTC"` on Windows (the system zone on Linux). `python tracker.py machin
 `--timezone Asia/Singapore` change them. A backup never copies this file itself: it writes only the id, label, time
 zone, `hubs` and `profiles` into `machines/<id>/machine-settings.json` ([Back up](#back-up-optional); never
 `hub_tokens` or `hub_pending`). Deleting the file gives this machine a new id. Deleting it also drops `hubs` and
-`profiles` here: copy them out first from **⚙ Settings**, **Connections (never reset)** in **Profiles** and **Hubs** (or read them
-in that backup file), and save them there again afterwards. Never copy `machine-settings.json` onto another laptop:
+`profiles` here: copy them out first from **⚙ Settings**, **Connections (never reset)** under **Hubs** and, for the
+profiles, **Advanced** (or read them in that backup file), and save them there again afterwards. Never copy `machine-settings.json` onto another laptop:
 two machines would share one id.
 
 On the page, **⚙ Settings > Display**, button **Change Region**, shows and changes the time zone
@@ -634,7 +637,7 @@ Your own settings go in one file, `$env:USERPROFILE\.claude\tracker-config.json`
 
 - **areas**: extra filter buttons by where a session's folder is, for example "work" and "personal";
 - **ignore**: folders whose sessions are never tracked, for example throwaway test folders.
-- **diff**: which program the **diff** button runs (default `git pushdiff`; `""` turns the button off), see
+- **diff**: which program the **diff** button runs (default `git pushdiff`; `{"command": ""}` turns the button off), see
   [docs/diff-provider.md](docs/diff-provider.md).
 - **notify**: `true` (the default) or `false` switches every Windows notification on or off (see
   [Notifications](#notifications-and-the-taskbar-app-windows)); the Settings screen saves `true` or `false`.
@@ -848,8 +851,8 @@ the move is kept as `tracker-config.json.bak-<time>` and as `tracker-config.json
   it) is ignored: the value in `tracker-machine.json` counts, and `python tracker.py selftest` names the ignored copy.
 - `python tracker.py selftest` also says where each of the two is read from.
 
-**Connections (never reset).** **⚙ Settings** on the page shows them under **Connections (never reset)**, in
-**Hubs** and **Profiles**, as JSON, each with **Save** and the line saying when a change counts: for `hubs`
+**Connections (never reset).** **⚙ Settings** on the page shows them under **Connections (never reset)**, `hubs` in
+**Hubs** and `profiles` under **Advanced** (**Profiles as text**), as JSON, each with **Save** and the line saying when a change counts: for `hubs`
 **Takes effect at the next push** (with no push thread running, **Restart server**, as after `hub --add`), for
 `profiles` **Takes effect after Restart server**.
 - Each shows where it is read from. One still in tracker-config.json says **Still read from tracker-config.json**
@@ -1250,7 +1253,7 @@ folder paths, next steps and resume commands, so the repo must stay private. To 
 
 1. Create an empty **private** repo, for example on GitHub (do not let it add a README: the backup writes its own).
    Do not make it public. Git must be able to push to it without asking (for example, you pushed to GitHub from this
-   laptop before, so the login is saved).
+   laptop before, so the login is saved; if not, clone the empty repo once by hand and sign in when Git asks).
 2. In PowerShell, from the clone:
    ```powershell
    powershell -NoProfile -ExecutionPolicy Bypass -File .\install-backup-task.ps1 -Repo https://github.com/<you>/<your-private-repo>.git
@@ -1372,6 +1375,11 @@ the new server answers. From a version before 1.10.0 use **Server ▾ > Restart 
 menu, press **Stop server** once and
 double-click `sessions.cmd` (or use the Start-menu shortcut). Open Claude Code sessions keep the old command text
 until restarted.
+
+**Coming from v1.10.0:** if you use the backup, run `install-backup-task.ps1` once more (no `-Repo` needed): the task
+gets a 10-minute limit. The next backup writes into `machines/<id>/` in the backup repo, and its top `README.md`
+becomes a list of machines, with each machine's picture in its folder ([Back up](#back-up-optional)). Settings are
+now one screen, **⚙ Settings**.
 
 **After moving the clone or upgrading Python,** run the same steps from the new place, and run
 `install-shortcuts.ps1` and `install-backup-task.ps1` again if you use them: they also store both paths.
@@ -1643,7 +1651,9 @@ Versions follow semantic versioning, `vMAJOR.MINOR.PATCH`:
 - **patch:** a fix with no new behaviour.
 
 The version lives in the git tag and in [CHANGELOG.md](CHANGELOG.md) only (no version file). To release
-(needs push rights and the GitHub CLI `gh`, logged in):
+(needs push rights, `git config --global user.name` / `user.email`, and the [GitHub CLI](https://cli.github.com) `gh`
+after `gh auth login`):
+0. Run the tests ([Develop](#develop)) and `python tracker.py selftest`.
 1. In CHANGELOG.md rename `## Unreleased` to `## vX.Y.Z (YYYY-MM-DD)`, commit it on `main`, push `main`.
 2. Tag and push only that tag (PowerShell):
    ```powershell

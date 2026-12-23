@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+After `git pull`, follow README [Update](README.md#update), including **Coming from v1.10.0** if you use the backup.
+
 - Page: **⚙ Settings > Projects** edits each project on a card (name, Windows or WSL, folders, mute, **Don't send to
   hubs**; a card is one line until clicked) and **Profiles** edits each profile on a row, instead of JSON. Renaming a project keeps its mute and its hub
   exclusion, and a change that would send more to a hub asks first. The JSON boxes are under **Advanced**.
