@@ -1095,7 +1095,9 @@ async function createHub(){if(setupBusy.has("create"))return;setupMsg=null;const
 // (the Region and the server's message are never HTML). Saving is a POST with the page token; on a 200 the page shows the
 // new zone at once (regionSaved), keeping filters, open rows and the Hub setup panel. regionFix stamps the save so a reply
 // requested before it cannot turn the zone back (like cmtFix). The panel's open state is not kept in pageState.
-function browserZone(){try{const z=Intl.DateTimeFormat().resolvedOptions().timeZone;return usableZone(z)?z:""}catch(e){return""}}
+// An old name the browser reports (PLACES knows it) is given by its current one.
+function browserZone(){try{const z=Intl.DateTimeFormat().resolvedOptions().timeZone,p=PLACES.find(p=>p[0].includes(z)),
+  n=p&&p[0].find(usableZone)||z;return usableZone(n)?n:""}catch(e){return""}}
 // Words people type for a zone: the browser's list has zone names only, some of them old ones (Chrome lists India as
 // Asia/Calcutta). Each entry: the zone's names, the current one first, then the words. usableZone picks the name.
 const PLACES=[
