@@ -181,7 +181,7 @@ padding:8px 14px;border-radius:8px;overflow-wrap:anywhere;opacity:0;transition:o
   <h1 id="heading">All machines</h1>
   <div class="tools"><div>
     <button type="button" class="btn" id="expand" title="Open or close every shown row">Expand all</button>
-    <input type="search" id="q" placeholder="Filter by name or folder  ( / )" title="Press / or Ctrl+E to jump here, Esc to clear">
+    <input type="search" id="q" placeholder="Filter by name, folder or ID  ( / )" title="Press / or Ctrl+E to jump here, Esc to clear">
   </div><div>
     <label class="small" title="Sessions closed with /close or dismissed"><input type="checkbox" id="done"> done</label>
     <label class="small" title="Colour theme, kept in this browser">theme <select id="theme">
@@ -309,10 +309,11 @@ function noConversation(r){return r.kind==="session"&&r.resume===""&&r.state!=="
 function inArea(b,r,skip){return(skip==="env"||!onlyEnv.size||onlyEnv.has(env(r)))
  &&(skip==="mach"||!onlyMachine.size||onlyMachine.has(b.key))&&(skip==="prof"||!onlyProfile.size||onlyProfile.has(prof(r)))}
 function inViews(b,r){return(!onlyAsks||r.asks===true)&&(!onlyPinned||listedIn(pins,b,r))}
-// match() adds the search text, which is looked for in the session's name and folder.
+// match() adds the search text: in the session's name or folder, or the start of its id or of an earlier one (prev).
 function match(b,r){if(!inArea(b,r)||!inViews(b,r))return false;
  const q=$("#q").value.trim().toLowerCase();
- return!q||(str(r.name)+" "+str(r.cwd)).toLowerCase().includes(q)}
+ return!q||(str(r.name)+" "+str(r.cwd)).toLowerCase().includes(q)||
+  [r.id,...(Array.isArray(r.prev)?r.prev:[])].some(x=>str(x).toLowerCase().startsWith(q))}
 function rowLine(b,r,zc){const l=el("div","line"+(b.stale===true?" stale":"")),cell=(cls,text,title)=>{const c=el("span",cls,text);if(title)c.title=title;l.append(c);return c};
  l.dataset.k=rowKey(b,r);
  const mach=[b.label,str(r.profile),env(r)==="wsl"?"WSL":""].filter(Boolean).join(" · "),name=str(r.name)||"(no name)",

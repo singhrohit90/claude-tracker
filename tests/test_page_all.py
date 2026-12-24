@@ -879,7 +879,7 @@ NO_MATCH = "No match for the filter."
 
 @unittest.skipUnless(NODE, "node not installed")
 class SearchBox(unittest.TestCase):
-    """D-03: the box filters by session name and folder, ignoring case."""
+    """D-03: the box filters by session name and folder, ignoring case, and by the start of a session ID (#62)."""
 
     def test_typing_narrows_the_rows(self):
         r = run2("""give([own("home desktop", [row("a", { name: "Fix the Parser" }), row("b", { name: "docs", cwd: "C:\\\\work\\\\Alpha" })]),
@@ -899,6 +899,13 @@ class SearchBox(unittest.TestCase):
         r = run2("""const odd = %s; give([own("home desktop", odd.map((name, n) => row("r" + n, { name })))]); await load();
           return ["büro", "BÜRO", "日本", "<b>"].map(text => { type(text); return [names(), htmls(box("main"))]; })""" % json.dumps(odd))
         self.assertEqual(r, [[[odd[0]], []], [[odd[0]], []], [[odd[1]], []], [[odd[2]], []]])
+
+    def test_the_start_of_an_id_or_of_an_earlier_one_finds_the_row(self):
+        r = run2("""give([own("home desktop", [row("3f9a1c22-aaaa", { name: "one", prev: ["77bd0000-cccc", 5, null] }),
+            row("b0b0b0b0-dddd", { name: "two" })])]); await load();
+          return ["3f9a1c22-aaaa", " 3F9A ", "77bd", "b0b0", "aaaa", "9a1c", "5", "null"].map(text => {
+            type(text); return names(); })""")
+        self.assertEqual(r, [["one"], ["one"], ["one"], ["two"], [], [], [], []])
 
     def test_only_the_name_and_the_folder_are_searched(self):
         r = run2("""give([own("home desktop", [row("a", { name: "x", profile: "personal" })])]); await load();
@@ -2047,7 +2054,7 @@ class SidebarLayout(CssCase):
                          ("button", "button", "btn", "Expand all"))
         q = self.by_id("q")["attrs"]
         self.assertEqual([q.get(a) for a in ("type", "placeholder", "title")],
-                         ["search", "Filter by name or folder  ( / )", "Press / or Ctrl+E to jump here, Esc to clear"])
+                         ["search", "Filter by name, folder or ID  ( / )", "Press / or Ctrl+E to jump here, Esc to clear"])
         theme = self.by_id("theme")
         self.assertEqual(theme["tag"], "select")
         self.assertEqual([(e["attrs"].get("value"), e["text"]) for e in self.elements if theme in e["up"]],

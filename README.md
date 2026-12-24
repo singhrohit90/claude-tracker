@@ -254,7 +254,8 @@ python tracker.py uninstall            # remove the hook and the session command
   WSL boxes and **⚙ Settings** stay in the bar above the list, which starts with this machine's name (its label,
   [This machine](#this-machine)); the tab or window title ends with the same name. Press **/** (when not typing in a box) or
   **Ctrl+E** to jump to the search box; **Esc** there clears it. In a normal Chrome tab Ctrl+E may go to the
-  address bar instead, so use /.
+  address bar instead, so use /. The box finds words in a session's name, folder and comments, and a session by its
+  ID: type all of it or its first characters (an ID it had before `/clear` works too).
   Ticking the **headless** checkbox also shows `claude -p` runs (Claude Code run by scripts, with no window) and the session IDs a
   session leaves behind when you type `/clear`. Click a group heading to collapse it. A session that just
   ended stays in Running for 4 s with "exiting…", "parking…" or "closing…". The live status (working, ✋, ❓,
@@ -301,7 +302,7 @@ python tracker.py uninstall            # remove the hook and the session command
   click **💬 Add comment** (or **💬 Comments (N)**): type in the box and press Enter (Shift+Enter for a new line) or click **Add comment**;
   each comment shows when it was added, with small **edit** and **delete** links: edit changes the text in
   place (save with Enter, cancel with Esc; the comment then says "edited"), delete asks first and removes
-  it for good. A row with comments shows a
+  it for good, also in your other windows and tabs. A row with comments shows a
   **💬 N** bubble after its status time; point at it to read the last comment, click it to open the comments.
   The search box also finds words in comments. Up to 2,000 characters each. Comments are kept by the page
   server in `~/.claude/tracker-comments.json` (Files), so every browser and the app window show them; they stay
@@ -1224,7 +1225,8 @@ out as on the main page and starts with **All machines**.
   clears the ticks of its section. The numbers follow the other sections' ticks as on the main page. Under Views, "Pinned" and "Asks you" show only those rows, and "Hidden" also shows
   the hidden rows, greyed.
 - Above the list are **Expand all** (it reads **Collapse all** while every shown row is open), a search box for the
-  session name and folder (**/** or **Ctrl+E** jumps to it, **Esc** clears it), the done box, a theme choice
+  session name, folder and ID (all of it or its first characters, also an ID from before `/clear`; **/** or
+  **Ctrl+E** jumps to it, **Esc** clears it), the done box, a theme choice
   (**Light**, **System**, **Dark**) and, on this computer only, **⚙ Settings**.
 - The columns are named **Session**, **Machine · profile**, **State**, **Project** (the folder), **Last active**,
   **Tasks**, **Cost** and **Artifacts**; a row also shows its number of comments and its **Copy resume** button. Which

@@ -206,7 +206,7 @@ border-right:0;border-bottom:1px solid var(--line);flex-flow:row wrap;gap:8px 24
   <h1 id="heading"></h1>
   <div class="tools"><div>
   <button class="btn" id="expand" title="Open or close every shown row">Expand all</button>
-  <input type="search" id="q" placeholder="Filter by name, folder or comment  ( / )" title="Press / or Ctrl+E to jump here, Esc to clear">
+  <input type="search" id="q" placeholder="Filter by name, folder, comment or ID  ( / )" title="Press / or Ctrl+E to jump here, Esc to clear">
   </div><div>
   <label class="small" title="Sessions closed with /close or dismissed"><input type="checkbox" id="done"> done</label>
   <label class="small" title="Automated runs (claude -p), and session IDs left behind by /clear"><input type="checkbox" id="headless"> headless</label>
@@ -354,12 +354,17 @@ function fillBubble(c,i){const n=cmtCount(i);c.dataset.n=n;c.replaceChildren();i
 const cmtFix={};
 function fixComments(d,my){for(const k in cmtFix){if(my>cmtFix[k][0]){delete cmtFix[k];continue}
  for(const x of rowsOf(d))if(key(x)===k)x.comments=cmtFix[k][1]}}
-function setComments(i,list){cmtFix[key(i)]=[loadSeq,list];i.comments=list;for(const src of[data,pending])if(src)for(const x of rowsOf(src))if(key(x)===key(i))x.comments=list;redrawRow(i)}
+function setComments(i,list){cmtFix[key(i)]=[loadSeq,list];i.comments=list;for(const r of rowEls(key(i)))if(r.item)r.item.comments=list;
+ try{localStorage.setItem("cmtAt",String(Date.now()))}catch(e){}   // another window or tab reads the list again
+ for(const src of[data,pending])if(src)for(const x of rowsOf(src))if(key(x)===key(i))x.comments=list;redrawRow(i)}
 // One row rebuilt in place (its comments changed, an edit opened or closed): no other row moves, and the cursor in
 // another row's comment box stays. The row's own add box keeps the focus if it had it.
-function redrawRow(i){const old=document.querySelector(`#main .row[data-k="${CSS.escape(key(i))}"]`);if(!old)return;
- const had=old.contains(document.activeElement),n=row(i);old.replaceWith(n);
- if(had){const t=n.querySelector(".cmts>textarea");if(t)t.focus({preventScroll:true})}}
+// One session id can be on two rows (its copies in two folders, such as WSL and a Windows profile): both have the
+// same key, so each is rebuilt from its own item. i's own row goes first, so it gets the edit box's focus.
+function rowEls(k){return[...document.querySelectorAll(`#main .row[data-k="${CSS.escape(k)}"]`)]}
+function redrawRow(i){for(const old of rowEls(key(i)).sort((a,b)=>(b.item===i)-(a.item===i))){
+ const had=old.contains(document.activeElement),n=row(old.item||i);old.replaceWith(n);
+ if(had){const t=n.querySelector(".cmts>textarea");if(t)t.focus({preventScroll:true})}}}
 async function sendComment(i,extra){const body=JSON.stringify(Object.assign(rowBody(i),extra));
  if(new TextEncoder().encode(body).length>9000){toast("Too long to send: shorten the comment");return null}
  try{const r=await fetch("/api/comment",{method:"POST",headers:{"Content-Type":"application/json","X-Tracker-Token":TOKEN},body});
@@ -440,7 +445,13 @@ function copyLink(url){  // a small copy button beside an artifact link (two ove
  b.innerHTML='<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true">'
   +'<rect x="5.5" y="5.5" width="8" height="8" rx="1.5"/><path d="M10.5 3.5v-.5A1.5 1.5 0 0 0 9 1.5H4A1.5 1.5 0 0 0 2.5 3v5A1.5 1.5 0 0 0 4 9.5h.5"/></svg>';
  b.onclick=()=>copy(url,"a browser or a chat");return b}
-async function dismiss(body,label){if(!confirm("Hide "+label+" from the list?\n(Undo: resume it and /park.)"))return;
+// Dismiss is not Hide: a session is marked done (listed again under "done"); an old Notion row or a batch row is
+// marked dismissed in tracker-legacy.json, and no tick shows it again.
+function dismissAsk(body,label){
+ if(body.kind==="session")return"Dismiss "+label+"?\nThis marks it done: it is listed again when \"done\" is ticked.\n(Undo: resume it and /park.)";
+ const all=body.kind==="batch";
+ return"Dismiss "+(all?label:"the old Notion row "+label)+"?\nThis removes "+(all?"them":"it")+" for good: not listed under \"done\".\n(To track "+(all?"one":"it")+" again: resume it and /park.)"}
+async function dismiss(body,label){if(!confirm(dismissAsk(body,label)))return;
  try{const r=await fetch("/api/dismiss",{method:"POST",headers:{"Content-Type":"application/json","X-Tracker-Token":TOKEN},
  body:JSON.stringify(body)});if(r.status===403)return toast("Server was restarted: reload this page first");const j=await r.json();toast(j.message||"done")}catch(e){toast("Page server not reachable")}load()}
 // profile: the row's label (v2), so the server finds the right row; undefined drops out of the JSON (today's body)
@@ -644,6 +655,7 @@ window.addEventListener("storage",e=>{if(e.key==="seen"||e.key==="seenAsk"){try{
  if(e.key==="seen")seen=v;else seenAsk=v}catch(x){}patch()}
  if(e.key==="pins"){readPins(e.newValue);if(data)rebuild()}   // the app window and a tab stay in step
  if(e.key==="hidden"){readHidden(e.newValue);if(data)rebuild()}
+ if(e.key==="cmtAt")load(true);
  if(e.key==="timefmt"){timeFmt=TIMEFMTS.some(x=>x[0]===e.newValue)?e.newValue:"ago";if(data)rebuild()}});
 function selecting(){const x=getSelection();return!x.isCollapsed&&($("#main").contains(x.anchorNode)||$("#diffwarn").contains(x.anchorNode))}
 // New data re-sorts the rows, so a click landing during a rebuild can hit another row (issue #3). What a row says
@@ -699,7 +711,7 @@ let waitDue=false;   // "Waiting for me" is ticked and the waiting set changed: 
 setInterval(()=>{if(!data)return;if(onlyWaiting&&waitDue&&!pressing()&&!selecting()&&!document.querySelector(".repomenu")&&!typing()){waitDue=false;show();return}
  if((pending||stale)&&!holding())show();else pill()},1000);
 function rebuild(){if(data&&holding())later();else show()}   // every automatic rebuild goes through here
-function row(i){const r=el("div","row "+(i.state||"legacy")+(open.has(key(i))?" open":"")+(isPinned(i)?" pinned":"")+(isHidden(i)?" hid":""));r.dataset.k=key(i);r.dataset.state=i.state||"legacy";
+function row(i){const r=el("div","row "+(i.state||"legacy")+(open.has(key(i))?" open":"")+(isPinned(i)?" pinned":"")+(isHidden(i)?" hid":""));r.dataset.k=key(i);r.dataset.state=i.state||"legacy";r.item=i;
  const l=el("div","line");l.title="Click to expand, drag to select text";
  l.append(caret());l.append(el("span","dot"));
  {const nc=el("span","namec"),p=el("button","pin","📌"),on=isPinned(i);p.type="button";p.title=on?"Unpin: back to its place in the group":"Pin: show first in its group";
@@ -776,7 +788,8 @@ function chips(box,sel,opts){const total=opts.reduce((n,o)=>n+o[2],0);
   lbl.innerHTML=e==="wsl"?UBUNTU:WINLOGO;if(opts.every(o=>o[3]!==e||o[4]))lbl.classList.add("zero");lbl.append(e==="wsl"?"WSL":"Windows");
   for(const o of opts)if(o[3]===e)line.append(chip(o));box.append(all,lbl,line)});
  if(focus!=null){const c=[...box.querySelectorAll("input")].find(c=>c.dataset.k===focus);if(c)c.focus()}}
-function match(i){if(!inArea(i)||!inViews(i))return false;const q=$("#q").value.trim().toLowerCase();return!q||((i.name||"")+" "+(i.cwd||"")+" "+(i.comments||[]).map(x=>x.text).join(" ")).toLowerCase().includes(q)}
+function match(i){if(!inArea(i)||!inViews(i))return false;const q=$("#q").value.trim().toLowerCase();return!q||((i.name||"")+" "+(i.cwd||"")+" "+(i.comments||[]).map(x=>x.text).join(" ")).toLowerCase().includes(q)||
+ idsOf(i).some(x=>x.toLowerCase().startsWith(q))}
 // every: hidden rows too, for the counts of rows that are not listed
 function sets(every){const showDone=$("#done").checked;return GROUPS.filter(g=>g[0]!=="done"||showDone).map(g=>{
  const items=g[0]==="legacy"?data.legacy:g[0]==="batch"?data.batch:g[0]!=="running"?data.groups[g[0]].filter(i=>!held(i)):
