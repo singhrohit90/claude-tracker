@@ -8,6 +8,7 @@ import datetime as dt
 import io
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -132,8 +133,7 @@ class Home(unittest.TestCase):
                  ("list_sessions", {"state": "parked"}), ("get_session", {"id": EXCLUDED}),
                  ("get_session", {"id": PARKED}), ("waiting_for_me", {}), ("parked_without_handoff", {}),
                  ("stale_sessions", {"hours": 0}), ("machine_info", {}), ("list_sessions", {"nonsense": 1})]
-        return json.dumps([self.call(n, labels, **a) for n, a in calls if n != "get_session" or a["id"] != EXCLUDED]
-                          + [self.call("get_session", labels, id="nope")])
+        return json.dumps([self.call(n, labels, **a) for n, a in calls + [("get_session", {"id": "nope"})]])
 
 
 class Tools(Home):
@@ -315,6 +315,13 @@ class Profiles(Home):
         self.assertEqual(self.ids("list_sessions", profile="personal"), self.ids("list_sessions"))
 
 
+class Order(Home):
+    def test_newest_first_across_utc_offsets(self):
+        rows = [{"group": "done", "marked": v, "start": None} for v in
+                ("2026-12-01T10:00:00+08:00", "2026-12-01T04:00:00+00:00")]
+        self.assertEqual(sorted(rows, key=m._order, reverse=True), rows[::-1])
+
+
 class Protocol(unittest.TestCase):
     def ask(self, method, params=None, rid=1):
         msg = {"jsonrpc": "2.0", "id": rid, "method": method}
@@ -451,6 +458,56 @@ class Subprocess(Home):
                                    "params": {"name": "list_sessions"}}])
         self.assertEqual(got[0]["result"]["content"][0]["text"], m.CONFIG_PROBLEM)
         self.assertEqual(self.tree(), before)
+
+    def one_list(self, *args):
+        _, got = self.run_server([{"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+                                   "params": {"name": "list_sessions"}}], *args)
+        return got[0]["result"]["content"][0]["text"]
+
+    def test_profile_over_the_wire(self):
+        info = tracker.read_machine()[0]
+        self.write("tracker-machine.json", dict(info, profiles=[{"dir": self.tmp, "label": "Personal"}]))
+        before = self.tree()
+        self.assertEqual(json.loads(self.one_list("--profile", "personal"))["total"], 5)
+        self.assertEqual(self.one_list("--profile", "nobody"), m.PROFILE_PROBLEM)
+        self.assertEqual(self.tree(), before)
+
+    def unchanged(self):
+        before = self.tree()
+        self.one_list()
+        self.assertEqual(self.tree(), before)
+
+    def test_writes_nothing_with_session_files_only(self):
+        for name in ("tracker-config.json", "tracker-machine.json", "tracker-hub.json", "tracker-comments.json"):
+            os.remove(os.path.join(self.tmp, name))
+        self.unchanged()
+
+    def test_writes_nothing_before_the_connections_move(self):
+        os.remove(os.path.join(self.tmp, "tracker-machine.json"))
+        self.write("tracker-config.json", dict(self.config, hubs=["http://hub.invalid:1"],
+                                               profiles=[{"dir": self.tmp, "label": "Personal"}]))
+        self.unchanged()
+
+    def test_writes_nothing_on_a_hub(self):
+        self.write("tracker-hub.json", {"hub": True, "machines": []})
+        self.unchanged()
+
+    def test_nothing_else_reaches_the_protocol_stream(self):
+        code = ("import os, subprocess, sys; sys.path.insert(0, sys.argv[1]); import tracker_mcp; "
+                "inp, out = tracker_mcp._streams(); print('PRINTED', flush=True); os.write(1, b'WRITTEN'); "
+                "subprocess.run([sys.executable, '-c', 'import sys; print(\"CHILD\" + sys.stdin.read())']); "
+                "out.write(b'ONLY ' + inp.readline()); out.flush()")
+        r = subprocess.run([sys.executable, "-c", code, ROOT], input=b"protocol\n", capture_output=True, timeout=60)
+        self.assertEqual((r.returncode, r.stdout), (0, b"ONLY protocol\n"), r.stderr)
+        for word in (b"PRINTED", b"WRITTEN", b"CHILD"):
+            self.assertIn(word, r.stderr)
+
+    def test_a_single_file_copy_has_no_server(self):
+        shutil.copy(os.path.join(ROOT, "tracker.py"), self.tmp)
+        r = subprocess.run([sys.executable, "-I", "-S", os.path.join(self.tmp, "tracker.py"), "mcp"], input=b"",
+                           capture_output=True, timeout=60, env=dict(os.environ, TRACKER_HOME=self.tmp))
+        self.assertEqual((r.returncode, r.stdout), (1, b""))
+        self.assertIn(b"is missing beside tracker.py", r.stderr)
 
     def test_usage(self):
         r = subprocess.run([sys.executable, os.path.join(ROOT, "tracker.py"), "mcp", "--port", "1"],

@@ -289,10 +289,12 @@ def _push_snap(cfg, keep=True, wsl=None):
     snap = snapshot(False, wsl=fresh, local=False)
     status = t.live_status(wsl=fresh)
     asking = ts.asking(status)
+    live = status.get("sessions") if isinstance(status, dict) else None
+    live = live if isinstance(live, dict) else {}   # any other shape says nothing, as in ts.asking
     for items in snap["groups"].values():
         for i in items:
-            e = status["sessions"].get(i.get("id"))
-            i["live"] = {"status": e["status"], "since": e["since"]} if e else None
+            e = live.get(i.get("id"))
+            i["live"] = {"status": e.get("status"), "since": e.get("since")} if isinstance(e, dict) else None
             i["asks"] = i.get("id") in asking   # only this yes or no leaves the machine, never the question
     if keep:   # kept WSL rows keep the asks they were read with, so closing the page changes nothing
         groups = snap["groups"]

@@ -32,7 +32,7 @@ key read its `/all` page.
 **Contents:** [Requirements](#requirements) · [Install on Windows](#install-on-windows) ·
 [Using it](#using-it) · [The page](#the-page) ·
 [Notifications](#notifications-and-the-taskbar-app-windows) · [Add WSL](#add-wsl-optional) ·
-[Project areas](#project-areas-optional) · [Hubs (v2)](#hubs-v2) · [Hub mode](#hub-mode) ·
+[Project areas](#project-areas-optional) · [Ask an agent](#ask-an-agent-mcp) · [Hubs (v2)](#hubs-v2) · [Hub mode](#hub-mode) ·
 [Profiles](#profiles-optional) · [Back up](#back-up-optional) · [Update](#update) · [Uninstall](#uninstall) · [Files](#files) · [Troubleshooting](#troubleshooting) · [Develop](#develop) · [Release](#release)
 
 ## Requirements
