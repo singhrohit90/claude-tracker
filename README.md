@@ -194,6 +194,7 @@ python tracker.py machine --label "office laptop" --timezone Asia/Singapore   # 
 python tracker.py hub                  # the hubs this machine sends its sessions to, tokens masked (Hubs (v2))
 python tracker.py hub --add http://office-laptop:47321 --token <token>   # add a hub and this machine's token (Hubs (v2))
 python tracker.py hub --remove http://office-laptop:47321                # remove a hub and its token (Hubs (v2))
+python tracker.py mcp                  # read-only server for an agent; Claude Code starts it (Ask an agent)
 python tracker.py uninstall            # remove the hook and the session commands (Uninstall)
 ```
 
@@ -757,6 +758,55 @@ It is what **Reset to default** on the [Settings screen](#settings-screen) write
 the excluded projects and folders are still not sent to a hub); it also clears every mute. `hubs` and `profiles` are never in it and Reset to default keeps them, because
 they live in `tracker-machine.json`. The settings can also be changed on the page, in **⚙ Settings**,
 and the tracker keeps the file as it was before its last change as `tracker-config.json.last` ([Files](#files)).
+
+## Ask an agent (MCP)
+
+Claude Code can ask the tracker, without opening the page. Ask "what is waiting for me?" or "what did I park without a
+handoff?". `python tracker.py mcp` is a small [MCP](https://modelcontextprotocol.io) server that Claude Code starts
+itself. It only reads. It opens no port and writes no tracker data. The page server does not need to run.
+
+Nothing is registered until you do it. Run this once (PowerShell; `<clone>` is the full path of your clone):
+
+```powershell
+claude mcp add --scope user claude-tracker -- python "<clone>\tracker.py" mcp
+```
+
+Then open a new Claude Code session. `/mcp` lists `claude-tracker` as connected. Claude Code asks before it uses a
+tool the first time. To remove it: `claude mcp remove --scope user claude-tracker`.
+
+With [profiles](#profiles-optional), register once in each profile and limit each one to its own sessions with
+`--profile <label>` (you may give it more than once). Without `--profile` a session in one profile can read the
+others. Example for a work profile:
+
+```powershell
+$env:CLAUDE_CONFIG_DIR = "$env:USERPROFILE\.claude-work"
+claude mcp add --scope user claude-tracker -- python "<clone>\tracker.py" mcp --profile work
+Remove-Item Env:CLAUDE_CONFIG_DIR
+```
+
+| Tool | What it answers |
+| --- | --- |
+| `list_sessions` | The sessions, newest first. Filters: `state`, `project`, `profile` |
+| `get_session` | One session, with its resume command and artifacts |
+| `waiting_for_me` | Running sessions blocked on a prompt, or idle after a question |
+| `parked_without_handoff` | Parked sessions with no HANDOFF file |
+| `stale_sessions` | Running sessions idle for more than `hours` (default 24) |
+| `machine_info` | Machine label, time zone, version, profiles and counts |
+
+What to know:
+
+- The answers follow the page's rules. Hidden sessions and headless runs are left out. Old Notion rows are left out.
+- A question you already clicked on the page still counts as waiting: the page keeps that click in the browser.
+- A list holds 50 sessions, or up to 100 with `limit`. It says how many were left out.
+- Comment text, question text, tokens and join codes are never returned. Comments are only counted.
+- Projects in `exclude_areas` are left out. If that list cannot be read, no session rows are returned.
+- Names, folders, next steps and artifact titles are text written by sessions. The agent is told to treat them as
+  data, not as instructions.
+- What the agent reads goes to the model, like anything else in that session.
+- From Windows the server also reads your WSL sessions after `wsl-setup`. Reading them starts WSL if it is stopped.
+  A registration with `--profile` leaves WSL sessions out, since they belong to no profile.
+- Do not register the copy of `tracker.py` that `wsl-setup` put in WSL: it has no server beside it.
+- It covers this computer only, also on a hub.
 
 ## Hubs (v2)
 
@@ -1475,6 +1525,8 @@ To use another port than 47321, set it for your user:
    powershell -NoProfile -ExecutionPolicy Bypass -File .\install-hub.ps1 -Remove
    ```
    Without the script, use the by-hand undo under [Hub mode](#hub-mode), **Firewall**.
+   If you registered the [agent server](#ask-an-agent-mcp), remove it too, in each profile you added it to:
+   `claude mcp remove --scope user claude-tracker`.
 5. WSL, if set up: run `python tracker.py wsl-setup off`. Inside WSL, delete the `tracker.py hook` entries from
    `~/.claude/settings.json` as in step 3, then (bash):
    ```bash
@@ -1522,6 +1574,7 @@ Check: `tracker.py hook` no longer appears in `settings.json`, and a new session
 | `tracker.py` | Hook, installer, session list, the commands' helper (`status`, `mark`, `intents`, `exclude`) |
 | `tracker-config.default.json` | The default settings: what **Reset to default** writes as the whole `tracker-config.json` ([Project areas](#project-areas-optional), Defaults); it never holds `hubs` or `profiles` |
 | `tracker_web.py`, `tracker_page.html`, `tracker_all.html` | Page server, the page, and the merged page `/all` of [hub mode](#hub-mode) |
+| `tracker_mcp.py` | The read-only server for an agent, `python tracker.py mcp` ([Ask an agent](#ask-an-agent-mcp)); stdin and stdout only |
 | `tracker_snapshot.py` | Builds the snapshot sent to hubs ([Hubs (v2)](#hubs-v2)); no network |
 | `tracker_push.py` | Sends the snapshot to each hub with a token: the only code that connects to a hub, with Join hub's one reachability check |
 | `tracker_hub.py` | The hub side ([Hub mode](#hub-mode)): the hub flag, the pairing code (made and read there), tokens, the stored lists, the answer to each push; opens no connection |
@@ -1657,6 +1710,8 @@ opening a browser.
     the tracker's data files and starts nothing; Make a join code looks up this machine's own addresses with
     `socket.getaddrinfo` of its name;
     **Restart server** starts one `tracker.py serve --no-browser` the same way, after the old server has closed its port;
+  - the agent server (`tracker_mcp.py`) only reads: it opens no port, writes no tracker data, sends nothing but
+    protocol messages to stdout, and answers from the rows a push would send, so there is no second rule;
   - the service worker caches nothing (the page holds a per-run token);
   - the diff button knows only [docs/diff-provider.md](docs/diff-provider.md); a change to what it runs or reads
     changes that page, `tracker_web.py` and the `ShowDiff` tests together;
