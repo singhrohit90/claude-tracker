@@ -848,7 +848,7 @@ class AsksFilter(unittest.TestCase):
           tick("waits", "❓ Asks you"); out.push([names(), ticked("waits")]);
           tick("machines", "office laptop"); out.push([names(), chipTexts("waits")]); tick("machines", "All");
           tick("waits", "❓ Asks you"); out.push([names(), ticked("waits")]); return [before, out]""")
-        self.assertEqual(r, [["❓ Asks you1"], [[["session a"], ["❓ Asks you"]], [[], ["❓ Asks you1"]],
+        self.assertEqual(r, [["❓ Asks you1"], [[["session a"], ["❓ Asks you"]], [[], ["❓ Asks you0"]],
                                                [["session a", "session b", "session c", "session d"], []]]])
 
     def test_keyboard_focus_stays_on_the_chip(self):
@@ -2015,8 +2015,9 @@ class SidebarLayout(CssCase):
         self.assertFalse(self.inside(self.by_id("toast"), "shell"))
         side = self.by_id("side")
         self.assertEqual((side["tag"], side["attrs"].get("aria-label")), ("nav", "Filters"))
-        self.assertEqual([e["text"] for e in self.elements if e["tag"] == "h1"], ["All machines"])
-        self.assertTrue(all(self.inside(e, "side") for e in self.elements if e["tag"] == "h1"))
+        self.assertEqual([(e["attrs"].get("id"), e["text"]) for e in self.elements if e["tag"] == "h1"],
+                         [("heading", "All machines")])
+        self.assertTrue(all(any(x["tag"] == "header" for x in e["up"]) for e in self.elements if e["tag"] == "h1"))
 
     def test_the_bulk_buttons_sit_under_the_views_boxes(self):
         ids = [e["attrs"]["id"] for e in self.elements if "id" in e["attrs"]]
@@ -2040,7 +2041,7 @@ class SidebarLayout(CssCase):
         self.assertTrue(self.inside(heads[0], "body"))
         controls = [e for e in self.elements if e["tag"] in ("input", "select", "button", "a", "textarea")
                     and heads[0] in e["up"]]
-        self.assertEqual([e["attrs"].get("id") for e in controls], ["expand", "q", "done", "theme"])
+        self.assertEqual([e["attrs"].get("id") for e in controls], ["expand", "q", "done", "theme", "settings"])
         expand = self.by_id("expand")
         self.assertEqual((expand["tag"], expand["attrs"].get("type"), expand["attrs"].get("class"), expand["text"]),
                          ("button", "button", "btn", "Expand all"))
@@ -2198,7 +2199,7 @@ class MediaRules(CssCase):
             for s in sels:
                 if cond is not None and s in ("main", "#main", "body", "html", ".list"):
                     self.assertEqual([p for p in decl if frame.match(p)], [], "%s in a width query" % s)
-        self.assertNotIn("max-width", rule_for(self.rules, "main"))
+        self.assertEqual(rule_for(self.rules, "main").get("max-width"), "1600px")   # as the main page's list
         self.assertEqual(rule_for(self.rules, "#main"), {})          # it would beat the `main` rule the budget reads
 
     def test_row_layout_rules_use_readable_selectors(self):

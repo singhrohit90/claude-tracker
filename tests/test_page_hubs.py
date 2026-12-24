@@ -656,6 +656,11 @@ class NoHubsGolden(unittest.TestCase):
         new["#main"], removed = drop_row_mute(new["#main"])
         self.assertGreater(removed, 0, "the row mute control is not on every session row exactly once")
         self.assertEqual(removed, session_rows(new["#main"]), "the row mute control is not on every session row exactly once")
+        # the machine's name in the top row, and "Waiting for me" dimmed at 0 as every option is
+        self.assertEqual(new.pop("#heading")["kids"], ["office laptop"] if v2 else [])
+        chip = new["#waits"]["kids"][0]
+        self.assertEqual(chip["cls"], "chip zero")
+        chip["cls"] = "chip"
         self.assertIn("#bkinfo", was)
         self.assertIn("#main", was)
         for k, v in was.items():
