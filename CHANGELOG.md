@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## v2.0.1 (2026-12-24)
 
 - Security: from the page, a new or changed profile folder must be inside your home folder.
   Before, another account on the same computer could add a folder of its own as a profile. Listed folders you do not
