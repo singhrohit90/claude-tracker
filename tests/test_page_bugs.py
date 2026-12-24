@@ -106,6 +106,38 @@ class OtherWindow(unittest.TestCase):
 
 
 @unittest.skipUnless(main.NODE, "node not installed")
+class HiddenView(unittest.TestCase):
+    def test_ticked_it_lists_only_the_hidden_rows_and_the_views_own_counts_stay(self):
+        r = main.run_page(r"""
+showSnap(snapOf({ groups: { running: [], notparked: [item("e1", { name: "ended" })],
+  done: [item("d1", { name: "closed", state: "done" })],
+  parked: [item("p1", { name: "kept", state: "parked" }), item("p2", { name: "away", state: "parked" })] } }));
+setPin(data.groups.parked[0], true); setHidden(data.groups.parked[1], true);
+const chips = id => box(id).children.filter(c => typeof c !== "string").map(c => c.textContent);
+const tick = id => { const i = [...box(id).walk()].find(e => e.tagName === "INPUT"); i.checked = !i.checked; i.onchange(); };
+const see = () => ({ names: allItems().map(i => i.name), counts: chips("counts"), pins: chips("pins"), hids: chips("hids") });
+const out = [see()]; tick("hids"); out.push(see()); tick("pins"); out.push(see().names); tick("pins"); tick("hids");
+out.push(see()); return out;""")
+        before, only, both, after = r
+        self.assertEqual(before["names"], ["kept", "ended"])
+        self.assertEqual(only["names"], ["away"])
+        self.assertEqual(both, [])                       # hidden and pinned: none
+        self.assertEqual(after, before)
+        self.assertEqual(only["counts"], ["All1", "Running0", "Parked1", "Ended without /park or /close0", "Done0"])
+        for seen in (before, only):
+            self.assertEqual((seen["pins"], seen["hids"]), (["\U0001F4CC Pinned1"], ["\U0001F648 Hidden1"]))
+
+    def test_a_ticked_old_notion_state_can_still_be_unticked_after_its_last_row_goes(self):
+        r = main.run_page(r"""
+const old = { kind: "legacy", name: "old row", cwd: "C:\\demo", id: "", artifacts: [], repos: [] };
+showSnap(snapOf({ legacy: [old] }));
+const chip = () => [...box("counts").walk()].filter(e => e.tagName === "LABEL" && e.textContent.startsWith("Old Notion"));
+const tick = () => { const i = [...chip()[0].walk()].find(e => e.tagName === "INPUT"); i.checked = !i.checked; i.onchange(); };
+tick(); showSnap(snapOf()); const out = [chip().map(c => c.textContent)]; tick(); out.push(chip().length); return out;""")
+        self.assertEqual(r, [["Old Notion rows0"], 0])
+
+
+@unittest.skipUnless(main.NODE, "node not installed")
 class FindById(unittest.TestCase):
     def test_the_start_of_an_id_or_of_an_earlier_one_finds_the_row(self):
         r = main.run_page(r"""

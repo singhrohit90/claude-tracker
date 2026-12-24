@@ -289,8 +289,8 @@ python tracker.py uninstall            # remove the hook and the session command
   **Last active** shows how long ago (default), the clock time, or both: click the column name, or choose in
   **⚙ Settings > Display > Last active** (saved in this browser). Past a day it always shows the date and time.
 - **Hide (🙈).** Point at a row and click the 🙈 after its name (or **🙈 Hide** in its details, shown when you click the row) to take it off the
-  list: it leaves the counts, the cost totals and **Expand all** too. Tick **🙈 Hidden** in the sidebar to show the
-  hidden rows, greyed, with 👁 to unhide one; **Unhide all** (in the **⋯** menu; asks first) shows them all again. Hidden rows are kept
+  list: it leaves the counts, the cost totals and **Expand all** too. Tick **🙈 Hidden** in the sidebar to list only
+  the hidden rows, greyed, with 👁 to unhide one; **Unhide all** (in the **⋯** menu; asks first) shows them all again. Hidden rows are kept
   in this browser, like pins, and the tick is not saved, so a reload hides them again. It only hides them on this
   screen: the page still receives them, the phone view and other browsers show them, and a hidden session that
   waits for you still counts in ✋ Waiting for me, is listed when that is ticked, and still notifies (mute it with
@@ -1222,8 +1222,8 @@ out as on the main page and starts with **All machines**.
   box is ticked, which starts unticked); under **Where** Windows and WSL (shown when a WSL row is listed); under
   **Machines** every machine, also one without rows; under **Profiles** the profile names (shown with two or more).
   Several boxes can be ticked. Under State, Where, Machines and Profiles a tick shows only what is ticked, and **All**
-  clears the ticks of its section. The numbers follow the other sections' ticks as on the main page. Under Views, "Pinned" and "Asks you" show only those rows, and "Hidden" also shows
-  the hidden rows, greyed.
+  clears the ticks of its section. The numbers follow the other sections' ticks as on the main page. Under Views, "Pinned", "Asks you" and "Hidden" show only
+  those rows (hidden ones greyed).
 - Above the list are **Expand all** (it reads **Collapse all** while every shown row is open), a search box for the
   session name, folder and ID (all of it or its first characters, also an ID from before `/clear`; **/** or
   **Ctrl+E** jumps to it, **Esc** clears it), the done box, a theme choice

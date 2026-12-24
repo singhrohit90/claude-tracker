@@ -325,8 +325,8 @@ function setPin(i,on){const ks=pinKeys(i);pins=pins.filter(x=>!ks.includes(x));i
  const was=onScreen();redraw();if(onScreen()!==was){movedAt=Date.now();needMove=true}   // rows moved under the pointer
  toast((on?"Pinned ":"Unpinned ")+(i.name||"row"))}
 // Hidden rows (🙈, owner's request 2026-12-12): kept in this browser (localStorage "hidden", row keys like pins).
-// A hidden row leaves the list, the counts, the totals and Expand all until "🙈 Hidden" is ticked (not saved:
-// a reload hides them again). It only hides on this screen; the data is still served to the page.
+// A hidden row leaves the list, the counts, the totals and Expand all. Ticking "🙈 Hidden" lists only the hidden
+// rows (not saved: a reload unticks it). It only hides on this screen; the data is still served to the page.
 let hidden=[],showHidden=false;function readHidden(v){try{const a=JSON.parse(v||"[]");hidden=Array.isArray(a)?a.filter(k=>typeof k==="string"):[]}catch(e){hidden=[]}}
 try{readHidden(localStorage.getItem("hidden"))}catch(e){}
 function saveHidden(){if(hidden.length>300)hidden=hidden.slice(-300);try{localStorage.setItem("hidden",JSON.stringify(hidden))}catch(e){}}
@@ -335,7 +335,7 @@ function setHidden(i,on){const ks=pinKeys(i);hidden=hidden.filter(x=>!ks.include
  const was=onScreen();redraw();if(onScreen()!==was){movedAt=Date.now();needMove=true}
  toast(on?"Hidden: "+(i.name||"row")+(showHidden?"":". Tick 🙈 Hidden to see it again"):"Shown again: "+(i.name||"row"))}
 function hidChip(n){const box=$("#hids");if(!box.firstChild){const ch=el("label","chip"),c=el("input");c.type="checkbox";
-  ch.title="Show the rows you hid (🙈), greyed. Hide a row with the 🙈 after its name, or Hide in its details";c.onchange=()=>{showHidden=c.checked;redraw()};
+  ch.title="Show only the rows you hid (🙈). Hide a row with the 🙈 after its name, or Hide in its details";c.onchange=()=>{showHidden=c.checked;redraw()};
   ch.append(c,"🙈 Hidden",el("b",null,0));const u=el("button","btn","Unhide all");u.id="unhideall";
   u.title="Show every hidden row again (the list of hidden rows is kept in this browser only)";
   u.onclick=()=>{if(!confirm("Show all "+hidden.length+" hidden rows again?"))return;hidden=[];showHidden=false;saveHidden();redraw()};box.append(ch);$("#viewbtns").append(u)}
@@ -790,12 +790,15 @@ function chips(box,sel,opts){const total=opts.reduce((n,o)=>n+o[2],0);
  if(focus!=null){const c=[...box.querySelectorAll("input")].find(c=>c.dataset.k===focus);if(c)c.focus()}}
 function match(i){if(!inArea(i)||!inViews(i))return false;const q=$("#q").value.trim().toLowerCase();return!q||((i.name||"")+" "+(i.cwd||"")+" "+(i.comments||[]).map(x=>x.text).join(" ")).toLowerCase().includes(q)||
  idsOf(i).some(x=>x.toLowerCase().startsWith(q))}
-// every: hidden rows too, for the counts of rows that are not listed
+// Hidden ticked: only the hidden rows. Not ticked: the others, and a hidden one that waits for you while "Waiting
+// for me" is ticked.
+function notHiddenAway(i){return showHidden?isHidden(i):!isHidden(i)||onlyWaiting&&isWaiting(i)}
+// every: all rows, whatever Hidden says, for the views' own counts and which filters there are
 function sets(every){const showDone=$("#done").checked;return GROUPS.filter(g=>g[0]!=="done"||showDone).map(g=>{
  const items=g[0]==="legacy"?data.legacy:g[0]==="batch"?data.batch:g[0]!=="running"?data.groups[g[0]].filter(i=>!held(i)):
   [...data.groups.running,...Object.values(data.groups).flat().filter(held).map(i=>({...i,state:"running"}))];
- return[g,(every?[...items]:[...items].filter(i=>showHidden||!isHidden(i)||onlyWaiting&&isWaiting(i))).sort((a,b)=>isPinned(b)-isPinned(a)||(g[0]==="running"?isWaiting(b)-isWaiting(a):0))]})
- .filter(([g,items])=>(g[0]!=="batch"&&g[0]!=="legacy")||items.length)}
+ return[g,(every?[...items]:[...items].filter(notHiddenAway)).sort((a,b)=>isPinned(b)-isPinned(a)||(g[0]==="running"?isWaiting(b)-isWaiting(a):0))]})
+ .filter(([g,items])=>(g[0]!=="batch"&&g[0]!=="legacy")||items.length||only.has(g[0]))}
 function render(){if(!data)return;stale=false;const fa=document.activeElement,fr=fa&&fa.closest&&fa.closest("#main .row[data-k]"),
   fk=fr&&fa.matches(":focus-visible")?[fr.dataset.k,[...fr.querySelectorAll("button")].indexOf(fa)]:null;queueMicrotask(()=>{if(!fk)return;
   const r=document.querySelector(`#main .row[data-k="${CSS.escape(fk[0])}"]`),b=r&&r.querySelectorAll("button")[fk[1]];if(b)b.focus({preventScroll:true})});
@@ -813,10 +816,10 @@ function render(){if(!data)return;stale=false;const fa=document.activeElement,fr
  const last=shown.filter(([g])=>g[0]==="done");
  chips($("#counts"),only,[...shown.filter(([g])=>g[0]!=="done"),...last].map(([g,items])=>[g[0],g[1],items.filter(i=>inArea(i)&&inViews(i)).length]));
  if(!last.length){const r=el("span","chip room"),c=el("input");c.type="checkbox";c.disabled=true;
-  r.append(c,"Done",el("b",null,data.groups.done.filter(i=>inArea(i)&&inViews(i)).length));$("#counts").append(r)}
+  r.append(c,"Done",el("b",null,data.groups.done.filter(i=>notHiddenAway(i)&&inArea(i)&&inViews(i)).length));$("#counts").append(r)}
  // Which boxes and options there are follows every listed row, never the other ticks, and a tick that is no longer
  // offered goes before anything is counted.
- const hasWsl=data.wsl||shown.some(([g,items])=>items.some(i=>env(i)==="wsl"));if(!hasWsl)onlyEnv.clear();
+ const hasWsl=data.wsl||sets(true).some(([g,items])=>items.some(i=>env(i)==="wsl"));if(!hasWsl)onlyEnv.clear();
  // Areas of an environment not chosen stay in place, dimmed (owner's request): the layout does not jump.
  const areas=hasWsl?AREAS:AREAS.filter(a=>a[3]!=="wsl"),offEnv=a=>onlyEnv.size>0&&!onlyEnv.has(a[3]);for(const k of[...onlyArea])if(!areas.some(a=>a[0]===k&&!offEnv(a)))onlyArea.delete(k);
  const counted=skip=>shown.flatMap(([g,items])=>inGroup(g[0])?items.filter(i=>inArea(i,skip)&&(skip==="view"||inViews(i))):[]);
@@ -825,7 +828,7 @@ function render(){if(!data)return;stale=false;const fa=document.activeElement,fr
  {const mo=machOpts(data,counted("mach"));if(mo.length)chips($("#machines"),onlyMachine,mo);else{onlyMachine.clear();$("#machines").replaceChildren()}}
  {const po=profOpts(data,counted("prof"));if(po.length)chips($("#profiles"),onlyProfile,po);else{onlyProfile.clear();$("#profiles").replaceChildren()}}
  {const rows=counted("area");chips($("#areas"),onlyArea,areas.map(a=>[a[0],a[1],rows.filter(i=>area(i)===a[0]).length,a[3],offEnv(a)]))}
- pinChip(counted("view").filter(isPinned).length);
+ pinChip(sets(true).flatMap(([g,items])=>inGroup(g[0])?items.filter(i=>isPinned(i)&&!isHidden(i)&&inArea(i)):[]).length);
  hidChip(sets(true).flatMap(([g,items])=>inGroup(g[0])?items.filter(i=>isHidden(i)&&inArea(i)):[]).length);
  if(AREAS.length===OTHERS.length){const h=el("span","small");h.textContent="Group by project: python tracker.py areas --suggest";
   h.title="Proposes project areas from your past sessions (README, Project areas)";$("#areas").append(h)}

@@ -1524,15 +1524,23 @@ class HideRows(unittest.TestCase):
           const shown = [names(), classes(), marks("hidebtn")]; await click(hideBtn(0));
           const back = [names(), classes(), stored("all-hidden")]; tick("hids", "\U0001F648 Hidden");
           return [no || null, shown, back, names()]""")
-        every, plain = ["session a", "session b", "session c"], "row parked"
-        hide = ["\U0001f648", "Hide", None]
-        self.assertEqual(r, [None, [every, [plain + " hid", plain, plain], [["\U0001f441", "Unhide", None], hide, hide]],
-                             [every, [plain] * 3, []], every])
+        every = ["session a", "session b", "session c"]
+        # ticked, only the hidden row is listed (#62); unhidden there, it leaves that list
+        self.assertEqual(r, [None, [["session a"], ["row parked hid"], [["\U0001f441", "Unhide", None]]],
+                             [[], [], []], every])
+
+    def test_hidden_ticked_leaves_the_views_own_counts(self):
+        r = run6("""give(LIST()); await load(); await click(hideBtn(0)); const before = see();
+          tick("hids", "\U0001F648 Hidden"); return [before, see()]""")
+        before, only = r
+        self.assertEqual(only["names"], ["session a"])
+        self.assertEqual((only["pins"], only["waits"], only["hids"]), (before["pins"], before["waits"], before["hids"]))
+        self.assertEqual(only["counts"], counted(1, 0, 1, 0, 0))
 
     def test_hide_and_unhide_in_the_details(self):
         r = run6("""give(LIST()); await load(); const text = () => detailBtn(1) && detailBtn(1).textContent, out = [text()];
-          await click(detailBtn(1)); out.push(names()); tick("hids", "\U0001F648 Hidden"); out.push(text());
-          await click(detailBtn(1)); tick("hids", "\U0001F648 Hidden"); out.push(names()); return out""")
+          await click(detailBtn(1)); out.push(names()); tick("hids", "\U0001F648 Hidden"); out.push(detailBtn(0).textContent);
+          await click(detailBtn(0)); tick("hids", "\U0001F648 Hidden"); out.push(names()); return out""")
         self.assertEqual(r, ["\U0001f648 Hide", ["session a", "session c"], "\U0001f441 Unhide",
                              ["session a", "session b", "session c"]])
 
@@ -1544,7 +1552,7 @@ class HideRows(unittest.TestCase):
           confirm = q => { asked.push(q); return true; }; await click(b);
           return [at, asked, kept, names().length, stored("all-hidden"), ticked("hids"), b.hidden]""")
         ask = "Show all 2 hidden rows again?"
-        self.assertEqual(r, [[True, False], [ask, ask], [3, 2, ["\U0001f648 Hidden"]], 3, [], [], True])
+        self.assertEqual(r, [[True, False], [ask, ask], [2, 2, ["\U0001f648 Hidden"]], 3, [], [], True])
 
     def test_the_choice_survives_a_reload(self):
         kept = run6("give(LIST()); await load(); await click(hideBtn(0)); return localStorage.entries()")

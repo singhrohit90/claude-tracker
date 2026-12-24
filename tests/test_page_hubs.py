@@ -661,6 +661,11 @@ class NoHubsGolden(unittest.TestCase):
         chip = new["#waits"]["kids"][0]
         self.assertEqual(chip["cls"], "chip zero")
         chip["cls"] = "chip"
+        # the Hidden tick lists only the hidden rows (#62), and its tooltip says so
+        hid = new["#hids"]["kids"][0]
+        self.assertEqual(hid["title"], "Show only the rows you hid (\U0001F648). Hide a row with the \U0001F648 after "
+                                       "its name, or Hide in its details")
+        hid["title"] = was["#hids"]["kids"][0]["title"]
         self.assertIn("#bkinfo", was)
         self.assertIn("#main", was)
         for k, v in was.items():
