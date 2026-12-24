@@ -640,7 +640,7 @@ class JoinCodeRules(Home):
                     th.accept_code(code, now=NOW)[1], th.accept_code(line, now=NOW)[1],
                     th.make_join_code(["office-laptop"], PORT, "a\tb", now=NOW)[1],
                     th.make_join_code(["office-laptop"], PORT, made["label"] or "x" * 25, now=NOW)[1]]
-        for args in ((["a b"], PORT, tok), (["office-laptop"], 0, tok), (["office-laptop"], PORT, tok[:-1])):
+        for args in ((["a b"], PORT, tok), (["office-laptop"], 0, tok), (["office-laptop"], PORT, tok[:42])):
             with self.assertRaises(ValueError) as ctx:
                 th.make_join_line(*args)
             problems.append(str(ctx.exception))

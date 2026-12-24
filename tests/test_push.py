@@ -123,6 +123,12 @@ class FakeHub:
                     body = json.loads(raw.decode("utf-8")) if raw else None
                 except ValueError:
                     body = None
+                if self.path == "/api/prove":   # as a hub from before proofs answers a sender on the network
+                    self.send_response(403)
+                    self.send_header("Content-Length", "21")
+                    self.end_headers()
+                    self.wfile.write(b'{"error":"forbidden"}')
+                    return
                 with hub.cond:
                     hub.arrived += 1
                     hub.cond.notify_all()
@@ -702,7 +708,9 @@ class PostTransport(PushCase):
     def test_answer_cap(self):
         stub = _StubAnswer()
         with unittest.mock.patch.object(urllib.request.OpenerDirector, "open",
-                                        unittest.mock.Mock(return_value=stub)):
+                                        unittest.mock.Mock(return_value=stub)), \
+                unittest.mock.patch.object(tp, "_open", return_value=(unittest.mock.Mock(), "")), \
+                unittest.mock.patch.object(tp, "_challenge", return_value="old"):   # an older hub: the plain send
             self.assertEqual(tp.post("http://127.0.0.1:1", TOKEN1, {"a": 1}), (200, None, ""))
         self.assertTrue(stub.asked)
         self.assertTrue(all(0 <= n <= 65536 for n in stub.asked), stub.asked)

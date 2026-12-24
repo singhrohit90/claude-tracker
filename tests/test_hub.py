@@ -136,7 +136,7 @@ class Tracer(Isolated):
         before = api("hub_mode", None)()
         token, problem = api("add_machine", (None, "tracker_hub.add_machine is missing"))("office laptop")
         self.assertEqual(problem, "")
-        self.assertRegex(token, SECRET_43)
+        self.assertRegex(token, "^" + tp.PROOF_TOKEN + SECRET_43[1:])
         self.assertIs(before, False)
         self.assertIs(th.hub_mode(), True)
 

@@ -35,7 +35,7 @@ USAGE = ("usage: python tracker.py hub-serve [--add-machine <label> | --remove-m
          "--viewer-key [--new]]")
 UTC_ISO = re.compile(r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\+00:00$")
 HEX64 = re.compile(r"[0-9a-f]{64}")
-TOKEN_RE = re.compile(r"^[A-Za-z0-9_-]{43}$")
+TOKEN_RE = re.compile(r"^(ctp1_)?[A-Za-z0-9_-]{43}$")   # ctp1_: a join token of a hub that proves itself
 SENDER_LINE = re.compile(r"^python tracker\.py hub --add http://office-laptop:47999 --token (\S+)$", re.M)
 # The D-12 line `hub-serve --add-machine` prints (plan 04-02): the Windows one names the script, the other one the port
 FIREWALL_WINDOWS = "Firewall: run .\\install-hub.ps1 in PowerShell as administrator (once)"

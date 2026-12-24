@@ -952,7 +952,28 @@ the move is kept as `tracker-config.json.bak-<time>` and as `tracker-config.json
 - A token is 1 to 512 visible ASCII characters with no spaces. There is one token per machine per hub, so the hub
   can revoke one laptop at a time. It is shown as `****` plus its last 4 characters (only `****` when it is shorter
   than 8 characters), never whole.
-- An `http://` hub gets the token and your session list unencrypted: use `https://` or a network you trust.
+- An `http://` hub gets the token and your session list unencrypted: use `https://` or a network you trust. Neither
+  is sent before the hub has proved itself (below).
+
+**The hub proves itself.** A hub's name or address can point somewhere else later (an old DNS record, an address a
+VPN hands to another computer). So before each send, this machine asks the answerer to prove that it holds this
+pairing: it sends a fresh random number, and the hub answers with a signature (HMAC) over it, keyed on the SHA-256 of
+the token, which only the two of them can make. The token and the list follow only after a correct answer, on the same
+connection. There is no new code to type, and the proof does not depend on the address, so the same hub reached over
+VPN, the office network or an IP address still proves itself.
+- Anything else answering there gets neither the token nor the list: the hub's status line says `not your hub`.
+- A join code made by an updated hub is accepted only by a hub that proves itself.
+- **Update the hub first, then each sending laptop.** With only one of the two updated, sending works as before and is
+  not protected yet. A sender updated before its hub still gets protected by itself once the hub is updated.
+- Once a hub has proved a pairing to this machine (or the pairing was made with an updated hub), an answer without proof
+  is never accepted for it again. `hub_proven` in `tracker-machine.json` remembers this; it holds no token.
+- **If you put an older tracker back on the hub**, the sender says `not your hub (it gave no proof) ...`. To accept it:
+  on the sender press **Leave hub**, on the hub **Remove** the laptop's old entry, then join again. The new pairing
+  starts without the memory of the proof.
+- A token made before this version is still sent without proof to an answerer that replies exactly as an older hub does,
+  until your hub has proved that pairing once. Join again after updating both if you want a token that never is.
+- Limits: the list still travels unencrypted over `http://`, so someone who can watch the network can read it and the
+  token. A machine that relays the question to your real hub while posing as it would pass the proof.
 
 **What is sent, and when.** Once when the page server starts, then whenever the list changed (checked every 30 s),
 and a small heartbeat every 5 minutes otherwise. **Sync now** at the bottom of the sidebar sends at once and shows
@@ -970,7 +991,12 @@ shows `busy: another send to this hub is still running`. Next to Sync now is one
 token, or the full list to a hub that has not accepted one since the page server started, or that answers 409. Like
 Sync now it answers within 12 s. For 10 s it shows one line per hub, with that hub's last contact when there is one:
 - `reachable, token ok`;
-- `token refused (HTTP 401)`: the hub does not know this token;
+- `not your hub: it could not prove it, so nothing was sent`: something else answers at the hub's address;
+- `not your hub (it gave no proof), so nothing was sent; ...`: the answerer is an older tracker or poses as one
+  (see "The hub proves itself");
+- `not your hub, or the hub no longer lists this machine (HTTP 401): nothing was sent`: an updated tracker answers and
+  does not hold this pairing: another hub, a machine you removed, or a pairing code the hub has not accepted yet;
+- `token refused (HTTP 401)`: an older hub does not know this token;
 - `token refused (HTTP 403)`: the token is bound to another machine;
 - `refused (HTTP 403): the hub still lists this machine, Remove its old entry on the hub first`: this machine joined
   again with a new token; **Remove** the old entry in the hub's Hub setup;
@@ -1186,7 +1212,8 @@ same token from another machine is refused with HTTP 403 (`token bound to anothe
 as `token refused (HTTP 403)`. A laptop that got a new machine id must be removed and added again. A laptop that joins
 again with a new token while its old entry is still listed is refused too, until you **Remove** the old entry.
 
-**What other machines can reach.** Only `POST /api/push`, with a machine's token, and `GET /all` and `GET /api/all`,
+**What other machines can reach.** Only `POST /api/push`, with a machine's token, `POST /api/prove` (a sender asks
+the hub to prove it holds their pairing; it answers only for a token it knows), and `GET /all` and `GET /api/all`,
 with the viewer key. Everything else answers them 403: the main page, its session list `/api/sessions`, and every
 button's action. On the hub itself the pages at `http://127.0.0.1:47321` work as before. On the hub, only
 `http://127.0.0.1:47321/all` needs no key: `http://office-laptop:47321/all` opened on the hub itself is a network

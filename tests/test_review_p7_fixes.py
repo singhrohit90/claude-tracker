@@ -39,6 +39,12 @@ class StalledHub:
 
             def do_POST(self):
                 raw = self.rfile.read(int(self.headers.get("Content-Length") or 0))
+                if self.path == "/api/prove":   # as a hub from before proofs answers a sender on the network
+                    self.send_response(403)
+                    self.send_header("Content-Length", "21")
+                    self.end_headers()
+                    self.wfile.write(b'{"error":"forbidden"}')
+                    return
                 if self.headers.get("Authorization") == "Bearer " + token:
                     hub.got.append(json.loads(raw.decode("utf-8")))
                     hub.release.wait(20)
@@ -139,6 +145,12 @@ class Hub:
                     return
                 data += chunk
             head, body = data.split(b"\r\n\r\n", 1)
+            if head.startswith(b"POST /api/prove "):   # as a hub from before proofs answers a sender on the network
+                while len(body) < int(head.lower().split(b"content-length:")[1].split(b"\r\n")[0]):
+                    body += conn.recv(65536)
+                conn.sendall(b'HTTP/1.1 403 Forbidden\r\nContent-Length: 21\r\nConnection: close\r\n\r\n'
+                             b'{"error":"forbidden"}')
+                return
             headers = {}
             for line in head.split(b"\r\n")[1:]:
                 name, value = line.split(b":", 1)
@@ -173,6 +185,11 @@ class Hub:
 
 class DroppedSend(unittest.TestCase):
     """tracker_push.post() against a real server that takes the request and drops the connection."""
+
+    def setUp(self):   # post() asks the machine file about earlier proofs: never read this computer's own
+        p = unittest.mock.patch.object(tracker, "hub_proven", return_value=False)
+        p.start()
+        self.addCleanup(p.stop)
 
     def send(self, act, scheme="http"):
         token = join.tok()

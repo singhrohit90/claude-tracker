@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Security: a hub now proves it holds the pairing before a laptop sends its token or session list. Before, both went to
+  whatever answered at the hub's saved name or address. No new code to type: existing pairings keep working. **Update
+  the hub first, then each sending laptop**; a link is protected once both are updated (README "The hub proves
+  itself").
+- A sender says `not your hub` when the answerer cannot prove itself, and sends it nothing.
 - New: `python tracker.py mcp`, a read-only MCP server, so Claude Code can answer "what is waiting for me?" or "what
   did I park without a handoff?" for this computer. Nothing is registered until you run the `claude mcp add` line
   (README "Ask an agent (MCP)"). It never returns comment or question text, and leaves out `exclude_areas` projects.

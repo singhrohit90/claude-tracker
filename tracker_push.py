@@ -4,7 +4,12 @@ This is the only module of the tracker that opens a connection to another comput
 snapshot to each hub in the hub list that has a token on this machine, and to nothing else: a hub without a token
 gets nothing, and with no tokened hub no push thread starts and no snapshot leaves. Besides the pushes, probe_hub
 (Join hub's reachability check) sends one POST with a throwaway token and the body {} to the address the owner typed.
-post() is the one function that connects; it uses urllib only, connects directly (no proxy) and follows no redirect. A hub that answers a heartbeat
+post() is how every send leaves; it connects directly (no proxy) and follows no redirect. Before the token or any
+snapshot goes out, post() asks the answerer to prove that it holds this pairing (POST /api/prove with a fresh nonce,
+answered with an HMAC keyed on the token's SHA-256), and sends on the same TCP connection, so both reach one peer.
+Only a pairing that never saw a proof, with a token from before proofs, still falls back to a plain send, and only to
+an answerer that replies as an older hub does. hub_proves asks the same question and sends nothing after it (Join
+hub, to tell a hub that does proofs from an older one). A hub that answers a heartbeat
 with 409 has an old or no snapshot of this machine, so the next send to it is a full push. check_now
 (Check connection) sends, on demand, a heartbeat or a full push to each tokened hub and reports one line per hub;
 it sends to nothing else.
@@ -15,12 +20,14 @@ are injectable for tests; the constants below are read at call time, so tests pa
 """
 import datetime
 import hashlib
+import hmac
 import http.client
 import json
 import secrets
 import threading
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 
 import tracker as t
@@ -32,6 +39,15 @@ PROBE_TIMEOUT = 5        # seconds Join hub's reachability check waits for the h
 SYNC_WAIT = 12           # seconds Sync now answers within, counted from the call, the build included
 PUSH_JOIN = 15           # seconds a restart waits for the push thread and its sends
 PUSH_PATH = "/api/push"
+PROOF_PATH = "/api/prove"
+# A token that starts with this was made by, or for, a hub that can prove itself: it is never sent without a proof.
+PROOF_TOKEN = "ctp1_"
+PROOF_MAX = 1000         # bytes of a proof request, and of its answer, at most
+NOT_HUB = "not your hub: it could not prove it, so nothing was sent"
+NO_PROOF = ("not your hub (it gave no proof), so nothing was sent; if your hub runs an older tracker again, "
+            "Leave hub and join it again")
+UNKNOWN_HUB = "not your hub, or the hub no longer lists this machine (HTTP 401): nothing was sent"
+_proven = set()          # (machine file, fingerprint) of proofs whose mark could not be written
 
 _SENT = "sent, no answer: "   # starts post()'s detail when the request left and no whole answer came back
 _ANSWER_MAX = 65536      # bytes of a hub's answer read at most
@@ -82,9 +98,119 @@ def _refusal_line(e):
         return None
 
 
-def post(url, token, body, timeout=None):
-    """POST body as JSON to url + PUSH_PATH with 'Authorization: Bearer <token>'. Returns (status, error, detail):
-    (2xx, None, "") on success; never raises. The token never appears in error or detail."""
+# ---------------------------------------------------------------- the hub proves itself
+
+def proof_key(token):
+    """The HMAC key of a pairing: the SHA-256 of the token, which is all the hub stores. Never sent."""
+    return hashlib.sha256(token.encode("utf-8")).digest()
+
+
+def _mac(key, label, nonce=""):
+    return hmac.new(key, f"claude-tracker {label} 1\n{nonce}".encode("utf-8"), hashlib.sha256).hexdigest()
+
+
+def sender_tag(key, nonce):
+    """Tells the hub which pairing is asking, without naming the token or its hash."""
+    return _mac(key, "sender", nonce)
+
+
+def hub_proof(key, nonce):
+    """The hub's answer. Another label than sender_tag, so a request cannot be echoed back as its own proof."""
+    return _mac(key, "hub", nonce)
+
+
+def _open(url, timeout):
+    """(connection, path prefix) to url, connected, and never reconnecting by itself: what is asked and what is then
+    sent reach the same peer."""
+    parts = urllib.parse.urlsplit(url)
+    cls = http.client.HTTPSConnection if parts.scheme == "https" else http.client.HTTPConnection
+    conn = cls(parts.netloc, timeout=timeout)
+    conn.connect()
+    conn.auto_open = 0
+    return conn, parts.path
+
+
+def _challenge(conn, prefix, key):
+    """Ask for a proof: "proven", "unknown" (a hub that does proofs but not this pairing's), "old" (answers as a hub
+    from before proofs), "busy" (a closing hub) or "wrong" (anything else)."""
+    nonce = secrets.token_hex(32)
+    data = json.dumps({"nonce": nonce, "tag": sender_tag(key, nonce)}).encode("ascii")
+    conn.request("POST", prefix + PROOF_PATH, data, {"Content-Type": "application/json", "User-Agent": "claude-tracker"})
+    answer = conn.getresponse()
+    raw = answer.read(PROOF_MAX + 1)
+    if answer.status == 401:
+        return "unknown"
+    if answer.status == 503:
+        return "busy"
+    try:
+        obj = json.loads(raw.decode("utf-8")) if len(raw) <= PROOF_MAX else None
+    except (ValueError, RecursionError):
+        obj = None
+    if not isinstance(obj, dict):
+        return "wrong"
+    if answer.status == 403 and obj == {"error": "forbidden"}:
+        return "old"
+    proof = obj.get("proof")
+    if (answer.status == 200 and isinstance(proof, str)
+            and hmac.compare_digest(proof.encode("utf-8", "replace"), hub_proof(key, nonce).encode("ascii"))):
+        return "proven"
+    return "wrong"
+
+
+def hub_proves(url, token=None, timeout=None):
+    """Does the answerer at url do proofs? With a token: does it prove that pairing? Without: does it refuse a random
+    one as a hub that does proofs would. Sends no token and no data. Never raises."""
+    conn = None
+    try:
+        conn, prefix = _open(url, PROBE_TIMEOUT if timeout is None else timeout)
+        answer = _challenge(conn, prefix, proof_key(token or secrets.token_urlsafe(32)))
+        return answer == ("proven" if token else "unknown")
+    except Exception:
+        return False
+    finally:
+        if conn is not None:
+            conn.close()
+
+
+def _fingerprint(key):
+    return _mac(key, "proven")
+
+
+def _has_proven(key):
+    fp = _fingerprint(key)
+    return (t.machine_path(), fp) in _proven or t.hub_proven(fp)
+
+
+def _remember_proof(key):
+    fp = _fingerprint(key)
+    if not _has_proven(key):
+        problem = t.set_hub_proven(fp)
+        if problem:
+            _proven.add((t.machine_path(), fp))
+            t.log(f"push: the hub's proof could not be saved: {problem}")
+
+
+# ---------------------------------------------------------------- sending
+
+def _headers(token):
+    return {"Authorization": "Bearer " + token, "Content-Type": "application/json; charset=utf-8",
+            "User-Agent": "claude-tracker"}
+
+
+def _refused(code, answer):
+    """The error text of an answer that is not 2xx. answer: what a 403's body is read from."""
+    error = f"token refused (HTTP {code})" if code in (401, 403) else f"HTTP {code}"
+    if code == 403:
+        error = _refusal_line(answer) or error
+    return error
+
+
+def post(url, token, body, timeout=None, prove=True):
+    """POST body as JSON to url + PUSH_PATH with 'Authorization: Bearer <token>', after url has proved it holds this
+    pairing. Returns (status, error, detail): (2xx, None, "") on success; never raises. The token never appears in
+    error or detail. An answerer that gives no proof gets neither the token nor the body (the one exception: a token
+    and pairing from before proofs, answered as an older hub answers). prove=False asks for none: only for
+    probe_hub, whose token is made up and whose body is {}."""
     if not isinstance(url, str) or not (url.startswith("http://") or url.startswith("https://")):
         return None, "not an http address", ""
     if not _token_ok(token):
@@ -93,13 +219,48 @@ def post(url, token, body, timeout=None):
         data = json.dumps(body, ensure_ascii=False, separators=(",", ":"), allow_nan=False).encode("utf-8")
     except (ValueError, TypeError) as e:
         return None, "snapshot not sendable", _scrub(repr(e), token)
+    timeout = REQUEST_TIMEOUT if timeout is None else timeout
+    if not prove:
+        return _send_bearer(url, token, data, timeout)
+    conn = None
     try:
-        req = urllib.request.Request(url + PUSH_PATH, data=data, method="POST", headers={
-            "Authorization": "Bearer " + token,
-            "Content-Type": "application/json; charset=utf-8",
-            "User-Agent": "claude-tracker"})
+        key = proof_key(token)
+        conn, prefix = _open(url, timeout)
+        who = _challenge(conn, prefix, key)
+        if who == "proven":
+            _remember_proof(key)
+            conn.request("POST", prefix + PUSH_PATH, data, dict(_headers(token), Connection="close"))
+            try:
+                answer = conn.getresponse()
+                status = answer.status
+                if 200 <= status < 300:
+                    answer.read(_ANSWER_MAX)
+                    return status, None, ""
+                return status, _refused(status, answer), f"HTTP {status}"
+            except (OSError, http.client.HTTPException) as e:
+                return None, "not reachable", _SENT + _scrub(repr(e), token)
+        if who == "unknown":
+            return 401, UNKNOWN_HUB, ""
+        if who == "busy":
+            return 503, "HTTP 503", ""
+        if who != "old":
+            return None, NOT_HUB, ""
+        if token.startswith(PROOF_TOKEN) or _has_proven(key):
+            return None, NO_PROOF, ""
+    except Exception as e:   # not sent whole: asking for the proof, or writing the push after it, failed
+        return None, "not reachable", _scrub(repr(e), token)
+    finally:
+        if conn is not None:
+            conn.close()
+    return _send_bearer(url, token, data, timeout)
+
+
+def _send_bearer(url, token, data, timeout):
+    """The plain send, no proof asked: only post() calls it."""
+    try:
+        req = urllib.request.Request(url + PUSH_PATH, data=data, method="POST", headers=_headers(token))
         opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), _NoRedirect())
-        answer = opener.open(req, timeout=REQUEST_TIMEOUT if timeout is None else timeout)
+        answer = opener.open(req, timeout=timeout)
         try:
             status = answer.status
             answer.read(_ANSWER_MAX)
@@ -110,9 +271,7 @@ def post(url, token, body, timeout=None):
         return status, f"HTTP {status}", ""
     except urllib.error.HTTPError as e:
         code = e.code
-        error = f"token refused (HTTP {code})" if code in (401, 403) else f"HTTP {code}"
-        if code == 403:
-            error = _refusal_line(e) or error
+        error = _refused(code, e)
         try:
             e.close()
         except Exception:
@@ -630,14 +789,15 @@ def hub_status(state, hubs):
 
 def probe_hub(url, timeout=None):
     """Join hub's reachability check (D-11): (ok, line) for the hub address the owner typed. One POST to url +
-    PUSH_PATH through post() (no proxy, no redirect, the answer read capped) with a throwaway token, made per call and
+    PUSH_PATH (no proof asked: nothing secret is in it; no proxy, no redirect, the answer read capped) with a throwaway token, made per call and
     never stored, and the body {}: no machine data leaves this computer. A tracker hub refuses an unknown token with
     401 before it reads the body, so only 401 is (True, "reachable"); a tracker that is not in hub mode does not
     listen on the network. The lines: "reachable", "not reachable" (no answer, a timeout, not an http address) and
     "answers HTTP <code>, not as a tracker hub" (any other HTTP answer). Never raises, logs nothing, writes no file;
     the line never holds the token."""
     try:
-        status, _, _ = post(url, secrets.token_urlsafe(32), {}, PROBE_TIMEOUT if timeout is None else timeout)
+        status, _, _ = post(url, secrets.token_urlsafe(32), {}, PROBE_TIMEOUT if timeout is None else timeout,
+                            prove=False)
         if status == 401:
             return True, "reachable"
         if isinstance(status, int):
