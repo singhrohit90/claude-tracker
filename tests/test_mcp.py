@@ -693,16 +693,21 @@ class WithWsl(Home):
             self.assertIsNone(m._registration(args), args)
 
     def test_over_the_wire(self):
-        msg = [{"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "list_sessions"}}]
+        data = "".join(json.dumps({"jsonrpc": "2.0", "id": n, "method": "tools/call", "params": {"name": name}}) + "\n"
+                       for n, name in enumerate(("list_sessions", "waiting_for_me"), 1)).encode()
         env = dict(os.environ, TRACKER_HOME=self.tmp)
-        totals = []
+        before = Subprocess.tree(self)   # the stand-in WSL folder is inside it
+        got = []
         for args in (["--profile", "personal"], ["--profile", "personal", "--wsl"]):
-            r = subprocess.run([sys.executable, os.path.join(ROOT, "tracker.py"), "mcp", *args],
-                               input=(json.dumps(msg[0]) + "\n").encode(), capture_output=True, env=env, timeout=120)
-            text = json.loads(r.stdout)["result"]["content"][0]["text"]
-            self.assertNotIn("SECRET", text)
-            totals.append(sum(s["environment"] == "wsl" for s in json.loads(text)["sessions"]))
-        self.assertEqual(totals, [0, 2])
+            r = subprocess.run([sys.executable, os.path.join(ROOT, "tracker.py"), "mcp", *args], input=data,
+                               capture_output=True, env=env, timeout=120)
+            self.assertNotIn(b"SECRET", r.stdout)
+            listed, waiting = (json.loads(json.loads(x)["result"]["content"][0]["text"])["sessions"]
+                               for x in r.stdout.splitlines())
+            got.append((sum(s["environment"] == "wsl" for s in listed),
+                        [(s["id"], s["waiting_for_me"]) for s in waiting]))
+        self.assertEqual(got, [(0, []), (2, [("dddddddd-3", "blocked")])])
+        self.assertEqual(Subprocess.tree(self), before)
 
 
 class WslRows(Home):
