@@ -280,14 +280,19 @@ _push_wsl = {}               # D-35: {"groups": {group: [WSL snapshot items]}} o
 _push_wsl_lock = threading.Lock()   # taken only by push_doc (never by snapshot(), hub_status or a request)
 
 
-def _push_snap(cfg, keep=True):
+def _push_snap(cfg, keep=True, wsl=None):
     """The snapshot a push is made from, with the areas and "ignore" of cfg (the send's own read, not snapshot()'s).
-    keep=False, for this machine's own rows on /all: without the WSL rows kept for the push, which are neither read nor changed."""
-    fresh = time.time() - _page_wsl[0] < PAGE_WSL_FRESH
+    keep=False, for this machine's own rows on /all: without the WSL rows kept for the push, which are neither read nor changed.
+    wsl: read WSL now or not (the MCP server); None: by the push's D-35 rule. Each item also gets "live", its status
+    and since when (tracker.live_status), which no sender keeps."""
+    fresh = time.time() - _page_wsl[0] < PAGE_WSL_FRESH if wsl is None else wsl
     snap = snapshot(False, wsl=fresh, local=False)
-    asking = ts.asking(t.live_status(wsl=fresh))
+    status = t.live_status(wsl=fresh)
+    asking = ts.asking(status)
     for items in snap["groups"].values():
         for i in items:
+            e = status["sessions"].get(i.get("id"))
+            i["live"] = {"status": e["status"], "since": e["since"]} if e else None
             i["asks"] = i.get("id") in asking   # only this yes or no leaves the machine, never the question
     if keep:   # kept WSL rows keep the asks they were read with, so closing the page changes nothing
         groups = snap["groups"]

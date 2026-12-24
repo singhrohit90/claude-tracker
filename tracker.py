@@ -17,6 +17,8 @@ Commands:
                                     the machines that may send their sessions to this one, and the viewer key of
                                     /all (README "Hub mode")
   python tracker.py serve          browser page on http://127.0.0.1:47321 (tracker_web.py)
+  python tracker.py mcp [--profile <label>]...   read-only MCP server on stdin/stdout, so an agent can ask about
+                                    your sessions (README "Ask an agent")
   python tracker.py open            open that page in the browser (when the server is running)
   python tracker.py open-app        open the installed app "Claude sessions" (else like open); run by a
                                     notification click through the claude-tracker: URL scheme
@@ -5489,6 +5491,14 @@ def main(argv):
             return 0
         print(_not_running())
         return 0
+    if cmd == "mcp":
+        sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+        try:   # the single-file WSL copy has no tracker_mcp.py
+            import tracker_mcp
+        except ImportError as e:
+            print(f"mcp: {e.name} is missing beside tracker.py; run it from the clone", file=sys.stderr)
+            return 1
+        return tracker_mcp.serve(args)
     if cmd == "serve":
         sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
         import tracker_web
