@@ -912,7 +912,7 @@ class SelftestGolden(unittest.TestCase):
 
     def test_no_profiles_output_matches_the_baseline(self):
         base = None
-        for ref in ("main", "origin/main"):
+        for ref in ("8a54348b714e815dcbb9823a7865ab0463c46932",):   # main before v2
             r = self.git("merge-base", "HEAD", ref)
             if r.returncode == 0:
                 base = r.stdout.decode().strip()

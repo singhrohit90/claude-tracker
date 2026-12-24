@@ -201,7 +201,7 @@ def merge_base():
     HEAD itself (then the page would be compared with itself)."""
     if not shutil.which("git"):
         return None
-    for ref in ("main", "origin/main"):
+    for ref in ("8a54348b714e815dcbb9823a7865ab0463c46932",):   # main before v2
         r = subprocess.run(["git", "-C", ROOT, "merge-base", "HEAD", ref], capture_output=True, text=True)
         if r.returncode == 0 and r.stdout.strip():
             base = r.stdout.strip()

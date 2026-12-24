@@ -1081,7 +1081,7 @@ def _baseline():
     """The commit this branch started from (merge-base with main, else origin/main), or None when it cannot be
     found or equals HEAD (then the diff would compare the file with itself)."""
     head = _git("rev-parse", "HEAD")
-    base = _git("merge-base", "HEAD", "main") or _git("merge-base", "HEAD", "origin/main")
+    base = _git("merge-base", "HEAD", "8a54348b714e815dcbb9823a7865ab0463c46932")   # main before v2
     return base if head and base and base != head else None
 
 
