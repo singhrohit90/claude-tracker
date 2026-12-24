@@ -1525,7 +1525,7 @@ class CheckEndpoint(HubCase):
         self.machine(hub_tokens={base: WRONG})
         status, answer = self.check()
         self.assertEqual((status, answer["ok"]), (200, False))
-        self.assertEqual(answer["hubs"][0]["line"], "token refused (HTTP 401)")
+        self.assertEqual(answer["hubs"][0]["line"], tp.UNKNOWN_HUB)
         self.assertIn(HUB_ID, self.stored())   # its push to itself is kept, and shown only as the live block
         self.assertEqual([(m["id"], m["own"]) for m in self.api_all()["machines"]], [(HUB_ID, True)])
         self.assertNotIn(token, self.log())
@@ -1767,7 +1767,7 @@ class EndToEnd(HubCase):
     def test_wrong_token_401_logged_once(self):
         for when in (CLOCK0, CLOCK0 + 30):
             self.at(when, self.sender(self.rows()), self.hubs_for(self.base, WRONG))
-            self.assertEqual(self.entry().error, "token refused (HTTP 401)")
+            self.assertEqual(self.entry().error, tp.UNKNOWN_HUB)
         self.assertEqual(self.kinds(), [("full", 401), ("full", 401)])
         self.assertEqual(self.log().count("hub: push refused from 127.0.0.1: unknown token"), 1)
         for secret in (WRONG, self.token, th.token_hash(WRONG), th.token_hash(self.token)):

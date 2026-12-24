@@ -447,7 +447,7 @@ def add_machine(label, now=None):
     if not t.valid_label(label):
         return None, _LABEL_PROBLEM
     label = label.strip()
-    token = secrets.token_urlsafe(32)
+    token = tp.PROOF_TOKEN + secrets.token_urlsafe(32)   # this hub proves itself: never sent without a proof
     entry = {"sha256": token_hash(token), "label": label, "machine_id": None,
              "created": tp.utc_iso(time.time() if now is None else now)}
 
@@ -820,7 +820,7 @@ def make_join_code(hosts, port, label="", now=None):
     only in this return value. The first push with the token binds the machine id and ends pending. Expired pending
     entries are dropped in the same write."""
     now = time.time() if now is None else now
-    token = secrets.token_urlsafe(32)
+    token = tp.PROOF_TOKEN + secrets.token_urlsafe(32)   # the joining machine sends it only to a proven hub
     try:
         line = make_join_line(hosts, port, token)
     except ValueError as e:
@@ -1199,6 +1199,39 @@ class Hub:
         if entry is None:
             self._log_refused(client, now, "unknown token")
         return entry, machines
+
+    def prove(self, raw, client, now=None):
+        """Answer a sender's POST /api/prove {"nonce", "tag"}: (200, {"proof"}) when one entry's token hash made the
+        tag, which shows this hub holds that pairing; 401 otherwise, an expired join code included. Never raises."""
+        try:
+            body = json.loads(raw.decode("utf-8"))
+            nonce, tag = body["nonce"], body["tag"]
+            if not (_is_hash(nonce) and _is_hash(tag)):
+                return _bad_body()
+        except (ValueError, TypeError, KeyError, RecursionError):
+            return _bad_body()
+        now = time.time() if now is None else now
+        with self.lock:
+            try:
+                if not self._loaded:
+                    self._load()
+                found = None
+                for e in self._refresh(now) or []:
+                    key = bytes.fromhex(e["sha256"])
+                    if _same_secret(tag, tp.sender_tag(key, nonce)) and found is None:
+                        found = e, key
+                if found is None:
+                    self._log_refused(client, now, "unknown token")
+                    return _no_token()
+                entry, key = found
+                if _is_pending(entry) and _join_expired(entry, now):
+                    self._drop_pending(entry["sha256"])
+                    self._log_refused(client, now, "expired join code")
+                    return _no_token()
+                return 200, {"proof": tp.hub_proof(key, nonce)}
+            except Exception as e:
+                self._log_once("receive error", f"hub: receive error: {e!r}")
+                return _bad_body()
 
     def _drop_pending(self, sha256):
         """Remove an expired join-code entry, only while it is still pending. A failed write is logged once; the push

@@ -1000,7 +1000,7 @@ class PageWrites(ConfigCase):
         self.assertEqual((status, answer.get("ok")), (200, True), answer.get("message"))
         status, answer = self.post("/api/hub/leave", {"address": U2})
         self.assertEqual((status, answer.get("ok")), (200, True), answer.get("message"))
-        self.patch(tracker_web.Handler, "_probe_all", staticmethod(lambda urls: (urls[0], "reachable")))
+        self.patch(tracker_web.Handler, "_probe_all", staticmethod(lambda urls, token: (urls[0], "reachable")))
         self.patch(tp, "check_now", lambda *a, **kw: [{"ok": True}])
         got = object.__new__(tracker_web.Handler)._join_with_code({"hosts": ["backup-desktop"], "port": 47999,
                                                                     "token": "j" * 43})

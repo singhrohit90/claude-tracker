@@ -52,6 +52,13 @@ class StillListed(hb.HubCase):
     def test_post_turns_the_answer_into_its_own_line(self):
         class Refuse(http.server.BaseHTTPRequestHandler):
             def do_POST(self):
+                if self.path == "/api/prove":   # as a hub from before proofs answers a sender on the network
+                    self.rfile.read(int(self.headers["Content-Length"]))
+                    self.send_response(403)
+                    self.send_header("Content-Length", "21")
+                    self.end_headers()
+                    self.wfile.write(b'{"error":"forbidden"}')
+                    return
                 self.rfile.read(int(self.headers["Content-Length"]))
                 body = json.dumps({"error": "this machine is already listed on the hub"}).encode()
                 self.send_response(403)

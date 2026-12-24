@@ -188,6 +188,12 @@ class FakeHub:
                     body = json.loads(raw.decode("utf-8")) if raw else None
                 except ValueError:
                     body = raw
+                if self.path == "/api/prove":   # as a hub from before proofs answers a sender on the network
+                    self.send_response(403)
+                    self.send_header("Content-Length", "21")
+                    self.end_headers()
+                    self.wfile.write(b'{"error":"forbidden"}')
+                    return
                 rec = {"path": self.path, "method": self.command, "auth": self.headers.get("Authorization"),
                        "body": body}
                 with hub.cond:

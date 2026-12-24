@@ -52,7 +52,8 @@ Data (all in ~/.claude, override the folder with env TRACKER_HOME):
                          "profiles" (several Claude config folders, README "Profiles"); both read from
                          tracker-config.json until the one-time move at the next page server start, install or
                          hub change; and "hub_tokens" (one token per hub, never in
-                         tracker-config.json) and "hub_pending" (a Join hub from the page that the hub has not
+                         tracker-config.json), "hub_proven" (which pairings a hub has proved to
+                         this machine; no token) and "hub_pending" (a Join hub from the page that the hub has not
                          accepted yet: hub address, code time and whether the code was a hub's join code, never the
                          token), "setup_choice" (the answer to
                          the page's one-time first-run choice: single, create or join) and "new_install" (written
@@ -60,7 +61,7 @@ Data (all in ~/.claude, override the folder with env TRACKER_HOME):
                          created by serve, install,
                          machine, hub --add or the page's Join hub. A backup keeps only its id, label, time zone,
                          "hubs" (address and label) and "profiles", as machines/<id>/machine-settings.json;
-                         "hub_tokens", "hub_pending", "setup_choice" and "new_install" are never backed up
+                         "hub_tokens", "hub_pending", "hub_proven", "setup_choice" and "new_install" are never backed up
   tracker-hub.json       hub mode only: one entry per machine that may send here (label, SHA-256 of its token, the
                          machine id it is bound to), the viewer key and the "hub" flag. Written by hub-serve and by the
                          page's Hub setup (Create hub, Add a machine, Remove); the bound id by the page server. Never
@@ -643,6 +644,32 @@ def _tokens_of(info):
         if u is not None and u not in out and valid_token(v):
             out[u] = v
     return out
+
+
+def hub_proven(fingerprint):
+    """Has a hub proved this pairing to this machine before ("hub_proven" in tracker-machine.json)? Never raises."""
+    try:
+        info = read_machine()[0]
+        seen = info.get("hub_proven") if isinstance(info, dict) else None
+        return isinstance(seen, list) and fingerprint in seen
+    except Exception:
+        return False
+
+
+def set_hub_proven(fingerprint):
+    """Remember that a hub proved this pairing: "" or a problem. The fingerprint is of the pairing, not of an address,
+    and is never a token or its hash. Nothing removes it: a new join makes a new token."""
+    try:
+        with _machine_lock:
+            info, why = _usable_machine()
+            if info is None:
+                return why
+            seen = info["hub_proven"] if isinstance(info.get("hub_proven"), list) else []
+            if fingerprint in seen:
+                return ""
+            return _write_machine(dict(info, hub_proven=seen + [fingerprint]))
+    except Exception as e:
+        return type(e).__name__
 
 
 def hub_list(cfg=None):

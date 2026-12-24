@@ -2,8 +2,9 @@
 
 Serves one page on http://127.0.0.1:<port> (default 47321, env TRACKER_PORT). It
 binds 127.0.0.1 unless hub mode is on: tracker-hub.json has the hub flag ("hub": true, written by Hub setup > Create
-hub) or lists at least one machine when the server starts (`python tracker.py hub-serve`). Then it binds 0.0.0.0, and only /api/push and the read-only /all (with /api/all, its data) are
-reachable from the network: POST /api/push, where other machines send their snapshots, checked by its Bearer machine
+hub) or lists at least one machine when the server starts (`python tracker.py hub-serve`). Then it binds 0.0.0.0, and only /api/push, /api/prove and the read-only /all (with /api/all, its data) are
+reachable from the network: POST /api/prove, where a sender asks this hub to prove it holds their pairing before it
+sends its token; POST /api/push, where other machines send their snapshots, checked by its Bearer machine
 token; GET /all, the sessions of every machine, by the viewer key or the cookie it sets. Any other request from the
 network is answered 403, whatever its Host header. Requests from this machine are refused with another Host header, and
 their POSTs need the per-run token in the page (/api/push its machine token instead). See README "Hub mode" for
@@ -22,7 +23,8 @@ published (and, after `tracker.py wsl-setup`, the same files of one WSL user thr
 unless the page's WSL box is unticked); the only writes are the Dismiss buttons, the row comments (POST /api/comment, tracker-comments.json), diff-warnings.json (warnings from watched Windows diff runs,
 until dismissed), tracker-machine.json (this machine's id, label and time zone: created once at start, after the
 port is bound, in the default Claude folder when it does not exist; Join hub, Leave hub, the pending-join upkeep and
-the first-run choice change its "hubs", "hub_tokens", "hub_pending" and "setup_choice";
+the first-run choice change its "hubs", "hub_tokens", "hub_pending" and "setup_choice"; a hub's first proof adds to
+its "hub_proven";
 "hubs" and "profiles" are kept in tracker-machine.json, and tracker.py moves them there from tracker-config.json once;
 Change Region in Settings (POST /api/timezone, like `tracker.py machine --timezone`) changes its
 "timezone", the Region, and sets its "timezone_set" (chosen)), tracker-config.json through Settings on the page (read by
@@ -1865,6 +1867,37 @@ class Handler(BaseHTTPRequestHandler):
                 _hub_cv.notify_all()
         self._send(status, b"" if status == 204 else json.dumps(answer))
 
+    def _prove(self, network):
+        """POST /api/prove: a sender asks this hub to prove it holds their pairing before it sends its token. After a
+        proof the connection stays open for that one push."""
+        try:
+            n = max(int(self.headers.get("Content-Length") or 0), 0)
+        except ValueError:
+            n = 0
+        if n > tp.PROOF_MAX:
+            self.close_connection = True
+            self._drain(min(n, 65536))
+            return self._send(413, '{"error":"too large"}')
+        raw = self.rfile.read(n) if n else b""
+        if not network and not self._host_ok():
+            return self._send(403, '{"error":"host"}')
+        with _hub_cv:   # it may write (an expired join code): counted like a push, so none lands after the flush
+            closed = _hub_state["closed"]
+            if not closed:
+                _hub_state["busy"] += 1
+        if closed:
+            return self._send(503, '{"error":"hub stopping"}')
+        try:
+            status, answer = HUB.prove(raw, self._client_ip())
+        finally:
+            with _hub_cv:
+                _hub_state["busy"] -= 1
+                _hub_cv.notify_all()
+        if status == 200 and self.request_version == "HTTP/1.1":
+            self.protocol_version = "HTTP/1.1"
+            self.close_connection = False
+        self._send(status, json.dumps(answer))
+
     def do_GET(self):
         route, _, query = self.path.partition("?")
         if th.is_network(self._client_ip()):
@@ -2080,7 +2113,9 @@ class Handler(BaseHTTPRequestHandler):
         ok, line = tp.probe_hub(url)
         if not ok:
             return 400, {"ok": False, "message": SETUP_PROBE_PROBLEM.format(host=host, line=line)}
-        token, created = secrets.token_urlsafe(32), int(time.time())
+        # for a hub that does proofs, the token is one that is never sent without a proof
+        token = (tp.PROOF_TOKEN if tp.hub_proves(url) else "") + secrets.token_urlsafe(32)
+        created = int(time.time())
         try:   # made before anything is stored, so a failure leaves nothing
             code = th.make_pair_code(info["id"], t.machine_label(), token, created)
         except ValueError:
@@ -2096,10 +2131,11 @@ class Handler(BaseHTTPRequestHandler):
                      "message": SETUP_CODE_MESSAGE.format(host=host, minutes=th.PAIR_CODE_TTL // 60)}
 
     @staticmethod
-    def _probe_all(urls):
+    def _probe_all(urls, token):
         """(url, "reachable") for the first url, in the line's order, that answers like a hub, else (None, the first
-        url's probe line). All are probed at the same time within one shared deadline of about one probe timeout, so
-        a line of unreachable addresses cannot hold the request for one timeout each. Never raises."""
+        url's probe line). When several answer, one that proves it made this token goes first. All are probed at the
+        same time within one shared deadline of about one probe timeout, so a line of unreachable addresses cannot hold
+        the request for one timeout each. Never raises."""
         results = [None] * len(urls)
 
         def probe(i, u):
@@ -2114,9 +2150,11 @@ class Handler(BaseHTTPRequestHandler):
         deadline = time.monotonic() + tp.PROBE_TIMEOUT + 1
         for w in workers:
             w.join(max(0.0, deadline - time.monotonic()))
-        for u, r in zip(urls, list(results)):
-            if r is not None and r[0]:
-                return u, "reachable"
+        reachable = [u for u, r in zip(urls, list(results)) if r is not None and r[0]]
+        if len(reachable) > 1:
+            return next((u for u in reachable if tp.hub_proves(u, token)), reachable[0]), "reachable"
+        if reachable:
+            return reachable[0], "reachable"
         first = results[0]
         return None, first[1] if first is not None else "no answer"
 
@@ -2249,7 +2287,7 @@ class Handler(BaseHTTPRequestHandler):
                 return 400, {"ok": False, "message": SETUP_ALREADY_SENDING.format(host=t.hub_host(u))}
         if t.read_machine()[0] is None:
             return 400, {"ok": False, "message": SETUP_NO_MACHINE}
-        url, line = self._probe_all(urls)
+        url, line = self._probe_all(urls, fields["token"])
         if url is None:
             return 400, {"ok": False, "message": SETUP_PROBE_PROBLEM.format(host=t.hub_host(urls[0]), line=line)}
         host, token = t.hub_host(url), fields["token"]
@@ -2300,6 +2338,8 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         network = th.is_network(self._client_ip())
+        if HUB_ON and self.path == tp.PROOF_PATH:
+            return self._prove(network)
         if HUB_ON and self.path == "/api/push":
             return self._push(network)
         if network:
