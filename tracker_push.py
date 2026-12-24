@@ -8,8 +8,8 @@ post() is how every send leaves; it connects directly (no proxy) and follows no 
 snapshot goes out, post() asks the answerer to prove that it holds this pairing (POST /api/prove with a fresh nonce,
 answered with an HMAC keyed on the token's SHA-256), and sends on the same TCP connection, so both reach one peer.
 Only a pairing that never saw a proof, with a token from before proofs, still falls back to a plain send, and only to
-an answerer that replies as an older hub does. hub_proves asks the same question and sends nothing after it (Join
-hub, to tell a hub that does proofs from an older one). A hub that answers a heartbeat
+an answerer that replies as an older hub does. hub_kind and hub_proves ask the same question and send nothing after
+it (Join hub). A hub that answers a heartbeat
 with 409 has an old or no snapshot of this machine, so the next send to it is a full push. check_now
 (Check connection) sends, on demand, a heartbeat or a full push to each tokened hub and reports one line per hub;
 it sends to nothing else.
@@ -24,6 +24,8 @@ import hmac
 import http.client
 import json
 import secrets
+import socket
+import ssl
 import threading
 import time
 import urllib.error
@@ -47,7 +49,12 @@ NOT_HUB = "not your hub: it could not prove it, so nothing was sent"
 NO_PROOF = ("not your hub (it gave no proof), so nothing was sent; if your hub runs an older tracker again, "
             "Leave hub and join it again")
 UNKNOWN_HUB = "not your hub, or the hub no longer lists this machine (HTTP 401): nothing was sent"
-_proven = set()          # (machine file, fingerprint) of proofs whose mark could not be written
+CLOSED = ("your hub proved itself but closed the connection, so nothing was sent: turn keep-alive on in the proxy "
+          "between this machine and the hub")
+NO_MARK = ("tracker-machine.json cannot be read, so it is not known whether this hub proved itself before: nothing "
+           "was sent")
+_proven = set()          # (machine file, fingerprint) of the proofs this run has seen
+_saved = set()           # those of them already in the machine file
 
 _SENT = "sent, no answer: "   # starts post()'s detail when the request left and no whole answer came back
 _ANSWER_MAX = 65536      # bytes of a hub's answer read at most
@@ -119,15 +126,39 @@ def hub_proof(key, nonce):
     return _mac(key, "hub", nonce)
 
 
-def _open(url, timeout):
+def _open(url, timeout, peer=None):
     """(connection, path prefix) to url, connected, and never reconnecting by itself: what is asked and what is then
-    sent reach the same peer."""
+    sent reach the same peer. peer: the (address, port) to connect to instead of looking the name up again; TLS still
+    checks the certificate against the name in url."""
     parts = urllib.parse.urlsplit(url)
     cls = http.client.HTTPSConnection if parts.scheme == "https" else http.client.HTTPConnection
     conn = cls(parts.netloc, timeout=timeout)
+    if peer is not None:
+        conn._create_connection = lambda address, *a, **kw: socket.create_connection(peer, *a, **kw)
     conn.connect()
     conn.auto_open = 0
     return conn, parts.path
+
+
+def _identity(conn):
+    """((address, port), certificate) of a TLS connection's peer, else (None, None)."""
+    sock = conn.sock
+    if not isinstance(sock, ssl.SSLSocket):
+        return None, None
+    return sock.getpeername()[:2], sock.getpeercert(binary_form=True)
+
+
+def _reopen(url, timeout, peer, cert):
+    """A second connection after the proof's was closed, or None when it cannot be shown to reach the same peer. Over
+    http nothing can show that. Over TLS: the same address, and the very same certificate, so whoever takes the token
+    holds the private key of the endpoint the proof came through."""
+    if not cert:
+        return None
+    conn = _open(url, timeout, peer)[0]
+    if _identity(conn)[1] != cert:
+        conn.close()
+        return None
+    return conn
 
 
 def _challenge(conn, prefix, key):
@@ -157,19 +188,30 @@ def _challenge(conn, prefix, key):
     return "wrong"
 
 
-def hub_proves(url, token=None, timeout=None):
-    """Does the answerer at url do proofs? With a token: does it prove that pairing? Without: does it refuse a random
-    one as a hub that does proofs would. Sends no token and no data. Never raises."""
+def _ask(url, key, timeout):
+    """_challenge on a connection of its own, or None when no answer came. Never raises."""
     conn = None
     try:
         conn, prefix = _open(url, PROBE_TIMEOUT if timeout is None else timeout)
-        answer = _challenge(conn, prefix, proof_key(token or secrets.token_urlsafe(32)))
-        return answer == ("proven" if token else "unknown")
+        return _challenge(conn, prefix, key)
     except Exception:
-        return False
+        return None
     finally:
         if conn is not None:
             conn.close()
+
+
+def hub_kind(url, timeout=None):
+    """For Join hub: "proves" when url refuses a random pairing as a hub that does proofs would, "old" when it answers
+    as a hub from before proofs, None when the check got neither (no answer, a closing hub, anything else). Sends no
+    token and no data."""
+    answer = _ask(url, proof_key(secrets.token_urlsafe(32)), timeout)
+    return {"unknown": "proves", "old": "old"}.get(answer)
+
+
+def hub_proves(url, token, timeout=None):
+    """Does url prove this token's pairing? Sends no token and no data."""
+    return _ask(url, proof_key(token), timeout) == "proven"
 
 
 def _fingerprint(key):
@@ -177,17 +219,23 @@ def _fingerprint(key):
 
 
 def _has_proven(key):
+    """True or False; None when the machine file cannot say."""
     fp = _fingerprint(key)
-    return (t.machine_path(), fp) in _proven or t.hub_proven(fp)
+    return True if (t.machine_path(), fp) in _proven else t.hub_proven(fp)
 
 
 def _remember_proof(key):
     fp = _fingerprint(key)
-    if not _has_proven(key):
-        problem = t.set_hub_proven(fp)
-        if problem:
-            _proven.add((t.machine_path(), fp))
-            t.log(f"push: the hub's proof could not be saved: {problem}")
+    mark = (t.machine_path(), fp)
+    if mark in _saved:
+        return
+    first = mark not in _proven
+    _proven.add(mark)
+    problem = t.set_hub_proven(fp)
+    if not problem:
+        _saved.add(mark)
+    elif first:
+        t.log(f"push: the hub's proof could not be saved: {problem}")
 
 
 # ---------------------------------------------------------------- sending
@@ -226,9 +274,14 @@ def post(url, token, body, timeout=None, prove=True):
     try:
         key = proof_key(token)
         conn, prefix = _open(url, timeout)
+        peer, cert = _identity(conn)   # before an answer that closes the connection drops the socket
         who = _challenge(conn, prefix, key)
         if who == "proven":
             _remember_proof(key)
+            if conn.sock is None:
+                conn = _reopen(url, timeout, peer, cert)
+                if conn is None:
+                    return None, CLOSED, ""
             conn.request("POST", prefix + PUSH_PATH, data, dict(_headers(token), Connection="close"))
             try:
                 answer = conn.getresponse()
@@ -245,7 +298,10 @@ def post(url, token, body, timeout=None, prove=True):
             return 503, "HTTP 503", ""
         if who != "old":
             return None, NOT_HUB, ""
-        if token.startswith(PROOF_TOKEN) or _has_proven(key):
+        seen = True if token.startswith(PROOF_TOKEN) else _has_proven(key)
+        if seen is None:
+            return None, NO_MARK, ""
+        if seen:
             return None, NO_PROOF, ""
     except Exception as e:   # not sent whole: asking for the proof, or writing the push after it, failed
         return None, "not reachable", _scrub(repr(e), token)

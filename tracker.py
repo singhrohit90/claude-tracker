@@ -647,13 +647,14 @@ def _tokens_of(info):
 
 
 def hub_proven(fingerprint):
-    """Has a hub proved this pairing to this machine before ("hub_proven" in tracker-machine.json)? Never raises."""
-    try:
-        info = read_machine()[0]
-        seen = info.get("hub_proven") if isinstance(info, dict) else None
-        return isinstance(seen, list) and fingerprint in seen
-    except Exception:
-        return False
+    """Has a hub proved this pairing to this machine before ("hub_proven" in tracker-machine.json)? True or False,
+    or None when the file is there and cannot say (unreadable, locked, damaged): not the same as never. Never
+    raises."""
+    info, why = _read_machine_safe()
+    if why:
+        return None
+    seen = info.get("hub_proven", []) if info else []
+    return fingerprint in seen if isinstance(seen, list) else None
 
 
 def set_hub_proven(fingerprint):

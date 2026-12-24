@@ -319,7 +319,8 @@ class ServeCase(unittest.TestCase):
         """tp.probe_hub patched to a Mock that answers (True, "reachable")."""
         mock = unittest.mock.Mock(return_value=(True, "reachable"))
         self.patch(tp, "probe_hub", mock)
-        self.patch(tp, "hub_proves", lambda url, token=None, timeout=None: False)   # no connection to a made-up name
+        self.patch(tp, "hub_kind", lambda url, timeout=None: "old")   # no connection to a made-up name
+        self.patch(tp, "hub_proves", lambda url, token, timeout=None: False)
         return mock
 
     # the server start

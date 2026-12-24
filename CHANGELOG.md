@@ -6,7 +6,11 @@
   whatever answered at the hub's saved name or address. No new code to type: existing pairings keep working. **Update
   the hub first, then each sending laptop**; a link is protected once both are updated (README "The hub proves
   itself").
-- A sender says `not your hub` when the answerer cannot prove itself, and sends it nothing.
+- A sender says `not your hub` when the answerer cannot prove itself, and sends it nothing. Exception: a pairing made
+  before this version, until your hub has proved it once, still sends to an answerer that replies as an older hub does.
+- Join hub stores nothing when it cannot tell whether the hub does proofs; nothing is sent while
+  `tracker-machine.json` cannot be read to check for an earlier proof; a proxy that closes the connection after the
+  proof gets its own message (over `https://`, the same certificate at the same address is accepted again).
 - New: `python tracker.py mcp`, a read-only MCP server, so Claude Code can answer "what is waiting for me?" or "what
   did I park without a handoff?" for this computer. Nothing is registered until you run the `claude mcp add` line
   (README "Ask an agent (MCP)"). It never returns comment or question text, and leaves out `exclude_areas` projects.

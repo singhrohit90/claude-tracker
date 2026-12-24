@@ -847,7 +847,8 @@ The other machine must be a hub first: **Create hub** in **⚙ Settings > Hubs**
    learns nothing about your sessions.
 
 If the hub cannot be used, nothing is stored, and the page says
-`Cannot use office-laptop as a hub (not reachable): check the name, that Hub setup on that machine says it is a hub, and run the check it shows. Nothing was stored.`
+`Cannot use office-laptop as a hub (not reachable): check the name, that Hub setup on that machine says it is a hub, and run the check it shows. Nothing was stored.` If the hub answers but the check of whether it can prove itself fails, Join hub says
+`Could not check whether office-laptop can prove itself, so nothing was stored: try Join hub again in a moment.`
 A hub this machine already sends to is answered with `Already sending to office-laptop: Leave hub first.`
 
 A code the hub has not accepted when it expires (15 minutes, judged by the hub's answer) removes that hub and its
@@ -961,7 +962,8 @@ pairing: it sends a fresh random number, and the hub answers with a signature (H
 the token, which only the two of them can make. The token and the list follow only after a correct answer, on the same
 connection. There is no new code to type, and the proof does not depend on the address, so the same hub reached over
 VPN, the office network or an IP address still proves itself.
-- Anything else answering there gets neither the token nor the list: the hub's status line says `not your hub`.
+- Anything else answering there gets neither the token nor the list: the hub's status line says `not your hub`. The
+  one exception is a token made before this version that your hub has not proved yet (below).
 - A join code made by an updated hub is accepted only by a hub that proves itself.
 - **Update the hub first, then each sending laptop.** With only one of the two updated, sending works as before and is
   not protected yet. A sender updated before its hub still gets protected by itself once the hub is updated.
@@ -970,8 +972,12 @@ VPN, the office network or an IP address still proves itself.
 - **If you put an older tracker back on the hub**, the sender says `not your hub (it gave no proof) ...`. To accept it:
   on the sender press **Leave hub**, on the hub **Remove** the laptop's old entry, then join again. The new pairing
   starts without the memory of the proof.
-- A token made before this version is still sent without proof to an answerer that replies exactly as an older hub does,
-  until your hub has proved that pairing once. Join again after updating both if you want a token that never is.
+- **The exception:** a token made before this version is still sent, with the list, without proof to an answerer that
+  replies exactly as an older hub does, until your hub has proved that pairing once. Join again after updating both if
+  you want a token that never is.
+- A proxy between the two must keep the connection open after the proof (keep-alive). Over `https://` the tracker may
+  open a second connection, only to the same address showing the same certificate; otherwise the status line says the
+  hub closed the connection, and nothing is sent.
 - Limits: the list still travels unencrypted over `http://`, so someone who can watch the network can read it and the
   token. A machine that relays the question to your real hub while posing as it would pass the proof.
 
@@ -996,6 +1002,8 @@ Sync now it answers within 12 s. For 10 s it shows one line per hub, with that h
   (see "The hub proves itself");
 - `not your hub, or the hub no longer lists this machine (HTTP 401): nothing was sent`: an updated tracker answers and
   does not hold this pairing: another hub, a machine you removed, or a pairing code the hub has not accepted yet;
+- `your hub proved itself but closed the connection, ...`: a proxy between the two closes it (above);
+- `tracker-machine.json cannot be read, so it is not known whether this hub proved itself before: ...`;
 - `token refused (HTTP 401)`: an older hub does not know this token;
 - `token refused (HTTP 403)`: the token is bound to another machine;
 - `refused (HTTP 403): the hub still lists this machine, Remove its old entry on the hub first`: this machine joined

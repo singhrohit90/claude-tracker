@@ -14,6 +14,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 import unittest
 import unittest.mock
 import urllib.request
@@ -74,18 +75,21 @@ class HubProcess:
 class FakeHub:
     """Answers POST /api/prove with prove(body) -> (status, answer) and anything else with 200; keeps every byte."""
 
-    def __init__(self, prove):
+    def __init__(self, prove, push=200, keep_alive=True):
+        """keep_alive False: the answers are HTTP/1.0, so the connection closes after each one."""
         self.seen = []
         fake = self
 
         class Handler(http.server.BaseHTTPRequestHandler):
+            protocol_version = "HTTP/1.1" if keep_alive else "HTTP/1.0"
+
             def log_message(self, *a):
                 pass
 
             def do_POST(self):
                 body = self.rfile.read(int(self.headers.get("Content-Length") or 0))
                 fake.seen.append((self.path, str(self.headers), body))
-                status, answer = prove(json.loads(body)) if self.path == "/api/prove" else (200, {"ok": True})
+                status, answer = prove(json.loads(body)) if self.path == "/api/prove" else (push, {"ok": True})
                 data = json.dumps(answer).encode()
                 self.send_response(status)
                 self.send_header("Content-Length", str(len(data)))
@@ -126,8 +130,8 @@ class ProofCase(unittest.TestCase):
         self.addCleanup(h.close)
         return h
 
-    def fake(self, prove=lambda body: OLD_ANSWER):
-        f = FakeHub(prove)
+    def fake(self, prove=lambda body: OLD_ANSWER, **kw):
+        f = FakeHub(prove, **kw)
         self.addCleanup(f.close)
         return f
 
@@ -270,6 +274,71 @@ class MixedVersions(ProofCase):
         self.assertNothingLeaked(fake, token)
 
 
+class ClosedAfterTheProof(ProofCase):
+    """The proof answer closes the connection, as a proxy without keep-alive does."""
+
+    def proxy(self):
+        def prove(body):
+            return 200, {"proof": tp.hub_proof(tp.proof_key(OLD_TOKEN), body["nonce"])}
+        return self.fake(prove, keep_alive=False)
+
+    def test_http_sends_nothing_and_says_why(self):
+        fake = self.proxy()
+        r = self.push(fake.url, OLD_TOKEN)
+        self.assertEqual((r["ok"], r["line"]), (False, tp.CLOSED))
+        self.assertNothingLeaked(fake, OLD_TOKEN)
+
+    def certificates(self, *certs):
+        """_identity as for TLS: the first connection shows certs[0], the second certs[1]."""
+        shown = list(certs)
+        return unittest.mock.patch.object(tp, "_identity",
+                                          lambda conn: (conn.sock.getpeername()[:2], shown.pop(0)))
+
+    def test_tls_with_the_same_certificate_sends_to_the_same_address(self):
+        fake = self.proxy()
+        with self.certificates(b"hub", b"hub"), \
+                unittest.mock.patch.object(tp.socket, "create_connection",
+                                           wraps=tp.socket.create_connection) as connect:
+            r = self.push(fake.url, OLD_TOKEN)
+        self.assertEqual((r["ok"], r["line"]), (True, tp.CHECK_OK))
+        self.assertEqual(connect.call_args_list[-1][0][0], ("127.0.0.1", fake.srv.server_address[1]))
+
+    def test_tls_with_another_certificate_sends_nothing(self):
+        fake = self.proxy()
+        with self.certificates(b"hub", b"someone else"):
+            r = self.push(fake.url, OLD_TOKEN)
+        self.assertEqual((r["ok"], r["line"]), (False, tp.CLOSED))
+        self.assertNothingLeaked(fake, OLD_TOKEN)
+
+
+class UnreadableMachineFile(ProofCase):
+    def proven_once(self):
+        self.assertTrue(self.push(self.fake(lambda body: (200, {"proof": tp.hub_proof(tp.proof_key(OLD_TOKEN),
+                                                                                     body["nonce"])})).url,
+                                  OLD_TOKEN)["ok"])
+
+    def post_to_an_old_answer(self):
+        """The file is damaged, then an answerer that looks like an older hub gets a send."""
+        fake = self.fake()
+        with open(tracker.machine_path(), "w", encoding="utf-8") as f:
+            f.write("{half a file")
+        return fake, tp.post(fake.url, OLD_TOKEN, DOC)
+
+    def test_not_knowing_is_not_never(self):
+        self.proven_once()
+        tp._proven.clear()   # as a new run of the tracker
+        tp._saved.clear()
+        fake, r = self.post_to_an_old_answer()
+        self.assertEqual(r, (None, tp.NO_MARK, ""))
+        self.assertNothingLeaked(fake, OLD_TOKEN)
+
+    def test_a_proof_seen_by_this_run_is_kept_in_memory(self):
+        self.proven_once()
+        fake, r = self.post_to_an_old_answer()
+        self.assertEqual(r, (None, tp.NO_PROOF, ""))
+        self.assertNothingLeaked(fake, OLD_TOKEN)
+
+
 class Joining(ProofCase):
     """Behaviour 3, through this machine's page server."""
 
@@ -318,6 +387,26 @@ class Joining(ProofCase):
             self.assertNothingLeaked(fake, token)
             self.assertEqual(tracker.hub_tokens(), {})
 
+    def test_join_hub_stores_nothing_when_the_check_fails(self):
+        for prove in ((503, {"error": "hub stopping"}), (200, {"ok": True}), (500, {})):
+            fake = self.fake(lambda body, answer=prove: answer, push=401)   # 401: answers like a hub
+            status, answer = self.join(fake.url)
+            self.assertEqual((status, answer["message"]),
+                             (400, tracker_web.SETUP_CHECK_FAILED.format(host="127.0.0.1")))
+            self.assertEqual(tracker.hub_tokens(), {})
+
+    def test_the_addresses_of_a_line_are_proved_at_the_same_time(self):
+        def proves(url, token, timeout=None):
+            time.sleep(1.0)
+            return url.endswith(":2")
+        urls = ["http://127.0.0.1:1", "http://127.0.0.1:2"]
+        with unittest.mock.patch.object(tp, "probe_hub", return_value=(True, "reachable")), \
+                unittest.mock.patch.object(tp, "hub_proves", proves):
+            start = time.monotonic()
+            got = tracker_web.Handler._probe_all(urls, OLD_TOKEN)
+        self.assertLess(time.monotonic() - start, 1.8)
+        self.assertEqual(got, (urls[1], "reachable"))
+
     def test_join_hub_pairing_sends_nothing_until_the_hub_accepted(self):
         hub = self.hub()
         status, answer = self.join(f"127.0.0.1:{hub.port}")
@@ -328,6 +417,14 @@ class Joining(ProofCase):
         self.assertEqual((r["ok"], r["line"]), (False, tp.UNKNOWN_HUB))
         self.assertEqual(hub.ask("accept", answer["code"])[1], "")
         self.assertTrue(self.push(hub.url, token, waiting=True)["ok"])
+
+
+class Docs(unittest.TestCase):
+    def test_the_promise_about_other_answerers_names_its_exception(self):
+        with open(os.path.join(ROOT, "README.md"), encoding="utf-8") as f:
+            text = " ".join(f.read().split())
+        promise = text[text.index("Anything else answering there gets neither"):][:300]
+        self.assertIn("one exception is a token made before this version that your hub has not proved yet", promise)
 
 
 if __name__ == "__main__":

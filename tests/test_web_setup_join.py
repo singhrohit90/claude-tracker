@@ -239,6 +239,17 @@ class JoinCase(unittest.TestCase):
     test."""
     hub_on = False
 
+    def _proofs_only_on_this_machine(self):
+        """Tests here name hubs that do not exist and fake the reachability check: the proof check must not look those
+        names up. Only a fake hub on 127.0.0.1 is asked; anything else, and port 47999 (nothing listens), counts as an
+        older hub."""
+        kind, proves = tp.hub_kind, tp.hub_proves
+
+        def local(url):
+            return url.startswith("http://127.0.0.1:") and not url.endswith(":47999")
+        self.patch(tp, "hub_kind", lambda url, timeout=None: kind(url, timeout) if local(url) else "old")
+        self.patch(tp, "hub_proves", lambda url, token, timeout=None: local(url) and proves(url, token, timeout))
+
     def setUp(self):
         self.tmp = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, self.tmp, True)
@@ -260,6 +271,7 @@ class JoinCase(unittest.TestCase):
         self.recorded = []
         self.patch(tracker_web, "HUB", th.Hub())
         self.patch(tracker_web, "HUB_ON", self.hub_on)
+        self._proofs_only_on_this_machine()
         root = os.path.normcase(os.path.abspath(self.tmp))
         for p in (tracker.default_home(), tracker.machine_path(), tracker.shared_path("tracker-config.json"),
                   tracker.path("tracker.log"), th.hub_path(), th.store_path()):
