@@ -20,6 +20,8 @@
   on **All machines**. Before, it added them to the whole list.
 - The filter box finds a session by its ID or the ID's first characters, also an ID from before `/clear`, on the main
   page and on **All machines**.
+- Faster: the list loads sooner when there are many sessions and project folders, most of all after a server start or
+  after the page has been closed for more than 5 minutes.
 
 ## v2.0.1 (2026-12-24)
 

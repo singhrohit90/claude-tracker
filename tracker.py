@@ -3414,11 +3414,11 @@ def section_items(lines, pat):
     return items
 
 
-def handoff_for(cwd, sids):
-    """The HANDOFF*.md in cwd whose Owner line names one of sids: (file, next step, pending)."""
+def _handoff_files(cwd):
+    """[(file, owner ID in lower case, lines)] of the HANDOFF*.md in cwd that have an Owner line, by file name."""
+    out = []
     if not cwd or not os.path.isdir(cwd):
-        return None
-    sids = {s.lower() for s in sids}
+        return out
     for f in sorted(glob.glob(os.path.join(cwd, "*.md"))):
         if not os.path.basename(f).lower().startswith("handoff"):
             continue
@@ -3428,7 +3428,22 @@ def handoff_for(cwd, sids):
         except OSError:
             continue
         m = _OWNER.match(lines[0]) if lines else None
-        if not m or m.group(1).lower() not in sids:
+        if m:
+            out.append((f, m.group(1).lower(), lines))
+    return out
+
+
+def handoff_for(cwd, sids, memo=None):
+    """The HANDOFF*.md in cwd whose Owner line names one of sids: (file, next step, pending). memo: a dict that
+    keeps each folder's files for the other rows of one collect."""
+    files = memo.get(cwd) if memo is not None else None
+    if files is None:
+        files = _handoff_files(cwd)
+        if memo is not None:
+            memo[cwd] = files
+    sids = {s.lower() for s in sids}
+    for f, owner, lines in files:
+        if owner not in sids:
             continue
         steps = section_items(lines, "next step")
         questions = section_items(lines, "open question")
@@ -4007,7 +4022,44 @@ _wsl_projects = []  # the WSL projects folder while WSL is read and that folder 
 FIND_AGAIN_SECONDS = 300
 
 
-def transcript_of(sid, known, dirs=None):
+class TranscriptIndex:
+    """Every transcript in the projects folders dirs, for one collect: one listing of the folders, made at the first
+    search. One glob per ID lists and probes every project folder again, which with hundreds of folders took most of
+    a page load. Finds what the glob finds, in the same order of dirs; not shared between threads."""
+
+    def __init__(self, dirs):
+        self.dirs, self._found = dirs, {}
+
+    def _list(self, folder):
+        names = {}
+        try:
+            with os.scandir(folder) as projects:
+                for d in projects:
+                    if d.name.startswith("."):   # "*" skips hidden names
+                        continue
+                    try:
+                        with os.scandir(d.path) as files:
+                            for f in files:
+                                if os.path.normcase(f.name).endswith(".jsonl"):
+                                    names.setdefault(os.path.normcase(f.name), d.path)
+                    except OSError:   # a file beside the project folders, or a folder that cannot be listed
+                        continue
+        except OSError:
+            pass
+        return names
+
+    def hits(self, sid):
+        name = sid + ".jsonl"
+        for folder in self.dirs:
+            if folder not in self._found:
+                self._found[folder] = self._list(folder)
+            project = self._found[folder].get(os.path.normcase(name))
+            if project:
+                return [os.path.join(project, name)]
+        return []
+
+
+def transcript_of(sid, known, dirs=None, index=None):
     """The transcript of a session: the path its start event gave, else found by ID in dirs (default: the projects
     folders the last collect saw; collect passes its own, so a concurrent collect cannot change them). A miss is
     looked up again after FIND_AGAIN_SECONDS, or at once when a projects folder is searched that was not then (WSL
@@ -4024,7 +4076,8 @@ def transcript_of(sid, known, dirs=None):
     if when_found is None or (f and not os.path.isfile(f)) or \
             (not f and (time.monotonic() - when_found > FIND_AGAIN_SECONDS
                         or (searched is not None and any(d not in searched for d in dirs)))):
-        hits = [h for p in dirs for h in glob.glob(os.path.join(glob.escape(p), "*", sid + ".jsonl"))]
+        hits = index.hits(sid) if index else \
+            [h for p in dirs for h in glob.glob(os.path.join(glob.escape(p), "*", sid + ".jsonl"))]
         f = hits[0] if hits else ""
         _found[sid] = (f, time.monotonic(), tuple(dirs))
     return f
@@ -4038,19 +4091,19 @@ NO_CONVERSATION_WHY = ("Claude Code has no saved conversation for this session: 
 _seen_running = set()   # ids a collect saw running: their remembered transcript miss is dropped once they stop
 
 
-def resume_target(r, known, dirs, wsl_readable):
+def resume_target(r, known, dirs, wsl_readable, index=None):
     """(the id to resume, no_conversation) of a row. The id is the row's own when it has a transcript, else the
     newest id of r["prev"] (the ids it had before /clear) that has one. no_conversation is True when none of them
     has one: `claude --resume` would say the session does not exist (an id with only an end line, a session closed
     before its first message, or a conversation Claude Code deleted after cleanupPeriodDays). Never for a running row
     (its transcript is written with the first message) nor for a WSL row while WSL's projects folder cannot be read
     (wsl_readable False); those keep their own id. known: {id: the transcript path its start event gave}; dirs: the
-    projects folders to search."""
+    projects folders to search; index: their TranscriptIndex, shared by the rows of one collect."""
     if r.get("state") == "running" or (r.get("host") == "wsl" and not wsl_readable):
         return r.get("id"), False
     earlier = [i for i in reversed(r.get("prev") or []) if isinstance(i, str) and _SID.fullmatch(i)]
     for i in [r.get("id")] + earlier:   # an earlier id goes into a command line: only a plain id
-        if transcript_of(i, known.get(i) or "", dirs):
+        if transcript_of(i, known.get(i) or "", dirs, index):
             return i, False
     return r.get("id"), True
 
@@ -4246,7 +4299,9 @@ def collect(show_all=False, wsl=True):
         live = live_sessions(wsl=cfg, dirs=[src["dir"] for src in sources])   # once over every folder
     profile_projects = [os.path.join(src["dir"], "projects") for src in sources if norm(src["dir"]) != norm(home())]
     _profile_projects = profile_projects
-    find = ([path("projects")] + profile_projects + wsl_projects, bool(wsl_projects))   # (dirs, wsl_readable)
+    dirs = [path("projects")] + profile_projects + wsl_projects
+    find = (dirs, bool(wsl_projects), TranscriptIndex(dirs))   # (dirs, wsl_readable, index)
+    handoffs = {}   # folder -> its HANDOFF files, read once however many rows share the folder
     fold_src = next((src for src in sources if src["home"]), sources[0])   # WSL is read together with this one
     label = machine_label()
     old = legacy_rows()
@@ -4256,7 +4311,7 @@ def collect(show_all=False, wsl=True):
         w = cfg if src is fold_src else None
         mine = live if len(sources) == 1 else {k: e for k, e in live.items()
                                                if (e["host"] == "wsl" and w) or (not e["host"] and e["dir"] == src["dir"])}
-        s, got, b, alias = _collect_source(src["dir"], w, mine, old, show_all, ignore, find)
+        s, got, b, alias = _collect_source(src["dir"], w, mine, old, show_all, ignore, find, handoffs)
         folded.append(s)
         aliases.update(alias)
         bad += b
@@ -4278,7 +4333,7 @@ def collect(show_all=False, wsl=True):
     return rows, legacy, bad
 
 
-def _collect_source(folder, cfg, live, old, show_all, ignore, find=None):
+def _collect_source(folder, cfg, live, old, show_all, ignore, find=None, handoffs=None):
     """One profile folder's (sessions by id, rows, unreadable lines, /clear aliases); cfg: wsl_config() when WSL is
     read together with this folder, else None; find: (projects folders, WSL projects readable) of this collect, for
     the transcript lookups (default: the last collect's folders)."""
@@ -4334,7 +4389,7 @@ def _collect_source(folder, cfg, live, old, show_all, ignore, find=None):
             r["wsl"] = {"distro": cfg["distro"], "user": cfg["user"]} if cfg else None
         if r["state"] in ("parked", "exited", "crashed", "running"):
             local = wsl_path(cfg, r["cwd"]) if r["host"] == "wsl" and cfg else r["cwd"]
-            r["handoff"] = handoff_for(local, [r["id"]] + r["prev"])
+            r["handoff"] = handoff_for(local, [r["id"]] + r["prev"], handoffs)
         # RES-01: a miss remembered while the session ran (before its first message) is out of date once it stops
         key = (r["host"], r["id"])
         if r["state"] == "running":
