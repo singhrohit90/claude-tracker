@@ -1033,6 +1033,74 @@ class PageWrites(ConfigCase):
         self.assertTrue(tracker.hub_tokens() == {HOME_HUB: FAKE_TOKEN})
 
 
+class PageProfileFolders(ConfigCase):
+    """Every account on this computer can read the page's token, so the page adds only folders inside the home folder
+    (here self.tmp); folders already stored and unchanged stay, and tracker.set_connection is not limited."""
+
+    def setUp(self):
+        super().setUp()
+        self.outside = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.outside, True)
+        self.work = os.path.join(self.tmp, ".claude-work")
+        os.makedirs(self.work)
+        self.server()
+
+    def save(self, *folders, **over):
+        value = [{"dir": d, "label": "p%d" % n} for n, d in enumerate(folders)]
+        return self.post(C, {"key": "profiles", "value": over.get("value", value)})
+
+    def refused(self, folder):
+        before = read_bytes(self.mfile)
+        status, answer = self.save(self.work, folder)
+        self.assertEqual((status, answer["ok"]), (400, False), folder)
+        self.assertIn("inside your home folder", answer["message"])
+        self.assertEqual(read_bytes(self.mfile), before)
+
+    def test_inside_the_home_folder_is_saved(self):
+        folders = [self.tmp, self.work, os.path.join("~", ".claude-new")]
+        if os.name == "nt":
+            folders.append(self.work.upper() + "\\x")
+        for d in folders:
+            with self.subTest(d=d):
+                self.assertEqual(self.save(d)[0], 200)
+
+    def test_outside_folders_are_refused(self):
+        for d in (self.outside, os.path.join(self.tmp, "..", os.path.basename(self.outside)), "~nobody-else/.claude",
+                  "//server.invalid/share/.claude", "\\\\server.invalid\\share\\.claude", self.tmp + "-sibling"):
+            with self.subTest(d=d):
+                if not os.path.isabs(os.path.expanduser(d)):
+                    continue   # the rule for "dir" refuses it
+                self.refused(d)
+
+    def test_a_link_inside_the_home_folder_that_leads_outside_is_refused(self):
+        link = os.path.join(self.tmp, "link")
+        try:
+            if os.name == "nt":
+                import _winapi
+                _winapi.CreateJunction(self.outside, link)
+                self.addCleanup(os.rmdir, link)   # the junction, not the folder it points to
+            else:
+                os.symlink(self.outside, link)
+        except (OSError, AttributeError) as e:
+            self.skipTest("cannot make a link: %s" % e)
+        self.refused(link)
+        self.refused(os.path.join(link, "sub"))
+
+    def test_a_stored_outside_folder_stays_while_another_row_changes(self):
+        kept = {"dir": self.outside, "label": "kept"}
+        self.machine(profiles=[kept])
+        value = [kept, {"dir": self.work, "label": "work"}]
+        self.assertEqual(self.save(value=value)[0], 200)
+        self.assertEqual(read_json(self.mfile)["profiles"], value)
+        for changed in ({"dir": self.outside, "label": "renamed"}, {"dir": self.outside + "-b", "label": "kept"}):
+            with self.subTest(changed=changed):
+                self.assertEqual(self.save(value=[changed])[0], 400)
+                self.assertEqual(read_json(self.mfile)["profiles"], value)
+
+    def test_the_tracker_function_itself_is_not_limited(self):
+        self.assertIs(tracker.set_connection("profiles", [{"dir": self.outside, "label": "x"}])[0], True)
+
+
 class DocString(unittest.TestCase):
     def test_areas_example_is_generic_and_the_routes_are_named(self):
         doc = tracker_web.areas.__doc__

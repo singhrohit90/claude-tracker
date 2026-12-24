@@ -2207,11 +2207,13 @@ class Handler(BaseHTTPRequestHandler):
     def _set_connection(self, raw):
         """Save "hubs" or "profiles" into tracker-machine.json (D-39): {"key": <text>, "value": <JSON>}, no "remove".
         set_connection checks the key and the value, runs the one-time move first and never touches the hub tokens
-        (A-7); the answer is its own message."""
+        (A-7); the answer is its own message. A new or changed profile folder must be inside the home folder
+        (page_profiles_problem)."""
         body = self._body(raw)
         if body is None or not isinstance(body.get("key"), str) or "value" not in body or "remove" in body:
             return 400, {"ok": False, "message": CONN_BAD_BODY}
-        ok, msg = t.set_connection(body["key"], body["value"])
+        why = t.page_profiles_problem(body["value"]) if body["key"] == "profiles" else ""
+        ok, msg = (False, why) if why else t.set_connection(body["key"], body["value"])
         return (200 if ok else 400), {"ok": ok, "message": msg}
 
     def _join_with_code(self, fields):

@@ -1008,6 +1008,49 @@ def connection_problem(key, value):
         return rule
 
 
+PAGE_PROFILE_OUTSIDE = ("The page adds only profile folders inside your home folder (no network folders); nothing "
+                        "saved. To use another folder, edit tracker-machine.json.")
+
+
+def _in_home(folder):
+    """True when folder (a "dir" of "profiles") is the current user's home folder or inside it, with "..", symlinks,
+    junctions and letter case resolved. UNC is refused. A folder not written inside the home folder is refused before
+    anything looks at it. Any error: False."""
+    def unc(p):
+        return p.replace("/", "\\").startswith("\\\\")
+
+    def inside(p, base):
+        p, base = os.path.normcase(p), os.path.normcase(base)
+        try:
+            return os.path.commonpath([p, base]) == base
+        except ValueError:   # another drive
+            return False
+
+    try:
+        d, home_dir = os.path.expanduser(folder), os.path.expanduser("~")
+        if unc(d) or not os.path.isabs(home_dir):
+            return False
+        d, home_dir, real_home = os.path.abspath(d), os.path.abspath(home_dir), os.path.realpath(home_dir)
+        if not (inside(d, home_dir) or inside(d, real_home)):
+            return False
+        real = os.path.realpath(d)
+        return not unc(real) and inside(real, real_home)
+    except Exception:
+        return False
+
+
+def page_profiles_problem(value):
+    """Why the page may not save value as "profiles", or "". Every account on this computer can read the page's token,
+    and a profile folder decides what the page lists, resumes and diffs, so from the page an entry is either already
+    stored, unchanged, or names a folder inside the home folder. A value set_connection refuses anyway is left to it.
+    Hand edits and set_connection itself are not limited."""
+    if connection_problem("profiles", value):
+        return ""
+    stored = connection("profiles")[0]
+    stored = stored if isinstance(stored, list) else []
+    return "" if all(p in stored or _in_home(p["dir"]) for p in value) else PAGE_PROFILE_OUTSIDE
+
+
 def set_connection(key, value):
     """Save one connection value ("hubs" or "profiles") into tracker-machine.json: (ok, message). Checks first (nothing
     written on a refusal), then, under _machine_lock, the one-time move (_move_before: its problem refuses only while
