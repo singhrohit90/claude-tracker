@@ -6,6 +6,12 @@
   did I park without a handoff?" for this computer. Nothing is registered until you run the `claude mcp add` line
   (README "Ask an agent (MCP)"). It never returns comment or question text, and leaves out `exclude_areas` projects.
   A registration limited with `--profile` sees WSL sessions only with `--wsl`.
+- Page: the sidebar counts follow your other choices. Each number counts the sessions that pass the ticks of every other
+  section, and an option at 0 is dimmed.
+- The top bar and the list are laid out the same on the main page and on **All machines**, so switching pages does not
+  move them. The bar starts with this machine's name (also in the tab title) or **All machines**, and the way back reads
+  **← This machine (name)**.
+- **All machines** has a **⚙ Settings** button on the computer it runs on; it opens the main page with Settings open.
 
 ## v2.0.1 (2026-12-24)
 

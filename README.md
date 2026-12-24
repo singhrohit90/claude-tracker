@@ -243,12 +243,16 @@ python tracker.py uninstall            # remove the hook and the session command
   **Where** Windows / WSL (shown once WSL is set up or has sessions); under **Machines** and **Profiles** (each shown
   with more than one); under **Project** the project areas (see
   below; Windows areas, then WSL areas, and filters with no sessions are dimmed). Each filter is a tick box, and
-  several can be ticked; **All** clears the others. The bottom of the sidebar holds two groups, each shown only when it
+  several can be ticked; **All** clears the others. Each filter's number counts the sessions that pass the ticks of all
+  the other sections, so it shows what ticking it would add to your choice (the search text counts for none, and the
+  ✋ count in the tab title and on the app icon always counts every session); an option at 0 is dimmed and can still be
+  ticked or unticked. The bottom of the sidebar holds two groups, each shown only when it
   has something to show: the backup (last backup, **Back up now**) and the hub controls (**All machines**, the restart
   note, the last send to each hub, **Sync now**, **Check connection**). In a window at least 1236 pixels wide and 800
   pixels tall they stay in view while the sidebar scrolls; in a narrower or shorter one they scroll with the filters,
   below them. **Expand all** (it reads **Collapse all** while every shown row is open), the search box, the done / headless /
-  WSL boxes and **⚙ Settings** stay in the bar above the list. Press **/** (when not typing in a box) or
+  WSL boxes and **⚙ Settings** stay in the bar above the list, which starts with this machine's name (its label,
+  [This machine](#this-machine)); the tab or window title ends with the same name. Press **/** (when not typing in a box) or
   **Ctrl+E** to jump to the search box; **Esc** there clears it. In a normal Chrome tab Ctrl+E may go to the
   address bar instead, so use /.
   Ticking the **headless** checkbox also shows `claude -p` runs (Claude Code run by scripts, with no window) and the session IDs a
@@ -1195,7 +1199,9 @@ of a push with an unknown token is never kept. Requests from the hub itself have
 
 **The merged page `/all`.** While hub mode is on, the **All machines** link at the bottom of the main page's sidebar
 opens it. It has the main page's layout: filters in a sidebar, and the list beside it. Opened on the hub itself, it
-has a **← This machine** link back to the main page.
+has a **← This machine (name)** link back to the main page, and a **⚙ Settings** button that opens the main page with
+its Settings screen open. Someone who opens `/all` from another computer gets neither. The bar above the list is laid
+out as on the main page and starts with **All machines**.
 - The groups are those of the main page. In each group pinned rows come first, then this machine's own rows, read
   live, then each other machine's rows, under the label you gave it with `--add-machine`.
 - Own rows in an area listed in `"exclude_areas"` ([Hubs (v2)](#hubs-v2)) are hidden on `/all` too, as are sessions in
@@ -1215,11 +1221,11 @@ has a **← This machine** link back to the main page.
   box is ticked, which starts unticked); under **Where** Windows and WSL (shown when a WSL row is listed); under
   **Machines** every machine, also one without rows; under **Profiles** the profile names (shown with two or more).
   Several boxes can be ticked. Under State, Where, Machines and Profiles a tick shows only what is ticked, and **All**
-  clears the ticks of its section. Under Views, "Pinned" and "Asks you" show only those rows, and "Hidden" also shows
+  clears the ticks of its section. The numbers follow the other sections' ticks as on the main page. Under Views, "Pinned" and "Asks you" show only those rows, and "Hidden" also shows
   the hidden rows, greyed.
 - Above the list are **Expand all** (it reads **Collapse all** while every shown row is open), a search box for the
-  session name and folder (**/** or **Ctrl+E** jumps to it, **Esc** clears it), the done box and a theme choice
-  (**Light**, **System**, **Dark**).
+  session name and folder (**/** or **Ctrl+E** jumps to it, **Esc** clears it), the done box, a theme choice
+  (**Light**, **System**, **Dark**) and, on this computer only, **⚙ Settings**.
 - The columns are named **Session**, **Machine · profile**, **State**, **Project** (the folder), **Last active**,
   **Tasks**, **Cost** and **Artifacts**; a row also shows its number of comments and its **Copy resume** button. Which
   columns show depends on the window width; Session, Machine · profile, State, Last active and Copy resume always do.
