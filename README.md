@@ -356,8 +356,9 @@ python tracker.py uninstall            # remove the hook and the session command
 - **The screen.** **⚙ Settings** opens one screen above the list, with its sections on the left (in a row above the
   content in a narrow window). One section shows at a time. **Close**, **⚙ Settings** again or Escape closes it, and
   asks first when something typed is not saved. It says **Nothing here is sent to a hub.**: each machine has its own
-  settings. The browser also asks before a reload or closing the tab while typed text is not saved. After a server
-  restart the page does not reload itself while such text is there: copy it, then close Settings or press F5. If the
+  settings. The browser also asks before a reload or closing the tab while typed text is not saved, or a code that is
+  shown only once is on screen. After a server restart the page does not reload itself while either is there: copy it,
+  then close Settings or press F5. If the
   settings cannot be read, **Retry** reads them again.
 - **Display**: the colour theme and **Last active**, both kept in this browser, and this machine's time zone with
   **Change Region**, which opens the Region control ([This machine](#this-machine)). The Region is kept in
@@ -372,7 +373,7 @@ python tracker.py uninstall            # remove the hook and the session command
   first project that holds a folder wins. The text boxes under **Advanced** ask too, before a change to `areas`,
   `exclude_areas` or `ignore` that may send more to a hub.
 - **Profiles**: one row per profile (folder and label) with **Save** and **Remove**, and a row to add one. The page
-  only adds folders inside your home folder, and no network folders, because other accounts on this computer can use
+  only adds folders inside your home folder, because other accounts on this computer can use
   the page too. A folder that is already listed stays as long as you do not change its row. For another folder, edit
   `tracker-machine.json`.
 - **Hubs**: **⚙ Settings > Hubs** holds Hub setup and the hub list as text (**Connections**, below); the profile list as text is under

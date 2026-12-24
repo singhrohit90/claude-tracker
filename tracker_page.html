@@ -228,11 +228,11 @@ const TOKEN="__TOKEN__", RUN="__RUN__";
 // rows and scroll position (sessionStorage "pageState"). Not while the list is held (a press, a selection, a menu)
 // or the search box has focus: then the banner says so and the next load tries again. Once per new run, in case
 // the reload brings back a stale copy; then the banner asks for F5. True when the page is reloading.
-let reloadTimer=0;
+let reloadTimer=0,staleRun=false;   // staleRun: the server was restarted and this page is not reloaded yet
 let reloadWait=[null,0];
-function reloadFor(run){if(!run||run===RUN)return false;const b=$("#banner");
- // unsaved Settings text: no reload until Settings is closed (which asks) or the person reloads (which asks too)
- if(typedUnsaved()){b.textContent="Server was restarted: saving needs a reload. Copy your unsaved text, then close Settings or press F5.";
+function reloadFor(run){if(!run||run===RUN)return false;const b=$("#banner");staleRun=true;
+ // unsaved Settings text or a code: no reload until Settings is closed (which asks) or the person reloads (which asks too)
+ if(atRisk()){b.textContent="Server was restarted: saving needs a reload. Copy your unsaved text or code, then close Settings or press F5.";
   b.classList.add("show");clearTimeout(reloadTimer);reloadTimer=setTimeout(()=>reloadFor(run),2000);return false}
  try{if(sessionStorage.getItem("reloadedFor")===run){b.textContent="Server was restarted: reload this page (F5).";
   b.classList.add("show");return false}}catch(e){}
@@ -910,7 +910,7 @@ const STOPPED="Server stopped. Start it again with the claude-session-tracker sh
 function waitForNewRun(text,giveUpMs){stopped=true;live={};patch();const b=$("#banner");b.textContent=text;b.classList.add("show");
  const t0=Date.now();const back=setInterval(async()=>{if(giveUpMs&&Date.now()-t0>giveUpMs){b.textContent=STOPPED;giveUpMs=0}
   try{const r=await fetch("/ping",{cache:"no-store"});const run=r.ok&&(await r.json()).run;
-  if(run&&run!==RUN){clearInterval(back);stopped=false;load()}}catch(e){}},1000)}   // load() reloads the page
+  if(run&&run!==RUN){clearInterval(back);stopped=false;load();poll();if(settingsOpen)loadSetup()}}catch(e){}},1000)}   // load() reloads the page, or holds it: then the live dots and Hubs go on
 async function serverPost(path,verb){try{const r=await fetch(path,{method:"POST",headers:{"X-Tracker-Token":TOKEN}});
   if(r.ok)return true;let why="";try{why=(await r.json()).error||""}catch(e){}
   toast(r.status===403?"Not "+verb+". Server was restarted: reload this page first":r.status===409&&why?"Not "+verb+": "+why:
@@ -1235,7 +1235,7 @@ function muteBtn(i){const b=el("button",null,"🔕");b.type="button";paintMute(b
 // goes back, with the message, when it is refused. data.notify changes only when the 200 arrives, built from the
 // confirmed state then: mute adds the row id (unless an id of the
 // row is listed already), unmute drops the row id and every prev id, as the server does.
-async function muteSession(i,on,b){if(muting.has(i.id))return;muting.set(i.id,on);if(b){paintMute(b,on);b.disabled=true}let a=null;
+async function muteSession(i,on,b){if(muting.has(i.id))return;muting.set(i.id,on);if(b){paintMute(b,on);b.disabled=true}if(settingsOpen)renderSettings();let a=null;
  try{a=await setupPost("/api/notify/mute",{session:i.id,muted:on})}finally{muting.delete(i.id)}
  if(a&&a.status===200&&a.j.ok===true){const n=notifyOf(data),ids=idsOf(i);
   if(on){if(!ids.some(x=>n.mute.sessions.includes(x)))n.mute.sessions.push(i.id)}else n.mute.sessions=n.mute.sessions.filter(x=>!ids.includes(x));
@@ -1271,14 +1271,19 @@ function openSettings(sec){if(sec)setSec=sec;settingsOpen=true;const p=$("#setti
  setNavBtns.get(setSec).focus({preventScroll:true});p.scrollIntoView({block:"nearest"});showHubSetup();return loadConfig()}
 // Typed and not saved, or a code that is shown only once: closing asks first.
 function unsaved(){return cfgDrafts.size>0||connDrafts.size>0||areaDrafts.size>0||profDrafts.size>0}
-// Text a reload or a closed tab would lose: unsaved Settings drafts, a typed Region, the Hub setup boxes. A closed
-// Settings screen never holds a reload. Not the Join hub address box: it keeps the address after a pairing-code join.
+// Typed text a reload, a closed tab or Close would lose: unsaved Settings drafts, a typed Region, the Hub setup boxes. Of
+// the Join hub address box only a pasted join line (cthub-): a plain address stays there after a pairing-code join.
+function boxText(k){return String(setupIn[k]?setupIn[k].value:setupVals[k]||"").trim()}
 function typedUnsaved(){if(!settingsOpen)return false;
- return unsaved()||regionText!=null&&regionText.trim()!==region||["pair","label","jcode"].some(k=>!!String(setupIn[k]?setupIn[k].value:setupVals[k]||"").trim())}
-addEventListener("beforeunload",e=>{if(typedUnsaved()){e.preventDefault();e.returnValue=true}});
+ return unsaved()||regionText!=null&&regionText.trim()!==region||["pair","label","jcode"].some(k=>!!boxText(k))||/^cthub-/.test(boxText("address"))}
+// Also the codes shown only once. A closed Settings screen holds neither, so it never holds a reload.
+function atRisk(){return settingsOpen&&!!(typedUnsaved()||joinMade||joinCode)}
+addEventListener("beforeunload",e=>{if(atRisk()){e.preventDefault();e.returnValue=true}});
+addEventListener("pagehide",()=>{if(staleRun)savePageState()});   // the person's own F5 keeps drafts and filters too
 function closeSettings(){if(!settingsOpen)return;
- if((unsaved()||joinMade||joinCode)&&!confirm(unsaved()?"Close Settings without saving what you typed?":
+ if(atRisk()&&!confirm(typedUnsaved()?"Close Settings without saving what you typed?":
   "Close Settings? The code on screen is not shown again."))return;
+ for(const k in setupIn)setupIn[k]=null;for(const k in setupVals)delete setupVals[k];
  settingsOpen=false;for(const m of[cfgMsg,cfgDrafts,connMsg,connDrafts,areaDrafts,profDrafts,openCards])m.clear();closeSetup();closeRegion();
  $("#settingsp").hidden=true;const b=$("#settings");b.setAttribute("aria-expanded","false");b.focus({preventScroll:true})}
 // Escape closes the screen while the cursor is in it (or nowhere); elsewhere Escape keeps its own meaning.
@@ -1399,7 +1404,7 @@ function notifySection(p,s,reg){const n=notifyOf(data),busy=cfgBusy,cfg=s.config
  if(!rows.length&&!stray.length)p.append(sl("Muted sessions: none"));
  else{p.append(el("h4","sg","Muted sessions:"));
   for(const[id,label]of[...rows.map(i=>[i.id,i.name||i.id]),...stray.map(x=>[x,x])]){
-   const b=cbtn("Unmute",()=>setSessionMute(id,false),busy);b.setAttribute("aria-label","Unmute "+label);
+   const b=cbtn("Unmute",()=>setSessionMute(id,false),busy||muting.has(id));b.setAttribute("aria-label","Unmute "+label);
    const r=sb(el("span","rowname",label),b);r.dataset.session=id;p.append(r)}}
  say(p,cfgMsg,"notify_mute")}
 // Region (D-18): the phase 5 control, opened from here below the section; the Resets never change it.

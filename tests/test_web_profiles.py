@@ -242,7 +242,7 @@ class TracerServerNonAscii(TracerServer):
         self.assertEqual(len(self.MACHINE), 24)
 
 
-# ---------------------------------------------------------------- Task 1: no profiles = the merge-base snapshot
+# ---------------------------------------------------------------- Task 1: no profiles = the pre-v2 snapshot
 
 def _git(*a):
     try:
@@ -253,7 +253,7 @@ def _git(*a):
 
 
 def _baseline():
-    """The commit this branch started from (merge-base with main, else origin/main), or None when it cannot be
+    """The commit before v2 (8a54348) as seen from HEAD, or None when it cannot be
     found or equals HEAD."""
     head = _git("rev-parse", "HEAD")
     base = _git("merge-base", "HEAD", "8a54348b714e815dcbb9823a7865ab0463c46932")   # main before v2
@@ -268,13 +268,13 @@ SNAPSHOT_SCRIPT = ("import json, sys\n"
 
 
 class GoldenSnapshot(unittest.TestCase):
-    """With no "profiles" and no machine file, snapshot() equals the merge-base one apart from the new keys."""
+    """With no "profiles" and no machine file, snapshot() equals the pre-v2 one apart from the new keys."""
 
     @classmethod
     def setUpClass(cls):
         cls.base = _baseline()
         if not cls.base:
-            raise unittest.SkipTest("no baseline commit (no git, no main, or the branch is merged)")
+            raise unittest.SkipTest("no baseline commit (no git, commit 8a54348 missing, or HEAD is that commit)")
         cls.tmp = tempfile.mkdtemp()
         cls.code = os.path.join(cls.tmp, "old")
         os.makedirs(cls.code)

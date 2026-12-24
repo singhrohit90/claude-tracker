@@ -1845,6 +1845,66 @@ return out;
         self.assertEqual((r["after"], r["afterReloads"]), (True, 1))
 
 
+    def test_status_and_hub_reads_go_on_while_the_reload_is_held(self):
+        r = run_page(r"""
+serveRows(rowsSnap()); serveConfig(cfgOf({})); await load(); await settle();
+await openSettings("hubs"); await settle();
+cfgDrafts.set("notify_after", "9");
+route("/ping", () => Promise.resolve(answer(200, { run: "run-2" })));
+const s = rowsSnap(); s.run = "run-2"; serveRows(s);
+const st = getsOf("/api/status").length, su = getsOf("/api/setup").length, n = intervals.length;
+polling = false;   // the page's own first poll() never got an answer here
+waitForNewRun("Restarting", 0); await intervals[n].fn(); await settle();
+return { status: getsOf("/api/status").length - st, setup: getsOf("/api/setup").length - su, reloads: reloads.length };
+""")
+        self.assertEqual(r, {"status": 1, "setup": 1, "reloads": 0})
+
+    def test_close_asks_about_every_text_and_empties_the_boxes(self):
+        r = run_page(r"""
+const asked = []; confirm = m => { asked.push(m); return false; };
+serveRows(rowsSnap()); serveConfig(cfgOf({})); await load(); await settle();
+await openSettings("hubs"); await settle();
+const out = { texts: [] };
+for (const set of [() => regionText = "Europe/Lon", () => setupVals.pair = "ctpair-x",
+    () => setupIn.address.value = "cthub-x"]) {
+  set(); const n = asked.length; closeSettings(); out.texts.push([asked.length - n, settingsOpen]);
+  regionText = null; delete setupVals.pair; setupIn.address.value = ""; }
+out.q = asked[0];
+setupVals.pair = "ctpair-x"; setupIn.address.value = "HUB-PC"; confirm = () => true; closeSettings();
+await openSettings("hubs"); await settle();
+out.left = [setupVals.pair || "", setupIn.address.value];
+return out;
+""")
+        self.assertEqual(r["texts"], [[1, True]] * 3)
+        self.assertIn("what you typed", r["q"])
+        self.assertEqual(r["left"], ["", ""])
+
+    def test_a_code_shown_once_holds_the_reload_and_warns(self):
+        r = run_page(r"""
+const warns = () => { let n = 0; const e = { preventDefault() { n++; } };
+  for (const [t, f] of winListeners) if (t === "beforeunload") f(e); return n > 0; };
+serveRows(rowsSnap()); serveConfig(cfgOf({})); await load(); await settle();
+await openSettings("hubs"); await settle();
+joinMade = { ref: "a" }; const made = [warns(), reloadFor("run-2")]; joinMade = null;
+joinCode = { address: "http://h:1", code: "x" }; const code = [warns(), reloadFor("run-2")]; joinCode = null;
+return { made, code, reloads: reloads.length };
+""")
+        self.assertEqual(r, {"made": [True, False], "code": [True, False], "reloads": 0})
+
+    def test_a_reload_by_hand_while_held_keeps_drafts_and_filters(self):
+        r = run_page(r"""
+const hide = () => { for (const [t, f] of winListeners) if (t === "pagehide") f({}); };
+serveRows(rowsSnap()); serveConfig(cfgOf({})); await load(); await settle();
+drafts["session:r1"] = "half a comment"; box("q").value = "session";
+hide(); const out = { before: sessionStorage.getItem("pageState") };
+await openSettings("notifications"); await settle(); cfgDrafts.set("notify_after", "9");
+reloadFor("run-2"); hide(); const s = JSON.parse(sessionStorage.getItem("pageState") || "{}");
+out.draft = s.drafts && s.drafts["session:r1"]; out.q = s.q;
+return out;
+""")
+        self.assertEqual(r, {"before": None, "draft": "half a comment", "q": "session"})
+
+
 @unittest.skipUnless(NODE, "node is not installed")
 class RetryRead(unittest.TestCase):
     def test_a_failed_read_offers_retry(self):
@@ -1883,6 +1943,20 @@ return out;
         self.assertEqual(r["reloaded"], MUTED + [True])
         self.assertEqual(r["back"], UNMUTED + [False])
         self.assertIn("refused", r["toast"])
+
+    def test_the_muted_list_offers_no_unmute_while_the_mute_is_saving(self):
+        r = run_page(r"""
+const unmute = () => [...box("setmain").walk()].filter(e => e.tagName === "BUTTON" && e.textContent === "Unmute");
+serveRows(rowsSnap()); serveConfig(cfgOf({})); await load(); await settle();
+await openSettings("notifications"); await settle();
+const d = deferred(); route("/api/notify/mute", () => d.promise);
+const p = muteOf("r1").onclick(ev);
+const out = { saving: unmute().map(b => !!b.disabled) };
+d.resolve(answer(200, { ok: true, message: "Session muted." })); await p; await settle();
+out.saved = unmute().map(b => !!b.disabled);
+return out;
+""")
+        self.assertEqual(r, {"saving": [True], "saved": [False]})
 
 
 if __name__ == "__main__":

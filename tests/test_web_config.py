@@ -1097,6 +1097,21 @@ class PageProfileFolders(ConfigCase):
                 self.assertEqual(self.save(value=[changed])[0], 400)
                 self.assertEqual(read_json(self.mfile)["profiles"], value)
 
+    @unittest.skipUnless(os.name == "nt", "UNC paths are Windows paths")
+    def test_a_home_folder_on_a_share_holds_its_own_folders_only(self):
+        home = r"\\server.invalid\homes\me"
+        with unittest.mock.patch.dict(os.environ, {"USERPROFILE": home}), \
+                unittest.mock.patch("os.path.realpath", lambda p: p):   # nothing here touches the network
+            self.assertTrue(tracker._in_home(home + r"\.claude-work"))
+            self.assertTrue(tracker._in_home("~/.claude-work"))
+            for other in (r"\\server.invalid\homes\them", r"\\other.invalid\homes\me\x", self.outside):
+                self.assertFalse(tracker._in_home(other), other)
+        mapped = {r"H:\me": home, r"H:\me\x": home + r"\x", r"H:\me\link": r"\\other.invalid\s"}
+        with unittest.mock.patch.dict(os.environ, {"USERPROFILE": r"H:\me"}), \
+                unittest.mock.patch("os.path.realpath", lambda p: mapped.get(p, p)):
+            self.assertTrue(tracker._in_home(r"H:\me\x"))
+            self.assertFalse(tracker._in_home(r"H:\me\link"))
+
     def test_the_tracker_function_itself_is_not_limited(self):
         self.assertIs(tracker.set_connection("profiles", [{"dir": self.outside, "label": "x"}])[0], True)
 

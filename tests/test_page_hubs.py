@@ -3,11 +3,11 @@
 Three kinds of checks:
 - node tests run the page's main <script> in a `vm` context with a small fake DOM, per-URL fetch routes and
   recorded timers (skipped without node);
-- NoHubsGolden compares the DOM the page builds with the DOM the merge-base page builds for a snapshot without
+- NoHubsGolden compares the DOM the page builds with the DOM the pre-v2 page builds for a snapshot without
   `hubs` (the page builds no new element, D-28);
 - FooterMarkup, FooterCss and StaticGuards read the page in pure Python (they run without node, also on WSL).
 
-The file reads only tracker_page.html (and the merge-base copy through git) and writes only into a
+The file reads only tracker_page.html (and the pre-v2 copy through git) and writes only into a
 TemporaryDirectory, so it never touches ~/.claude or ~/.claude-work and needs no TRACKER_HOME (it does not import
 tracker, D-27). Hosts in fixtures are made up: office-laptop, 127.0.0.1, hub.example.
 """
@@ -599,8 +599,8 @@ class FooterCss(unittest.TestCase):
 # ---------------------------------------------------------------- no hubs: no new DOM (D-28)
 # Copied from tests/test_page_profiles.py (no shared helper module).
 def merge_base():
-    """The commit this branch grew from (main, else origin/main); None when git or the ref is missing, or when it is
-    HEAD itself (then the page would be compared with itself)."""
+    """The commit before v2 (8a54348) as seen from HEAD; None when git or that commit is missing, or when it is HEAD
+    itself (then the page would be compared with itself)."""
     if not shutil.which("git"):
         return None
     for ref in ("8a54348b714e815dcbb9823a7865ab0463c46932",):   # main before v2
@@ -639,16 +639,16 @@ const o = {}; for (const k in __ids) o[k] = dump(__ids[k]); return o;
 
 @unittest.skipUnless(NODE, "node not installed")
 class NoHubsGolden(unittest.TestCase):
-    """Without `hubs` the page builds what the merge-base page builds: every id the old page touches dumps the same,
+    """Without `hubs` the page builds what the pre-v2 page builds: every id the old page touches dumps the same,
     every id only the new page touches (#hubinfo, #sync, phase 1's #machines and #profiles) has no children."""
 
     def golden(self, v2):
         base = merge_base()
         if not base:
-            self.skipTest("no merge-base to compare with (git or main missing, or HEAD is the merge-base)")
+            self.skipTest("no pre-v2 commit to compare with (git or commit 8a54348 missing, or HEAD is that commit)")
         old = old_page(base)
         if old is None:
-            self.skipTest("merge-base has no tracker_page.html")
+            self.skipTest("the pre-v2 commit has no tracker_page.html")
         body = GOLDEN_FIXTURE.replace("__V2__", "true" if v2 else "false")
         new, was = run_page(body), run_page(body, old)
         new["#main"], removed = drop_zone_note(new["#main"])
@@ -660,7 +660,7 @@ class NoHubsGolden(unittest.TestCase):
         self.assertIn("#main", was)
         for k, v in was.items():
             self.assertIn(k, new, k + " no longer touched")
-            self.assertEqual(new[k], v, k + " differs from the merge-base page")
+            self.assertEqual(new[k], v, k + " differs from the pre-v2 page")
         for k in set(new) - set(was):
             self.assertEqual(new[k]["kids"], [], k + " has children on a page without hubs")
         self.assertIn("#hubinfo", new)

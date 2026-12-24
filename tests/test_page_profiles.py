@@ -2,12 +2,12 @@
 
 Three kinds of checks:
 - node tests run the page's main <script> in a `vm` context with a small fake DOM (skipped without node);
-- PageGolden compares the DOM the page builds with the DOM the merge-base page builds for the same snapshot
+- PageGolden compares the DOM the page builds with the DOM the pre-v2 page builds for the same snapshot
   (no profiles = the page renders exactly as before, D-01);
 - CssBudget reads the <style> block in pure Python and checks, per window width, that the active row grid has one
   track per visible cell and fits the width (the LEARN 2026-12-12 width trap), with the CSS cascade applied.
 
-The file reads only tracker_page.html (and the merge-base copy through git) and writes only into a
+The file reads only tracker_page.html (and the pre-v2 copy through git) and writes only into a
 TemporaryDirectory; it never touches ~/.claude or ~/.claude-work. Labels in fixtures are made up.
 """
 import json
@@ -197,8 +197,8 @@ def session_rows(node):
 
 
 def merge_base():
-    """The commit this branch grew from (main, else origin/main); None when git or the ref is missing, or when it is
-    HEAD itself (then the page would be compared with itself)."""
+    """The commit before v2 (8a54348) as seen from HEAD; None when git or that commit is missing, or when it is HEAD
+    itself (then the page would be compared with itself)."""
     if not shutil.which("git"):
         return None
     for ref in ("8a54348b714e815dcbb9823a7865ab0463c46932",):   # main before v2
@@ -236,15 +236,15 @@ return ["main", "counts", "envs", "areas", "profiles", "machines"].map(id => dum
 @unittest.skipUnless(NODE, "node not installed")
 class PageGolden(unittest.TestCase):
     """No profiles (v1 snapshot, or v2 with one machine and no profiles): the page builds the same DOM as the
-    merge-base page (COMP-01, D-01)."""
+    pre-v2 page (COMP-01, D-01)."""
 
     def golden(self, v2):
         base = merge_base()
         if not base:
-            self.skipTest("no merge-base to compare with (git or main missing, or HEAD is the merge-base)")
+            self.skipTest("no pre-v2 commit to compare with (git or commit 8a54348 missing, or HEAD is that commit)")
         old = old_page(base)
         if old is None:
-            self.skipTest("merge-base has no tracker_page.html")
+            self.skipTest("the pre-v2 commit has no tracker_page.html")
         body = GOLDEN_FIXTURE.replace("__V2__", "true" if v2 else "false")
         new_dump, old_dump = run_page(body), run_page(body, old)
         new_dump[0], removed = drop_zone_note(new_dump[0])
@@ -253,7 +253,7 @@ class PageGolden(unittest.TestCase):
         self.assertGreater(removed, 0, "the row mute control is not on every session row exactly once")
         self.assertEqual(removed, session_rows(new_dump[0]), "the row mute control is not on every session row exactly once")
         for n, name in enumerate(("#main", "#counts", "#envs", "#areas")):
-            self.assertEqual(new_dump[n], old_dump[n], name + " differs from the merge-base page")
+            self.assertEqual(new_dump[n], old_dump[n], name + " differs from the pre-v2 page")
         self.assertEqual(new_dump[4]["kids"], [])          # #profiles stays empty
         self.assertEqual(new_dump[5]["kids"], [])          # #machines stays empty
         self.assertGreater(len(json.dumps(new_dump[0])), 2000)   # the list really rendered

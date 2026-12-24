@@ -1008,17 +1008,15 @@ def connection_problem(key, value):
         return rule
 
 
-PAGE_PROFILE_OUTSIDE = ("The page adds only profile folders inside your home folder (no network folders); nothing "
-                        "saved. To use another folder, edit tracker-machine.json.")
+PAGE_PROFILE_OUTSIDE = ("The page adds only profile folders inside your home folder; nothing saved. To use another "
+                        "folder, edit tracker-machine.json.")
 
 
 def _in_home(folder):
     """True when folder (a "dir" of "profiles") is the current user's home folder or inside it, with "..", symlinks,
-    junctions and letter case resolved. UNC is refused. A folder not written inside the home folder is refused before
-    anything looks at it. Any error: False."""
-    def unc(p):
-        return p.replace("/", "\\").startswith("\\\\")
-
+    junctions and letter case resolved. A network (UNC) path counts only when the home folder itself is there. A folder
+    not written inside the home folder is refused before anything looks at it, so no other share is contacted. Any
+    error: False."""
     def inside(p, base):
         p, base = os.path.normcase(p), os.path.normcase(base)
         try:
@@ -1028,13 +1026,12 @@ def _in_home(folder):
 
     try:
         d, home_dir = os.path.expanduser(folder), os.path.expanduser("~")
-        if unc(d) or not os.path.isabs(home_dir):
+        if not os.path.isabs(home_dir):
             return False
         d, home_dir, real_home = os.path.abspath(d), os.path.abspath(home_dir), os.path.realpath(home_dir)
         if not (inside(d, home_dir) or inside(d, real_home)):
             return False
-        real = os.path.realpath(d)
-        return not unc(real) and inside(real, real_home)
+        return inside(os.path.realpath(d), real_home)
     except Exception:
         return False
 
