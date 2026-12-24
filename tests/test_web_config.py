@@ -988,7 +988,8 @@ class PageWrites(ConfigCase):
     def setUp(self):
         super().setUp()
         self.patch(tp, "probe_hub", lambda url, timeout=None: (True, "reachable"))
-        self.patch(tp, "hub_proves", lambda url, token=None, timeout=None: False)   # no connection to a made-up name
+        self.patch(tp, "hub_kind", lambda url, timeout=None: "old")   # no connection to a made-up name
+        self.patch(tp, "hub_proves", lambda url, token, timeout=None: False)
         self.patch(tracker_web, "start_push", lambda: True)
 
     def test_join_and_leave_write_no_config(self):

@@ -151,6 +151,8 @@ SETUP_NO_MACHINE = ("This machine has no usable tracker-machine.json: restart th
                     "server), then try again.")
 SETUP_PROBE_PROBLEM = ("Cannot use {host} as a hub ({line}): check the name, that Hub setup on that machine says it "
                        "is a hub, and run the check it shows. Nothing was stored.")
+SETUP_CHECK_FAILED = ("Could not check whether {host} can prove itself, so nothing was stored: try Join hub again in "
+                      "a moment.")
 SETUP_ALREADY_SENDING = "Already sending to {host}: Leave hub first."
 SETUP_CODE_MESSAGE = ("Copy this code and paste it into Add a machine on {host} (Settings > Hubs) within "
                       "{minutes} minutes.")
@@ -2114,7 +2116,10 @@ class Handler(BaseHTTPRequestHandler):
         if not ok:
             return 400, {"ok": False, "message": SETUP_PROBE_PROBLEM.format(host=host, line=line)}
         # for a hub that does proofs, the token is one that is never sent without a proof
-        token = (tp.PROOF_TOKEN if tp.hub_proves(url) else "") + secrets.token_urlsafe(32)
+        kind = tp.hub_kind(url)
+        if kind is None:   # not the same as an older hub: a token made now could be sent without a proof later
+            return 400, {"ok": False, "message": SETUP_CHECK_FAILED.format(host=host)}
+        token = (tp.PROOF_TOKEN if kind == "proves" else "") + secrets.token_urlsafe(32)
         created = int(time.time())
         try:   # made before anything is stored, so a failure leaves nothing
             code = th.make_pair_code(info["id"], t.machine_label(), token, created)
@@ -2137,10 +2142,13 @@ class Handler(BaseHTTPRequestHandler):
         same time within one shared deadline of about one probe timeout, so a line of unreachable addresses cannot hold
         the request for one timeout each. Never raises."""
         results = [None] * len(urls)
+        proven = [False] * len(urls)
 
         def probe(i, u):
             try:
                 results[i] = tp.probe_hub(u)
+                if len(urls) > 1 and results[i][0]:
+                    proven[i] = tp.hub_proves(u, token)
             except Exception:
                 results[i] = (False, "not reachable")
         workers = [threading.Thread(target=probe, args=(i, u), name="tracker-probe", daemon=True)
@@ -2151,10 +2159,8 @@ class Handler(BaseHTTPRequestHandler):
         for w in workers:
             w.join(max(0.0, deadline - time.monotonic()))
         reachable = [u for u, r in zip(urls, list(results)) if r is not None and r[0]]
-        if len(reachable) > 1:
-            return next((u for u in reachable if tp.hub_proves(u, token)), reachable[0]), "reachable"
         if reachable:
-            return reachable[0], "reachable"
+            return next((u for u, ok in zip(urls, list(proven)) if ok), reachable[0]), "reachable"
         first = results[0]
         return None, first[1] if first is not None else "no answer"
 
