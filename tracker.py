@@ -17,6 +17,8 @@ Commands:
                                     the machines that may send their sessions to this one, and the viewer key of
                                     /all (README "Hub mode")
   python tracker.py serve          browser page on http://127.0.0.1:47321 (tracker_web.py)
+  python tracker.py mcp [--profile <label>]... [--wsl]   read-only MCP server on stdin/stdout, so an agent can ask about
+                                    your sessions (README "Ask an agent")
   python tracker.py open            open that page in the browser (when the server is running)
   python tracker.py open-app        open the installed app "Claude sessions" (else like open); run by a
                                     notification click through the claude-tracker: URL scheme
@@ -3602,6 +3604,8 @@ _last_good = {}  # status file -> last readable content, used for one unreadable
                  # WSL each keep their own: the page and the notifier read at the same time)
 _last_good_by = {}
 _alias = {}      # session ID in a status file -> ID of the row that shows it (after /clear)
+_owners = {}     # row ID -> (host, folder) of the status file behind it, set by live_status: two folders can hold one
+                 # ID, and only the owner's row has that status (the MCP server)
 _prev = {}       # row ID -> the IDs that row continued after /clear (its "prev"), set by collect beside _alias; a
                  # muted row stays muted after /clear (notify_wanted)
 
@@ -3710,6 +3714,8 @@ def live_status(alive=claude_alive, wsl=True):
     cfg = wsl_config() if wsl else None
     live = [e for e in _live_sessions(alive, cfg).values() if e["entrypoint"] == "cli"]
     mark_asks(live, cfg)
+    global _owners
+    _owners = {_alias.get(e["id"], e["id"]): (e["host"], e["dir"]) for e in live}
     known = [e for e in live if e["status"]]
     return {"available": bool(known) or not live, "unknown": len(live) - len(known),
             "sessions": {_alias.get(e["id"], e["id"]): {"status": e["status"], "waitingFor": e["waiting_for"],
@@ -5489,6 +5495,14 @@ def main(argv):
             return 0
         print(_not_running())
         return 0
+    if cmd == "mcp":
+        sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+        try:   # the single-file WSL copy has no tracker_mcp.py
+            import tracker_mcp
+        except ImportError as e:
+            print(f"mcp: {e.name} is missing beside tracker.py; run it from the clone", file=sys.stderr)
+            return 1
+        return tracker_mcp.serve(args)
     if cmd == "serve":
         sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
         import tracker_web

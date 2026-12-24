@@ -280,14 +280,22 @@ _push_wsl = {}               # D-35: {"groups": {group: [WSL snapshot items]}} o
 _push_wsl_lock = threading.Lock()   # taken only by push_doc (never by snapshot(), hub_status or a request)
 
 
-def _push_snap(cfg, keep=True):
+def _push_snap(cfg, keep=True, wsl=None):
     """The snapshot a push is made from, with the areas and "ignore" of cfg (the send's own read, not snapshot()'s).
-    keep=False, for this machine's own rows on /all: without the WSL rows kept for the push, which are neither read nor changed."""
-    fresh = time.time() - _page_wsl[0] < PAGE_WSL_FRESH
+    keep=False, for this machine's own rows on /all: without the WSL rows kept for the push, which are neither read nor changed.
+    wsl: read WSL now or not (the MCP server); None: by the push's D-35 rule. Each item also gets "live", its status
+    and since when (tracker.live_status), which no sender keeps."""
+    fresh = time.time() - _page_wsl[0] < PAGE_WSL_FRESH if wsl is None else wsl
     snap = snapshot(False, wsl=fresh, local=False)
-    asking = ts.asking(t.live_status(wsl=fresh))
+    status = t.live_status(wsl=fresh)
+    asking = ts.asking(status)
+    live = status.get("sessions") if isinstance(status, dict) else None
+    live = live if isinstance(live, dict) else {}   # any other shape says nothing, as in ts.asking
     for items in snap["groups"].values():
         for i in items:
+            e = live.get(i.get("id"))
+            i["live"] = {"status": e.get("status"), "since": e.get("since"),
+                         "owner": t._owners.get(i.get("id"))} if isinstance(e, dict) else None
             i["asks"] = i.get("id") in asking   # only this yes or no leaves the machine, never the question
     if keep:   # kept WSL rows keep the asks they were read with, so closing the page changes nothing
         groups = snap["groups"]
@@ -467,30 +475,39 @@ def own_config():
         return _own_config()
 
 
+def hidden_elsewhere(path, found, hiding):
+    """Why the config read now (path; found: it exists) cannot stand in for hiding, the file that hid rows when it was
+    last read (None: none did), or "". Reads only: own_config and the MCP server share this rule."""
+    if not hiding:
+        return ""
+    other = t.norm(hiding) != t.norm(path)
+    named = f" ({hiding} hid rows when it was last read)" if other else ""
+    gone = t.CONFIG_MISSING + named
+    if not found:
+        return gone
+    if other:
+        # another file is read now (in a profile session a blank or broken default file makes shared_path()
+        # read the profile's own one): the remembered file must itself be readable, or the rows it hid stay
+        # hidden. One exception: the remembered file is gone or cannot be opened (another Windows user's
+        # folder, a drive that is not ready) and the file read now is the one in default_home(), found and
+        # valid: ~/.claude moved (a new laptop, another user name), and its file decides
+        there, why = _remembered_read(hiding)
+        if why:
+            return why
+        if there != "ok" and t.norm(path) != t.norm(os.path.join(t.default_home(), "tracker-config.json")):
+            return gone if there == "gone" else t.CONFIG_UNREADABLE + named
+    return ""
+
+
 def _own_config():
     path = t.shared_path("tracker-config.json")
     cfg, problem, found = ts.shared_config(path)
     if problem:
         return None, problem
     noted = th.remembered_exclusion()
-    hiding = noted or _all_seen.get("exclude")
-    if hiding:
-        other = t.norm(hiding) != t.norm(path)
-        named = f" ({hiding} hid rows when it was last read)" if other else ""
-        gone = t.CONFIG_MISSING + named
-        if not found:
-            return None, gone
-        if other:
-            # another file is read now (in a profile session a blank or broken default file makes shared_path()
-            # read the profile's own one): the remembered file must itself be readable, or the rows it hid stay
-            # hidden. One exception: the remembered file is gone or cannot be opened (another Windows user's
-            # folder, a drive that is not ready) and the file read now is the one in default_home(), found and
-            # valid: ~/.claude moved (a new laptop, another user name), and its file decides
-            there, why = _remembered_read(hiding)
-            if why:
-                return None, why
-            if there != "ok" and t.norm(path) != t.norm(os.path.join(t.default_home(), "tracker-config.json")):
-                return None, gone if there == "gone" else t.CONFIG_UNREADABLE + named
+    why = hidden_elsewhere(path, found, noted or _all_seen.get("exclude"))
+    if why:
+        return None, why
     now = path if cfg.get("exclude_areas") or t.ignore_patterns(cfg) else None
     _all_seen["exclude"] = now   # in case the note cannot be written
     if now != noted:

@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- New: `python tracker.py mcp`, a read-only MCP server, so Claude Code can answer "what is waiting for me?" or "what
+  did I park without a handoff?" for this computer. Nothing is registered until you run the `claude mcp add` line
+  (README "Ask an agent (MCP)"). It never returns comment or question text, and leaves out `exclude_areas` projects.
+  A registration limited with `--profile` sees WSL sessions only with `--wsl`.
 - Page: the sidebar counts follow your other choices. Each number counts the sessions that pass the ticks of every other
   section, and an option at 0 is dimmed.
 - The top bar and the list are laid out the same on the main page and on **All machines**, so switching pages does not
