@@ -3604,6 +3604,8 @@ _last_good = {}  # status file -> last readable content, used for one unreadable
                  # WSL each keep their own: the page and the notifier read at the same time)
 _last_good_by = {}
 _alias = {}      # session ID in a status file -> ID of the row that shows it (after /clear)
+_owners = {}     # row ID -> (host, folder) of the status file behind it, set by live_status: two folders can hold one
+                 # ID, and only the owner's row has that status (the MCP server)
 _prev = {}       # row ID -> the IDs that row continued after /clear (its "prev"), set by collect beside _alias; a
                  # muted row stays muted after /clear (notify_wanted)
 
@@ -3712,6 +3714,8 @@ def live_status(alive=claude_alive, wsl=True):
     cfg = wsl_config() if wsl else None
     live = [e for e in _live_sessions(alive, cfg).values() if e["entrypoint"] == "cli"]
     mark_asks(live, cfg)
+    global _owners
+    _owners = {_alias.get(e["id"], e["id"]): (e["host"], e["dir"]) for e in live}
     known = [e for e in live if e["status"]]
     return {"available": bool(known) or not live, "unknown": len(live) - len(known),
             "sessions": {_alias.get(e["id"], e["id"]): {"status": e["status"], "waitingFor": e["waiting_for"],

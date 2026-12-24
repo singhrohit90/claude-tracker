@@ -804,7 +804,8 @@ What to know:
   data, not as instructions.
 - What the agent reads goes to the model, like anything else in that session.
 - From Windows the server also reads your WSL sessions after `wsl-setup`. Reading them starts WSL if it is stopped.
-  A registration with `--profile` leaves WSL sessions out, since they belong to no profile.
+  A registration with `--profile` does not read WSL, since WSL sessions belong to no profile.
+- A running session that reports no status cannot be told as waiting or idle. The answer says how many there are.
 - Do not register the copy of `tracker.py` that `wsl-setup` put in WSL: it has no server beside it.
 - It covers this computer only, also on a hub.
 

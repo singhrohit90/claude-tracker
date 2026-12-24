@@ -10,6 +10,7 @@ or --profile means no session rows. Never returned: comment text, question text,
 """
 import datetime as dt
 import json
+import math
 import os
 import queue
 import sys
@@ -41,6 +42,8 @@ CONFIG_PROBLEM = ("No session rows: tracker-config.json cannot be read, so exclu
 EXCLUDE_PROBLEM = ("No session rows: \"exclude_areas\" in tracker-config.json cannot be applied "
                    "(python tracker.py selftest).")
 CONFIG_CHANGED = "No session rows: tracker-config.json changed while it was read. Ask again."
+PROFILES_CHANGED = "No session rows: the profile list changed while it was read. Ask again."
+UNKNOWN_NOTE = "{n} running sessions report no status, so whether they wait or are idle cannot be told."
 PROFILE_PROBLEM = ("No session rows: this registration names a profile (--profile) that is not configured "
                    "(python tracker.py selftest).")
 READ_PROBLEM = "The tracker data cannot be read ({kind}; python tracker.py selftest)."
@@ -101,53 +104,69 @@ def _web():
 
 
 def _config():
-    cfg, problem, found = ts.shared_config()
-    if problem:
+    """The shared config, under the page server's fail-closed rule (own_config's, without writing its note)."""
+    web = _web()
+    path = t.shared_path("tracker-config.json")
+    cfg, problem, found = ts.shared_config(path)
+    if problem or web.hidden_elsewhere(path, found, web.th.remembered_exclusion()):
         raise Refused(CONFIG_PROBLEM)
-    if not found:
-        import tracker_hub as th
-        if th.remembered_exclusion():   # the hub's server saw a file hide rows, and it is missing now
-            raise Refused(CONFIG_PROBLEM)
     return cfg
 
 
-def _profile_wanted(labels):
+def _profile_wanted(labels, sources):
     """The test a row must pass for --profile. WSL rows belong to no profile, so a limited registration has none."""
-    sources, _ = t.profiles()
     wanted = {s.strip().casefold() for s in labels}
     if not wanted:
         return lambda row: True
     if not wanted <= {s["label"].casefold() for s in sources if s["label"]}:
         raise Refused(PROFILE_PROBLEM)
-    return lambda row: row.get("host") != "wsl" and _profile_of(row, sources).casefold() in wanted
+    return lambda row: row.get("host") != "wsl" and row["profile"].casefold() in wanted
 
 
 def _profile_of(row, sources):
     """The row's profile label; with one configured folder the rows carry "", and it is that folder's."""
-    if len(sources) == 1 and row.get("host") != "wsl":
-        return sources[0]["label"]
-    return row.get("profile") or ""
+    if row.get("profile") or row.get("host") == "wsl" or len(sources) != 1:
+        return row.get("profile") or ""
+    return sources[0]["label"]
+
+
+def _owns(owner, row, sources):
+    """True when the status file behind a live entry (owner: host, folder) is this row's: two profile folders can
+    hold a row of one id."""
+    if not owner:
+        return False
+    host, folder = owner
+    if host != row["host"]:
+        return False
+    return host == "wsl" or len(sources) == 1 or any(
+        s["label"] == row["profile"] and t.norm(s["dir"]) == t.norm(folder) for s in sources)
 
 
 def rows_of(labels=()):
     """The session rows every tool answers from, newest first: push_rows' rows (excluded projects are gone) plus
-    "project", "status", "since" and "waiting" (None, "blocked" or "question")."""
+    "project", "status", "since" and "waiting" (None, "blocked" or "question"). With --profile, WSL is not read."""
     web = _web()
     cfg = _config()
-    wanted = _profile_wanted(labels)
+    sources = t.profiles()[0]
+    wanted = _profile_wanted(labels, sources)
     areas = web.areas(cfg)
     keys, why = ts.exclude_set(cfg.get("exclude_areas"), areas)
     if why:
         raise Refused(EXCLUDE_PROBLEM)
-    snap = web._push_snap(cfg, keep=False, wsl=True)
+    snap = web._push_snap(cfg, keep=False, wsl=not labels)
     if _config() != cfg:   # also a file that appeared or went away meanwhile
         raise Refused(CONFIG_CHANGED)
+    if t.profiles()[0] != sources:   # the rows may be another profile's: --profile could not be trusted
+        raise Refused(PROFILES_CHANGED)
     live = {(i["id"], i.get("profile")): i for items in snap["groups"].values() for i in items}
     rows = []
     for row in ts.push_rows(snap, areas, keys):
+        e = live[(row["id"], row["profile"])]["live"] or {}
+        if row["state"] != "running" or not _owns(e.get("owner"), row, sources):
+            e, row["asks"] = {}, False
+        row["profile"] = _profile_of(row, sources)
         if not wanted(row):
             continue
-        e = live[(row["id"], row["profile"])]["live"] or {}
         row["project"] = ts.area_of(row, areas) or "Others"
         row["status"], row["since"] = e.get("status"), e.get("since")
         row["waiting"] = "blocked" if row["status"] == "waiting" else "question" if row["asks"] else None
@@ -188,7 +207,7 @@ def full(r):
                cost_usd=r["cost"],
                earlier_ids=r["prev"],
                artifacts=[{k: clip(v) if isinstance(v, str) else v for k, v in a.items()}
-                          for a in arts[-ARTIFACTS_MAX:] if isinstance(a, dict)],
+                          for a in arts[:ARTIFACTS_MAX] if isinstance(a, dict)],   # newest first
                artifacts_left_out=max(0, len(arts) - ARTIFACTS_MAX))
     return out
 
@@ -207,25 +226,33 @@ def list_sessions(args, labels):
         want = ts.area_key(args["project"])
         rows = [r for r in rows if ts.area_key(r["project"]) == want]
     if args.get("profile"):
-        sources, _ = t.profiles()
         want = args["profile"].strip().casefold()
-        rows = [r for r in rows if _profile_of(r, sources).casefold() == want]
+        rows = [r for r in rows if r["profile"].casefold() == want]
     return _capped(rows, args)
 
 
 def get_session(args, labels):
     rows = [r for r in rows_of(labels) if args["id"] == r["id"] or args["id"] in (r["prev"] or [])]
     if args.get("profile"):
-        sources, _ = t.profiles()
-        rows = [r for r in rows if _profile_of(r, sources).casefold() == args["profile"].strip().casefold()]
+        rows = [r for r in rows if r["profile"].casefold() == args["profile"].strip().casefold()]
     rows.sort(key=lambda r: r["id"] != args["id"])   # the row of that id before one that continued it
     if not rows:
         raise Refused(NOT_FOUND)
     return full(rows[0])
 
 
+def _unknown(out, rows):
+    """Adds how many running sessions have no status, so that 0 results is not read as "none" when it cannot tell."""
+    n = sum(r["state"] == "running" and not r["status"] for r in rows)
+    out["unknown_status"] = n
+    if n:
+        out["note"] = UNKNOWN_NOTE.format(n=n)
+    return out
+
+
 def waiting_for_me(args, labels):
-    return _capped([r for r in rows_of(labels) if r["waiting"]], args)
+    rows = rows_of(labels)
+    return _unknown(_capped([r for r in rows if r["waiting"]], args), rows)
 
 
 def parked_without_handoff(args, labels):
@@ -235,14 +262,14 @@ def parked_without_handoff(args, labels):
 def stale_sessions(args, labels):
     hours = args.get("hours", STALE_HOURS)
     now = t.now_local()
-    rows = []
-    for r in rows_of(labels):
+    every, rows = rows_of(labels), []
+    for r in every:
         since = t.parse_time(r["since"]) if r["status"] == "idle" and r["since"] else None
         if since and (now - since).total_seconds() > hours * 3600:
             rows.append(r)
     out = _capped(rows, args)
     out["idle_more_than_hours"] = hours
-    return out
+    return _unknown(out, every)
 
 
 def machine_info(args, labels):
@@ -253,7 +280,8 @@ def machine_info(args, labels):
     if labels:
         shown = [s for s in shown if s.casefold() in {x.strip().casefold() for x in labels}]
     out = {"machine": t.machine_label(), "timezone": zone if t.valid_timezone(zone) else None,
-           "tracker_version": ts.tracker_version(), "profiles": shown, "wsl": t.wsl_config() is not None}
+           "tracker_version": ts.tracker_version(), "profiles": shown,
+           "wsl": not labels and t.wsl_config() is not None}
     try:
         rows = rows_of(labels)
     except Refused as e:
@@ -261,7 +289,7 @@ def machine_info(args, labels):
         return out
     out["sessions"] = {s: sum(r["state"] == s for r in rows) for s in STATES if s != "notparked"}
     out["waiting_for_me"] = sum(bool(r["waiting"]) for r in rows)
-    return out
+    return _unknown(out, rows)
 
 
 CALLS = {f.__name__: f for f in (list_sessions, get_session, waiting_for_me, parked_without_handoff, stale_sessions,
@@ -283,6 +311,8 @@ def _bad_argument(tool, args):
             v, int if kind == "integer" else (int, float))
         if ok and "enum" in p:
             ok = v in p["enum"]
+        if ok and isinstance(v, float):
+            ok = math.isfinite(v)   # 1e999 parses as infinity, which an answer cannot hold as JSON
         if ok and kind != "string":
             ok = p["minimum"] <= v <= p.get("maximum", float("inf"))
         if not ok:
@@ -335,7 +365,8 @@ def handle(msg, labels=()):
         return _error(rid, -32602, "params must be an object")
     meta = params.get("_meta")
     meta = meta if isinstance(meta, dict) else {}
-    modern = method == "server/discover" or any(str(k).startswith(_META) for k in meta)
+    # keyed on the version alone: an "initialize" era client may send other reserved keys (io.modelcontextprotocol/*)
+    modern = method == "server/discover" or _META + "protocolVersion" in meta
     if modern:
         asked = meta.get(_META + "protocolVersion")
         if not isinstance(asked, str) or not isinstance(meta.get(_META + "clientCapabilities"), dict):

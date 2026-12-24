@@ -192,6 +192,7 @@ class Tools(Home):
         got = self.call("get_session", id=PARKED)
         self.assertEqual((got["state"], got["next_step"], got["comments"], got["handoff"]),
                          ("parked", "write the summary", 1, True))
+        self.assertIsNone(got["status"])
         self.assertEqual(got["resume_command"], tracker.NO_CONVERSATION)   # no transcript: as on the page
         os.makedirs(os.path.join(self.tmp, "projects", "q"))
         self.lines(os.path.join("projects", "q", BARE + ".jsonl"), [{"type": "user", "message": {"content": "hi"}}])
@@ -205,7 +206,7 @@ class Tools(Home):
         self.assertEqual((got["machine"], got["timezone"]), ("office laptop", "Europe/Paris"))
         self.assertEqual(got["sessions"], {"running": 0, "parked": 2, "exited": 1, "crashed": 1, "done": 1})
         self.assertEqual(set(got), {"machine", "timezone", "tracker_version", "profiles", "wsl", "sessions",
-                                    "waiting_for_me"})
+                                    "waiting_for_me", "unknown_status"})
 
     def test_bad_arguments(self):
         for tool, args in (("list_sessions", {"state": "SECRET"}), ("list_sessions", {"limit": 0}),
@@ -308,11 +309,92 @@ class Profiles(Home):
     def test_an_unknown_label_means_no_rows(self):
         self.assertEqual(self.call("list_sessions", ("nobody",)), m.PROFILE_PROBLEM)
 
+    def test_a_status_belongs_to_the_folder_that_holds_it(self):
+        cwd = os.path.join(self.work, "elsewhere")
+        self.text(os.path.join(self.other, "session-events.jsonl"),
+                  json.dumps({"at": iso(1), "event": "start", "session_id": OPEN, "cwd": cwd, "pid": None,
+                              "source": "startup", "entrypoint": "cli"}) + "\n")
+        self.live("idle", "Shall I?")   # the status file is in the default folder ("Personal")
+        rows = {r["profile"]: (r["state"], r["status"], r["waiting"]) for r in m.rows_of() if r["id"] == OPEN}
+        self.assertEqual(rows, {"Personal": ("running", "idle", "question"), "Job": ("running", None, None)})
+
+    def test_a_profile_list_that_changes_during_a_call(self):
+        real = tracker_web._push_snap
+        info = tracker.read_machine()[0]
+
+        def swap(*a, **k):
+            self.write("tracker-machine.json", dict(info, profiles=[{"dir": self.other, "label": "Personal"}]))
+            return real(*a, **k)
+
+        with unittest.mock.patch.object(tracker_web, "_push_snap", swap):
+            self.assertEqual(self.call("list_sessions", ("personal",)), m.PROFILES_CHANGED)
+
+    def test_a_limited_registration_does_not_read_wsl(self):
+        seen = []
+        real_collect, real_live = tracker.collect, tracker.live_status
+        with unittest.mock.patch.object(tracker, "collect", lambda show_all=False, wsl=True:
+                                        seen.append(wsl) or real_collect(show_all, wsl)), \
+                unittest.mock.patch.object(tracker, "live_status", lambda wsl=True:
+                                           seen.append(wsl) or real_live(wsl=wsl)):
+            self.call("list_sessions", ("job",))
+            self.assertEqual(seen, [False, False])
+            del seen[:]
+            self.call("list_sessions")
+            self.assertEqual(seen, [True, True])
+
     def test_one_configured_profile(self):
         info = tracker.read_machine()[0]
         self.write("tracker-machine.json", dict(info, profiles=[{"dir": self.tmp, "label": "Personal"}]))
         self.assertEqual(self.call("list_sessions", ("Personal",))["total"], 5)
         self.assertEqual(self.ids("list_sessions", profile="personal"), self.ids("list_sessions"))
+        self.assertEqual({s["profile"] for s in self.call("list_sessions")["sessions"]}, {"Personal"})
+
+
+class Review(Home):
+    def test_get_session_keeps_the_newest_artifacts(self):
+        row = m.rows_of()[0]
+        row["artifacts"] = [{"url": str(n), "title": "t", "at": str(n)} for n in range(25, 0, -1)]   # newest first
+        got = m.full(row)
+        self.assertEqual([a["url"] for a in got["artifacts"]], [str(n) for n in range(25, 5, -1)])
+        self.assertEqual(got["artifacts_left_out"], 5)
+
+    def test_no_status_is_said_not_answered_as_none(self):
+        self.live(status=None)
+        for tool in ("waiting_for_me", "stale_sessions"):
+            got = self.call(tool)
+            self.assertEqual((got["total"], got["unknown_status"]), (0, 1), tool)
+            self.assertEqual(got["note"], m.UNKNOWN_NOTE.format(n=1))
+        self.assertEqual(self.call("machine_info")["unknown_status"], 1)
+        self.live("busy")
+        got = self.call("waiting_for_me")
+        self.assertEqual((got["unknown_status"], "note" in got), (0, False))
+
+    def test_the_file_that_hid_rows_is_broken_while_another_is_read(self):
+        other = os.path.join(self.tmp, "other-config.json")
+        self.text(other, "{ broken")
+        self.text(os.path.join(self.tmp, "tracker-hub-exclude.txt"), other + "\n")
+        self.assertEqual(self.call("list_sessions"), m.CONFIG_PROBLEM)
+        self.assertEqual(tracker_web.own_config()[0], None)   # the same rule as /all
+        self.text(other, "{}")
+        self.assertEqual(self.call("list_sessions")["total"], 5)
+
+    def test_hours_must_be_finite(self):
+        for v in (float("inf"), float("nan")):
+            self.assertIsInstance(self.call("stale_sessions", hours=v), str, v)
+        self.assertEqual(self.call("stale_sessions", hours=10 ** 400)["total"], 0)
+
+    def test_a_row_that_is_not_running_has_no_status(self):
+        real = tracker_web._push_snap
+
+        def stray(*a, **k):   # a live entry under the id of a parked row
+            snap = real(*a, **k)
+            for i in snap["groups"]["parked"]:
+                i["live"], i["asks"] = {"status": "idle", "since": iso(40), "owner": ("", self.tmp)}, True
+            return snap
+
+        with unittest.mock.patch.object(tracker_web, "_push_snap", stray):
+            self.assertEqual(self.ids("waiting_for_me"), [])
+            self.assertEqual(self.ids("stale_sessions", hours=0), [])
 
 
 class Order(Home):
@@ -347,6 +429,11 @@ class Protocol(unittest.TestCase):
         self.assertEqual((r["resultType"], r["ttlMs"]), ("complete", 0))
         self.assertEqual(self.ask("ping", {"_meta": MODERN})["error"]["code"], -32601)
         self.assertEqual(self.ask("initialize", {"_meta": MODERN})["error"]["code"], -32601)
+
+    def test_an_old_client_may_send_other_reserved_meta_keys(self):
+        meta = {"io.modelcontextprotocol/related-task": {"taskId": "1"}}
+        self.assertEqual(self.ask("ping", {"_meta": meta})["result"], {})
+        self.assertNotIn("resultType", self.ask("tools/list", {"_meta": meta})["result"])
 
     def test_modern_errors(self):
         old = dict(MODERN, **{"io.modelcontextprotocol/protocolVersion": "2030-01-01"})
@@ -509,6 +596,11 @@ class Subprocess(Home):
         self.assertEqual((r.returncode, r.stdout), (1, b""))
         self.assertIn(b"is missing beside tracker.py", r.stderr)
 
+    def test_infinite_hours_over_the_wire(self):
+        _, got = self.run_server([b'{"jsonrpc":"2.0","id":1,"method":"tools/call","params":'
+                                  b'{"name":"stale_sessions","arguments":{"hours":1e999}}}'])
+        self.assertTrue(got[0]["result"]["isError"])
+
     def test_usage(self):
         r = subprocess.run([sys.executable, os.path.join(ROOT, "tracker.py"), "mcp", "--port", "1"],
                            capture_output=True, timeout=60, env=dict(os.environ, TRACKER_HOME=self.tmp))
@@ -530,15 +622,16 @@ class Docs(unittest.TestCase):
                      "claude mcp add --scope user claude-tracker -- python", "claude mcp remove --scope user",
                      "mcp --profile work", "exclude_areas"):
             self.assertIn(want, flat)
-        self.assertIn("python tracker.py mcp", self.read("CHANGELOG.md").split("\n## v")[0])
+        # the whole file: a release renames "## Unreleased" to its version
+        self.assertIn("`python tracker.py mcp`, a read-only MCP server", self.read("CHANGELOG.md"))
 
 
 class WslRows(Home):
     def test_a_limited_registration_has_no_wsl_rows(self):
         info = tracker.read_machine()[0]
         self.write("tracker-machine.json", dict(info, profiles=[{"dir": self.tmp, "label": "Personal"}]))
-        wanted = m._profile_wanted(("personal",))
-        self.assertTrue(wanted({"host": "", "profile": ""}))
+        wanted = m._profile_wanted(("personal",), tracker.profiles()[0])
+        self.assertTrue(wanted({"host": "", "profile": "Personal"}))
         self.assertFalse(wanted({"host": "wsl", "profile": ""}))
 
 
