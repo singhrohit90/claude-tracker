@@ -1823,11 +1823,12 @@ await openSettings("notifications"); await settle(); out.open = warns();
 cfgDrafts.set("notify_after", "9"); out.draft = warns(); cfgDrafts.clear(); out.saved = warns();
 regionText = region; out.sameRegion = warns(); regionText = "Europe/Lon"; out.region = warns(); regionText = null;
 setupVals.jcode = "ctjoin-x"; out.hubBox = warns(); setupVals.jcode = "";
+setupVals.address = "HUB-PC"; out.joinedAddress = warns(); setupVals.address = "";
 connDrafts.set("hubs", "[]"); settingsOpen = false; out.shut = warns();
 return out;
 """)
         self.assertEqual(r, {"closed": False, "open": False, "draft": True, "saved": False, "sameRegion": False,
-                             "region": True, "hubBox": True, "shut": False})
+                             "region": True, "hubBox": True, "joinedAddress": False, "shut": False})
 
     def test_the_reload_after_a_restart_waits_for_unsaved_text_and_then_happens(self):
         r = run_page(r"""

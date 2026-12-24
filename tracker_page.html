@@ -1272,9 +1272,9 @@ function openSettings(sec){if(sec)setSec=sec;settingsOpen=true;const p=$("#setti
 // Typed and not saved, or a code that is shown only once: closing asks first.
 function unsaved(){return cfgDrafts.size>0||connDrafts.size>0||areaDrafts.size>0||profDrafts.size>0}
 // Text a reload or a closed tab would lose: unsaved Settings drafts, a typed Region, the Hub setup boxes. A closed
-// Settings screen never holds a reload.
+// Settings screen never holds a reload. Not the Join hub address box: it keeps the address after a pairing-code join.
 function typedUnsaved(){if(!settingsOpen)return false;
- return unsaved()||regionText!=null&&regionText.trim()!==region||["pair","label","address","jcode"].some(k=>!!String(setupIn[k]?setupIn[k].value:setupVals[k]||"").trim())}
+ return unsaved()||regionText!=null&&regionText.trim()!==region||["pair","label","jcode"].some(k=>!!String(setupIn[k]?setupIn[k].value:setupVals[k]||"").trim())}
 addEventListener("beforeunload",e=>{if(typedUnsaved()){e.preventDefault();e.returnValue=true}});
 function closeSettings(){if(!settingsOpen)return;
  if((unsaved()||joinMade||joinCode)&&!confirm(unsaved()?"Close Settings without saving what you typed?":

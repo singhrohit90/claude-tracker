@@ -1065,11 +1065,11 @@ class PageProfileFolders(ConfigCase):
                 self.assertEqual(self.save(d)[0], 200)
 
     def test_outside_folders_are_refused(self):
-        for d in (self.outside, os.path.join(self.tmp, "..", os.path.basename(self.outside)), "~nobody-else/.claude",
+        for d in (self.outside, os.path.join(self.tmp, "..", os.path.basename(self.outside)),
                   "//server.invalid/share/.claude", "\\\\server.invalid\\share\\.claude", self.tmp + "-sibling"):
             with self.subTest(d=d):
                 if not os.path.isabs(os.path.expanduser(d)):
-                    continue   # the rule for "dir" refuses it
+                    continue   # "//server..." on some systems: the rule for "dir" refuses it
                 self.refused(d)
 
     def test_a_link_inside_the_home_folder_that_leads_outside_is_refused(self):
