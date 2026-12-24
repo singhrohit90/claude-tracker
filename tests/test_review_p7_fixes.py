@@ -186,6 +186,11 @@ class Hub:
 class DroppedSend(unittest.TestCase):
     """tracker_push.post() against a real server that takes the request and drops the connection."""
 
+    def setUp(self):   # post() asks the machine file about earlier proofs: never read this computer's own
+        p = unittest.mock.patch.object(tracker, "hub_proven", return_value=False)
+        p.start()
+        self.addCleanup(p.stop)
+
     def send(self, act, scheme="http"):
         token = join.tok()
         hub = Hub({token: act})

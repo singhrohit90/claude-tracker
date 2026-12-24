@@ -277,7 +277,9 @@ class Joining(ProofCase):
         super().setUp()
         self.srv = tracker_web.Server(("127.0.0.1", 0), tracker_web.Handler)
         self.port = self.srv.server_address[1]
-        for name, value in (("PORT", self.port), ("HUB_ON", False), ("PUSH", tp.PushState())):
+        # no push thread: it would outlive this test's temp home
+        for name, value in (("PORT", self.port), ("HUB_ON", False), ("PUSH", tp.PushState()),
+                            ("start_push", lambda: True)):
             p = unittest.mock.patch.object(tracker_web, name, value)
             p.start()
             self.addCleanup(p.stop)

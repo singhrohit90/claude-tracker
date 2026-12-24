@@ -247,7 +247,7 @@ def post(url, token, body, timeout=None, prove=True):
             return None, NOT_HUB, ""
         if token.startswith(PROOF_TOKEN) or _has_proven(key):
             return None, NO_PROOF, ""
-    except Exception as e:   # nothing with the token has left
+    except Exception as e:   # not sent whole: asking for the proof, or writing the push after it, failed
         return None, "not reachable", _scrub(repr(e), token)
     finally:
         if conn is not None:

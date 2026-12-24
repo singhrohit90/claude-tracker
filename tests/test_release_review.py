@@ -86,8 +86,8 @@ class JoinMessages(wj.JoinCase):
 
     def test_still_listed(self):
         real = tp.post   # the reachability check keeps its real answer; only the push with the snapshot is refused
-        self.patch(tp, "post", lambda url, token, body, timeout=None:
-                   (403, tp.LISTED_LINE, "") if body else real(url, token, body, timeout))
+        self.patch(tp, "post", lambda url, token, body, timeout=None, **kw:
+                   (403, tp.LISTED_LINE, "") if body else real(url, token, body, timeout, **kw))
         status, answer = self.join()
         self.assertEqual(status, 400)
         self.assertIn("Remove its old entry", answer["message"])
@@ -476,8 +476,8 @@ class JoinThatNeverConnected(wj.JoinCase):
         hub = self.fake_hub()
         self.server()
         real = tp.post
-        self.patch(tp, "post", lambda url, token, body, timeout=None:
-                   (None, "not reachable", "refused") if body else real(url, token, body, timeout))
+        self.patch(tp, "post", lambda url, token, body, timeout=None, **kw:
+                   (None, "not reachable", "refused") if body else real(url, token, body, timeout, **kw))
         status, answer = self.post("/api/hub/join",
                                    {"address": th.make_join_line(["127.0.0.1"], hub.port, wj.tok())})
         self.assertEqual((status, answer["message"]),
