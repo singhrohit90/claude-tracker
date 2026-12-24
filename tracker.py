@@ -17,7 +17,7 @@ Commands:
                                     the machines that may send their sessions to this one, and the viewer key of
                                     /all (README "Hub mode")
   python tracker.py serve          browser page on http://127.0.0.1:47321 (tracker_web.py)
-  python tracker.py mcp [--profile <label>]...   read-only MCP server on stdin/stdout, so an agent can ask about
+  python tracker.py mcp [--profile <label>]... [--wsl]   read-only MCP server on stdin/stdout, so an agent can ask about
                                     your sessions (README "Ask an agent")
   python tracker.py open            open that page in the browser (when the server is running)
   python tracker.py open-app        open the installed app "Claude sessions" (else like open); run by a

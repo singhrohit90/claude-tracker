@@ -205,7 +205,7 @@ class Tools(Home):
         got = self.call("machine_info")
         self.assertEqual((got["machine"], got["timezone"]), ("office laptop", "Europe/Paris"))
         self.assertEqual(got["sessions"], {"running": 0, "parked": 2, "exited": 1, "crashed": 1, "done": 1})
-        self.assertEqual(set(got), {"machine", "timezone", "tracker_version", "profiles", "wsl", "sessions",
+        self.assertEqual(set(got), {"machine", "timezone", "tracker_version", "profiles", "wsl_included", "sessions",
                                     "waiting_for_me", "unknown_status"})
 
     def test_bad_arguments(self):
@@ -340,6 +340,9 @@ class Profiles(Home):
             self.assertEqual(seen, [False, False])
             del seen[:]
             self.call("list_sessions")
+            self.assertEqual(seen, [True, True])
+            del seen[:]
+            self.call("list_sessions", m.Registration(("job",), True))
             self.assertEqual(seen, [True, True])
 
     def test_one_configured_profile(self):
@@ -620,10 +623,86 @@ class Docs(unittest.TestCase):
         flat = " ".join(section.split())
         for want in (f"holds {m.DEFAULT_LIMIT} sessions, or up to {m.MAX_LIMIT}", f"default {m.STALE_HOURS}",
                      "claude mcp add --scope user claude-tracker -- python", "claude mcp remove --scope user",
-                     "mcp --profile work", "exclude_areas"):
+                     "mcp --profile work", "mcp --profile personal --wsl", "exclude_areas"):
             self.assertIn(want, flat)
         # the whole file: a release renames "## Unreleased" to its version
         self.assertIn("`python tracker.py mcp`, a read-only MCP server", self.read("CHANGELOG.md"))
+
+
+WSL_OK, WSL_HIDDEN = "dddddddd-1", "dddddddd-2"
+
+
+class WithWsl(Home):
+    """A WSL user (a folder standing in for \\\\wsl.localhost) with a parked session, a running one that waits, and one
+    in an excluded project; one profile, "Personal", on this side."""
+
+    def setUp(self):
+        super().setUp()
+        root = os.path.join(self.tmp, "wsl")
+        claude = os.path.join(root, "home", "u", ".claude")
+        os.makedirs(os.path.join(claude, "sessions"))
+        os.makedirs(os.path.join(root, "proc", "4343"))
+        self.write("tracker-wsl.json", {"distro": "Demo", "user": "u", "root": root})
+        lines = []
+        for sid, cwd, name in ((WSL_OK, "/home/u/open", "parked"), (WSL_HIDDEN, "/home/u/secretfolder", "hidden")):
+            lines.append(({"at": iso(3), "event": "start", "session_id": sid, "pid": None, "cwd": cwd,
+                           "source": "startup", "entrypoint": "cli"},
+                          {"at": iso(2), "event": "end", "session_id": sid, "cwd": cwd, "reason": "other"},
+                          {"at": iso(2), "session_id": sid, "intent": "park", "cwd": cwd,
+                           "name": "SECRETTITLE" if sid == WSL_HIDDEN else name}))
+        self.lines(os.path.join(claude, "session-events.jsonl"), [e for a, b, _ in lines for e in (a, b)])
+        self.lines(os.path.join(claude, "session-intent.jsonl"), [c for _, _, c in lines])
+        ms = int((dt.datetime.now() - dt.timedelta(hours=2)).timestamp() * 1000)
+        self.write(os.path.join(claude, "sessions", "4343.json"),
+                   {"sessionId": "dddddddd-3", "pid": 4343, "procStart": "777", "startedAt": ms, "cwd": "/home/u/live",
+                    "status": "waiting", "statusUpdatedAt": ms, "kind": "interactive", "name": "wsl live"})
+        self.text(os.path.join(root, "proc", "4343", "stat"), "4343 (claude) S " + "0 " * 18 + "777\n")
+        self.config["areas"].insert(0, {"name": "SECRETPROJECT", "env": "wsl", "folders": ["/home/u/secretfolder"]})
+        self.write("tracker-config.json", self.config)
+        info = tracker.read_machine()[0]
+        self.write("tracker-machine.json", dict(info, profiles=[{"dir": self.tmp, "label": "Personal"}]))
+
+    def wsl_ids(self, labels):
+        return sorted(s["id"] for s in self.call("list_sessions", labels)["sessions"] if s["environment"] == "wsl")
+
+    def test_wsl_only_where_asked(self):
+        both = ["dddddddd-1", "dddddddd-3"]
+        for labels, want in (((), both), (("personal",), []), (m.Registration(("personal",), True), both),
+                             (m.Registration((), True), both)):
+            self.assertEqual(self.wsl_ids(labels), want, (tuple(labels), getattr(labels, "wsl", False)))
+            self.assertEqual(self.call("machine_info", labels)["wsl_included"], bool(want))
+
+    def test_wsl_rows_follow_the_same_rules(self):
+        limited = m.Registration(("personal",), True)
+        self.assertEqual([(s["id"], s["waiting_for_me"]) for s in self.call("waiting_for_me", limited)["sessions"]],
+                         [("dddddddd-3", "blocked")])
+        self.assertEqual(self.call("get_session", limited, id=WSL_HIDDEN), m.NOT_FOUND)
+        self.assertNotIn("SECRET", self.every_answer(limited))
+        self.text(os.path.join(self.tmp, "tracker-config.json"), "{ broken")
+        self.assertEqual(self.call("list_sessions", limited), m.CONFIG_PROBLEM)
+
+    def test_an_unknown_label_is_still_refused(self):
+        self.assertEqual(self.call("list_sessions", m.Registration(("nobody",), True)), m.PROFILE_PROBLEM)
+
+    def test_command_line(self):
+        for args, want in (([], ((), False)), (["--wsl"], ((), True)),
+                           (["--profile", "a", "--wsl", "--profile", "b"], (("a", "b"), True))):
+            got = m._registration(args)
+            self.assertEqual((tuple(got), got.wsl), want, args)
+        for args in (["--profile"], ["--profile", "--wsl"], ["--profile", " "], ["--wsl", "x"], ["--port", "1"]):
+            self.assertIsNone(m._registration(args), args)
+
+    def test_over_the_wire(self):
+        msg = [{"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "list_sessions"}}]
+        env = dict(os.environ, TRACKER_HOME=self.tmp)
+        totals = []
+        for args in (["--profile", "personal"], ["--profile", "personal", "--wsl"]):
+            r = subprocess.run([sys.executable, os.path.join(ROOT, "tracker.py"), "mcp", *args],
+                               input=(json.dumps(msg[0]) + "\n").encode(), capture_output=True, env=env, timeout=120)
+            text = json.loads(r.stdout)["result"]["content"][0]["text"]
+            self.assertNotIn("SECRET", text)
+            totals.append(sum(s["environment"] == "wsl" for s in json.loads(text)["sessions"]))
+        self.assertEqual(totals, [0, 2])
 
 
 class WslRows(Home):

@@ -1,4 +1,5 @@
-"""python tracker.py mcp [--profile <label>]...: a read-only MCP server on stdin and stdout (docs/v2.1-design.md).
+"""python tracker.py mcp [--profile <label>]... [--wsl]: a read-only MCP server on stdin and stdout
+(docs/v2.1-design.md).
 
 It opens no port, starts no server and writes no tracker data (log lines go to stderr). Only protocol messages go to
 stdout: one JSON-RPC message per line. Both eras of the protocol are served: the "initialize" handshake
@@ -52,6 +53,21 @@ NOT_FOUND = "No session with that id."
 
 class Refused(Exception):
     """A tool error with a fixed text."""
+
+
+class Registration(tuple):
+    """What one registration may see: the --profile labels (none: all profiles), and wsl: --wsl was given."""
+    wsl = False
+
+    def __new__(cls, labels=(), wsl=False):
+        self = super().__new__(cls, labels)
+        self.wsl = wsl
+        return self
+
+
+def reads_wsl(labels):
+    """WSL sessions belong to no profile: a registration limited to profiles has them only with --wsl."""
+    return not labels or getattr(labels, "wsl", False)
 
 
 def _schema(props=None, required=()):
@@ -114,13 +130,14 @@ def _config():
 
 
 def _profile_wanted(labels, sources):
-    """The test a row must pass for --profile. WSL rows belong to no profile, so a limited registration has none."""
+    """The test a row must pass for --profile; WSL rows, which belong to no profile, by reads_wsl."""
     wanted = {s.strip().casefold() for s in labels}
     if not wanted:
         return lambda row: True
     if not wanted <= {s["label"].casefold() for s in sources if s["label"]}:
         raise Refused(PROFILE_PROBLEM)
-    return lambda row: row.get("host") != "wsl" and row["profile"].casefold() in wanted
+    wsl = reads_wsl(labels)
+    return lambda row: wsl if row.get("host") == "wsl" else row["profile"].casefold() in wanted
 
 
 def _profile_of(row, sources):
@@ -144,7 +161,8 @@ def _owns(owner, row, sources):
 
 def rows_of(labels=()):
     """The session rows every tool answers from, newest first: push_rows' rows (excluded projects are gone) plus
-    "project", "status", "since" and "waiting" (None, "blocked" or "question"). With --profile, WSL is not read."""
+    "project", "status", "since" and "waiting" (None, "blocked" or "question").
+    WSL is read only when reads_wsl says so."""
     web = _web()
     cfg = _config()
     sources = t.profiles()[0]
@@ -153,7 +171,7 @@ def rows_of(labels=()):
     keys, why = ts.exclude_set(cfg.get("exclude_areas"), areas)
     if why:
         raise Refused(EXCLUDE_PROBLEM)
-    snap = web._push_snap(cfg, keep=False, wsl=not labels)
+    snap = web._push_snap(cfg, keep=False, wsl=reads_wsl(labels))
     if _config() != cfg:   # also a file that appeared or went away meanwhile
         raise Refused(CONFIG_CHANGED)
     if t.profiles()[0] != sources:   # the rows may be another profile's: --profile could not be trusted
@@ -281,7 +299,7 @@ def machine_info(args, labels):
         shown = [s for s in shown if s.casefold() in {x.strip().casefold() for x in labels}]
     out = {"machine": t.machine_label(), "timezone": zone if t.valid_timezone(zone) else None,
            "tracker_version": ts.tracker_version(), "profiles": shown,
-           "wsl": not labels and t.wsl_config() is not None}
+           "wsl_included": reads_wsl(labels) and t.wsl_config() is not None}
     try:
         rows = rows_of(labels)
     except Refused as e:
@@ -477,11 +495,25 @@ def _log_to_stderr(msg):
     print(msg, file=sys.stderr)
 
 
+def _registration(args):
+    """The Registration of the command line, or None when it does not fit the usage."""
+    labels, wsl, rest = [], False, iter(args)
+    for a in rest:
+        if a == "--wsl":
+            wsl = True
+            continue
+        label = next(rest, "")
+        if a != "--profile" or not label.strip() or label.startswith("--"):
+            return None
+        labels.append(label)
+    return Registration(labels, wsl)
+
+
 def serve(args):
-    labels = args[1::2]
-    if len(args) % 2 or any(a != "--profile" for a in args[::2]) or not all(x.strip() for x in labels):
-        print("usage: python tracker.py mcp [--profile <label>]...", file=sys.stderr)
+    registration = _registration(args)
+    if registration is None:
+        print("usage: python tracker.py mcp [--profile <label>]... [--wsl]", file=sys.stderr)
         return 2
     inp, out = _streams()
     t.log = _log_to_stderr   # tracker.log is tracker data: this server writes none
-    return run(inp, out, tuple(labels))
+    return run(inp, out, registration)
