@@ -290,7 +290,8 @@ class HomeLink(unittest.TestCase):
     def test_markup(self):
         page = pa.page_text()
         self.assertIn('<a id="home" href="/" hidden>&larr; This machine</a>', page)
-        self.assertLess(page.index("<h1>All machines</h1>"), page.index('id="home"'))
+        self.assertLess(page.index('<nav id="side"'), page.index('id="home"'))     # at the top of the sidebar
+        self.assertLess(page.index('id="home"'), page.index("<h2>Views</h2>"))
         self.assertIn("#home[hidden]{display:none}", page)
         self.assertIn("min-height:28px", page)
 

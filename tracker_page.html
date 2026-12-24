@@ -21,7 +21,7 @@ padding:12px 24px;display:flex;gap:12px;align-items:flex-start;flex-wrap:wrap}
 #shell{display:flex;align-items:flex-start}#body{flex:1;min-width:0}
 #side{flex:none;width:244px;position:sticky;top:0;height:100vh;overflow-y:auto;box-sizing:border-box;padding:16px 10px 12px;
 background:var(--card);border-right:1px solid var(--line);display:flex;flex-direction:column;gap:16px}
-#side h1{padding:0 8px;margin:0}#side .sec h2{margin:0 0 4px;padding:0 8px;font-size:11px;font-weight:600;letter-spacing:.06em;
+#side .sec h2{margin:0 0 4px;padding:0 8px;font-size:11px;font-weight:600;letter-spacing:.06em;
 text-transform:uppercase;color:var(--muted)}#side .sec:has(>.counts:empty){display:none}
 #side .counts{flex-direction:column;flex-wrap:nowrap;gap:1px}
 #side .chip{display:flex;align-items:center;gap:0;border:0;border-radius:7px;padding:5px 8px;background:none;text-align:left;min-height:30px}
@@ -32,16 +32,27 @@ text-transform:uppercase;color:var(--muted)}#side .sec:has(>.counts:empty){displ
 #side .counts>.small{padding:4px 8px;white-space:normal}#side .sec h2{display:flex;align-items:center}#viewmore{all:unset;cursor:pointer;margin-left:auto;padding:0 6px;border-radius:5px;font-size:15px;line-height:18px;letter-spacing:0;color:var(--muted)}#viewmore:hover,#viewmore[aria-expanded=true]{background:var(--hover);color:var(--ink)}#viewmore:focus-visible{outline:2px solid var(--accent)}#viewbtns{display:none;position:fixed;z-index:50;flex-direction:column;align-items:stretch;gap:4px;min-width:150px;padding:6px;background:var(--card);border:1px solid var(--line);border-radius:8px;box-shadow:0 6px 24px #0004}#viewbtns.show{display:flex}#side:has(>.sec>#viewbtns.show){z-index:3}#viewbtns>*{margin:0}#viewbtns #askchip{order:1}#viewbtns #unpinall{order:2}#viewbtns #unhideall{order:3}#side #viewbtns .chip{min-height:0;padding:2px 9px;border:1px solid var(--line);font-size:12px}
 #side .foot2{margin-top:auto;position:sticky;bottom:-12px;background:var(--card);padding:10px 8px 12px;border-top:1px solid var(--line);display:flex;flex-direction:column;gap:6px;align-items:flex-start}
 html{scrollbar-gutter:stable}
-h1{font-size:18px;margin:0}.counts{display:flex;gap:6px;flex-wrap:wrap}
+.counts{display:flex;gap:6px;flex-wrap:wrap}
 .filters{flex:1 1 500px;min-width:0;display:flex;flex-direction:column;gap:6px}
 .chip{border:1px solid var(--line);border-radius:999px;padding:3px 8px;background:var(--card);cursor:pointer;
 color:var(--ink);font:inherit}.chip b{display:inline-block;min-width:3ch;margin-left:4px;font-variant-numeric:tabular-nums}.chip input{margin:0 6px 0 0;vertical-align:-1px;accent-color:var(--accent)}.chip.on{border-color:var(--accent);color:var(--accent)}
 .chip.zero{opacity:.55}.areagrid{display:grid;grid-template-columns:auto auto 1fr;gap:6px;align-items:center}
 .envlbl.zero{opacity:.55}.areagrid .envlbl{color:var(--muted);font-size:12px;display:flex;gap:5px;align-items:center;padding:0 2px 0 4px}
 .areagrid .counts{grid-column:3}.areagrid>.small{grid-column:1/-1}
-.tools{flex:none;margin-left:auto;display:flex;flex-direction:column;gap:6px;align-items:flex-end}
-.tools div{display:flex;gap:12px;align-items:center}.chip.room{visibility:hidden}input[type=search]{border:1px solid var(--line);background:var(--card);color:var(--ink);
-border-radius:8px;padding:6px 10px;width:180px;font:inherit}label.small{color:var(--muted);font-size:12px}
+/* The top row, the same on both pages so that switching pages moves nothing: the name on the left, and on the right a
+   block of a fixed width. Its first line is Expand all and the search box; on the second "done" starts it and Settings
+   ends it, with each page's own controls between them. */
+#heading{margin:0;flex:1 1 140px;min-width:0;font-size:18px;line-height:34px;overflow:hidden;text-overflow:ellipsis;
+white-space:nowrap}
+.tools{flex:0 1 408px;min-width:0;margin-left:auto;display:flex;flex-direction:column;gap:6px}
+.tools div{display:flex;gap:12px;align-items:center;min-height:34px}
+.tools div+div{flex-wrap:wrap;min-height:26px}
+#expand{flex:none;min-width:96px}#settings{margin-left:auto}
+.tools input[type=search]{flex:1;width:auto;min-width:0}
+.brand{font-size:18px;font-weight:700;line-height:28px;padding:0 8px;white-space:nowrap}
+.chip.room{visibility:hidden}input[type=search]{border:1px solid var(--line);background:var(--card);color:var(--ink);
+border-radius:8px;padding:6px 10px;font:inherit}label.small{color:var(--muted);font-size:12px}
+label.small input{margin:0 4px 0 0;vertical-align:-1px;accent-color:var(--accent)}
 button.btn[hidden]{display:none!important}button.btn{border:1px solid var(--line);background:var(--card);color:var(--ink);border-radius:7px;
 padding:4px 10px;cursor:pointer;font:inherit;font-size:12px}button.btn:hover{border-color:var(--accent)}
 button.primary{background:var(--accent);border-color:var(--accent);color:#fff}
@@ -170,7 +181,7 @@ padding:8px 14px;border-radius:8px;opacity:0;transition:opacity .2s;pointer-even
 /* A-03: at these widths the Machine · profile cell is hidden, so the profile shows as a tag under the session name */@media (min-width:1253px) and (max-width:1464px){.ptag{display:block}}
 @media (max-width:1252px){.line{grid-template-columns:16px 14px minmax(140px,1fr) 118px 120px 150px 40px 75px 60px 75px}.dirc{display:none}}
 @media (max-width:1235px){#shell{display:block}#side{position:static;width:auto;height:auto;overflow:visible;
-border-right:0;border-bottom:1px solid var(--line);flex-flow:row wrap;gap:8px 24px}#side .sec{min-width:200px}#side .foot2{flex-basis:100%;margin-top:0;border-top:0;padding-top:0;position:static}}
+border-right:0;border-bottom:1px solid var(--line);flex-flow:row wrap;gap:8px 24px}.brand{flex-basis:100%}#side .sec{min-width:200px}#side .foot2{flex-basis:100%;margin-top:0;border-top:0;padding-top:0;position:static}}
 @media (max-width:990px){.line{grid-template-columns:16px 14px 1fr 110px 110px}.dirc,.pend,.cost,.art,.env,.cmt{display:none}}
 /* In a short window a sticky footer (up to about 240px) covers filters, so it scrolls with the sidebar there. Only
    position goes in a height block: the tests' width readers skip these blocks. */
@@ -178,7 +189,7 @@ border-right:0;border-bottom:1px solid var(--line);flex-flow:row wrap;gap:8px 24
 </style></head><body>
 <div id="shell">
 <nav id="side" aria-label="Filters">
-  <h1>Claude sessions</h1>
+  <div class="brand">Claude sessions</div>
   <div class="sec"><h2>Views<button class="more" id="viewmore" type="button" aria-haspopup="menu" aria-expanded="false" aria-label="More" title="More: ❓ patterns, Unpin all, Unhide all">⋯</button></h2><div class="counts" id="waits"></div><div class="counts" id="pins"></div><div class="counts" id="hids"></div><div id="viewbtns"></div></div>
   <div class="sec"><h2>State</h2><div class="counts" id="counts"></div></div>
   <div class="sec"><h2>Where</h2><div class="counts" id="envs"></div></div>
@@ -192,6 +203,7 @@ border-right:0;border-bottom:1px solid var(--line);flex-flow:row wrap;gap:8px 24
 </nav>
 <div id="body">
 <header>
+  <h1 id="heading"></h1>
   <div class="tools"><div>
   <button class="btn" id="expand" title="Open or close every shown row">Expand all</button>
   <input type="search" id="q" placeholder="Filter by name, folder or comment  ( / )" title="Press / or Ctrl+E to jump here, Esc to clear">
@@ -595,11 +607,14 @@ function paint(r){const g=sigOf(r.dataset.sid);if(!g)return;const[c,t]=g,e=r.que
  if(e.textContent!==t)e.textContent=t;e.className="sig "+c;r.classList.toggle("hand",c==="waiting");
  e.title=q&&(live[r.dataset.sid]||{}).status==="idle"?q+(c==="waiting"?"\n(click the row once seen)":""):c==="waiting"?"Blocked: answer in its window":c==="fresh"?"Click the row to mark as seen":c==="unmarked"?"Closing without /park or /close":""}
 function patch(){document.querySelectorAll(".row[data-sid]").forEach(paint);waitChip();
- const n=waitingCount();document.title=(n?"("+n+") ":"")+"Claude sessions";badge(n)}
+ const n=waitingCount();document.title=(n?"("+n+") ":"")+"Claude sessions"+(data&&data.machine?" - "+data.machine:"");badge(n)}
 function waitingCount(){return Object.keys(live).filter(needsMe).length}
-function waitChip(){const n=waitingCount(),box=$("#waits");if(!box.firstChild){const ch=el("label","chip"),c=el("input");
+// The chip's count follows the other groups' ticks like every count; the title and the badge count all of them.
+function waitingShown(){if(!data||!(only.size||onlyEnv.size||onlyArea.size||onlyProfile.size||onlyMachine.size))return waitingCount();
+ return sets(true).flatMap(([g,items])=>inGroup(g[0])?items.filter(i=>i.kind==="session"&&needsMe(i.id)&&inArea(i)):[]).length}
+function waitChip(){const n=waitingShown(),box=$("#waits");if(!box.firstChild){const ch=el("label","chip"),c=el("input");
   c.type="checkbox";c.onchange=()=>{onlyWaiting=c.checked;opened.clear();redraw()};ch.append(c,"✋ Waiting for me",el("b",null,0));box.append(ch);$("#viewbtns").append(askChip())}
- const ch=box.firstChild;ch.querySelector("b").textContent=n;ch.classList.toggle("on",onlyWaiting);
+ const ch=box.firstChild;ch.querySelector("b").textContent=n;ch.classList.toggle("on",onlyWaiting);ch.classList.toggle("zero",!n&&!onlyWaiting);
  ch.querySelector("input").checked=onlyWaiting}
 function setNote(t){liveNote=t;const f=$("#livenote");if(f)f.textContent=t}
 let pollTimer=0,polling=false;
@@ -656,7 +671,7 @@ function typing(){return!!document.querySelector("#main textarea.cmtin:focus")&&
 function holding(){return pressing()||selecting()||typing()||!!document.querySelector(".repomenu")||!!document.querySelector("#pill:hover")||
  (!away()&&over()&&Date.now()-lastMove<STILL)}
 function later(){stale=true}
-function apply(d){keepStarted(d);data=d;if(setRegion(d.timezone)){if(setupOpen)renderSetup();if(regionOpen)renderRegion()}maybeSeed(d);setAreas(d.areas);$("#wslbox").hidden=!d.wsl;for(const id in leaving)fresh.add(id);
+function apply(d){keepStarted(d);data=d;const h=$("#heading");h.textContent=h.title=typeof d.machine==="string"?d.machine:"";if(setRegion(d.timezone)){if(setupOpen)renderSetup();if(regionOpen)renderRegion()}maybeSeed(d);setAreas(d.areas);$("#wslbox").hidden=!d.wsl;for(const id in leaving)fresh.add(id);
  if(settingsOpen&&settingsSigOf()!==settingsSig)renderSettings()}   // the Settings panel follows notify, areas and the zone
 // Rows on screen, as [key, top] pairs: compared before and after a rebuild to see whether anything moved.
 function onScreen(){const out=[];let n=0;for(const r of document.querySelectorAll("#main .row[data-k],#diffwarn .dw h3,header :is(label,button),#side :is(label,button)")){
@@ -740,7 +755,10 @@ function row(i){const r=el("div","row "+(i.state||"legacy")+(open.has(key(i))?" 
   b.onclick=()=>{openCmt.has(k)?openCmt.delete(k):openCmt.add(k);const on=openCmt.has(k);cp.classList.toggle("on",on);
    b.textContent=on?"Hide comments":"💬 "+(n?"Comments ("+n+")":"Add comment");if(on)cp.querySelector(".cmts>textarea").focus({preventScroll:true})};a.append(b)}
  det.append(a);if(cp)det.append(cp);{const w=el("div","detail");w.append(det);r.append(w)}if(i.kind==="session"){r.dataset.sid=i.id;paint(r)}return r}
-function inArea(i){return(!onlyEnv.size||onlyEnv.has(env(i)))&&(!onlyArea.size||onlyArea.has(area(i)))&&(!onlyProfile.size||onlyProfile.has(prof(i)))&&(!onlyMachine.size||onlyMachine.has(mach(i)))}
+// The sidebar's groups. skip names one that is left out, for that group's own counts: every count is of the rows that
+// pass all the OTHER groups' ticks ("state", "view", "env", "area", "prof", "mach"). The search text counts for none.
+function inArea(i,skip){return(skip==="env"||!onlyEnv.size||onlyEnv.has(env(i)))&&(skip==="area"||!onlyArea.size||onlyArea.has(area(i)))&&(skip==="prof"||!onlyProfile.size||onlyProfile.has(prof(i)))&&(skip==="mach"||!onlyMachine.size||onlyMachine.has(mach(i)))}
+function inViews(i){return!((onlyWaiting&&!isWaiting(i))||(onlyPinned&&!isPinned(i)))}
 function inGroup(g){return!only.size||only.has(g)}
 // One row of checkbox filters. "All" clears the others; the others can be combined.
 // opts: [key,label,count(,env,off)]; off: shown dimmed and cannot be ticked. With options of more than one env (the area row), one line per env, labelled,
@@ -758,11 +776,12 @@ function chips(box,sel,opts){const total=opts.reduce((n,o)=>n+o[2],0);
   lbl.innerHTML=e==="wsl"?UBUNTU:WINLOGO;if(opts.every(o=>o[3]!==e||o[4]))lbl.classList.add("zero");lbl.append(e==="wsl"?"WSL":"Windows");
   for(const o of opts)if(o[3]===e)line.append(chip(o));box.append(all,lbl,line)});
  if(focus!=null){const c=[...box.querySelectorAll("input")].find(c=>c.dataset.k===focus);if(c)c.focus()}}
-function match(i){if(!inArea(i)||(onlyWaiting&&!isWaiting(i))||(onlyPinned&&!isPinned(i)))return false;const q=$("#q").value.trim().toLowerCase();return!q||((i.name||"")+" "+(i.cwd||"")+" "+(i.comments||[]).map(x=>x.text).join(" ")).toLowerCase().includes(q)}
-function sets(){const showDone=$("#done").checked;return GROUPS.filter(g=>g[0]!=="done"||showDone).map(g=>{
+function match(i){if(!inArea(i)||!inViews(i))return false;const q=$("#q").value.trim().toLowerCase();return!q||((i.name||"")+" "+(i.cwd||"")+" "+(i.comments||[]).map(x=>x.text).join(" ")).toLowerCase().includes(q)}
+// every: hidden rows too, for the counts of rows that are not listed
+function sets(every){const showDone=$("#done").checked;return GROUPS.filter(g=>g[0]!=="done"||showDone).map(g=>{
  const items=g[0]==="legacy"?data.legacy:g[0]==="batch"?data.batch:g[0]!=="running"?data.groups[g[0]].filter(i=>!held(i)):
   [...data.groups.running,...Object.values(data.groups).flat().filter(held).map(i=>({...i,state:"running"}))];
- return[g,[...items].filter(i=>showHidden||!isHidden(i)||onlyWaiting&&isWaiting(i)).sort((a,b)=>isPinned(b)-isPinned(a)||(g[0]==="running"?isWaiting(b)-isWaiting(a):0))]})
+ return[g,(every?[...items]:[...items].filter(i=>showHidden||!isHidden(i)||onlyWaiting&&isWaiting(i))).sort((a,b)=>isPinned(b)-isPinned(a)||(g[0]==="running"?isWaiting(b)-isWaiting(a):0))]})
  .filter(([g,items])=>(g[0]!=="batch"&&g[0]!=="legacy")||items.length)}
 function render(){if(!data)return;stale=false;const fa=document.activeElement,fr=fa&&fa.closest&&fa.closest("#main .row[data-k]"),
   fk=fr&&fa.matches(":focus-visible")?[fr.dataset.k,[...fr.querySelectorAll("button")].indexOf(fa)]:null;queueMicrotask(()=>{if(!fk)return;
@@ -779,18 +798,22 @@ function render(){if(!data)return;stale=false;const fa=document.activeElement,fr
  const shown=sets();for(const k of[...only])if(!shown.some(([g])=>g[0]===k))only.delete(k);
  // Done is the last chip; while it is off an invisible one keeps its place, so nothing moves when it is ticked.
  const last=shown.filter(([g])=>g[0]==="done");
- chips($("#counts"),only,[...shown.filter(([g])=>g[0]!=="done"),...last].map(([g,items])=>[g[0],g[1],items.filter(inArea).length]));
+ chips($("#counts"),only,[...shown.filter(([g])=>g[0]!=="done"),...last].map(([g,items])=>[g[0],g[1],items.filter(i=>inArea(i)&&inViews(i)).length]));
  if(!last.length){const r=el("span","chip room"),c=el("input");c.type="checkbox";c.disabled=true;
-  r.append(c,"Done",el("b",null,data.groups.done.filter(inArea).length));$("#counts").append(r)}
- const inGroups=shown.flatMap(([g,items])=>inGroup(g[0])?items:[]);
- if(data.wsl||inGroups.some(i=>env(i)==="wsl"))chips($("#envs"),onlyEnv,ENVS.map(e=>[e[0],e[1],inGroups.filter(i=>env(i)===e[0]).length]));
- else{onlyEnv.clear();$("#envs").replaceChildren()}
- {const mo=machOpts(data,inGroups);if(mo.length)chips($("#machines"),onlyMachine,mo);else{onlyMachine.clear();$("#machines").replaceChildren()}}
- {const po=profOpts(data,inGroups);if(po.length)chips($("#profiles"),onlyProfile,po);else{onlyProfile.clear();$("#profiles").replaceChildren()}}
+  r.append(c,"Done",el("b",null,data.groups.done.filter(i=>inArea(i)&&inViews(i)).length));$("#counts").append(r)}
+ // Which boxes and options there are follows every listed row, never the other ticks, and a tick that is no longer
+ // offered goes before anything is counted.
+ const hasWsl=data.wsl||shown.some(([g,items])=>items.some(i=>env(i)==="wsl"));if(!hasWsl)onlyEnv.clear();
  // Areas of an environment not chosen stay in place, dimmed (owner's request): the layout does not jump.
- const areas=data.wsl||inGroups.some(i=>env(i)==="wsl")?AREAS:AREAS.filter(a=>a[3]!=="wsl"),offEnv=a=>onlyEnv.size>0&&!onlyEnv.has(a[3]);for(const k of[...onlyArea])if(!areas.some(a=>a[0]===k&&!offEnv(a)))onlyArea.delete(k);
- chips($("#areas"),onlyArea,areas.map(a=>[a[0],a[1],inGroups.filter(i=>area(i)===a[0]&&(!onlyEnv.size||onlyEnv.has(env(i)))).length,a[3],offEnv(a)]));
- pinChip(inGroups.filter(i=>inArea(i)&&isPinned(i)).length);hidChip(data?rowsOf(data).filter(isHidden).length:0);
+ const areas=hasWsl?AREAS:AREAS.filter(a=>a[3]!=="wsl"),offEnv=a=>onlyEnv.size>0&&!onlyEnv.has(a[3]);for(const k of[...onlyArea])if(!areas.some(a=>a[0]===k&&!offEnv(a)))onlyArea.delete(k);
+ const counted=skip=>shown.flatMap(([g,items])=>inGroup(g[0])?items.filter(i=>inArea(i,skip)&&(skip==="view"||inViews(i))):[]);
+ if(hasWsl){const rows=counted("env");chips($("#envs"),onlyEnv,ENVS.map(e=>[e[0],e[1],rows.filter(i=>env(i)===e[0]).length]))}
+ else $("#envs").replaceChildren();
+ {const mo=machOpts(data,counted("mach"));if(mo.length)chips($("#machines"),onlyMachine,mo);else{onlyMachine.clear();$("#machines").replaceChildren()}}
+ {const po=profOpts(data,counted("prof"));if(po.length)chips($("#profiles"),onlyProfile,po);else{onlyProfile.clear();$("#profiles").replaceChildren()}}
+ {const rows=counted("area");chips($("#areas"),onlyArea,areas.map(a=>[a[0],a[1],rows.filter(i=>area(i)===a[0]).length,a[3],offEnv(a)]))}
+ pinChip(counted("view").filter(isPinned).length);
+ hidChip(sets(true).flatMap(([g,items])=>inGroup(g[0])?items.filter(i=>isHidden(i)&&inArea(i)):[]).length);
  if(AREAS.length===OTHERS.length){const h=el("span","small");h.textContent="Group by project: python tracker.py areas --suggest";
   h.title="Proposes project areas from your past sessions (README, Project areas)";$("#areas").append(h)}
  for(const[g,items]of sets()){if(!inGroup(g[0]))continue;
@@ -1737,5 +1760,7 @@ setTheme(document.documentElement.dataset.theme,false);
 $("#settings").onclick=e=>{e.stopPropagation();closeMenu();if(settingsOpen)closeSettings();else openSettings()};
 try{$("#wsl").checked=localStorage.getItem("wsl")!=="0"}catch(e){$("#wsl").checked=true}
 $("#wsl").onchange=()=>{try{localStorage.setItem("wsl",$("#wsl").checked?"1":"0")}catch(e){}load();poll()};restoreState();load();poll();setInterval(()=>load(true),30000);
+// "Settings" on the All machines page opens this page at #settings; the mark goes, so a reload does not open it again.
+if(location.hash==="#settings"){history.replaceState(null,"",location.pathname+location.search);openSettings()}
 document.addEventListener("visibilitychange",()=>{pressAt=0;if(document.hidden)closeMenu();else{load(true);poll()}});
 </script></body></html>

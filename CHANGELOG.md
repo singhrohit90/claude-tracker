@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+- Page: the sidebar counts follow your other choices. Each number counts the sessions that pass the ticks of every other
+  section, and an option at 0 is dimmed.
+- The top bar and the list are laid out the same on the main page and on **All machines**, so switching pages does not
+  move them. The bar starts with this machine's name (also in the tab title) or **All machines**, and the way back reads
+  **← This machine (name)**.
+- **All machines** has a **⚙ Settings** button on the computer it runs on; it opens the main page with Settings open.
+
 ## v2.0.1 (2026-12-24)
 
 - Security: from the page, a new or changed profile folder must be inside your home folder.

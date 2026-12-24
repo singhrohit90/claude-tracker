@@ -18,14 +18,14 @@ font:14px/1.45 system-ui,-apple-system,"Segoe UI",sans-serif}
    as a wrapping row of sections; from 1236 px it is a column of its own (the rule further down). */
 #body{flex:1;min-width:0}
 #side{display:flex;flex-wrap:wrap;gap:8px 24px;padding:12px 8px;background:var(--card);border-bottom:1px solid var(--line)}
-#side h1{flex-basis:100%;padding:0 8px;margin:0}#side .sec{min-width:200px;max-width:100%}
-#side .sec h2{margin:0 0 4px;padding:0 8px;font-size:11px;font-weight:600;letter-spacing:.06em;text-transform:uppercase;color:var(--muted)}
-h1{font-size:18px}
+#side .sec{min-width:200px;max-width:100%}
+#side .sec h2{margin:0 0 4px;padding:0 8px;line-height:18px;font-size:11px;font-weight:600;letter-spacing:.06em;text-transform:uppercase;color:var(--muted)}
 /* The way back to the main page, for this machine only (the installed app window has no Back button). */
-#home{flex-basis:100%;align-self:flex-start;display:flex;align-items:center;min-height:28px;padding:0 8px;color:var(--accent);
-font-weight:600}#home[hidden]{display:none}#home:focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
+.brand,#home{flex-basis:100%}#home{align-self:flex-start;max-width:100%;min-height:28px;line-height:28px;padding:0 8px;
+overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--accent);font-weight:600}
+.brand[hidden],#home[hidden]{display:none}#home:focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
 /* No display here: the script shows and hides this line with the hidden attribute, which a display value would beat. */
-#banner{background:var(--warn);color:#fff;padding:8px;font-size:13px;overflow-wrap:anywhere}
+#banner{background:var(--warn);color:#fff;padding:8px 24px;font-size:13px;overflow-wrap:anywhere}
 .counts{display:flex;flex-wrap:wrap;gap:6px}
 .chip{display:inline-flex;align-items:center;gap:6px;min-width:0;max-width:100%;border:1px solid var(--line);border-radius:999px;
 padding:3px 8px;background:var(--card);cursor:pointer;font-size:12px}
@@ -42,13 +42,25 @@ padding:3px 8px;background:var(--card);cursor:pointer;font-size:12px}
 #side .chip:focus-within{outline:2px solid var(--accent);outline-offset:-2px}
 #side .sec:has(>.counts:empty){display:none}
 .chip.room{visibility:hidden}
-header{position:sticky;top:0;z-index:2;display:flex;flex-wrap:wrap;gap:12px;align-items:center;padding:12px 8px;
+header{position:sticky;top:0;z-index:2;display:flex;flex-wrap:wrap;gap:12px;align-items:flex-start;padding:12px 24px;
 background:var(--bg);border-bottom:1px solid var(--line)}
-.tools{display:flex;flex-wrap:wrap;gap:12px;align-items:center;margin-left:auto;min-width:0}
+/* The top row, the same on both pages so that switching pages moves nothing: the name on the left, and on the right a
+   block of a fixed width. Its first line is Expand all and the search box; on the second "done" starts it and Settings
+   ends it, with each page's own controls between them. */
+#heading{margin:0;flex:1 1 140px;min-width:0;font-size:18px;line-height:34px;overflow:hidden;text-overflow:ellipsis;
+white-space:nowrap}
+.tools{flex:0 1 408px;min-width:0;margin-left:auto;display:flex;flex-direction:column;gap:6px}
+.tools div{display:flex;gap:12px;align-items:center;min-height:34px}
+.tools div+div{flex-wrap:wrap;min-height:26px}
+#expand{flex:none;min-width:96px}#settings{margin-left:auto}
+.tools input[type=search]{flex:1;width:auto;min-width:0}
+.brand{font-size:18px;font-weight:700;line-height:28px;padding:0 8px;white-space:nowrap}
+a.btn{text-decoration:none}#settings[hidden]{display:none}
+#theme{padding:1px 4px;font-size:12px;border-radius:6px}
 input[type=search],select{border:1px solid var(--line);background:var(--card);color:var(--ink);border-radius:8px;
-padding:6px 10px;font:inherit}input[type=search]{width:260px;max-width:100%;min-width:0}
+padding:6px 10px;font:inherit}
 label.small{color:var(--muted);font-size:12px}label.small input{margin:0 4px 0 0;vertical-align:-1px;accent-color:var(--accent)}
-main{padding:4px 8px 48px}
+main{padding:4px 24px 48px;max-width:1600px}
 .problem{color:var(--warn);font-size:13px;margin-top:8px;overflow-wrap:anywhere}
 .wslnote{color:var(--muted);font-size:13px;margin-top:8px;overflow-wrap:anywhere}
 .keymsg{margin:24px 0;overflow-wrap:anywhere}
@@ -121,12 +133,13 @@ font-weight:600;line-height:16px;white-space:nowrap;max-width:100%;overflow:hidd
 .line>.caret,.line>.dot,.line>.dir,.line>.cmt,.line>.pend,.line>.cost,.line>.art{display:none}
 /* The Windows or Ubuntu drawing before the machine's name, from 900 px; a WSL row's cell is in the accent colour. */
 .logo{display:none;margin-right:4px;vertical-align:-2px}.mach.wsl{color:var(--accent);font-weight:600}
-@media (min-width:500px){.line{grid-template-columns:minmax(94px,1.5fr) minmax(51px,1fr) 90px 92px minmax(106px,150px)}
+@media (min-width:500px){.line{grid-template-columns:minmax(78px,1.5fr) minmax(51px,1fr) 90px 92px minmax(106px,150px);
+gap:2px;padding:8px 4px}
 .line>.namec,.line>.mach,.line>.sig,.line>.when,.line>.copy{grid-column:auto;grid-row:auto}.line>.copy{text-align:left}}
-@media (min-width:620px){.line{grid-template-columns:12px 10px minmax(130px,1.5fr) minmax(70px,1fr) 98px 92px minmax(106px,170px);
+@media (min-width:620px){.line{grid-template-columns:12px 10px minmax(120px,1.5fr) minmax(62px,1fr) 98px 92px minmax(106px,170px);
 gap:6px}
 .line>.caret{display:inline-grid}.line>.dot{display:block}}
-@media (min-width:900px){.line{grid-template-columns:12px 10px minmax(140px,1.5fr) minmax(90px,1fr) 100px minmax(120px,1.6fr) 96px 34px 56px minmax(110px,180px)}
+@media (min-width:900px){.line{grid-template-columns:12px 10px minmax(130px,1.5fr) minmax(90px,1fr) 100px minmax(120px,1.6fr) 96px 34px 56px minmax(110px,180px)}
 .line>.dir,.line>.cmt,.line>.cost{display:block}.logo{display:inline-flex}}
 @media (min-width:1080px){.line{grid-template-columns:12px 10px minmax(140px,1.5fr) minmax(90px,1fr) 100px minmax(120px,1.6fr) 96px 34px 64px 56px 72px minmax(110px,180px)}
 .line>.pend,.line>.art{display:block}}
@@ -134,7 +147,7 @@ gap:6px}
 @media (min-width:1236px){#shell{display:flex;align-items:flex-start}
 #side{flex:none;width:244px;position:sticky;top:0;height:100vh;overflow-y:auto;flex-direction:column;flex-wrap:nowrap;gap:16px;
 padding:16px 10px 12px;border-right:1px solid var(--line);border-bottom:0}
-#side h1,#home{flex-basis:auto}
+.brand,#home{flex-basis:auto}
 .line{grid-template-columns:12px 10px minmax(140px,1.5fr) minmax(90px,1fr) 100px minmax(120px,1.6fr) 96px 34px 56px 72px minmax(110px,180px)}
 .line>.pend{display:none}}
 @media (min-width:1465px){.line{grid-template-columns:12px 10px minmax(170px,1.5fr) minmax(110px,1fr) 110px minmax(150px,2fr) 110px 40px 70px 60px 76px minmax(140px,220px)}
@@ -153,7 +166,7 @@ padding:8px 14px;border-radius:8px;overflow-wrap:anywhere;opacity:0;transition:o
 </style></head><body>
 <div id="shell">
 <nav id="side" aria-label="Filters">
-  <h1>All machines</h1>
+  <div class="brand" id="brand">Claude sessions</div>
   <a id="home" href="/" hidden>&larr; This machine</a>
   <div class="sec"><h2>Views</h2><div class="counts" id="waits"></div><div class="counts" id="pins"></div><div class="counts" id="hids"></div>
     <button type="button" class="btn" id="unpinall" title="Unpin every pinned row (pins are kept in this browser only)" hidden>Unpin all</button>
@@ -165,13 +178,16 @@ padding:8px 14px;border-radius:8px;overflow-wrap:anywhere;opacity:0;transition:o
 </nav>
 <div id="body">
 <header>
-  <div class="tools">
+  <h1 id="heading">All machines</h1>
+  <div class="tools"><div>
     <button type="button" class="btn" id="expand" title="Open or close every shown row">Expand all</button>
     <input type="search" id="q" placeholder="Filter by name or folder  ( / )" title="Press / or Ctrl+E to jump here, Esc to clear">
+  </div><div>
     <label class="small" title="Sessions closed with /close or dismissed"><input type="checkbox" id="done"> done</label>
     <label class="small" title="Colour theme, kept in this browser">theme <select id="theme">
       <option value="light">Light</option><option value="system">System</option><option value="dark">Dark</option></select></label>
-  </div>
+    <a class="btn" id="settings" href="/#settings" title="This computer's Settings, on its own page" hidden>&#9881; Settings</a>
+  </div></div>
 </header>
 <div id="banner" hidden></div>
 <main id="main"></main>
@@ -288,11 +304,13 @@ function usd(v){return typeof v==="number"&&isFinite(v)?"$"+v.toFixed(2):""}
 // RES-01: a sender leaves "resume" empty for a session with no conversation (an older sender always fills it)
 const NO_CONVERSATION="not resumable (no saved conversation)";
 function noConversation(r){return r.kind==="session"&&r.resume===""&&r.state!=="running"}
-// The Where, Machines and Profiles ticks: the State counts use these alone.
-function inArea(b,r){return(!onlyEnv.size||onlyEnv.has(env(r)))&&(!onlyMachine.size||onlyMachine.has(b.key))
- &&(!onlyProfile.size||onlyProfile.has(prof(r)))}
-// match() adds "Asks you", "Pinned" and the search text, which is looked for in the session's name and folder.
-function match(b,r){if(!inArea(b,r)||(onlyAsks&&r.asks!==true)||(onlyPinned&&!listedIn(pins,b,r)))return false;
+// The sidebar's groups. skip names one that is left out, for that group's own counts: every count is of the rows that
+// pass all the OTHER groups' ticks ("state", "view", "env", "mach", "prof"). The search text counts for none.
+function inArea(b,r,skip){return(skip==="env"||!onlyEnv.size||onlyEnv.has(env(r)))
+ &&(skip==="mach"||!onlyMachine.size||onlyMachine.has(b.key))&&(skip==="prof"||!onlyProfile.size||onlyProfile.has(prof(r)))}
+function inViews(b,r){return(!onlyAsks||r.asks===true)&&(!onlyPinned||listedIn(pins,b,r))}
+// match() adds the search text, which is looked for in the session's name and folder.
+function match(b,r){if(!inArea(b,r)||!inViews(b,r))return false;
  const q=$("#q").value.trim().toLowerCase();
  return!q||(str(r.name)+" "+str(r.cwd)).toLowerCase().includes(q)}
 function rowLine(b,r,zc){const l=el("div","line"+(b.stale===true?" stale":"")),cell=(cls,text,title)=>{const c=el("span",cls,text);if(title)c.title=title;l.append(c);return c};
@@ -401,27 +419,29 @@ function render(){if(!data)return;const list=blocks(data),out=[],zc=new Map(),do
  for(const[set,offered]of[[only,shown.map(g=>g[0])],[onlyEnv,wsl?ENVS.map(e=>e[0]):[]],[onlyMachine,list.map(b=>b.key)],
    [onlyProfile,profiles.map(p=>p[0])]])for(const k of[...set])if(!offered.includes(k))set.delete(k);
  const isShown=r=>shown.some(g=>g[0]===r.group),inGroup=g=>!only.size||only.has(g),count=(rows,test)=>rows.filter(test).length;
- // State counts follow Where, Machines and Profiles; those three boxes follow the State ticks, not each other.
- const picked=all.filter(x=>isShown(x.r)&&inGroup(x.r.group)),stateCount=g=>count(all,x=>x.r.group===g&&inArea(x.b,x.r));
+ const counted=skip=>all.filter(x=>isShown(x.r)&&inGroup(x.r.group)&&inArea(x.b,x.r,skip)&&(skip==="view"||inViews(x.b,x.r)));
+ // State counts also cover Done while it is unticked (the invisible chip below).
+ const stateCount=g=>count(all,x=>x.r.group===g&&inArea(x.b,x.r)&&inViews(x.b,x.r));
  chips($("#counts"),only,shown.map(([g,name])=>[g,name,stateCount(g)]));
  // While done is unticked an invisible Done chip keeps its place, so nothing moves when it is ticked.
  if(!done){const c=chip("done","Done",stateCount("done"),false,()=>{});c.classList.add("room");
   c.querySelector("input").disabled=true;$("#counts").append(c)}
- if(wsl)chips($("#envs"),onlyEnv,ENVS.map(([k,name])=>[k,name,count(picked,x=>env(x.r)===k)]));else $("#envs").replaceChildren();
- chips($("#machines"),onlyMachine,list.map(b=>[b.key,b.label,count(picked,x=>x.b===b),
+ if(wsl)chips($("#envs"),onlyEnv,ENVS.map(([k,name])=>[k,name,count(counted("env"),x=>env(x.r)===k)]));else $("#envs").replaceChildren();
+ chips($("#machines"),onlyMachine,list.map(b=>[b.key,b.label,count(counted("mach"),x=>x.b===b),
   b.stale===true?"last contact "+(clock(b.last_contact)||"unknown"):""]));
- if(profiles.length)chips($("#profiles"),onlyProfile,profiles.map(([k,name])=>[k,name,count(picked,x=>prof(x.r)===k)]));
+ if(profiles.length)chips($("#profiles"),onlyProfile,profiles.map(([k,name])=>[k,name,count(counted("prof"),x=>prof(x.r)===k)]));
  else $("#profiles").replaceChildren();
- refill($("#waits"),[chip("asks","❓ Asks you",count(all,x=>isShown(x.r)&&x.r.asks===true),onlyAsks,
+ refill($("#waits"),[chip("asks","❓ Asks you",count(counted("view"),x=>x.r.asks===true),onlyAsks,
   i=>{onlyAsks=!!i.checked;render()})]);
  // Both are built also at 0: a section with an empty box is hidden, which would take "Asks you" away with it.
- refill($("#pins"),[chip("pinned","📌 Pinned",count(picked,x=>x.pin&&inArea(x.b,x.r)),onlyPinned,
+ refill($("#pins"),[chip("pinned","📌 Pinned",count(counted("view"),x=>x.pin),onlyPinned,
   i=>{onlyPinned=!!i.checked;render()})]);
- refill($("#hids"),[chip("hidden","🙈 Hidden",count(every,x=>x.hid),showHidden,i=>{showHidden=!!i.checked;render()})]);
+ refill($("#hids"),[chip("hidden","🙈 Hidden",count(every,x=>x.hid&&isShown(x.r)&&inGroup(x.r.group)&&inArea(x.b,x.r)),showHidden,i=>{showHidden=!!i.checked;render()})]);
  $("#unpinall").hidden=!pins.length;$("#unhideall").hidden=!hidden.length;
  for(const b of list)if(str(b.problem))out.push(el("div","problem",b.label+": "+b.problem));
  // The hub reads its own WSL sessions only while its main page is open with the WSL box ticked (approved as is).
- const me=list.find(b=>b.own===true);
+ const me=list.find(b=>b.own===true),home=$("#home");
+ home.textContent=home.title="← This machine"+(me?" ("+me.label+")":"");
  if(data.wsl_idle===true)out.push(el("div","wslnote",(me?me.label:"The hub")+": WSL sessions are not listed now. They are"
   +" read only while the main sessions page on that machine is open with its WSL box ticked, and leave this list about"
   +" 3 minutes after it closes."));
@@ -447,11 +467,13 @@ async function load(){const my=++loadSeq;let r,d=null;
  if(r.status===200)try{d=await r.json()}catch(e){}
  if(my<newestSeq)return;newestSeq=my;
  if(r.status===401){data=null;shownKeys=[];expLabel();$("#main").replaceChildren(el("div","keymsg",KEY_MESSAGE));for(const id of["#waits","#pins","#hids","#counts","#envs","#machines","#profiles"])$(id).replaceChildren();
+  $("#home").textContent=$("#home").title="← This machine";
   $("#unpinall").hidden=$("#unhideall").hidden=true;$("#banner").hidden=true;return}
  if(!isObj(d)||!Array.isArray(d.machines))return unreachable();
  data=d;$("#banner").hidden=true;if(!selecting())render()}
-// Only this machine may open the main page, so a viewer on the network is offered no link to it.
-$("#home").hidden=!["127.0.0.1","localhost","[::1]"].includes(location.hostname);
+// Only this machine may open the main page, so a viewer on the network is offered no link to it, and no Settings.
+const local=["127.0.0.1","localhost","[::1]"].includes(location.hostname);
+$("#home").hidden=$("#settings").hidden=!local;$("#brand").hidden=local;
 $("#done").onchange=()=>render();
 // Expand all opens every shown row and unfolds the groups; when all of them are open it closes every row.
 $("#expand").onclick=()=>{if(!data)return;
