@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+- Security: from the page, a new or changed profile folder must be inside your home folder (no network folders).
+  Before, another account on the same computer could add a folder of its own as a profile. Listed folders you do not
+  change stay. To add another folder, edit `tracker-machine.json`.
+- Settings screen: the browser asks before a reload or closing the tab while typed text is not saved. After a server
+  restart the page waits with its reload until Settings is closed or you press F5.
+- Settings screen: **Retry** when the settings cannot be read.
+- The mute bell (🔕) on a row changes as soon as you click it, and changes back with a message if saving fails.
+
 ## v2.0.0 (2026-12-24)
 
 Tested on Windows 11; test suite also run in WSL (Ubuntu 24.04).

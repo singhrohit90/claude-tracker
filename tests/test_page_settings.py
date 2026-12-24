@@ -93,7 +93,8 @@ const ctx = { document, localStorage: store(), sessionStorage: store(), navigato
   setInterval: (fn, ms) => { const id = ++timerId; intervals.push({ id, fn, ms }); return id; },
   clearInterval: id => { cleared.push(id); }, queueMicrotask, TextEncoder,
   confirm: () => true, CSS: { escape: s => s }, getSelection: () => ({ isCollapsed: true }), innerHeight: 800,
-  innerWidth: 1500, scrollY: 0, scrollTo() {}, location: { reload() { reloads.push(1); } }, addEventListener() {},
+  innerWidth: 1500, scrollY: 0, scrollTo() {}, location: { reload() { reloads.push(1); } }, winListeners: [],
+  addEventListener(t, f) { ctx.winListeners.push([t, f]); },
   console, Event: class {}, FakeEl };
 ctx.window = ctx;
 vm.createContext(ctx);
@@ -1807,6 +1808,80 @@ return { log, asked: asked.length };
         self.assertEqual([b for _, b in r["log"]], [{"key": "profiles", "value": v} for v in
                                                     ([first, work], [first, work, lab], [first, lab])])
         self.assertEqual(r["asked"], 2)
+
+
+# ---------------------------------------------------------------- v2.0.1: unsaved text, Retry, the bell at once
+@unittest.skipUnless(NODE, "node is not installed")
+class UnsavedText(unittest.TestCase):
+    def test_leaving_warns_only_while_typed_text_is_unsaved(self):
+        r = run_page(r"""
+const warns = () => { let n = 0; const e = { preventDefault() { n++; } };
+  for (const [t, f] of winListeners) if (t === "beforeunload") f(e); return n > 0; };
+serveRows(rowsSnap()); serveConfig(cfgOf({})); await load(); await settle();
+const out = { closed: warns() };
+await openSettings("notifications"); await settle(); out.open = warns();
+cfgDrafts.set("notify_after", "9"); out.draft = warns(); cfgDrafts.clear(); out.saved = warns();
+regionText = region; out.sameRegion = warns(); regionText = "Europe/Lon"; out.region = warns(); regionText = null;
+setupVals.jcode = "ctjoin-x"; out.hubBox = warns(); setupVals.jcode = "";
+connDrafts.set("hubs", "[]"); settingsOpen = false; out.shut = warns();
+return out;
+""")
+        self.assertEqual(r, {"closed": False, "open": False, "draft": True, "saved": False, "sameRegion": False,
+                             "region": True, "hubBox": True, "shut": False})
+
+    def test_the_reload_after_a_restart_waits_for_unsaved_text_and_then_happens(self):
+        r = run_page(r"""
+serveRows(rowsSnap()); serveConfig(cfgOf({})); await load(); await settle();
+await openSettings("notifications"); await settle();
+cfgDrafts.set("notify_after", "9");
+const out = { held: reloadFor("run-2"), heldReloads: reloads.length, banner: box("banner").textContent };
+cfgDrafts.clear();
+out.after = reloadFor("run-2"); out.afterReloads = reloads.length;
+return out;
+""")
+        self.assertEqual((r["held"], r["heldReloads"]), (False, 0))
+        self.assertIn("unsaved text", r["banner"])
+        self.assertEqual((r["after"], r["afterReloads"]), (True, 1))
+
+
+@unittest.skipUnless(NODE, "node is not installed")
+class RetryRead(unittest.TestCase):
+    def test_a_failed_read_offers_retry(self):
+        r = run_page(r"""
+const retry = () => [...box("sethead").walk()].find(e => e.tagName === "BUTTON" && e.textContent === "Retry");
+serveRows(rowsSnap()); await load(); await settle();
+route("/api/config", () => Promise.reject(new TypeError("no connection")));
+await openSettings("notifications"); await settle();
+const out = { failed: sbox().textContent.includes("Could not read the settings"), button: !!retry() };
+if (!retry()) return out;
+await retry().onclick(ev); await settle(); out.stillThere = !!retry();
+serveConfig(cfgOf({})); await retry().onclick(ev); await settle();
+out.gone = !retry() && !sbox().textContent.includes("Could not read the settings");
+out.gets = getsOf("/api/config").length;
+return out;
+""")
+        self.assertEqual(r, {"failed": True, "button": True, "stillThere": True, "gone": True, "gets": 3})
+
+
+@unittest.skipUnless(NODE, "node is not installed")
+class BellAtOnce(unittest.TestCase):
+    def test_the_bell_changes_on_the_click_and_goes_back_when_refused(self):
+        r = run_page(r"""
+serveRows(rowsSnap()); await load(); await settle();
+let d = deferred(); route("/api/notify/mute", () => d.promise);
+let p = muteOf("r1").onclick(ev);
+const out = { clicked: mstate("r1") };
+redraw(); out.redrawn = mstate("r1");
+await load(); await settle(); out.reloaded = mstate("r1");
+d.resolve(answer(400, { ok: false, message: "refused" })); await p; await settle();
+out.back = mstate("r1"); out.toast = box("toast").textContent;
+return out;
+""")
+        self.assertEqual(r["clicked"], MUTED + [True])
+        self.assertEqual(r["redrawn"], MUTED + [True])
+        self.assertEqual(r["reloaded"], MUTED + [True])
+        self.assertEqual(r["back"], UNMUTED + [False])
+        self.assertIn("refused", r["toast"])
 
 
 if __name__ == "__main__":

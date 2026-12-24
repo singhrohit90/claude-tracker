@@ -231,6 +231,9 @@ const TOKEN="__TOKEN__", RUN="__RUN__";
 let reloadTimer=0;
 let reloadWait=[null,0];
 function reloadFor(run){if(!run||run===RUN)return false;const b=$("#banner");
+ // unsaved Settings text: no reload until Settings is closed (which asks) or the person reloads (which asks too)
+ if(typedUnsaved()){b.textContent="Server was restarted: saving needs a reload. Copy your unsaved text, then close Settings or press F5.";
+  b.classList.add("show");clearTimeout(reloadTimer);reloadTimer=setTimeout(()=>reloadFor(run),2000);return false}
  try{if(sessionStorage.getItem("reloadedFor")===run){b.textContent="Server was restarted: reload this page (F5).";
   b.classList.add("show");return false}}catch(e){}
  if(reloadWait[0]!==run)reloadWait=[run,Date.now()];const focusWait=Date.now()-reloadWait[1]<10000;   // focus waits 10 s at most
@@ -1213,28 +1216,31 @@ async function seedRegion(z){regionBusy=true;if(regionOpen)renderRegion();let a=
 // pins; its 🔕 posts the row id only, and the server reads prev itself. notifyFix stamps a confirmed change like
 // regionFix ([loadSeq, notify copy]), so a reply requested before it cannot turn it back; muting holds the rows whose
 // POST is on its way (their 🔕 stays disabled across rebuilds). Nothing here is kept in browser storage.
-let notifyFix=null;const muting=new Set();
+let notifyFix=null;const muting=new Map();
 function notifyOf(d){const n=sObj(d)&&sObj(d.notify)?d.notify:{},k=sObj(n.kinds)?n.kinds:{},m=sObj(n.mute)?n.mute:{};
  return{on:n.on!==false,kinds:{prompt:k.prompt!==false,question:k.question!==false},
   mute:{areas:(Array.isArray(m.areas)?m.areas:[]).filter(a=>sObj(a)&&(a.env==="windows"||a.env==="wsl")&&typeof a.name==="string").map(a=>({env:a.env,name:a.name})),
    sessions:(Array.isArray(m.sessions)?m.sessions:[]).filter(s=>typeof s==="string"&&s!=="")},windows:n.windows!==false}}
 function idsOf(i){return[i.id,...(Array.isArray(i.prev)?i.prev:[])].filter(x=>typeof x==="string"&&x!=="")}
-function isMuted(i){if(i.kind!=="session")return false;const s=notifyOf(data).mute.sessions;return idsOf(i).some(x=>s.includes(x))}
+function isMuted(i){if(i.kind!=="session")return false;if(muting.has(i.id))return muting.get(i.id);const s=notifyOf(data).mute.sessions;return idsOf(i).some(x=>s.includes(x))}
 // A confirmed notify state goes onto the list (held copy too) and shows at once, keeping filters, open rows and panels.
 function notifySaved(n){const c=()=>JSON.parse(JSON.stringify(n));for(const src of[data,pending])if(src)src.notify=c();notifyFix=[loadSeq,c()];
  if(data)redraw();if(settingsOpen)renderSettings()}
-function muteBtn(i){const on=isMuted(i),b=el("button","mutebtn"+(on?" on":""),"🔕");b.type="button";
+function paintMute(b,on){b.className="mutebtn"+(on?" on":"");
  b.title=on?"Muted: click to get notifications for this session again":"No notifications for this session";
- b.setAttribute("aria-label",on?"Unmute notifications":"Mute notifications");b.setAttribute("aria-pressed",String(on));
+ b.setAttribute("aria-label",on?"Unmute notifications":"Mute notifications");b.setAttribute("aria-pressed",String(on))}
+function muteBtn(i){const b=el("button",null,"🔕");b.type="button";paintMute(b,isMuted(i));
  if(muting.has(i.id))b.disabled=true;b.onclick=e=>{e.stopPropagation();return muteSession(i,!isMuted(i),b)};return b}
-// The new state is built when the 200 arrives, from the confirmed state then: mute adds the row id (unless an id of the
+// The bell shows the wanted state on the click (muting: row id -> that state; the POST can take a few seconds) and
+// goes back, with the message, when it is refused. data.notify changes only when the 200 arrives, built from the
+// confirmed state then: mute adds the row id (unless an id of the
 // row is listed already), unmute drops the row id and every prev id, as the server does.
-async function muteSession(i,on,b){if(muting.has(i.id))return;muting.add(i.id);if(b)b.disabled=true;let a=null;
+async function muteSession(i,on,b){if(muting.has(i.id))return;muting.set(i.id,on);if(b){paintMute(b,on);b.disabled=true}let a=null;
  try{a=await setupPost("/api/notify/mute",{session:i.id,muted:on})}finally{muting.delete(i.id)}
  if(a&&a.status===200&&a.j.ok===true){const n=notifyOf(data),ids=idsOf(i);
   if(on){if(!ids.some(x=>n.mute.sessions.includes(x)))n.mute.sessions.push(i.id)}else n.mute.sessions=n.mute.sessions.filter(x=>!ids.includes(x));
   notifySaved(n);toast((on?"Notifications off for ":"Notifications on again for ")+(i.name||"row"));return}
- toast(setupText(a)[0]);if(data)redraw()}
+ toast(setupText(a)[0]);if(b)paintMute(b,isMuted(i));if(data)redraw();if(settingsOpen)renderSettings()}
 // ⚙ Settings (plan 05.1-02, D-15..D-18; regrouped into sections): one screen above the list with this machine's and
 // this browser's settings, built only with el() / textContent / value / title (file text, keys, values, names and server
 // messages are never HTML). It reads GET /api/config when it opens and after each write or Reset made here, never at load
@@ -1265,6 +1271,11 @@ function openSettings(sec){if(sec)setSec=sec;settingsOpen=true;const p=$("#setti
  setNavBtns.get(setSec).focus({preventScroll:true});p.scrollIntoView({block:"nearest"});showHubSetup();return loadConfig()}
 // Typed and not saved, or a code that is shown only once: closing asks first.
 function unsaved(){return cfgDrafts.size>0||connDrafts.size>0||areaDrafts.size>0||profDrafts.size>0}
+// Text a reload or a closed tab would lose: unsaved Settings drafts, a typed Region, the Hub setup boxes. A closed
+// Settings screen never holds a reload.
+function typedUnsaved(){if(!settingsOpen)return false;
+ return unsaved()||regionText!=null&&regionText.trim()!==region||["pair","label","address","jcode"].some(k=>!!String(setupIn[k]?setupIn[k].value:setupVals[k]||"").trim())}
+addEventListener("beforeunload",e=>{if(typedUnsaved()){e.preventDefault();e.returnValue=true}});
 function closeSettings(){if(!settingsOpen)return;
  if((unsaved()||joinMade||joinCode)&&!confirm(unsaved()?"Close Settings without saving what you typed?":
   "Close Settings? The code on screen is not shown again."))return;
@@ -1330,7 +1341,7 @@ function renderSettings(){if(!settingsOpen)return;const head=$("#sethead"),main=
  const s=sObj(cfgState)?cfgState:null,cfg=s&&sObj(s.config)?s.config:null;
  head.append(sb(el("h2","sh","Settings"),cbtn("Close",closeSettings)),
   sl("This machine's settings: tracker-config.json, with the Region and the Connections in tracker-machine.json. Nothing here is sent to a hub."));
- if(cfgErr)head.append(sl(cfgErr,true));else if(!s)head.append(sl("Reading the settings…"));
+ if(cfgErr)head.append(sl(cfgErr,true),sb(cbtn("Retry",()=>{cfgErr="";renderSettings();return loadConfig()})));else if(!s)head.append(sl("Reading the settings…"));
  if(s&&!cfg)head.append(sl(typeof s.problem==="string"&&s.problem?s.problem:"tracker-config.json cannot be read.",true),   // D-26
   sl("The text that cannot be read becomes the last backup when you use a Reset."));
  const sec=k=>{const d=el("div","ssec");d.dataset.sec=k;main.append(d);return d},title=(p,t)=>p.append(el("h3","sg",t));
