@@ -181,7 +181,7 @@ padding:8px 14px;border-radius:8px;overflow-wrap:anywhere;opacity:0;transition:o
   <h1 id="heading">All machines</h1>
   <div class="tools"><div>
     <button type="button" class="btn" id="expand" title="Open or close every shown row">Expand all</button>
-    <input type="search" id="q" placeholder="Filter by name or folder  ( / )" title="Press / or Ctrl+E to jump here, Esc to clear">
+    <input type="search" id="q" placeholder="Filter by name, folder or ID  ( / )" title="Press / or Ctrl+E to jump here, Esc to clear">
   </div><div>
     <label class="small" title="Sessions closed with /close or dismissed"><input type="checkbox" id="done"> done</label>
     <label class="small" title="Colour theme, kept in this browser">theme <select id="theme">
@@ -309,10 +309,11 @@ function noConversation(r){return r.kind==="session"&&r.resume===""&&r.state!=="
 function inArea(b,r,skip){return(skip==="env"||!onlyEnv.size||onlyEnv.has(env(r)))
  &&(skip==="mach"||!onlyMachine.size||onlyMachine.has(b.key))&&(skip==="prof"||!onlyProfile.size||onlyProfile.has(prof(r)))}
 function inViews(b,r){return(!onlyAsks||r.asks===true)&&(!onlyPinned||listedIn(pins,b,r))}
-// match() adds the search text, which is looked for in the session's name and folder.
+// match() adds the search text: in the session's name or folder, or the start of its id or of an earlier one (prev).
 function match(b,r){if(!inArea(b,r)||!inViews(b,r))return false;
  const q=$("#q").value.trim().toLowerCase();
- return!q||(str(r.name)+" "+str(r.cwd)).toLowerCase().includes(q)}
+ return!q||(str(r.name)+" "+str(r.cwd)).toLowerCase().includes(q)||
+  [r.id,...(Array.isArray(r.prev)?r.prev:[])].some(x=>str(x).toLowerCase().startsWith(q))}
 function rowLine(b,r,zc){const l=el("div","line"+(b.stale===true?" stale":"")),cell=(cls,text,title)=>{const c=el("span",cls,text);if(title)c.title=title;l.append(c);return c};
  l.dataset.k=rowKey(b,r);
  const mach=[b.label,str(r.profile),env(r)==="wsl"?"WSL":""].filter(Boolean).join(" · "),name=str(r.name)||"(no name)",
@@ -406,10 +407,10 @@ function chips(box,sel,opts){const total=opts.reduce((n,o)=>n+o[2],0);
 const listed=r=>GROUPS.some(g=>g[0]===r.group);
 function render(){if(!data)return;const list=blocks(data),out=[],zc=new Map(),done=!!$("#done").checked;
  focusWas=$("#main").contains(document.activeElement)?document.activeElement.dataset.f:null;focusNow=null;shownKeys=[];
- // Hidden rows leave here, unless "Hidden" is ticked, so no count, total or Expand all sees them. Which chips exist
- // still follows every row of the answer: hiding a row takes no chip away.
+ // Hidden rows leave here, so no count, total or Expand all sees them; with "Hidden" ticked only they stay. Which
+ // chips exist still follows every row of the answer: hiding a row takes no chip away.
  const every=list.flatMap(b=>b.rows.filter(listed).map(r=>({b,r,pin:listedIn(pins,b,r),hid:listedIn(hidden,b,r)})));
- const all=every.filter(x=>showHidden||!x.hid),shown=GROUPS.filter(g=>g[0]!=="done"||done);
+ const all=every.filter(x=>x.hid===showHidden),shown=GROUPS.filter(g=>g[0]!=="done"||done);
  // Profiles get chips with two or more names; rows without one are under the last chips, WSL and No profile.
  const names=[...new Set(every.map(x=>str(x.r.profile)).filter(Boolean))].sort((a,b)=>a.localeCompare(b,undefined,{sensitivity:"base"}));
  const profiles=names.length<2?[]:names.map(p=>["p:"+p,p]);
@@ -420,6 +421,8 @@ function render(){if(!data)return;const list=blocks(data),out=[],zc=new Map(),do
    [onlyProfile,profiles.map(p=>p[0])]])for(const k of[...set])if(!offered.includes(k))set.delete(k);
  const isShown=r=>shown.some(g=>g[0]===r.group),inGroup=g=>!only.size||only.has(g),count=(rows,test)=>rows.filter(test).length;
  const counted=skip=>all.filter(x=>isShown(x.r)&&inGroup(x.r.group)&&inArea(x.b,x.r,skip)&&(skip==="view"||inViews(x.b,x.r)));
+ // The views' own counts ignore every view tick, Hidden among them.
+ const plain=every.filter(x=>!x.hid&&isShown(x.r)&&inGroup(x.r.group)&&inArea(x.b,x.r));
  // State counts also cover Done while it is unticked (the invisible chip below).
  const stateCount=g=>count(all,x=>x.r.group===g&&inArea(x.b,x.r)&&inViews(x.b,x.r));
  chips($("#counts"),only,shown.map(([g,name])=>[g,name,stateCount(g)]));
@@ -431,10 +434,10 @@ function render(){if(!data)return;const list=blocks(data),out=[],zc=new Map(),do
   b.stale===true?"last contact "+(clock(b.last_contact)||"unknown"):""]));
  if(profiles.length)chips($("#profiles"),onlyProfile,profiles.map(([k,name])=>[k,name,count(counted("prof"),x=>prof(x.r)===k)]));
  else $("#profiles").replaceChildren();
- refill($("#waits"),[chip("asks","❓ Asks you",count(counted("view"),x=>x.r.asks===true),onlyAsks,
+ refill($("#waits"),[chip("asks","❓ Asks you",count(plain,x=>x.r.asks===true),onlyAsks,
   i=>{onlyAsks=!!i.checked;render()})]);
  // Both are built also at 0: a section with an empty box is hidden, which would take "Asks you" away with it.
- refill($("#pins"),[chip("pinned","📌 Pinned",count(counted("view"),x=>x.pin),onlyPinned,
+ refill($("#pins"),[chip("pinned","📌 Pinned",count(plain,x=>x.pin),onlyPinned,
   i=>{onlyPinned=!!i.checked;render()})]);
  refill($("#hids"),[chip("hidden","🙈 Hidden",count(every,x=>x.hid&&isShown(x.r)&&inGroup(x.r.group)&&inArea(x.b,x.r)),showHidden,i=>{showHidden=!!i.checked;render()})]);
  $("#unpinall").hidden=!pins.length;$("#unhideall").hidden=!hidden.length;

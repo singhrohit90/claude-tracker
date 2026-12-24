@@ -182,6 +182,20 @@ class TracerServer(unittest.TestCase):
         except urllib.error.HTTPError as e:
             return e.code, json.loads(e.read().decode("utf-8") or "{}")
 
+    def test_one_session_id_in_two_folders_is_two_rows_with_one_set_of_comments(self):
+        # a session copied from one folder to the other: the page must cope with two rows of one ID (#62)
+        for folder, cwd in ((self.personal, self.proj_p), (self.work, self.proj_w)):
+            with open(os.path.join(folder, "session-events.jsonl"), "a", encoding="utf-8") as f:
+                f.write("".join(json.dumps(r) + "\n" for r in (start("webp-both", 20, cwd=cwd), end("webp-both", 25))))
+        self.serve()
+        both = lambda: [i for i in items_of(self.sessions()) if i["id"] == "webp-both"]
+        self.assertEqual(sorted(i["profile"] for i in both()), ["personal", self.WORK])
+        _, answer = self.post("/api/comment", {"kind": "session", "id": "webp-both", "profile": self.WORK, "text": "n"})
+        self.assertEqual([[c["text"] for c in i["comments"]] for i in both()], [["n"], ["n"]])
+        _, answer = self.post("/api/comment", {"kind": "session", "id": "webp-both", "profile": "personal",
+                                               "delete": answer["comments"][0]["id"]})
+        self.assertEqual((answer["ok"], [i["comments"] for i in both()]), (True, [[], []]))
+
     def test_snapshot_and_dismiss_reach_the_work_folder(self):
         # 05.1-06 (pitfall 16): the profiles are in tracker-machine.json, where the server start would move them
         write_json(self.machine, {"id": self.MACHINE_ID, "label": self.MACHINE, "timezone": "UTC",

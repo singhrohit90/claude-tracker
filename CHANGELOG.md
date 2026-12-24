@@ -12,6 +12,14 @@
   move them. The bar starts with this machine's name (also in the tab title) or **All machines**, and the way back reads
   **← This machine (name)**.
 - **All machines** has a **⚙ Settings** button on the computer it runs on; it opens the main page with Settings open.
+- Fix: the **Dismiss** question says what Dismiss does, instead of "Hide … from the list?".
+- Fix: a deleted comment no longer stays on screen when one session is listed twice (a copy in WSL and one in a
+  Windows profile). Adding and editing had the same fault, and one of the two rows could show the other's details.
+- Fix: a comment changed in one window or tab shows in the others at once.
+- Fix: ticking **🙈 Hidden** lists only the hidden rows, as **Pinned** and **Waiting for me** do, on the main page and
+  on **All machines**. Before, it added them to the whole list.
+- The filter box finds a session by its ID or the ID's first characters, also an ID from before `/clear`, on the main
+  page and on **All machines**.
 
 ## v2.0.1 (2026-12-24)
 
