@@ -758,7 +758,7 @@ function row(i){const r=el("div","row "+(i.state||"legacy")+(open.has(key(i))?" 
 // The sidebar's groups. skip names one that is left out, for that group's own counts: every count is of the rows that
 // pass all the OTHER groups' ticks ("state", "view", "env", "area", "prof", "mach"). The search text counts for none.
 function inArea(i,skip){return(skip==="env"||!onlyEnv.size||onlyEnv.has(env(i)))&&(skip==="area"||!onlyArea.size||onlyArea.has(area(i)))&&(skip==="prof"||!onlyProfile.size||onlyProfile.has(prof(i)))&&(skip==="mach"||!onlyMachine.size||onlyMachine.has(mach(i)))}
-function inViews(i){return(!onlyWaiting||isWaiting(i))&&(!onlyPinned||isPinned(i))}
+function inViews(i){return!((onlyWaiting&&!isWaiting(i))||(onlyPinned&&!isPinned(i)))}
 function inGroup(g){return!only.size||only.has(g)}
 // One row of checkbox filters. "All" clears the others; the others can be combined.
 // opts: [key,label,count(,env,off)]; off: shown dimmed and cannot be ticked. With options of more than one env (the area row), one line per env, labelled,
@@ -781,7 +781,7 @@ function match(i){if(!inArea(i)||!inViews(i))return false;const q=$("#q").value.
 function sets(every){const showDone=$("#done").checked;return GROUPS.filter(g=>g[0]!=="done"||showDone).map(g=>{
  const items=g[0]==="legacy"?data.legacy:g[0]==="batch"?data.batch:g[0]!=="running"?data.groups[g[0]].filter(i=>!held(i)):
   [...data.groups.running,...Object.values(data.groups).flat().filter(held).map(i=>({...i,state:"running"}))];
- return[g,[...items].filter(i=>every||showHidden||!isHidden(i)||onlyWaiting&&isWaiting(i)).sort((a,b)=>isPinned(b)-isPinned(a)||(g[0]==="running"?isWaiting(b)-isWaiting(a):0))]})
+ return[g,(every?[...items]:[...items].filter(i=>showHidden||!isHidden(i)||onlyWaiting&&isWaiting(i))).sort((a,b)=>isPinned(b)-isPinned(a)||(g[0]==="running"?isWaiting(b)-isWaiting(a):0))]})
  .filter(([g,items])=>(g[0]!=="batch"&&g[0]!=="legacy")||items.length)}
 function render(){if(!data)return;stale=false;const fa=document.activeElement,fr=fa&&fa.closest&&fa.closest("#main .row[data-k]"),
   fk=fr&&fa.matches(":focus-visible")?[fr.dataset.k,[...fr.querySelectorAll("button")].indexOf(fa)]:null;queueMicrotask(()=>{if(!fk)return;
@@ -1759,9 +1759,8 @@ function setTheme(t,save){const h=document.documentElement;if(t==="light"||t==="
 setTheme(document.documentElement.dataset.theme,false);
 $("#settings").onclick=e=>{e.stopPropagation();closeMenu();if(settingsOpen)closeSettings();else openSettings()};
 try{$("#wsl").checked=localStorage.getItem("wsl")!=="0"}catch(e){$("#wsl").checked=true}
-$("#wsl").onchange=()=>{try{localStorage.setItem("wsl",$("#wsl").checked?"1":"0")}catch(e){}load();poll()};restoreState();
+$("#wsl").onchange=()=>{try{localStorage.setItem("wsl",$("#wsl").checked?"1":"0")}catch(e){}load();poll()};restoreState();load();poll();setInterval(()=>load(true),30000);
 // "Settings" on the All machines page opens this page at #settings; the mark goes, so a reload does not open it again.
 if(location.hash==="#settings"){history.replaceState(null,"",location.pathname+location.search);openSettings()}
-load();poll();setInterval(()=>load(true),30000);
 document.addEventListener("visibilitychange",()=>{pressAt=0;if(document.hidden)closeMenu();else{load(true);poll()}});
 </script></body></html>

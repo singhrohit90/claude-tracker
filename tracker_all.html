@@ -133,9 +133,10 @@ font-weight:600;line-height:16px;white-space:nowrap;max-width:100%;overflow:hidd
 .line>.caret,.line>.dot,.line>.dir,.line>.cmt,.line>.pend,.line>.cost,.line>.art{display:none}
 /* The Windows or Ubuntu drawing before the machine's name, from 900 px; a WSL row's cell is in the accent colour. */
 .logo{display:none;margin-right:4px;vertical-align:-2px}.mach.wsl{color:var(--accent);font-weight:600}
-@media (min-width:500px){.line{grid-template-columns:minmax(74px,1.5fr) minmax(51px,1fr) 90px 92px minmax(94px,150px)}
+@media (min-width:500px){.line{grid-template-columns:minmax(78px,1.5fr) minmax(51px,1fr) 90px 92px minmax(106px,150px);
+gap:2px;padding:8px 4px}
 .line>.namec,.line>.mach,.line>.sig,.line>.when,.line>.copy{grid-column:auto;grid-row:auto}.line>.copy{text-align:left}}
-@media (min-width:620px){.line{grid-template-columns:12px 10px minmax(120px,1.5fr) minmax(64px,1fr) 98px 92px minmax(100px,170px);
+@media (min-width:620px){.line{grid-template-columns:12px 10px minmax(120px,1.5fr) minmax(62px,1fr) 98px 92px minmax(106px,170px);
 gap:6px}
 .line>.caret{display:inline-grid}.line>.dot{display:block}}
 @media (min-width:900px){.line{grid-template-columns:12px 10px minmax(130px,1.5fr) minmax(90px,1fr) 100px minmax(120px,1.6fr) 96px 34px 56px minmax(110px,180px)}
