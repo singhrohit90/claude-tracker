@@ -396,9 +396,15 @@ class PushState:
         keep = set(urls)
         with self.lock:
             gone = [(url, self.hubs.pop(url)) for url in [u for u in self.hubs if u not in keep]]
+        if not gone:
+            return
+        # urls can be empty because a file could not be read: the saved counts go only when a read that worked
+        # does not list the hub
+        listed = t.hub_urls_for_sure()
         for url, e in gone:
-            e.dropped = True
-            _drop_record(url, e.token)
+            if listed is not None and url not in listed:
+                e.dropped = True
+                _drop_record(url, e.token)
 
     def _track(self, threads):
         """Start threads and add them to inflight, dropping the ones that have ended, in one step under lock (an

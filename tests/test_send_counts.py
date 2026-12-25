@@ -216,6 +216,39 @@ class HubSide(Pair):
         self.assertEqual(self.block()["back"], {"at": at, "new": 1, "changed": 1, "removed": 0})
 
 
+    def with_linux(self):
+        linux = row(id="w1", name="linux", host="wsl")
+        self.rows.append(linux)
+        self.tick()
+        self.restart_sender()
+        self.rows.pop()   # WSL not read yet
+        return linux
+
+    def test_wsl_left_out_by_a_quick_restart_is_not_new_after_a_later_gap(self):
+        linux = self.with_linux()
+        self.tick()   # no gap
+        self.assertNotIn("back", self.block())
+        self.hub = th.Hub()   # what it waits for is on disk
+        self.hub.load()
+        self.tick(after=700)
+        self.assertEqual(self.block()["back"]["wsl"], 1)
+        self.rows.append(linux)
+        self.tick()
+        self.assertEqual(self.block()["back"], {"at": tp.utc_iso(self.now - 30), "new": 0, "changed": 0,
+                                                "removed": 0})
+
+    def test_wsl_seen_over_an_hour_after_the_return_only_drops_the_note(self):
+        linux = self.with_linux()
+        self.tick(after=700)
+        at = tp.utc_iso(self.now)
+        for _ in range(13):   # over an hour of check-ins, no gap
+            self.tick(after=300)
+        self.assertEqual(self.block()["back"]["wsl"], 1)
+        self.rows.append(dict(linux, name="renamed much later"))
+        self.tick()
+        self.assertEqual(self.block()["back"], {"at": at, "new": 0, "changed": 0, "removed": 0})
+
+
 class SenderSide(Pair):
     def saved_rows(self):
         db = sqlite3.connect(tracker.shared_path(tracker_index.FILE))
@@ -227,8 +260,28 @@ class SenderSide(Pair):
     def test_a_dropped_hub_leaves_no_saved_counts(self):
         self.tick()
         self.assertEqual(self.saved_rows(), 1)
+        with open(tracker.shared_path("tracker-config.json"), "w", encoding="utf-8") as f:
+            f.write("{}")   # read, and it lists no hub
         tp.push_once(self.state, self.document, [], lambda: self.now, self.send)
         self.assertEqual(self.saved_rows(), 0)
+
+    def test_an_unreadable_hub_list_deletes_no_saved_counts(self):
+        self.tick()
+        for path in (tracker.machine_path(), tracker.shared_path("tracker-config.json")):
+            before = b""
+            if os.path.exists(path):
+                with open(path, "rb") as f:
+                    before = f.read()
+            with open(path, "w", encoding="utf-8") as f:
+                f.write("{half a file")
+            tp.push_once(self.state, self.document, [], lambda: self.now, self.send)
+            self.assertEqual(self.saved_rows(), 1, path)
+            if before:
+                with open(path, "wb") as f:
+                    f.write(before)
+            else:
+                os.remove(path)
+            self.tick()
 
     def test_a_new_token_drops_the_old_token_s_counts(self):
         self.tick()

@@ -1205,6 +1205,20 @@ class ServeLifecycle(InProc):
     def test_a_send_in_flight_at_restart_is_saved(self):
         self.assertTrue(self.saved_after(True))
 
+    def test_stop_says_it_waits_for_a_send(self):
+        said = []
+        with unittest.mock.patch.object(tracker_web, "say", said.append):
+            self.gated_hub_serve(0.3, False)
+        self.assertIn("Sends to the hub are finishing", "\n".join(said))
+
+    def test_a_second_ctrl_c_while_waiting_still_closes_the_index(self):
+        closed = []
+        real = tracker.index_close
+        with unittest.mock.patch.object(tp, "join", side_effect=KeyboardInterrupt), \
+                unittest.mock.patch.object(tracker, "index_close", lambda: (closed.append(1), real())):
+            self.assertEqual(self.run_serve(), 0)
+        self.assertEqual(closed, [1])
+
     def gated_hub_serve(self, open_after, restart=True):
         """A real pusher and post to a gated fake hub; serve_forever returns once the start push has arrived."""
         self.events(start("wp-s", 0, cwd=self.proj_p), end("wp-s", 5))

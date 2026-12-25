@@ -187,9 +187,11 @@ border-right:0;border-bottom:1px solid var(--line);flex-flow:row wrap;gap:8px 24
 /* In a short window a sticky footer (up to about 240px) covers filters, so it scrolls with the sidebar there. Only
    position goes in a height block: the tests' width readers skip these blocks. */
 @media (max-height:799px){#side .foot2{position:static}}
-#ver{font-size:11px;line-height:16px;color:var(--muted);max-width:100%;overflow-wrap:anywhere}
-/* a short window: the footer scrolls with the sidebar, the version stays at its bottom */
-@media (min-width:1236px) and (max-height:799px){#ver{position:sticky;bottom:-12px;align-self:stretch;background:var(--card);padding:2px 0 4px}}
+#ver{font-size:11px;line-height:16px;color:var(--muted);max-width:100%;overflow-wrap:anywhere;flex:none;padding:0 8px}
+/* the version ends the sidebar, stuck under the footer; in a short window, where nothing sticks, it is under the title */
+@media (min-width:1236px) and (min-height:800px){#side .foot2{bottom:16px;padding-bottom:4px}#ver{position:sticky;bottom:-12px;margin-top:-16px;padding-bottom:12px;background:var(--card)}}
+@media (max-width:1235px){#ver{flex-basis:100%}}
+@media (max-height:799px){#side .brand{order:-2}#ver{order:-1;margin-top:-12px}}
 </style></head><body>
 <div id="shell">
 <nav id="side" aria-label="Filters">
@@ -203,7 +205,7 @@ border-right:0;border-bottom:1px solid var(--line);flex-flow:row wrap;gap:8px 24
   <div class="foot2"><div id="footbackup" hidden><span class="small" id="bkinfo"></span>
   <button class="btn" id="backup" title="Copy the session files to your private backup repo now (README, Back up). The scheduled task does this every day at 13:00." hidden>Back up now</button></div>
   <div id="foothub" hidden><a id="alllink" href="/all" hidden>All machines</a><div class="small" id="hubnote" hidden></div>
-  <div class="small" id="hubinfo" hidden></div><div class="small" id="hubhint" hidden></div><button class="btn" id="sync" title="Send this machine's sessions to every hub now (README, Hubs). The tracker also sends them by itself every 30 s when they change." hidden>Sync now</button><button class="btn" id="check" hidden>Check connection</button></div><div class="small" id="ver" title="Version of the tracker running on this computer" hidden></div></div>
+  <div class="small" id="hubinfo" hidden></div><div class="small" id="hubhint" hidden></div><button class="btn" id="sync" title="Send this machine's sessions to every hub now (README, Hubs). The tracker also sends them by itself every 30 s when they change." hidden>Sync now</button><button class="btn" id="check" hidden>Check connection</button></div></div><div class="small" id="ver" title="Version of the tracker running on this computer" hidden></div>
 </nav>
 <div id="body">
 <header>

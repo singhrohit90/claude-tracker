@@ -3402,8 +3402,12 @@ def _serve(args):
             except Exception as e:
                 t.log(f"page server: hub store not saved: {e!r}")
         if not getattr(server, "restart", False):   # Stop: a send in flight ends and is saved before the index closes
-            _join_sends(run, push_state, "page server")
-            t.index_close()
+            try:
+                _join_sends(run, push_state, "page server")
+            except KeyboardInterrupt:   # a second Ctrl+C: stop waiting
+                pass
+            finally:
+                t.index_close()
     if getattr(server, "restart", False):
         try:
             if watcher:
@@ -3422,6 +3426,10 @@ def _join_sends(run, push_state, who):
     try:
         with _pusher_lock:   # stop is set: no thread can start now; the one that did (at start or by Join hub)
             pusher = run["thread"]   # is the one joined
+        with push_state.lock:
+            sending = any(th.is_alive() for th in push_state.inflight)
+        if sending:
+            say(f"Sends to the hub are finishing (up to {tp.PUSH_JOIN:g} s)...")
         tp.join(push_state, pusher, tp.PUSH_JOIN)
     except Exception as e:
         t.log(f"{who}: push sends not joined: {e!r}")

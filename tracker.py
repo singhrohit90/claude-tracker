@@ -627,6 +627,25 @@ def hubs_config(cfg=None, info=_UNREAD):
         return [], []
 
 
+def hub_urls_for_sure():
+    """The configured hub URLs as a set, from a read that worked; None when the file that lists them is missing,
+    unreadable or not in its shape, so that nothing is deleted on a guess. hub_list() gives [] for both. Never
+    raises."""
+    try:
+        info = read_machine()[0]
+        if info is None:
+            return None
+        if "hubs" not in info:   # before the one-time move the shared config lists them
+            with open(shared_path("tracker-config.json"), encoding="utf-8-sig") as f:
+                info = json.load(f)
+        raw = info.get("hubs")
+        if raw is not None and not isinstance(raw, list):
+            return None
+        return set(hubs_config(info=info)[0]) if raw else set()
+    except Exception:
+        return None
+
+
 def hub_tokens():
     """{normalised url: token} from tracker-machine.json "hub_tokens"; {} when the file is missing or unusable.
     Keys that are not hub URLs and values that are not valid tokens are skipped; when two keys name one URL the

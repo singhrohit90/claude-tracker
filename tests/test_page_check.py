@@ -999,6 +999,15 @@ class FooterSizes(unittest.TestCase):
         want.update({"%dx%d" % s: "static" for s in STATIC_SIZES})
         self.assertEqual(got, want)
 
+    def test_the_version_covers_nothing_in_a_short_window(self):
+        def ver(w, h):
+            return computed(style_of(page_text()), "#ver", w, h)
+        for w, h in STATIC_SIZES:
+            self.assertNotEqual(ver(w, h).get("position"), "sticky", (w, h))
+        for w, h in STICKY_SIZES:
+            self.assertEqual(ver(w, h).get("position"), "sticky", (w, h))
+        self.assertEqual(ver(1280, 600).get("order"), "-1")   # under the title, above the filters
+
     def test_own_row_when_above_the_list(self):
         def own_row(w, h):
             d = self.foot(w, h)

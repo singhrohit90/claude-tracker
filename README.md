@@ -250,7 +250,7 @@ python tracker.py uninstall            # remove the hook and the session command
   has something to show: the backup (last backup, **Back up now**) and the hub controls (**All machines**, the restart
   note, the last send to each hub, **Sync now**, **Check connection**). In a window at least 1236 pixels wide and 800
   pixels tall they stay in view while the sidebar scrolls; in a narrower or shorter one they scroll with the filters,
-  below them. Under them is the running version ([Which version is running](#update)). **Expand all** (it reads **Collapse all** while every shown row is open), the search box, the done / headless /
+  below them. Under them is the running version, or under the title in a window less than 800 pixels tall ([Which version is running](#update)). **Expand all** (it reads **Collapse all** while every shown row is open), the search box, the done / headless /
   WSL boxes and **⚙ Settings** stay in the bar above the list, which starts with this machine's name (its label,
   [This machine](#this-machine)); the tab or window title ends with the same name. Press **/** (when not typing in a box) or
   **Ctrl+E** to jump to the search box; **Esc** there clears it. In a normal Chrome tab Ctrl+E may go to the
@@ -1332,9 +1332,10 @@ out as on the main page and starts with **All machines**.
   Machines, where times are in this machine's Region like the page's other times; **All machines** uses your browser's
   time zone.
 - `nothing else changed · 3 WSL sessions not listed`: the list that came back holds no WSL sessions, as happens when
-  the sender restarted and its page has not read WSL yet. They are not counted as removed; once a list holds WSL
-  sessions again they are compared with those from before. The hub cannot tell this from WSL being switched off, so
-  the words then stay.
+  the sender restarted and its page has not read WSL yet. They are not counted as removed. When a list holds WSL
+  sessions again within an hour of the machine's return, they are compared with those from before and added to the
+  line; later only the `not listed` words go. The hub cannot tell this from WSL being switched off, so the words then
+  stay.
 - The page is read-only: nothing on it runs anything on any machine. The one button that hands over a command is Copy
   resume. Its button shows the machine to run it on, `⧉ home desktop`, and its tooltip starts
   `Copy resume (home desktop)`. A sent text that is not a resume command as the tracker writes it gets no button, and shows `not copyable`.
@@ -1573,8 +1574,8 @@ menu, press **Stop server** once and
 double-click `sessions.cmd` (or use the Start-menu shortcut). Open Claude Code sessions keep the old command text
 until restarted.
 
-**Which version is running:** the foot of the sidebar shows it, such as `v2.0.1 build 14 (abc1234)`: the last
-release, the commits since it, and the commit (from git; the tracker has no version file). The page server works it
+**Which version is running:** the foot of the sidebar shows it (under the title in a window less than 800 px tall),
+such as `v2.0.1 build 14 (abc1234)`: the last release, the commits since it, and the commit (from git; the tracker has no version file). The page server works it
 out when it starts, so after `git pull` it shows the old one until **Restart server**. A clone without release tags
 shows the newest [CHANGELOG.md](CHANGELOG.md) heading and the commit (`git fetch --tags` brings the tags); a copy
 that is not a git checkout shows the heading alone, such as `v2.0.1+unreleased`. On a hub, **⚙ Settings > Hubs**
