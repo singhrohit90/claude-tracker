@@ -37,7 +37,7 @@ padding:3px 8px;background:var(--card);cursor:pointer;font-size:12px}
 #side .chip{display:flex;flex-wrap:wrap;gap:0;border:0;border-radius:7px;padding:5px 8px;background:none;min-height:30px}
 #side .chip:hover{background:var(--hover)}#side .chip input{margin-right:6px}
 #side .chip .mlabel{flex:1 1 0}#side .chip b{padding-left:8px;color:var(--muted);font-weight:500}
-#side .chip .lc{flex-basis:100%;padding-left:19px}
+#side .chip .lc{flex-basis:100%;padding-left:19px;white-space:normal;overflow-wrap:anywhere}
 /* The version each machine runs, under its name; this one's also at the foot of the sidebar. */
 #side .chip .mver{flex-basis:100%;min-width:0;padding-left:19px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;
 font-size:11px;font-weight:400;color:var(--muted)}
@@ -270,6 +270,18 @@ function stateText(r){return["running","parked","done","exited"].includes(r.stat
 // A machine's key in the filter. This machine's own id can be "": a key like any other.
 function key(b,n){return typeof b.id==="string"?"id:"+b.id:"pos:"+n}
 // The version a machine says it runs (an older one sends only a release number); "" when it names none.
+// A time on a hub line: the clock, with the date when it is not today, in the browser's zone (/all has no Region of
+// its own); tracker_page.html uses its machine's Region.
+function hubTime(iso){const d=new Date(typeof iso==="string"&&iso?iso:NaN);if(isNaN(d))return"unknown";const t=d.toLocaleTimeString([],{hour:"2-digit",minute:"2-digit"});
+ return d.toDateString()===new Date().toDateString()?t:d.toLocaleDateString([],{day:"numeric",month:"short"})+" "+t}
+// What a hub says of one machine: a silent one, how many sessions and from when; after a gap, what it brought.
+// The same text in tracker_page.html and tracker_all.html (a test compares them).
+function hubSeen(silent,back,sessions,contact){
+ if(silent)return typeof sessions==="number"?sessions+(sessions===1?" session":" sessions")+" as of "+hubTime(contact)+" · changes since then unknown":"";
+ if(!back||typeof back!=="object")return"";const n=Number(back.new)||0,c=Number(back.changed)||0,r=Number(back.removed)||0;
+ const w=Number(back.wsl)||0;   // WSL rows the sender has not listed again: not known to be removed
+ return"back "+hubTime(back.at)+" · "+(n+c+r?"brought "+n+" new, "+c+" changed, "+r+" removed":w?"nothing else changed":"nothing changed")+
+  (w?" · "+w+(w===1?" WSL session":" WSL sessions")+" not listed":"")}
 function versionOf(b){return str(b.version).slice(0,80)}
 // The usable blocks of an answer, each with its filter key, a label to show and its usable rows.
 function blocks(d){return d.machines.filter(isObj).map((b,n)=>({...b,key:key(b,n),label:str(b.label)||"(unnamed machine)",
@@ -402,9 +414,9 @@ function colHead(){const l=el("div","line colhead");l.setAttribute("aria-hidden"
   x.onclick=()=>setTimeFmt(TIMEFMTS[(TIMEFMTS.findIndex(f=>f[0]===timeFmt)+1)%TIMEFMTS.length][0])}
  return l}
 // One chip: a tick box, the label and the count; a silent machine is greyed and says since when (note).
-function chip(k,label,n,on,change,note,version){const c=el("label","chip"+(on?" on":"")+(n?"":" zero")+(note?" stale":"")),
+function chip(k,label,n,on,change,note,version,seen){const c=el("label","chip"+(on?" on":"")+(n?"":" zero")+(note?" stale":"")),
   i=el("input"),m=el("span","mlabel",label);i.type="checkbox";i.checked=on;i.dataset.k=k;m.title=label;i.onchange=()=>change(i);
- c.append(i,m,el("b",null,n));if(note)c.append(el("span","lc",note));
+ c.append(i,m,el("b",null,n));if(note)c.append(el("span","lc",note));if(seen)c.append(el("span","lc",seen));
  if(version){const v=el("span","mver",version);v.title=version;c.append(v)}return c}
 // A box is rebuilt on every tick and poll: keep the keyboard on the chip it was on (the key of All is "").
 function refill(box,made){const was=box.contains(document.activeElement)?document.activeElement.dataset.k:null;
@@ -413,8 +425,8 @@ function refill(box,made){const was=box.contains(document.activeElement)?documen
 // One filter box, after the main page's: an All chip (key "") that clears the ticks, then one chip per option; ticks
 // combine. opts: [key, label, count, note].
 function chips(box,sel,opts){const total=opts.reduce((n,o)=>n+o[2],0);
- refill(box,[["","All",total],...opts].map(([k,label,n,note,version])=>chip(k,label,n,k?sel.has(k):!sel.size,
-  ()=>{if(!k)sel.clear();else sel.has(k)?sel.delete(k):sel.add(k);render()},note,version)))}
+ refill(box,[["","All",total],...opts].map(([k,label,n,note,version,seen])=>chip(k,label,n,k?sel.has(k):!sel.size,
+  ()=>{if(!k)sel.clear();else sel.has(k)?sel.delete(k):sel.add(k);render()},note,version,seen)))}
 const listed=r=>GROUPS.some(g=>g[0]===r.group);
 function render(){if(!data)return;const list=blocks(data),out=[],zc=new Map(),done=!!$("#done").checked;
  focusWas=$("#main").contains(document.activeElement)?document.activeElement.dataset.f:null;focusNow=null;shownKeys=[];
@@ -442,7 +454,7 @@ function render(){if(!data)return;const list=blocks(data),out=[],zc=new Map(),do
   c.querySelector("input").disabled=true;$("#counts").append(c)}
  if(wsl)chips($("#envs"),onlyEnv,ENVS.map(([k,name])=>[k,name,count(counted("env"),x=>env(x.r)===k)]));else $("#envs").replaceChildren();
  chips($("#machines"),onlyMachine,list.map(b=>[b.key,b.label,count(counted("mach"),x=>x.b===b),
-  b.stale===true?"last contact "+(clock(b.last_contact)||"unknown"):"",versionOf(b)]));
+  b.stale===true?hubSeen(true,null,b.rows.length,b.last_contact):"",versionOf(b),b.stale===true?"":hubSeen(false,b.back)]));
  if(profiles.length)chips($("#profiles"),onlyProfile,profiles.map(([k,name])=>[k,name,count(counted("prof"),x=>prof(x.r)===k)]));
  else $("#profiles").replaceChildren();
  refill($("#waits"),[chip("asks","❓ Asks you",count(plain,x=>x.r.asks===true),onlyAsks,

@@ -250,7 +250,7 @@ python tracker.py uninstall            # remove the hook and the session command
   has something to show: the backup (last backup, **Back up now**) and the hub controls (**All machines**, the restart
   note, the last send to each hub, **Sync now**, **Check connection**). In a window at least 1236 pixels wide and 800
   pixels tall they stay in view while the sidebar scrolls; in a narrower or shorter one they scroll with the filters,
-  below them. Under them is the running version ([Which version is running](#update)). **Expand all** (it reads **Collapse all** while every shown row is open), the search box, the done / headless /
+  below them. Under them is the running version, or under the title in a window less than 800 pixels tall ([Which version is running](#update)). **Expand all** (it reads **Collapse all** while every shown row is open), the search box, the done / headless /
   WSL boxes and **⚙ Settings** stay in the bar above the list, which starts with this machine's name (its label,
   [This machine](#this-machine)); the tab or window title ends with the same name. Press **/** (when not typing in a box) or
   **Ctrl+E** to jump to the search box; **Esc** there clears it. In a normal Chrome tab Ctrl+E may go to the
@@ -455,7 +455,9 @@ Python; one file, also with several profiles), so a restart reads only what was 
 
 - **What is in it:** for each transcript it read for a listed row: its path, session ID, size and time, how far it was
   read, a hash of the last 1024 bytes before that point (a fingerprint, not the bytes), its title (`/rename`) and its
-  artifact links (address, title, version, time). **No conversation text.**
+  artifact links (address, title, version, time). **No conversation text.** With a hub it also keeps, per pairing, when
+  that hub last accepted the list and one fingerprint per session (no address, no token), for
+  [the sent and waiting counts](#how-sending-works).
 - **Deleted conversations:** Claude Code deletes conversations after `cleanupPeriodDays`. Their artifact links and
   titles stay in this file and on their rows, so treat it as data to keep, not as a cache. A conversation deleted
   before the tracker ever read it cannot be recovered. While WSL cannot be reached, saved links show too.
@@ -1019,6 +1021,22 @@ shows `busy: another send to this hub is still running`. Next to Sync now is one
   `no token` instead.
 - `tracker-config.json cannot be read, so exclude_areas cannot be applied`: see "Keep an area off every hub".
 
+**Sent and waiting.** A record is one session, and there is no queue: each send is the whole current list. Once a hub
+has accepted a list, its line in the sidebar and in Settings > Hubs says `office-laptop: 190 sessions sent · 2 min ago`
+(the time of its last answer, a check-in included). After a send that failed it says what the hub still has right and
+what waits, against the last list it accepted:
+`office-laptop: not reachable · 184 up to date · waiting: 2 new, 1 changed, 0 removed`.
+
+- A running session whose cost moved counts as changed. A change shows with the next 30 s check, and a hub that does
+  not answer takes up to 10 s more to count as failed.
+- `sent, not confirmed`: the list left and no answer came. The whole list is sent again, which replaces what the hub
+  has and never adds a second copy.
+- The counts survive a restart of the page server (they are kept in [the saved index](#the-saved-index)), and start
+  again after **Leave hub** and a new join: everything is waiting.
+- WSL sessions count as removed in this line after a restart until the page reads them again (WSL box ticked), as the
+  list then does not hold them. The hub does not call them removed (below).
+- `list too large to send`: the list is over the 2 MB a hub takes (about 2000 sessions), so nothing is sent.
+
 **Check connection**, next to Sync now, tests each hub and its token at once. It sends a heartbeat to every hub with a
 token, or the full list to a hub that has not accepted one since the page server started, or that answers 409. Like
 Sync now it answers within 12 s. For 10 s it shows one line per hub, with that hub's last contact when there is one:
@@ -1306,7 +1324,18 @@ out as on the main page and starts with **All machines**.
   details always say how long ago. The choice is kept under `timefmt`, the main page's own key, so like the theme it
   is one choice for both pages in the hub's own browser.
 - A row whose session asks you something has the ❓ asks you badge. There are no notifications about other machines.
-- A machine with no contact for 10 minutes is greyed, with its last contact.
+- A machine with no contact for 10 minutes is greyed, with `190 sessions as of 10:42 · changes since then unknown`:
+  what the hub holds and from when. A hub cannot know what waits on a machine it does not hear.
+- When a machine is heard again after 10 minutes or more, it says `back 10:54 · brought 2 new, 1 changed, 0 removed`
+  (the first list after the gap against the one before it), or `back 10:54 · nothing changed`, until its next such gap.
+  A hub that was itself off that long says this of every machine. Both lines are also under Settings > Hubs >
+  Machines, where times are in this machine's Region like the page's other times; **All machines** uses your browser's
+  time zone.
+- `nothing else changed · 3 WSL sessions not listed`: the list that came back holds no WSL sessions, as happens when
+  the sender restarted and its page has not read WSL yet. They are not counted as removed. When a list holds WSL
+  sessions again within an hour of the machine's return, they are compared with those from before and added to the
+  line; later only the `not listed` words go. The hub cannot tell this from WSL being switched off, so the words then
+  stay.
 - The page is read-only: nothing on it runs anything on any machine. The one button that hands over a command is Copy
   resume. Its button shows the machine to run it on, `⧉ home desktop`, and its tooltip starts
   `Copy resume (home desktop)`. A sent text that is not a resume command as the tracker writes it gets no button, and shows `not copyable`.
@@ -1545,8 +1574,8 @@ menu, press **Stop server** once and
 double-click `sessions.cmd` (or use the Start-menu shortcut). Open Claude Code sessions keep the old command text
 until restarted.
 
-**Which version is running:** the foot of the sidebar shows it, such as `v2.0.1 build 14 (abc1234)`: the last
-release, the commits since it, and the commit (from git; the tracker has no version file). The page server works it
+**Which version is running:** the foot of the sidebar shows it (under the title in a window less than 800 px tall),
+such as `v2.0.1 build 14 (abc1234)`: the last release, the commits since it, and the commit (from git; the tracker has no version file). The page server works it
 out when it starts, so after `git pull` it shows the old one until **Restart server**. A clone without release tags
 shows the newest [CHANGELOG.md](CHANGELOG.md) heading and the commit (`git fetch --tags` brings the tags); a copy
 that is not a git checkout shows the heading alone, such as `v2.0.1+unreleased`. On a hub, **⚙ Settings > Hubs**

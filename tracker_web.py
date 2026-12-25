@@ -67,7 +67,8 @@ machine's snapshot to each such hub: a push thread, started at server start when
 when Join hub (POST /api/hub/join) stores one (one per server run), on every OS, and joined before a restart, sends it at start, when it changed (checked every 30 s) and as a small heartbeat every 5 minutes,
 and Sync now (POST /api/sync) sends it at once. Check connection (POST /api/check) sends each such hub a heartbeat (the
 whole snapshot where the hub has none or an old one) and answers one line per hub within 12 s. GET /api/sessions then carries each hub's status ("hubs": host, last
-contact, error and the token flag, never the URL or the token). Every such send goes through tracker_push.post to
+contact, error and the token flag, never the URL or the token; also the sent and waiting counts), and GET /api/status,
+the page's fast poll, carries the same list. Every such send goes through tracker_push.post to
 that hub's URL and to nothing else, except that Join hub first sends one request through tracker_push.probe_hub to the
 address the owner typed (a throwaway token, the body {}: no machine data). POST /api/hub/join stores the hub, a new
 token and the pending join ("hub_pending" in tracker-machine.json: the creation time of the code, never the token) and
@@ -1955,7 +1956,14 @@ class Handler(BaseHTTPRequestHandler):
                 snap["index_note"] = note
             return self._send(200, json.dumps(snap, default=str))
         if route == "/api/status":
-            return self._send(200, json.dumps(t.live_status(wsl=wsl)))
+            status = t.live_status(wsl=wsl)
+            try:   # the hub lines too, as this poll is the fast one: a failed send shows within seconds
+                hubs = t.hub_list()
+                if hubs:
+                    status = dict(status, hubs=tp.hub_status(PUSH, hubs))
+            except Exception as e:
+                t.log(f"web /api/status error: {type(e).__name__}")
+            return self._send(200, json.dumps(status))
         if self.path == "/ping":
             return self._send(200, json.dumps({"app": "claude-tracker", "run": RUN}))
         # the Hub setup screen's one state read (D-05), never a secret. It answers without the page token too, but only
@@ -2203,11 +2211,13 @@ class Handler(BaseHTTPRequestHandler):
         if url is None:
             return 400, {"ok": False, "message": SETUP_BAD_ADDRESS}
         host = t.hub_host(url)
+        token = next((h["token"] for h in t.hub_list() if h["url"] == url), None)
         removed, problem = t.hub_unstore(url)
         if problem:   # a problem is a failure even when removed is True
             return 400, {"ok": False, "message": problem}
         if not removed:
             return 400, {"ok": False, "message": SETUP_NOT_SENDING.format(host=host)}
+        tp.forget(PUSH, url, token)
         t.log(f"hub: left {host} from the page")
         return 200, {"ok": True, "message": SETUP_LEFT.format(host=host)}
 
@@ -2611,9 +2621,11 @@ def setup_state(effects=True):
     machines = [{"label": e["label"], "created": e["created"], "last_contact": e["last_contact"],
                  "bound": e["machine_id"] is not None, "version": e["version"]} for e in entries]
     held = HUB.latest() if HUB_ON else {}   # what arrived here is newer than the store file
+    gaps = HUB.gaps() if HUB_ON else {}
     for m, e in zip(machines, entries):
         if e["machine_id"] in held:
             m["last_contact"], m["sessions"], m["version"] = held[e["machine_id"]]
+            m.update(gaps.get(e["machine_id"], {}))
     try:
         name = socket.gethostname()
     except OSError:
@@ -3383,27 +3395,44 @@ def _serve(args):
         stop.set()
         server.server_close()
         t.reader_stop()
-        t.index_close()
         if HUB_ON:   # on every way out, and before restart_self: the new server reads the store at its start
             try:
                 _hub_close()
                 HUB.flush()
             except Exception as e:
                 t.log(f"page server: hub store not saved: {e!r}")
+        if not getattr(server, "restart", False):   # Stop: a send in flight ends and is saved before the index closes
+            try:
+                _join_sends(run, push_state, "page server")
+            except KeyboardInterrupt:   # a second Ctrl+C: stop waiting
+                pass
+            finally:
+                t.index_close()
     if getattr(server, "restart", False):
         try:
             if watcher:
                 watcher.join(NOTIFY_JOIN)   # let a look (and a toast) in progress finish before its state is saved
-            try:   # also with no push thread: Sync now sends may be in flight; bounded by PUSH_JOIN; nothing of the
-                with _pusher_lock:   # stop is set: no thread can start now; the one that did (at start or by Join hub)
-                    pusher = run["thread"]   # is the one joined
-                tp.join(push_state, pusher, tp.PUSH_JOIN)   # push state is handed over (the new run pushes in full)
-            except Exception as e:
-                t.log(f"page server restart: push sends not joined: {e!r}")
+            _join_sends(run, push_state, "page server restart")
+            t.index_close()   # after the join, so what a send in flight got is saved; before restart_self
             save_sent(state)
         finally:
             restart_self()
     return 0
+
+
+def _join_sends(run, push_state, who):
+    """Wait, at most PUSH_JOIN s, for this run's push thread and every send in flight; stop must be set. Also with no
+    push thread: Sync now sends may be in flight. Never raises."""
+    try:
+        with _pusher_lock:   # stop is set: no thread can start now; the one that did (at start or by Join hub)
+            pusher = run["thread"]   # is the one joined
+        with push_state.lock:
+            sending = any(th.is_alive() for th in push_state.inflight)
+        if sending:
+            say(f"Sends to the hub are finishing (up to {tp.PUSH_JOIN:g} s)...")
+        tp.join(push_state, pusher, tp.PUSH_JOIN)
+    except Exception as e:
+        t.log(f"{who}: push sends not joined: {e!r}")
 
 
 def page():

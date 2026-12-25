@@ -37,6 +37,7 @@ Data (all in ~/.claude, override the folder with env TRACKER_HOME):
   tracker.log            hook errors
   tracker-comments.json  comments on session rows, written by the page (POST /api/comment)
   tracker-index.db       what was read from the transcripts (paths, titles, artifact links; no conversation text),
+                         and, with a hub, what each hub last accepted (send counts: fingerprints, no address);
                          written only by the page server (tracker_index.py, README "The saved index")
   tracker-config.json    your settings (optional): "areas" (page filters), "ignore" (folders never tracked),
                          "diff" (the diff button's command), "notify" (false: no Windows notifications),
@@ -624,6 +625,25 @@ def hubs_config(cfg=None, info=_UNREAD):
         return urls, problems
     except Exception:
         return [], []
+
+
+def hub_urls_for_sure():
+    """The configured hub URLs as a set, from a read that worked; None when the file that lists them is missing,
+    unreadable or not in its shape, so that nothing is deleted on a guess. hub_list() gives [] for both. Never
+    raises."""
+    try:
+        info = read_machine()[0]
+        if info is None:
+            return None
+        if "hubs" not in info:   # before the one-time move the shared config lists them
+            with open(shared_path("tracker-config.json"), encoding="utf-8-sig") as f:
+                info = json.load(f)
+        raw = info.get("hubs")
+        if raw is not None and not isinstance(raw, list):
+            return None
+        return set(hubs_config(info=info)[0]) if raw else set()
+    except Exception:
+        return None
 
 
 def hub_tokens():

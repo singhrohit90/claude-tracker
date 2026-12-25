@@ -187,7 +187,11 @@ border-right:0;border-bottom:1px solid var(--line);flex-flow:row wrap;gap:8px 24
 /* In a short window a sticky footer (up to about 240px) covers filters, so it scrolls with the sidebar there. Only
    position goes in a height block: the tests' width readers skip these blocks. */
 @media (max-height:799px){#side .foot2{position:static}}
-#ver{font-size:11px;line-height:16px;color:var(--muted);max-width:100%;overflow-wrap:anywhere}
+#ver{font-size:11px;line-height:16px;color:var(--muted);max-width:100%;overflow-wrap:anywhere;flex:none;padding:0 8px}
+/* the version ends the sidebar, stuck under the footer; in a short window, where nothing sticks, it is under the title */
+@media (min-width:1236px) and (min-height:800px){#side .foot2{bottom:16px;padding-bottom:4px}#ver{position:sticky;bottom:-12px;margin-top:-16px;padding-bottom:12px;background:var(--card)}}
+@media (max-width:1235px){#ver{flex-basis:100%}}
+@media (max-height:799px){#side .brand{order:-2}#ver{order:-1;margin-top:-12px}}
 </style></head><body>
 <div id="shell">
 <nav id="side" aria-label="Filters">
@@ -201,7 +205,7 @@ border-right:0;border-bottom:1px solid var(--line);flex-flow:row wrap;gap:8px 24
   <div class="foot2"><div id="footbackup" hidden><span class="small" id="bkinfo"></span>
   <button class="btn" id="backup" title="Copy the session files to your private backup repo now (README, Back up). The scheduled task does this every day at 13:00." hidden>Back up now</button></div>
   <div id="foothub" hidden><a id="alllink" href="/all" hidden>All machines</a><div class="small" id="hubnote" hidden></div>
-  <div class="small" id="hubinfo" hidden></div><div class="small" id="hubhint" hidden></div><button class="btn" id="sync" title="Send this machine's sessions to every hub now (README, Hubs). The tracker also sends them by itself every 30 s when they change." hidden>Sync now</button><button class="btn" id="check" hidden>Check connection</button></div><div class="small" id="ver" title="Version of the tracker running on this computer" hidden></div></div>
+  <div class="small" id="hubinfo" hidden></div><div class="small" id="hubhint" hidden></div><button class="btn" id="sync" title="Send this machine's sessions to every hub now (README, Hubs). The tracker also sends them by itself every 30 s when they change." hidden>Sync now</button><button class="btn" id="check" hidden>Check connection</button></div></div><div class="small" id="ver" title="Version of the tracker running on this computer" hidden></div>
 </nav>
 <div id="body">
 <header>
@@ -640,6 +644,8 @@ async function poll(){clearTimeout(pollTimer);if(stopped||polling)return;polling
   const d=await r.json();if(stopped){polling=false;return}
   for(const id in live)if(d.available&&!d.sessions[id]){leaving[id]=Date.now();fresh.delete(id);setTimeout(rebuild,HOLD+50)}
   live=d.sessions;for(const id in leaving)if(live[id]||Date.now()-leaving[id]>30000)delete leaving[id];
+  if(Array.isArray(d.hubs)&&data&&JSON.stringify(d.hubs)!==JSON.stringify(data.hubs)){data.hubs=d.hubs;if(pending)pending.hubs=d.hubs;
+   if(setupOpen)renderSetup();else footRedraw()}
   const ids=Object.keys(live).sort();let dirty=false;
   for(const id of ids)if(!(id in seen)){seen[id]=Math.max(Date.now(),sinceMs(live[id]));dirty=true}
   if(ids.length)for(const id of Object.keys(seen))if(!live[id]){delete seen[id];dirty=true}
@@ -884,11 +890,29 @@ $("#backup").onclick=async()=>{const btn=$("#backup");btn.disabled=true;btn.text
 function hubHost(x){return typeof x.host==="string"&&x.host?x.host:"(unnamed hub)"}
 // Shown once under the lines when a hub is not reachable: a stored name can keep resolving to an old address.
 const OLD_ADDRESS_HINT="Name may point to an old address: check the hub IP or use a new code.";
-function hubLine(h){if(!h||typeof h!=="object")return null;let p,err=false;
- if(h.token===false)p="no token";else if(h.error){p=String(h.error);err=true}else if(h.last_ok)p="last contact "+ago(h.last_ok);else p="no contact yet";
- const t=hubHost(h)+": "+p,e=el("div","hubline"+(err?" err":""),t);e.title=t+(h.last_ok?"\nLast contact: "+full(h.last_ok):"");return e}
-// A Sync now result replaces the status lines for SYNC_SHOW ms (one line per hub either way, so the footer keeps
-// its height); renders and held refreshes in that time keep it.
+// A time on a hub line: the clock, with the date when it is not today, in this machine's Region (ZONE) like the
+// page's other times; tracker_all.html uses the browser's zone.
+function hubTime(iso){const d=new Date(typeof iso==="string"&&iso?iso:NaN);if(isNaN(d))return"unknown";
+ const day=x=>x.toLocaleDateString("en-CA",{timeZone:ZONE}),t=d.toLocaleTimeString([],{hour:"2-digit",minute:"2-digit",timeZone:ZONE});
+ return day(d)===day(new Date())?t:d.toLocaleDateString([],{day:"numeric",month:"short",timeZone:ZONE})+" "+t}
+// What a hub says of one machine: a silent one, how many sessions and from when; after a gap, what it brought.
+// The same text in tracker_page.html and tracker_all.html (a test compares them).
+function hubSeen(silent,back,sessions,contact){
+ if(silent)return typeof sessions==="number"?sessions+(sessions===1?" session":" sessions")+" as of "+hubTime(contact)+" · changes since then unknown":"";
+ if(!back||typeof back!=="object")return"";const n=Number(back.new)||0,c=Number(back.changed)||0,r=Number(back.removed)||0;
+ const w=Number(back.wsl)||0;   // WSL rows the sender has not listed again: not known to be removed
+ return"back "+hubTime(back.at)+" · "+(n+c+r?"brought "+n+" new, "+c+" changed, "+r+" removed":w?"nothing else changed":"nothing changed")+
+  (w?" · "+w+(w===1?" WSL session":" WSL sessions")+" not listed":"")}
+// The counts of one hub_status line, the one text both the sidebar and Settings show; "" without counts (an older
+// server, or nothing sent yet). After a failed send: what the hub still has right and what waits.
+function sendText(h){const w=h.waiting,s=h.sent,num=v=>Number(v)||0;
+ if(h.token===false)return"";
+ if(h.error)return w&&typeof w==="object"?String(h.error)+(h.unconfirmed===true?" · sent, not confirmed":"")+" · "+num(w.same)+" up to date · waiting: "+num(w.new)+" new, "+num(w.changed)+" changed, "+num(w.removed)+" removed":"";
+ return s&&typeof s==="object"?num(s.count)+(num(s.count)===1?" session":" sessions")+" sent · "+ago(s.at):""}
+function hubLine(h){if(!h||typeof h!=="object")return null;let p,err=false;const counts=sendText(h);
+ if(h.token===false)p="no token";else if(h.error){p=counts||String(h.error);err=true}else if(counts)p=counts;else if(h.last_ok)p="last contact "+ago(h.last_ok);else p="no contact yet";
+ const t=hubHost(h)+": "+p,e=el("div","hubline"+(counts?" chk":"")+(err?" err":""),t);e.title=t+(h.last_ok?"\nLast contact: "+full(h.last_ok):"");return e}
+// A Sync now result replaces the status lines for SYNC_SHOW ms; renders and held refreshes in that time keep it.
 const SYNC_SHOW=10000;let syncRes=null,syncT;
 // The same hold for a Check connection result. The newest of the two results is the one shown.
 const CHECK_SHOW=10000;let checkRes=null,checkT;
@@ -913,8 +937,8 @@ function showHubs(){showHub();const l=data&&Array.isArray(data.hubs)?data.hubs:[
  const shown=(Array.isArray(checkRes)?checkRes.map(checkLine):Array.isArray(syncRes)?syncRes.map(resLine):l.map(hubLine)).filter(Boolean);
  s.replaceChildren(...shown);
  hint.hidden=!shown.some(e=>e.textContent.includes(": not reachable"));hint.textContent=hint.hidden?"":OLD_ADDRESS_HINT}
-// Redraw when Check lines come or go: they wrap, so the footer's height changes and can move buttons and rows under
-// the pointer. Same rule as show(): a move holds back the next click.
+// Redraw when hub lines change outside a render: they can wrap, so the footer's height changes and can move buttons
+// and rows under the pointer. Same rule as show(): a move holds back the next click.
 function footRedraw(){const was=onScreen(),o=over();showHubs();if(onScreen()!==was){movedAt=Date.now();if(o)needMove=true}}
 // Sync now, in the sidebar and beside Leave hub in Settings: the only place the page sends /api/sync (no timer, load
 // path or retry does). `syncing` is kept here, not on a button: the Settings panel is rebuilt while a send runs.
@@ -924,7 +948,7 @@ async function syncNow(inPanel){const btn=$("#sync"),chk=$("#check");if(syncing|
  try{const r=await fetch("/api/sync",{method:"POST",headers:{"X-Tracker-Token":TOKEN}});
   let j=await r.json().catch(()=>({}));if(!j||typeof j!=="object")j={};
   if(r.status===200&&Array.isArray(j.hubs)&&j.hubs.length){syncRes=j.hubs;clearTimeout(syncT);checkRes=null;clearTimeout(checkT);
-   syncT=setTimeout(()=>{syncRes=null;showHubs()},SYNC_SHOW);footRedraw();if(inPanel)saySent(j.hubs)}
+   syncT=setTimeout(()=>{syncRes=null;footRedraw()},SYNC_SHOW);footRedraw();if(inPanel)saySent(j.hubs)}
   else toast(r.status===403?"Not synced. Server was restarted: reload this page first":j.message?String(j.message):"error "+r.status)}
  catch(e){toast("Page server not reachable")}syncing=false;btn.disabled=chk.disabled=false;btn.textContent="Sync now";
  load(true);renderSetup();loadSetup()}
@@ -955,7 +979,7 @@ async function load(auto){if(stopped)return;const my=++loadSeq;try{const r=await
  if(notifyFix&&my<=notifyFix[0]&&sObj(d))d.notify=JSON.parse(JSON.stringify(notifyFix[1]));loadFails=0;clearTimeout(retry);
  if(my<newestSeq){if(!auto&&pending)show();return}newestSeq=my;$("#banner").classList.remove("show");   // an older reply never replaces a newer one
  if(reloadFor(d.run))return;
- if(auto&&data&&holding()){readingSoon(d);pending=d;later();for(const id in leaving)fresh.add(id);data.backup=d.backup;showBackup();data.hub=d.hub;data.hubs=d.hubs;showHubs();takeDiff(d);takeStatus(d);patch();pill();return}
+ if(auto&&data&&holding()){readingSoon(d);pending=d;later();for(const id in leaving)fresh.add(id);data.backup=d.backup;showBackup();data.hub=d.hub;data.hubs=d.hubs;footRedraw();takeDiff(d);takeStatus(d);patch();pill();return}
  readingSoon(d);pending=null;apply(d);render();pill();if(restoredY){scrollTo(0,restoredY);restoredY=0}}
  catch(e){if(my<newestSeq)return;clearTimeout(retry);if(++loadFails<2){retry=setTimeout(()=>load(true),1000);return}
   const b=$("#banner");b.title=String(e&&e.message||e);
@@ -1128,26 +1152,31 @@ function renderSetup(){if(!setupOpen)return;keepInputs();const p=$("#setup");p.r
     skey(sbtn("Cancel",()=>cancelJoinCode(c.ref)),"cancel:"+c.ref)))}
  const mach=ms.filter(m=>sObj(m)&&typeof m.label==="string");
  if(mach.length){p.append(el("div","sg","Machines"));
-  for(const m of mach)p.append(sb(el("span",null,m.label+", "+(typeof m.version==="string"&&m.version?m.version.slice(0,80)+", ":"")+(m.last_contact?"last contact "+ago(m.last_contact):"no contact yet")+
+  for(const m of mach){p.append(sb(el("span",null,m.label+", "+(typeof m.version==="string"&&m.version?m.version.slice(0,80)+", ":"")+(m.last_contact?"last contact "+ago(m.last_contact):"no contact yet")+
     (typeof m.sessions==="number"?", "+m.sessions+(m.sessions===1?" session":" sessions"):"")),
-   skey(sbtn("Remove",()=>removeMachine(m.label)),"remove:"+m.label),refreshBtn(m.label)))}
+   skey(sbtn("Remove",()=>removeMachine(m.label)),"remove:"+m.label),refreshBtn(m.label)));
+   const seen=hubSeen(m.silent===true,m.back,m.sessions,m.last_contact);if(seen)p.append(sl(m.label+": "+seen))}}
  const fromBox=()=>joinHub(setupIn.address?setupIn.address.value:"",setupIn.jcode?setupIn.jcode.value:"",true);
  p.append(el("div","sg","Join hub"),sb(sfield("address","Hub address","Hub name or address, e.g. HUB-PC or 192.168.1.20",fromBox),
   sfield("jcode","Join code","Code from the hub: cthub-... (whole line) or ctjoin-...",fromBox),sbtn("Join hub",fromBox,"join")));
  if(joinCode)p.append(codeBox("Pairing code to copy",joinCode.code,"Add a machine on "+joinCode.host));
- const lines=[];
- for(const e of Array.isArray(d.hubs)?d.hubs:[]){if(!sObj(e)||typeof e.address!=="string")continue;
+ const lines=[];let nth=-1;
+ for(const e of Array.isArray(d.hubs)?d.hubs:[]){if(!sObj(e)||typeof e.address!=="string")continue;nth++;
   const host=typeof e.host==="string"&&e.host?e.host:e.address,err=typeof e.error==="string"&&e.error?e.error:"",
    mk=skey(sbtn("Make a new code",()=>joinHub(e.address,"")),"code:"+e.address),
    lv=skey(sbtn("Leave hub",()=>leaveHub(e.address,host)),"leave:"+e.address),v=Date.parse(e.valid_until);
-  if(e.state==="sending")lines.push(sb(el("span",err?"err":null,"Sending to "+host+(err?": "+err:"")+(e.last_ok?", last contact "+ago(e.last_ok):", no contact yet")),lv,syncBtn(e.address)));
+  // the counts come from the sidebar's own list (configured hubs keep its order), so the two cannot disagree
+  const main=data&&Array.isArray(data.hubs)?data.hubs[nth]:null,same=sObj(main)&&main.host===e.host&&e.state!=="expired",
+   counts=same?sendText(main):"";
+  if(e.state==="sending")lines.push(sb(el("span",(counts?main.error:err)?"err":null,counts?"Sending to "+host+": "+counts:"Sending to "+host+(err?": "+err:"")+(e.last_ok?", last contact "+ago(e.last_ok):", no contact yet")),lv,syncBtn(e.address)));
   // new_code false: a join code may still be on its way, and a new code would replace the token that send carries.
   // No valid-until time there: it counts from the check, and the hub's window runs past it.
   else if(e.state==="waiting"&&e.new_code===false)lines.push(sb(el("span",null,"Waiting for "+host+" to accept this machine: the join code may still be on its way to "+host+(err?" ("+err+")":"")),lv));
   else if(e.state==="waiting")lines.push(sb(el("span",null,"Waiting for "+host+" to accept this machine"+(isNaN(v)?"":v>Date.now()?" (code valid until "+hhmm(e.valid_until)+")":
    " (code expired at "+hhmm(e.valid_until)+"; "+host+" has not answered"+(err?": "+err:"")+")")),mk,lv));
   else if(e.state==="expired")lines.push(sb(el("span",null,"The pairing code for "+host+" expired before "+host+" accepted it: make a new code and paste it into Add a machine there."),mk,lv));
-  else if(e.state==="no token")lines.push(sb(el("span",null,host+" is listed without a token here: Leave hub, then Join hub again."),lv))}
+  else if(e.state==="no token")lines.push(sb(el("span",null,host+" is listed without a token here: Leave hub, then Join hub again."),lv))
+  if(e.state==="waiting"&&counts)lines.push(sl(host+": "+counts))}
  if(lines.length)p.append(...lines);else p.append(sl("Not sending to a hub"));
  // Only for a hub already joined: while waiting, a join code may still be on its way.
  if(Array.isArray(d.hubs)&&d.hubs.some(e=>sObj(e)&&typeof e.address==="string"&&e.state==="sending"&&e.error==="not reachable"))

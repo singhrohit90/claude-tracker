@@ -486,14 +486,14 @@ class TokenAnswer(PushCase):
         tp.check_now(state, build, hubs, clock=Clock(T0 + 30), send=rec)
         self.assertEqual(answer(state, URL_A, TOKEN1), {"accepted": True, "refused_at": None})
 
-    def test_status_keys_unchanged(self):
+    def test_status_keys_of_a_failed_send(self):
         rec = Recorder((401, "token refused (HTTP 401)", "HTTPError 401"))
         state = self.new_state()
         hubs = [hub_dict(URL_A, TOKEN1)]
         self.tick(state, hubs, T0, rec)
         status = tp.hub_status(state, hubs)
         self.assertEqual(len(status), 1)
-        self.assertEqual(set(status[0]), {"host", "last_ok", "error", "token"})
+        self.assertEqual(set(status[0]), {"host", "last_ok", "error", "token", "waiting"})   # counts after a failure
         self.assertNotIn(TOKEN1, "".join(self.log_lines()))
 
 

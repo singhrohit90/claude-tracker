@@ -76,6 +76,8 @@ STORE_FILE = "tracker-hub-snapshots.json"
 STORE_FORMAT = 1
 PUSH_MAX = 2 * 1024 * 1024    # bytes of a push body; exactly this many are accepted
 STALE_AFTER = 600             # seconds without contact before a machine is shown as stale
+BACK_SETTLE = 90              # seconds after a check-in ended such a gap in which a full list still belongs to it
+WSL_FOLD = 3600   # WSL rows listed again within this long after a return are counted into its "back"
 CONTACT_WRITE_EVERY = 60      # a heartbeat's last contact reaches the store file at most this often (seconds)
 LOG_401_EVERY = 3600          # one log line per client address (and reason) in this many seconds
 VIEW_COOKIE = "tracker_view"
@@ -1059,6 +1061,104 @@ class _Record:
         self.hash = digest
         self.received = received    # epoch seconds
         self.contact = contact
+        # What the machine brought back after its latest gap of STALE_AFTER or more, kept until the next one:
+        # {"at", "new", "changed", "removed", "check_in"[, "wsl"]}; check_in: only a check-in has come so far;
+        # "wsl": how many WSL rows the list it speaks of did not hold.
+        self.back = None
+        # row_prints of the WSL rows of the last list that held any, while the lists since hold none; else None
+        self.wsl = None
+
+
+def _split(doc):
+    """(row_prints of the doc's other rows, row_prints of its WSL rows)."""
+    rows = doc.get("rows")
+    rows = [r for r in rows if isinstance(r, dict)] if isinstance(rows, list) else []
+    return (tp.row_prints([r for r in rows if r.get("host") != "wsl"]),
+            tp.row_prints([r for r in rows if r.get("host") == "wsl"]))
+
+
+def _join_prints(a, b):
+    """Two row_prints as one."""
+    return {sid: ",".join(sorted(x for x in (a.get(sid), b.get(sid)) if x)) for sid in a.keys() | b.keys()}
+
+
+def _unread_wsl(old, new, pending):
+    """_Record.wsl once the doc new follows old, whose _Record.wsl was pending: a doc with no WSL rows may only mean
+    that the sender has not read WSL (its page not opened since it restarted), so what was there is kept."""
+    try:
+        if _split(new)[1]:
+            return None
+        return _split(old)[1] or pending or None
+    except Exception as e:
+        t.log(f"hub: counts: {e!r}")
+        return pending
+
+
+def _back(at, old, new, pending=None, check_in=False):
+    """_Record.back for a machine heard again at `at`: the session rows of its doc new against those of old, and of
+    pending (old's _Record.wsl). None when they cannot be counted: a count must never refuse a push. WSL rows that
+    new does not hold are not counted as removed: "wsl" says how many."""
+    try:
+        (was, was_wsl), (now, now_wsl) = _split(old), _split(new)
+        was_wsl = was_wsl or pending or {}
+        if now_wsl:
+            was, now = _join_prints(was, was_wsl), _join_prints(now, now_wsl)
+        n = tp.count_changes(was, now)
+        back = {"at": at, "new": n["new"], "changed": n["changed"], "removed": n["removed"], "check_in": check_in}
+        if was_wsl and not now_wsl:
+            back["wsl"] = sum(len(v.split(",")) for v in was_wsl.values())
+    except Exception as e:
+        t.log(f"hub: counts: {e!r}")
+        return None
+    return back
+
+
+def _wsl_back(back, pending, new, now):
+    """back, which has a "wsl" note, once the doc new may hold WSL rows again: within WSL_FOLD of the return they are
+    counted into it against pending; later they are ordinary changes and only the note goes."""
+    try:
+        rows = _split(new)[1]
+        if not rows:
+            return back
+        out = {k: v for k, v in back.items() if k != "wsl"}
+        if pending and now - back["at"] <= WSL_FOLD:
+            n = tp.count_changes(pending, rows)
+            for k in ("new", "changed", "removed"):
+                out[k] += n[k]
+    except Exception as e:
+        t.log(f"hub: counts: {e!r}")
+        return back
+    return out
+
+
+def _stored_wsl(v):
+    """_Record.wsl from the store file's "wsl", None for anything else."""
+    return v if isinstance(v, dict) and v and all(isinstance(x, str) for x in v.values()) else None
+
+
+def _stored_back(v):
+    """_Record.back from the store file's "back", None for anything else."""
+    try:
+        if not all(type(v[k]) is int and v[k] >= 0 for k in ("new", "changed", "removed")):
+            return None
+        back = {"at": _epoch(v["at"]), "new": v["new"], "changed": v["changed"], "removed": v["removed"],
+                "check_in": v.get("check_in") is True}
+        if type(v.get("wsl")) is int and v["wsl"] > 0:
+            back["wsl"] = v["wsl"]
+        return back
+    except (TypeError, KeyError, ValueError, AttributeError):
+        return None
+
+
+def _back_out(back):
+    """_Record.back as the pages get it."""
+    out = {k: v for k, v in back.items() if k != "check_in"}
+    return dict(out, at=tp.utc_iso(back["at"]))
+
+
+def _back_stored(back):
+    """_Record.back as the store file holds it."""
+    return dict(back, at=tp.utc_iso(back["at"]))
 
 
 def _str_or_empty(v):
@@ -1131,6 +1231,8 @@ class Hub:
                 mid.encode("utf-8")
                 self._records[mid] = _Record(m["doc"], _store_json(m["doc"]), m["hash"], _epoch(m.get("received")),
                                              _epoch(m.get("contact")))
+                self._records[mid].back = _stored_back(m.get("back"))
+                self._records[mid].wsl = _stored_wsl(m.get("wsl"))
             except (ValueError, RecursionError):
                 continue
 
@@ -1138,9 +1240,13 @@ class Hub:
         """A failed write keeps everything in memory, pending for the next one."""
         parts = []
         for mid, r in self._records.items():
+            back = "" if r.back is None else \
+                f', "back": {json.dumps(_back_stored(r.back))}'
+            if r.wsl:
+                back += f', "wsl": {json.dumps(r.wsl)}'
             parts.append(f'{json.dumps(mid, ensure_ascii=False)}: {{"doc": {r.text}, "hash": {json.dumps(r.hash)}, '
                          f'"received": {json.dumps(tp.utc_iso(r.received))}, '
-                         f'"contact": {json.dumps(tp.utc_iso(r.contact))}}}')
+                         f'"contact": {json.dumps(tp.utc_iso(r.contact))}{back}}}')
         text = f'{{"format": {STORE_FORMAT}, "machines": {{{", ".join(parts)}}}}}\n'
         why = _write_text(store_path(), text, "tracker-hub-snapshots")
         if why:
@@ -1297,7 +1403,18 @@ class Hub:
             refused = self._bind(entry["sha256"], mid, machine.get("label"))
             if refused:
                 return refused
+        old = self._records.get(mid)
         self._records[mid] = _Record(body, text, digest, now, now)
+        if old is not None:
+            back = old.back
+            if now - old.contact >= STALE_AFTER:
+                back = _back(now, old.doc, body, old.wsl)
+            elif back and back["check_in"] and now - back["at"] <= BACK_SETTLE:   # Check connection checked in first
+                back = _back(back["at"], old.doc, body, old.wsl)
+            elif back and back.get("wsl"):   # the sender may read WSL again
+                back = _wsl_back(back, old.wsl, body, now)
+            self._records[mid].back = back
+            self._records[mid].wsl = _unread_wsl(old.doc, body, old.wsl)
         self._write_store(now)
         return _ok()
 
@@ -1313,8 +1430,11 @@ class Hub:
         record = self._records.get(mid)
         if entry["machine_id"] != mid or record is None or not isinstance(digest, str) or digest != record.hash:
             return _send_full()
+        gap = now - record.contact >= STALE_AFTER
+        if gap:
+            record.back = _back(now, record.doc, record.doc, record.wsl, True)
         record.contact = now
-        if self._written is None or now - self._written >= CONTACT_WRITE_EVERY:
+        if gap or self._written is None or now - self._written >= CONTACT_WRITE_EVERY:
             self._write_store(now)
         else:
             self._pending = True
@@ -1373,6 +1493,23 @@ class Hub:
                 self._log_once("receive error", f"hub: receive error: {e!r}")
                 return {}
 
+    def gaps(self, now=None):
+        """{machine id: the keys for the hub's Machines list that depend on time}: "silent" True when not heard for
+        STALE_AFTER, "back" after a gap. Reads and writes no file. Never raises."""
+        now = time.time() if now is None else now
+        with self.lock:
+            try:
+                out = {}
+                for mid, r in self._records.items():
+                    got = {"silent": True} if now - r.contact >= STALE_AFTER else {}
+                    if r.back is not None:
+                        got["back"] = _back_out(r.back)
+                    out[mid] = got
+                return out
+            except Exception as e:
+                self._log_once("receive error", f"hub: receive error: {e!r}")
+                return {}
+
     def view(self, now=None, skip=None):
         """The remote machine blocks of /api/all, ordered by label; skip = a machine id to leave out (this machine's
         own, shown live). Never raises."""
@@ -1409,5 +1546,7 @@ class Hub:
                 "stale": now - r.contact >= STALE_AFTER,
                 "problem": "",
                 "rows": [_view_row(x) for x in rows if isinstance(x, dict)] if isinstance(rows, list) else []})
+            if r.back is not None:
+                blocks[-1]["back"] = _back_out(r.back)
         blocks.sort(key=lambda b: (b["label"].casefold(), b["id"]))
         return blocks

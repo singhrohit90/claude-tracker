@@ -473,6 +473,18 @@ return out;
                              "overShown": [True, True], "overEnded": [True, True],
                              "sameShown": [0, False], "sameEnded": [0, False]})
 
+    def test_moved_rows_guard_when_a_sync_result_ends_or_a_held_refresh_changes_the_lines(self):
+        r = self.check(r"""
+let n = 0; const now = Date.now(), out = {};
+onScreen = () => "pos" + n++;
+over = () => true;
+await syncClick(); movedAt = 0; needMove = false; fire(10000); out.syncEnded = [movedAt === now, needMove];
+route("/api/sessions", () => Promise.resolve(answer(200, S)));
+holding = () => true; movedAt = 0; needMove = false; await load(true); out.held = [movedAt === now, needMove];
+return out;
+""")
+        self.assertEqual(r, {"syncEnded": [True, True], "held": [True, True]})
+
     def test_400_toasts_message(self):
         r = self.check(r"""
 await click(answer(400, { ok: false, message: "no hubs configured", hubs: [] }));
@@ -986,6 +998,15 @@ class FooterSizes(unittest.TestCase):
         want = {"%dx%d" % s: "sticky" for s in STICKY_SIZES}
         want.update({"%dx%d" % s: "static" for s in STATIC_SIZES})
         self.assertEqual(got, want)
+
+    def test_the_version_covers_nothing_in_a_short_window(self):
+        def ver(w, h):
+            return computed(style_of(page_text()), "#ver", w, h)
+        for w, h in STATIC_SIZES:
+            self.assertNotEqual(ver(w, h).get("position"), "sticky", (w, h))
+        for w, h in STICKY_SIZES:
+            self.assertEqual(ver(w, h).get("position"), "sticky", (w, h))
+        self.assertEqual(ver(1280, 600).get("order"), "-1")   # under the title, above the filters
 
     def test_own_row_when_above_the_list(self):
         def own_row(w, h):

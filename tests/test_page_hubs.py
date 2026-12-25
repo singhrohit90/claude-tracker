@@ -834,7 +834,8 @@ class FooterGroupMarkup(unittest.TestCase):
     def test_controls_sit_in_their_group(self):
         want = {i: ["foot2", "footbackup"] for i in BACKUP_IDS}
         want.update({i: ["foot2", "foothub"] for i in HUB_IDS})
-        want.update({g: ["foot2"] for g in ("footbackup", "foothub", "ver")})   # ver: the running version, last
+        want.update({g: ["foot2"] for g in ("footbackup", "foothub")})
+        want["ver"] = []   # the running version: after the footer, a child of the sidebar
         self.assertEqual(self.tree.around, want)
 
     def test_screen_order(self):

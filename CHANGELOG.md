@@ -2,7 +2,16 @@
 
 ## Unreleased
 
-- New: the foot of the sidebar shows the version that is running, such as `v2.0.1 build 14 (abc1234)` (release,
+- New: a sending machine's hub line, in the sidebar and in Settings > Hubs, says how many sessions the hub accepted
+  and when, and after a failed send how many are up to date and how many wait (new, changed, removed). The counts
+  survive a restart (README "How sending works"). A list over 2 MB now says `list too large to send`.
+- New: on a hub, a machine not heard for 10 minutes says how many sessions the hub holds and from what time, and one
+  that comes back says what it brought (**All machines** and Settings > Hubs). WSL sessions a machine has not read
+  again since its restart are said to be not listed, not removed. Nothing sent between machines changed, so a machine
+  one version behind keeps working.
+- Fix: **Stop server** and Ctrl+C wait, up to 15 s, for a send to a hub that is still running, and say so.
+- New: the foot of the sidebar (under the title in a short window) shows the version that is running, such as
+  `v2.0.1 build 14 (abc1234)` (release,
   commits since it, commit). A hub shows each machine's in **Settings > Hubs** and on **All machines**; a machine not
   yet updated shows the release heading it sends, and keeps working (README "Update").
 - Fix: when one session is listed twice (a copy in WSL and one in a Windows profile), each row now opens on its own:
