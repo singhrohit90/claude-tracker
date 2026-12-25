@@ -208,6 +208,12 @@ def _sort_groups(groups):
 
 
 def snapshot(show_all=False, wsl=True, local=True):
+    """_snapshot() without waiting for large transcripts not read yet (t.deferring): their links come later."""
+    with t.deferring():
+        return _snapshot(show_all, wsl, local)
+
+
+def _snapshot(show_all, wsl, local):
     """The page's data. local=False (the push) leaves out this machine's folder data: every item gets "repos" []
     and "diff" [], "diff_warnings" is [], and no diff or folder helper is called. "hubs" only when hubs are
     configured (D-24)."""
@@ -257,7 +263,7 @@ def snapshot(show_all=False, wsl=True, local=True):
         groups[key].append(item)
     _sort_groups(groups)
     old = [{"kind": "legacy", "name": l.get("name"), "cwd": l.get("cwd"), "id": l.get("session_id") or "",
-            "artifacts": t.artifacts_of([(t.transcript_of(l.get("session_id"), ""), None)]),
+            "artifacts": t.artifacts_of([t.Source(t.transcript_of(l.get("session_id"), ""), None, t.legacy_id(l))]),
             "resume": t.legacy_resume(l), "batch": t.is_batch(l),
             "repos": repos(l.get("cwd") if isinstance(l.get("cwd"), str) else None, "windows"),
             "diff": runs(l.get("cwd") if isinstance(l.get("cwd"), str) else None,
@@ -638,8 +644,14 @@ def _find_row(rows, body):
 def dismiss(body):
     kind = body.get("kind")
     if kind == "session":
-        rows, _, _ = t.collect(show_all=True)
+        with t.deferring():
+            rows, _, _ = t.collect(show_all=True)
         r = _find_row(rows, body)
+        if r and r["state"] != "running":   # the line written below needs the real name: read this one transcript now
+            title = t.transcript_title(r["transcript"])
+            if title and title != r["name"]:
+                with t.deferring():
+                    r = _find_row(t.collect(show_all=True)[0], body)
         if not r or r["state"] == "running":
             return False, "not found or still running"
         # into the folder the row was read from (its own profile; WSL rows: the folder WSL is read with), taken
@@ -742,7 +754,8 @@ def comment(body):
     page asks first). Only rows the tracker lists (the page sends the row, as for diff); returns the row's comments."""
     if body.get("kind") != "session" or not isinstance(body.get("id"), str):
         return False, "comments are for session rows only"
-    rows, _, _ = t.collect(show_all=True, wsl=body.get("wsl") is not False)
+    with t.deferring():
+        rows, _, _ = t.collect(show_all=True, wsl=body.get("wsl") is not False)
     r = _find_row(rows, body)   # comments stay keyed by the bare id in the default folder's file
     if not r:
         return False, "not found"
@@ -802,7 +815,8 @@ def row_of(body):
     """(folder as recorded, host) of the row the page clicked, looked up in the tracker's own rows so the page can
     only name a folder one of its sessions ran in; (None, "") when there is no such row. Old Notion rows are host
     "windows". WSL is read only when the page's WSL box is ticked (body "wsl"), as for the list itself."""
-    rows, legacy, _ = t.collect(show_all=True, wsl=body.get("wsl") is not False)
+    with t.deferring():
+        rows, legacy, _ = t.collect(show_all=True, wsl=body.get("wsl") is not False)
     if body.get("kind") == "session":
         r = _find_row(rows, body)   # id, and the profile when the page sends one
         return (r["cwd"], r["host"]) if r else (None, "")
@@ -1933,6 +1947,12 @@ class Handler(BaseHTTPRequestHandler):
                 snap["first_run"] = True
             snap.update(region())   # the Region as stored and whether it was chosen (D-06, D-23): not in snapshot()
             snap["notify"] = notify_state(t.read_config())   # per machine: not in snapshot(), so never in the push (D-02)
+            # this server's own reading and saved index: not in snapshot(), so never in the push either
+            reading, note = t.reading_progress(), t.index_notice()
+            if reading:
+                snap["reading"] = reading
+            if note:
+                snap["index_note"] = note
             return self._send(200, json.dumps(snap, default=str))
         if route == "/api/status":
             return self._send(200, json.dumps(t.live_status(wsl=wsl)))
@@ -2662,7 +2682,8 @@ def _row_prev(session):
     order. Never read from a request; a collect error logs its type only and uses t._prev."""
     prev = None
     try:
-        rows = t.collect(show_all=True, wsl=time.time() - _page_wsl[0] < PAGE_WSL_FRESH)[0]
+        with t.deferring():
+            rows = t.collect(show_all=True, wsl=time.time() - _page_wsl[0] < PAGE_WSL_FRESH)[0]
         row = next((r for r in rows if r.get("id") == session and not r.get("hidden")), None)
         if row is not None:
             prev = row.get("prev")
@@ -3046,7 +3067,8 @@ def _notify_filter(due, cfg, wsl):
         kept = wanted(due)
         if kept and t.notify_mute(cfg)["sessions"]:
             try:
-                t.collect(show_all=True, wsl=wsl is not None)
+                with t.deferring():
+                    t.collect(show_all=True, wsl=wsl is not None)
             except Exception as x:
                 t.log(f"notifications: /clear ids not refreshed: {type(x).__name__}")
             else:
@@ -3107,7 +3129,8 @@ def notifier(stop, look=NOTIFY_LOOK, state=None):
         try:
             if time.time() - aliased >= ALIAS_EVERY:   # with the page closed nobody else refreshes them
                 aliased = time.time()
-                t.collect(wsl=time.time() - _page_wsl[0] < PAGE_WSL_FRESH)
+                with t.deferring():
+                    t.collect(wsl=time.time() - _page_wsl[0] < PAGE_WSL_FRESH)
             _notify_once(state)
             last = None
         except Exception as e:
@@ -3320,6 +3343,8 @@ def _serve(args):
     except Exception as e:
         t.log(f"page server: connections not moved: {type(e).__name__}")
     sweep_temp()
+    t.index_open()     # the saved links and titles, before the first request; hooks and commands never open it
+    t.reader_start()   # large transcripts not read yet are read beside the requests
     if HUB_ON:
         HUB.load()
         own_config()
@@ -3357,6 +3382,8 @@ def _serve(args):
         FIRST_RUN = False   # no later run or test inherits it
         stop.set()
         server.server_close()
+        t.reader_stop()
+        t.index_close()
         if HUB_ON:   # on every way out, and before restart_self: the new server reads the store at its start
             try:
                 _hub_close()

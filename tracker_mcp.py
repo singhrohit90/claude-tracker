@@ -171,6 +171,7 @@ def rows_of(labels=()):
     keys, why = ts.exclude_set(cfg.get("exclude_areas"), areas)
     if why:
         raise Refused(EXCLUDE_PROBLEM)
+    t.index_hydrate()   # read-only: links and titles of conversations Claude Code has deleted
     snap = web._push_snap(cfg, keep=False, wsl=reads_wsl(labels))
     if _config() != cfg:   # also a file that appeared or went away meanwhile
         raise Refused(CONFIG_CHANGED)

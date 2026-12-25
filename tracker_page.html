@@ -111,6 +111,7 @@ button.diff,button.stopdiff{padding:1px 7px;font-size:11px;flex:none}button.diff
 .repomenu .mline{display:flex;gap:4px}.repomenu .mline button:first-child{flex:1}button.btn.stopdiff{color:var(--warn)}button.btn.stopdiff.hint{color:var(--muted,#8b949e);border-style:dashed}.repomenu .hd{font-size:11px;opacity:.7;padding:4px 8px}.repomenu button{text-align:left;margin:1px 0}.line .dir.link{cursor:pointer}.dir.link:hover{color:var(--accent);text-decoration:underline}
 .fold{margin-right:6px;cursor:pointer;user-select:none;text-decoration:none;display:inline-block}.v .fold:hover{transform:scale(1.2)}
 .art{font-size:12px;color:var(--accent);text-align:right;white-space:nowrap}
+.colhead .art.reading{white-space:normal;line-height:1.2}
 .links{display:flex;flex-direction:column;gap:2px}.links a{color:var(--accent)}.links span{color:var(--muted);font-size:12px}
 .cp{all:unset;cursor:pointer;display:inline-grid;place-items:center;width:18px;height:18px;margin-left:4px;vertical-align:-4px;
 border-radius:4px;color:var(--muted)}.cp:hover{color:var(--accent);background:var(--hover)}.cp:focus-visible{outline:2px solid var(--accent)}
@@ -851,7 +852,7 @@ function render(){if(!data)return;stale=false;const fa=document.activeElement,fr
    b.onclick=()=>dismiss({kind:"batch"},"all "+items.length+" batch rows");s.append(b)}
   m.append(s)}
  m.append(el("div","foot","Updated "+new Date(data.generated).toLocaleTimeString(undefined,{timeZone:ZONE})+" · refreshes every 30 s"+
-  (data.bad_lines?" · "+data.bad_lines+" unreadable lines skipped":"")+(data.last_error?" · last hook error: "+data.last_error:"")));
+  (data.bad_lines?" · "+data.bad_lines+" unreadable lines skipped":"")+(data.last_error?" · last hook error: "+data.last_error:"")+(data.index_note?" · "+data.index_note:"")));
  const n=el("span",null,liveNote);n.id="livenote";m.lastChild.append(n);m.lastChild.append(el("span","zonenote"," · "+zoneNote));showBackup();showHubs();patch();totals();expLabel();showFirstRun()}
 // Column names above each group's rows: the same grid and cell classes, so the narrow-window rules hide a name
 // with its column. A click on Last active steps through ago / clock time / both.
@@ -859,6 +860,9 @@ function colHead(){const l=el("div","line colhead");l.setAttribute("aria-hidden"
  for(const[c,t]of[["",""],["",""],["namec","Session"],["env","Where"],["sig","State"],["dirc","Project"],["when","Last active"],["cmt",""],["pend","Tasks"],["cost","Cost"],["art","Artifacts"]]){
   const x=el("span",c||null,t);if(c==="when"){x.title="Click: "+TIMEFMTS.map(f=>f[1]).join(" / ");
    x.onclick=()=>setTimeFmt(TIMEFMTS[(TIMEFMTS.findIndex(f=>f[0]===timeFmt)+1)%TIMEFMTS.length][0])}l.append(x)}
+ // the first read of large conversations still runs: the Artifacts heading says how far it is
+ if(data.reading){const a=l.lastChild;a.textContent="reading "+data.reading.done+" of "+data.reading.total;a.classList.add("reading");
+  a.title="Reading saved conversations for their artifact links; the rest of the page does not wait"}
  // more than one profile or machine: the Where column names them (set here, so the column list above stays as is)
  if(multi(data)){const x=l.querySelector(".env");x.textContent="Machine · profile";x.classList.add("two")}return l}
 // Age of the last good backup: up to 12 h green, 12-24 h amber, 24-48 h red, over 48 h (or none) blinking red.
@@ -944,13 +948,15 @@ function q(){const p=[];if($("#headless").checked)p.push("all=1");if(!$("#wsl").
 let loadSeq=0,newestSeq=0;   // replies can overlap: an older one never replaces a newer one
 let loadFails=0;   // one failed load is retried after 1 s before the banner shows: a window brought back to the
                    // front can lose its first request
+let readTimer;   // while the first read runs, look again soon instead of after 30 s
+function readingSoon(d){clearTimeout(readTimer);if(d.reading)readTimer=setTimeout(()=>load(true),2000)}
 async function load(auto){if(stopped)return;const my=++loadSeq;try{const r=await fetch("/api/sessions"+q(),{cache:"no-store"});
  if(!r.ok)throw new Error(r.status);const d=await r.json();fixComments(d,my);if(regionFix&&my<=regionFix[0])d.timezone=regionFix[2];
  if(notifyFix&&my<=notifyFix[0]&&sObj(d))d.notify=JSON.parse(JSON.stringify(notifyFix[1]));loadFails=0;clearTimeout(retry);
  if(my<newestSeq){if(!auto&&pending)show();return}newestSeq=my;$("#banner").classList.remove("show");   // an older reply never replaces a newer one
  if(reloadFor(d.run))return;
- if(auto&&data&&holding()){pending=d;later();for(const id in leaving)fresh.add(id);data.backup=d.backup;showBackup();data.hub=d.hub;data.hubs=d.hubs;showHubs();takeDiff(d);takeStatus(d);patch();pill();return}
- pending=null;apply(d);render();pill();if(restoredY){scrollTo(0,restoredY);restoredY=0}}
+ if(auto&&data&&holding()){readingSoon(d);pending=d;later();for(const id in leaving)fresh.add(id);data.backup=d.backup;showBackup();data.hub=d.hub;data.hubs=d.hubs;showHubs();takeDiff(d);takeStatus(d);patch();pill();return}
+ readingSoon(d);pending=null;apply(d);render();pill();if(restoredY){scrollTo(0,restoredY);restoredY=0}}
  catch(e){if(my<newestSeq)return;clearTimeout(retry);if(++loadFails<2){retry=setTimeout(()=>load(true),1000);return}
   const b=$("#banner");b.title=String(e&&e.message||e);
   b.textContent="Page server not reachable ("+(e instanceof TypeError?"no connection":"error "+(e&&e.message||e))+") - showing the last list. Start it with the claude-session-tracker shortcut (Start menu); this page reconnects by itself.";
