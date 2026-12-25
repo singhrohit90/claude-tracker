@@ -647,7 +647,7 @@ def dismiss(body):
         with t.deferring():
             rows, _, _ = t.collect(show_all=True)
         r = _find_row(rows, body)
-        if r:   # the line written below needs the real name: read this one transcript now, and no other
+        if r and r["state"] != "running":   # the line written below needs the real name: read this one transcript now
             title = t.transcript_title(r["transcript"])
             if title and title != r["name"]:
                 with t.deferring():
