@@ -186,6 +186,7 @@ border-right:0;border-bottom:1px solid var(--line);flex-flow:row wrap;gap:8px 24
 /* In a short window a sticky footer (up to about 240px) covers filters, so it scrolls with the sidebar there. Only
    position goes in a height block: the tests' width readers skip these blocks. */
 @media (max-height:799px){#side .foot2{position:static}}
+#ver{font-size:11px;line-height:16px;color:var(--muted);max-width:100%;overflow-wrap:anywhere}
 </style></head><body>
 <div id="shell">
 <nav id="side" aria-label="Filters">
@@ -199,7 +200,7 @@ border-right:0;border-bottom:1px solid var(--line);flex-flow:row wrap;gap:8px 24
   <div class="foot2"><div id="footbackup" hidden><span class="small" id="bkinfo"></span>
   <button class="btn" id="backup" title="Copy the session files to your private backup repo now (README, Back up). The scheduled task does this every day at 13:00." hidden>Back up now</button></div>
   <div id="foothub" hidden><a id="alllink" href="/all" hidden>All machines</a><div class="small" id="hubnote" hidden></div>
-  <div class="small" id="hubinfo" hidden></div><div class="small" id="hubhint" hidden></div><button class="btn" id="sync" title="Send this machine's sessions to every hub now (README, Hubs). The tracker also sends them by itself every 30 s when they change." hidden>Sync now</button><button class="btn" id="check" hidden>Check connection</button></div></div>
+  <div class="small" id="hubinfo" hidden></div><div class="small" id="hubhint" hidden></div><button class="btn" id="sync" title="Send this machine's sessions to every hub now (README, Hubs). The tracker also sends them by itself every 30 s when they change." hidden>Sync now</button><button class="btn" id="check" hidden>Check connection</button></div><div class="small" id="ver" title="Version of the tracker running on this computer" hidden></div></div>
 </nav>
 <div id="body">
 <header>
@@ -688,7 +689,9 @@ function typing(){return!!document.querySelector("#main textarea.cmtin:focus")&&
 function holding(){return pressing()||selecting()||typing()||!!document.querySelector(".repomenu")||!!document.querySelector("#pill:hover")||
  (!away()&&over()&&Date.now()-lastMove<STILL)}
 function later(){stale=true}
-function apply(d){keepStarted(d);data=d;const h=$("#heading");h.textContent=h.title=typeof d.machine==="string"?d.machine:"";if(setRegion(d.timezone)){if(setupOpen)renderSetup();if(regionOpen)renderRegion()}maybeSeed(d);setAreas(d.areas);$("#wslbox").hidden=!d.wsl;for(const id in leaving)fresh.add(id);
+// The running version, as the server worked it out at its start; nothing for an answer without one.
+function showVersion(v){const e=$("#ver");e.textContent=typeof v==="string"?v:"";e.hidden=!e.textContent}
+function apply(d){keepStarted(d);data=d;showVersion(d.version);const h=$("#heading");h.textContent=h.title=typeof d.machine==="string"?d.machine:"";if(setRegion(d.timezone)){if(setupOpen)renderSetup();if(regionOpen)renderRegion()}maybeSeed(d);setAreas(d.areas);$("#wslbox").hidden=!d.wsl;for(const id in leaving)fresh.add(id);
  if(settingsOpen&&settingsSigOf()!==settingsSig)renderSettings()}   // the Settings panel follows notify, areas and the zone
 // Rows on screen, as [key, top] pairs: compared before and after a rebuild to see whether anything moved.
 function onScreen(){const out=[];let n=0;for(const r of document.querySelectorAll("#main .row[data-k],#diffwarn .dw h3,header :is(label,button),#side :is(label,button)")){
@@ -1119,7 +1122,7 @@ function renderSetup(){if(!setupOpen)return;keepInputs();const p=$("#setup");p.r
     skey(sbtn("Cancel",()=>cancelJoinCode(c.ref)),"cancel:"+c.ref)))}
  const mach=ms.filter(m=>sObj(m)&&typeof m.label==="string");
  if(mach.length){p.append(el("div","sg","Machines"));
-  for(const m of mach)p.append(sb(el("span",null,m.label+", "+(m.last_contact?"last contact "+ago(m.last_contact):"no contact yet")+
+  for(const m of mach)p.append(sb(el("span",null,m.label+", "+(typeof m.version==="string"&&m.version?m.version.slice(0,80)+", ":"")+(m.last_contact?"last contact "+ago(m.last_contact):"no contact yet")+
     (typeof m.sessions==="number"?", "+m.sessions+(m.sessions===1?" session":" sessions"):"")),
    skey(sbtn("Remove",()=>removeMachine(m.label)),"remove:"+m.label),refreshBtn(m.label)))}
  const fromBox=()=>joinHub(setupIn.address?setupIn.address.value:"",setupIn.jcode?setupIn.jcode.value:"",true);

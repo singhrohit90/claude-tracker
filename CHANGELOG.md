@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- New: the foot of the sidebar shows the version that is running, such as `v2.0.1 build 14 (abc1234)` (release,
+  commits since it, commit). A hub shows each machine's in **Settings > Hubs** and on **All machines**; a machine not
+  yet updated shows the release heading it sends, and keeps working (README "Update").
 - Fix: when one session is listed twice (a copy in WSL and one in a Windows profile), each row now opens on its own:
   one click opens the second row while the first is open, and its **Add comment** button takes one click.
 - Page: the top row's ticks and Settings sit together at the right edge, with no gap between them.

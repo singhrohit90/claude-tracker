@@ -138,7 +138,8 @@ class HubMachinesList(sh.SetupCase):
         self.assertEqual(th.machine_list()[0][0]["last_contact"], tp.utc_iso(now))   # the file is behind
         self.server()
         machine = self.setup()[1]["hub"]["machines"][0]
-        self.assertEqual((machine["last_contact"], machine["sessions"]), (tp.utc_iso(now + 20), 2))
+        self.assertEqual((machine["last_contact"], machine["sessions"], machine["version"]),
+                         (tp.utc_iso(now + 20), 2, "x"))
 
 
 class Header(unittest.TestCase):

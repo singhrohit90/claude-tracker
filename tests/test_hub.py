@@ -320,8 +320,8 @@ class HubFile(HubCase):
         before = state_of(th.hub_path()), state_of(th.store_path())
         listing = api("machine_list", None)
         expected = [{"label": "office laptop", "machine_id": "m-1", "created": created[0],
-                     "last_contact": tp.utc_iso(NOW)},
-                    {"label": "home desktop", "machine_id": None, "created": created[1], "last_contact": None}]
+                     "last_contact": tp.utc_iso(NOW), "version": doc("m-1")["version"]},
+                    {"label": "home desktop", "machine_id": None, "created": created[1], "last_contact": None, "version": ""}]
         self.assertEqual(listing(), (expected, ""))
         self.assertEqual((state_of(th.hub_path()), state_of(th.store_path())), before)
         text = json.dumps(listing())

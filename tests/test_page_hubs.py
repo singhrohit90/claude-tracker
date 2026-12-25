@@ -834,11 +834,11 @@ class FooterGroupMarkup(unittest.TestCase):
     def test_controls_sit_in_their_group(self):
         want = {i: ["foot2", "footbackup"] for i in BACKUP_IDS}
         want.update({i: ["foot2", "foothub"] for i in HUB_IDS})
-        want.update({g: ["foot2"] for g in ("footbackup", "foothub")})
+        want.update({g: ["foot2"] for g in ("footbackup", "foothub", "ver")})   # ver: the running version, last
         self.assertEqual(self.tree.around, want)
 
     def test_screen_order(self):
-        self.assertEqual(self.tree.order, list(FOOTER_IDS))
+        self.assertEqual(self.tree.order, list(FOOTER_IDS) + ["ver"])
 
     def test_groups_start_hidden(self):
         for g in ("footbackup", "foothub"):

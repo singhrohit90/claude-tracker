@@ -516,4 +516,5 @@ def serve(args):
         return 2
     inp, out = _streams()
     t.log = _log_to_stderr   # tracker.log is tracker data: this server writes none
+    ts.tracker_version()   # now: the version of the code that was started, not of a later pull
     return run(inp, out, registration)

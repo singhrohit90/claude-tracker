@@ -1,9 +1,9 @@
 """The document this machine pushes to each of its hubs (v2 phase 2, D-30).
 
-    {"format": 1, "machine": {"id", "label", "timezone"}, "version": "<tracker version>", "rows": [...]}
+    {"format": 1, "machine": {"id", "label", "timezone"}, "version": "<tracker_version()>", "rows": [...]}
 
-The sender (tracker_push.py) stamps "sent" on it. Everything here is a pure function: no network, no file writes, and
-no import of the page server (tracker_web) or of the sender. The page server passes in what snapshot() built.
+The sender (tracker_push.py) stamps "sent" on it. Everything here is a pure function (except tracker_version(), which
+asks git): no network, no file writes, and no import of the page server (tracker_web) or of the sender. The page server passes in what snapshot() built.
 
 Hash (D-31): SHA-256 of the document without "sent", serialised with json.dumps(sort_keys=True,
 separators=(",", ":"), ensure_ascii=False) and encoded as UTF-8.
@@ -19,6 +19,7 @@ import json
 import math
 import os
 import re
+import subprocess
 
 import tracker as t
 
@@ -31,6 +32,8 @@ MACHINE_PROBLEM = "tracker-machine.json missing or unreadable (python tracker.py
 _CONFIG_PROBLEM = t.CONFIG_UNREADABLE
 
 _version_cache = {}
+_HERE = os.path.dirname(os.path.abspath(__file__))
+_DESCRIBE = re.compile(r"(v\d+\.\d+\.\d+)-(\d+)-g([0-9a-f]{4,40})")
 
 
 def area_re(folder, env):
@@ -145,18 +148,46 @@ def machine_block(info=None):
 
 
 def tracker_version(file=None):
-    """The version from CHANGELOG.md: the first "## vX.Y.Z" heading, "+unreleased" when "## Unreleased" comes
-    first; "unreleased" with no release heading; "unknown" when the file cannot be read. The default file (beside this
-    module) is read once per process; an explicit file is read on every call."""
+    """The version of the running code, such as "v2.0.1 build 14 (abc1234)": the last release tag, the commits since
+    it and the short commit, from git (there is no version file). Worked out once per process, so it stays that of the
+    code that was started when the files are pulled later: each server calls it at its start. With an explicit file,
+    that file is read as CHANGELOG.md on every call."""
     if file is None:
         if "v" not in _version_cache:
-            _version_cache["v"] = _read_version(
-                os.path.join(os.path.dirname(os.path.abspath(__file__)), "CHANGELOG.md"))
+            _version_cache["v"] = running_version(_HERE)
         return _version_cache["v"]
     return _read_version(file)
 
 
+def running_version(folder):
+    """tracker_version() of the copy in folder, worked out now. A git copy with no release tag gives the CHANGELOG
+    text and the commit; a copy that is not a git checkout, or without a working git, the CHANGELOG text alone."""
+    described = _describe(folder)
+    m = _DESCRIBE.fullmatch(described)
+    if m:
+        return f"{m.group(1)} build {m.group(2)} ({m.group(3)})"
+    text = _read_version(os.path.join(folder, "CHANGELOG.md"))
+    return f"{text} ({described})" if re.fullmatch(r"[0-9a-f]{4,40}", described) else text
+
+
+def _describe(folder):
+    """git describe of folder's own checkout: "v2.0.1-14-gabc1234", only the commit when no release tag is reachable,
+    "" without git. A folder with no .git of its own is not asked: git would answer for a repository around it."""
+    if not os.path.exists(os.path.join(folder, ".git")):   # a folder in a clone, a file in a worktree
+        return ""
+    other = {k: v for k, v in os.environ.items() if k not in ("GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR")}
+    try:
+        r = subprocess.run(["git", "-C", folder, "describe", "--tags", "--long", "--always", "--abbrev=7",
+                            "--match", "v[0-9]*"], stdin=subprocess.DEVNULL, capture_output=True, env=other,
+                           timeout=5, creationflags=0x08000000 if os.name == "nt" else 0)   # CREATE_NO_WINDOW
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return ""
+    return r.stdout.decode("ascii", "replace").strip() if r.returncode == 0 else ""
+
+
 def _read_version(file):
+    """The version CHANGELOG.md names: the first "## vX.Y.Z" heading, "+unreleased" when "## Unreleased" comes first;
+    "unreleased" with no release heading; "unknown" when the file cannot be read."""
     try:
         with open(file, encoding="utf-8-sig") as f:
             text = f.read()

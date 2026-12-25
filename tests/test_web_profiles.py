@@ -345,7 +345,7 @@ class GoldenSnapshot(unittest.TestCase):
 
     @staticmethod
     def drop(snap):
-        snap = {k: v for k, v in snap.items() if k not in ("generated", "run", "machine", "profiles")}
+        snap = {k: v for k, v in snap.items() if k not in ("generated", "run", "machine", "profiles", "version")}
         snap["groups"] = {g: [{k: v for k, v in i.items() if k not in ("machine", "profile", "no_conversation")} for i in items]
                           for g, items in snap["groups"].items()}
         return snap

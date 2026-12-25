@@ -510,8 +510,8 @@ def set_hub_flag(on):
 
 
 def machine_list():
-    """(entries, problem): {"label", "machine_id", "created", "last_contact"} per hub file entry, in file order. The
-    last contact comes from the store file. Never a token or its hash; writes neither file."""
+    """(entries, problem): {"label", "machine_id", "created", "last_contact", "version"} per hub file entry, in file
+    order. The last contact and the version the machine sends come from the store file. Never a token or its hash; writes neither file."""
     data, problem = read_hub()
     if problem:
         return [], problem
@@ -527,8 +527,10 @@ def machine_list():
             continue
         record = stored.get(e["machine_id"]) if isinstance(stored, dict) else None
         contact = record.get("contact") if isinstance(record, dict) else None
+        doc = record.get("doc") if isinstance(record, dict) else None
         entries.append({"label": e["label"], "machine_id": e["machine_id"], "created": e["created"],
-                        "last_contact": contact if isinstance(contact, str) else None})
+                        "last_contact": contact if isinstance(contact, str) else None,
+                        "version": _str_or_empty(doc.get("version")) if isinstance(doc, dict) else ""})
     return entries, ""
 
 
@@ -1359,12 +1361,13 @@ class Hub:
         return None
 
     def latest(self):
-        """{machine id: (last contact, number of session rows)} as held in memory, for the hub's Machines list: the
+        """{machine id: (last contact, number of session rows, version)} as held in memory, for the hub's Machines list: the
         store file gets a heartbeat's contact at most every CONTACT_WRITE_EVERY seconds. Reads and writes no file.
         Never raises."""
         with self.lock:
             try:
-                return {mid: (tp.utc_iso(r.contact), len(r.doc["rows"]) if isinstance(r.doc.get("rows"), list) else 0)
+                return {mid: (tp.utc_iso(r.contact), len(r.doc["rows"]) if isinstance(r.doc.get("rows"), list) else 0,
+                              _str_or_empty(r.doc.get("version")))
                         for mid, r in self._records.items()}
             except Exception as e:
                 self._log_once("receive error", f"hub: receive error: {e!r}")
