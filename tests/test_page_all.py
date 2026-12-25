@@ -357,6 +357,14 @@ class SidebarTracer(unittest.TestCase):
                              [chips, ["home desktop", "office laptop"], every], [chips, ["All"], every]])
 
 
+    def test_a_session_listed_twice_on_one_machine_opens_row_by_row(self):
+        r = run2("""give([block("m2", "office laptop", [row("t1", { profile: "a" }), row("t1", { profile: "b" })])]);
+          await load(); const out = [];
+          for (const n of [0, 1]) { await click(lines()[n]); out.push(rowEls().map(r => r.classList.contains("open"))); }
+          return out""")
+        self.assertEqual(r, [[True, False], [True, True]])
+
+
 @unittest.skipUnless(NODE, "node not installed")
 class MachinesFilter(unittest.TestCase):
     """All plus one tick-box chip per machine; only All ticked at start, a tick shows only that machine (D-07)."""

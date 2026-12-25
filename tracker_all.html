@@ -268,6 +268,9 @@ function key(b,n){return typeof b.id==="string"?"id:"+b.id:"pos:"+n}
 function blocks(d){return d.machines.filter(isObj).map((b,n)=>({...b,key:key(b,n),label:str(b.label)||"(unnamed machine)",
  rows:Array.isArray(b.rows)?b.rows.filter(isObj):[]}))}
 function rowKey(b,r){return b.key+"|"+str(r.kind)+":"+(str(r.id)||str(r.name))}
+// One row on screen: a session can be listed twice on one machine (its copies in WSL and a Windows profile), and each
+// copy opens on its own. Pins and hides are kept per session, on rowKey.
+function openKey(b,r){return rowKey(b,r)+"|"+str(r.host)+"|"+str(r.profile)}
 // After /clear a row has a new session id: a pin or hide made under an earlier one (prev) still counts.
 function rowKeys(b,r){const prev=r.kind==="session"&&Array.isArray(r.prev)?r.prev.filter(p=>typeof p==="string"&&p):[];
  return[rowKey(b,r),...prev.map(p=>b.key+"|session:"+p)]}
@@ -370,10 +373,10 @@ function details(b,r,k){const kv=el("div","kv"),add=(k,v,mono)=>{if(v)kv.append(
  hide.onclick=()=>setHidden(b,r,!hid);mark(hide,k+"|detail-hide");actions.append(hide);
  const box=el("div","detail"),into=el("div","detin");into.append(kv,actions);box.append(into);return box}
 // A row: its line, then its details. A click on the line opens or shuts them without a redraw.
-function rowEl(b,r,zc){const k=rowKey(b,r),state=["running","parked","done","exited"].includes(r.state)?r.state:"crashed";
- const marks=(open.has(k)?" open":"")+(listedIn(pins,b,r)?" pinned":"")+(listedIn(hidden,b,r)?" hid":"");
+function rowEl(b,r,zc){const k=rowKey(b,r),ok=openKey(b,r),state=["running","parked","done","exited"].includes(r.state)?r.state:"crashed";
+ const marks=(open.has(ok)?" open":"")+(listedIn(pins,b,r)?" pinned":"")+(listedIn(hidden,b,r)?" hid":"");
  const row=el("div","row "+state+marks),l=rowLine(b,r,zc);let flipped=false;
- const flip=()=>{open.has(k)?open.delete(k):open.add(k);row.classList.toggle("open",open.has(k));expLabel()};
+ const flip=()=>{open.has(ok)?open.delete(ok):open.add(ok);row.classList.toggle("open",open.has(ok));expLabel()};
  l.title="Click to expand, drag to select text";
  // Drag selects text without opening; a double-click selects a word and undoes its first click.
  l.onclick=e=>{if(e.detail===2){if(flipped)flip();flipped=false}else if(e.detail<2){flipped=!selecting();if(flipped)flip()}};
@@ -452,7 +455,7 @@ function render(){if(!data)return;const list=blocks(data),out=[],zc=new Map(),do
    hits=rows.filter(x=>match(x.b,x.r)).sort((x,y)=>y.pin-x.pin);   // pinned first, else the server's order
   if(hits.length)box.append(colHead(),...hits.map(x=>rowEl(x.b,x.r,zc)));
   else box.append(el("div","empty",rows.length?"No match for the filter.":"None."));
-  for(const x of hits)shownKeys.push(rowKey(x.b,x.r));
+  for(const x of hits)shownKeys.push(openKey(x.b,x.r));
   s.append(groupHead(s,g,head+" ("+(hits.length<rows.length?hits.length+" of ":"")+rows.length+")",hits),box);out.push(s)}
  const at=date(data.generated),hub=me?str(me.timezone):"";
  out.push(el("div","foot",(at?"Updated "+at.toLocaleTimeString()+" · ":"")+"times in your browser's zone"+(viewerZone()?" ("+viewerZone()+")":"")

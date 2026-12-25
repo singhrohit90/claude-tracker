@@ -306,7 +306,9 @@ python tracker.py uninstall            # remove the hook and the session command
   **💬 N** bubble after its status time; point at it to read the last comment, click it to open the comments.
   The search box also finds words in comments. Up to 2,000 characters each. Comments are kept by the page
   server in `~/.claude/tracker-comments.json` (Files), so every browser and the app window show them; they stay
-  on the row after `/clear`. Text typed but not added stays in the box when the list refreshes. Not on old
+  on the row after `/clear`. Text typed but not added stays in the box when the list refreshes. A session
+  listed twice (a copy in WSL and one in a Windows profile) shows the same comments on both rows, and each row
+  opens and closes on its own. Not on old
   rows imported from Notion by an earlier version (`tracker-legacy.json`), which have no session ID.
 - **Folder (📂).** Click a row's folder path to open it in File Explorer (brought to the front). WSL folders
   open through `\\wsl.localhost\<distro>`.

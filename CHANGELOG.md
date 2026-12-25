@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Fix: when one session is listed twice (a copy in WSL and one in a Windows profile), each row now opens on its own:
+  one click opens the second row while the first is open, and its **Add comment** button takes one click.
 - Page: the top row's ticks and Settings sit together at the right edge, with no gap between them.
 - Page: **Sync now** is also in Settings > Hubs, beside **Leave hub**. The sidebar's result reads `sent just now`.
 - Page: the sidebar's hub line and its buttons appear and go as soon as you join or leave a hub.
