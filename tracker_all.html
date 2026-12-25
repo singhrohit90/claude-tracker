@@ -45,14 +45,14 @@ padding:3px 8px;background:var(--card);cursor:pointer;font-size:12px}
 header{position:sticky;top:0;z-index:2;display:flex;flex-wrap:wrap;gap:12px;align-items:flex-start;padding:12px 24px;
 background:var(--bg);border-bottom:1px solid var(--line)}
 /* The top row, the same on both pages so that switching pages moves nothing: the name on the left, and on the right a
-   block of a fixed width. Its first line is Expand all and the search box; on the second "done" starts it and Settings
-   ends it, with each page's own controls between them. */
+   block of a fixed width. Its first line is Expand all and the search box; the second holds "done", each page's own
+   controls and Settings, together at the right edge so that no gap opens between them. */
 #heading{margin:0;flex:1 1 140px;min-width:0;font-size:18px;line-height:34px;overflow:hidden;text-overflow:ellipsis;
 white-space:nowrap}
 .tools{flex:0 1 408px;min-width:0;margin-left:auto;display:flex;flex-direction:column;gap:6px}
 .tools div{display:flex;gap:12px;align-items:center;min-height:34px}
-.tools div+div{flex-wrap:wrap;min-height:26px}
-#expand{flex:none;min-width:96px}#settings{margin-left:auto}
+.tools div+div{flex-wrap:wrap;min-height:26px;justify-content:flex-end}
+#expand{flex:none;min-width:96px}
 .tools input[type=search]{flex:1;width:auto;min-width:0}
 .brand{font-size:18px;font-weight:700;line-height:28px;padding:0 8px;white-space:nowrap}
 a.btn{text-decoration:none}#settings[hidden]{display:none}

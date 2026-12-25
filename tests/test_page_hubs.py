@@ -363,7 +363,7 @@ const i = calls.findIndex(c => c[0] === "/api/sync"), j = calls.findIndex((c, n)
 return { lines: hubLines(), btn: btn(), after: j > i, tens: timers.filter(t => t.ms === 10000).length,
   full: new Date(at).toLocaleString() };
 """)
-        self.assertEqual([l["text"] for l in r["lines"]], ["office-laptop: sent", "hub.example: not reachable"])
+        self.assertEqual([l["text"] for l in r["lines"]], ["office-laptop: sent just now", "hub.example: not reachable"])
         self.assertNotIn("err", r["lines"][0]["cls"].split())
         self.assertIn("err", r["lines"][1]["cls"].split())
         for l in r["lines"]:
@@ -385,7 +385,7 @@ const afterHeld = hubLines().map(l => l.text);
 fire(10000);
 return { afterRender, afterHeld, fails: loadFails, after: hubLines().map(l => l.text) };
 """)
-        sent = ["office-laptop: sent", "hub.example: not reachable"]
+        sent = ["office-laptop: sent just now", "hub.example: not reachable"]
         self.assertEqual(r["afterRender"], sent)
         self.assertEqual(r["fails"], 0)
         self.assertEqual(r["afterHeld"], sent)
@@ -400,7 +400,7 @@ return { first, cleared, lines: hubLines().map(l => l.text) };
 """)
         self.assertEqual(len(r["first"]), 1)
         self.assertIn(r["first"][0], r["cleared"])
-        self.assertEqual(r["lines"], ["hub.example: sent"])
+        self.assertEqual(r["lines"], ["hub.example: sent just now"])
 
     def test_400_toasts_message(self):
         r = self.sync(r"""

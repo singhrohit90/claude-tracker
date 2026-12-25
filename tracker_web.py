@@ -2589,6 +2589,10 @@ def setup_state(effects=True):
     entries, problem = th.machine_list()
     machines = [{"label": e["label"], "created": e["created"], "last_contact": e["last_contact"],
                  "bound": e["machine_id"] is not None} for e in entries]
+    held = HUB.latest() if HUB_ON else {}   # what arrived here is newer than the store file
+    for m, e in zip(machines, entries):
+        if e["machine_id"] in held:
+            m["last_contact"], m["sessions"] = held[e["machine_id"]]
     try:
         name = socket.gethostname()
     except OSError:

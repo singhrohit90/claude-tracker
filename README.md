@@ -982,8 +982,8 @@ VPN, the office network or an IP address still proves itself.
   token. A machine that relays the question to your real hub while posing as it would pass the proof.
 
 **What is sent, and when.** Once when the page server starts, then whenever the list changed (checked every 30 s),
-and a small heartbeat every 5 minutes otherwise. **Sync now** at the bottom of the sidebar sends at once and shows
-the result per hub for 10 s. It always answers within 12 s of the click, the time to build the list included. A
+and a small heartbeat every 5 minutes otherwise. **Sync now**, at the bottom of the sidebar and beside **Leave hub**
+in Settings > Hubs, sends to every hub at once; the sidebar shows the result per hub for 10 s. It always answers within 12 s of the click, the time to build the list included. A
 build that takes longer (for example a slow WSL read) finishes in the background but is not sent by that click:
 each hub shows `no answer within 12 s`, and the next 30 s check sends. A second click while that build still runs
 shows `busy: another send to this hub is still running`. Next to Sync now is one status line per hub: `office-laptop: last contact 2 min ago`,
@@ -1096,7 +1096,9 @@ It also refuses, in words, a label already used on this hub and a machine that i
 joining machine's token, so paste it only into **Add a machine** on the hub: the hub keeps only the SHA-256 of the
 token, and the code is never saved or logged.
 
-Hub setup lists the machines with their last contact, each with **Remove**: the same as
+Hub setup lists the machines with their last contact and the number of sessions received, and updates the list by
+itself while it is open. **Refresh** reads it again at once; it shows what the hub already has, because a hub cannot
+ask a machine to send (press **Sync now** on that machine). Each machine also has **Remove**: the same as
 `hub-serve --remove-machine`, so a machine added on the page can be removed from the command line and the other way
 round. **Stop being a hub** clears the hub flag and restarts the page server the same way. The machines stay listed
 until you remove them, and while one is listed hub mode stays on:

@@ -1358,6 +1358,18 @@ class Hub:
         self._logged.discard("bind write")
         return None
 
+    def latest(self):
+        """{machine id: (last contact, number of session rows)} as held in memory, for the hub's Machines list: the
+        store file gets a heartbeat's contact at most every CONTACT_WRITE_EVERY seconds. Reads and writes no file.
+        Never raises."""
+        with self.lock:
+            try:
+                return {mid: (tp.utc_iso(r.contact), len(r.doc["rows"]) if isinstance(r.doc.get("rows"), list) else 0)
+                        for mid, r in self._records.items()}
+            except Exception as e:
+                self._log_once("receive error", f"hub: receive error: {e!r}")
+                return {}
+
     def view(self, now=None, skip=None):
         """The remote machine blocks of /api/all, ordered by label; skip = a machine id to leave out (this machine's
         own, shown live). Never raises."""

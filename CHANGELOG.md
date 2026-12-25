@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Page: the top row's ticks and Settings sit together at the right edge, with no gap between them.
+- Page: **Sync now** is also in Settings > Hubs, beside **Leave hub**. The sidebar's result reads `sent just now`.
+- Page: the sidebar's hub line and its buttons appear and go as soon as you join or leave a hub.
+- Hub: Settings > Hubs > Machines shows each machine's session count and its latest contact (no longer up to a minute
+  behind), with a **Refresh** button. A hub cannot ask a machine to send; press **Sync now** on that machine.
 - Security: a hub now proves it holds the pairing before a laptop sends its token or session list. Before, both went to
   whatever answered at the hub's saved name or address. No new code to type: existing pairings keep working. **Update
   the hub first, then each sending laptop**; a link is protected once both are updated (README "The hub proves

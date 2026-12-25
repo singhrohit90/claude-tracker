@@ -354,7 +354,7 @@ async function syncClick() { route("/api/sync", () => Promise.resolve(answer(200
   { host: "office-laptop", ok: true, status: 200, at: ago_iso(1) },
   { host: "hub.example", ok: false, error: "not reachable", at: ago_iso(1) }] }))); await box("sync").onclick(); }
 """
-SENT_LINES = ["office-laptop: sent", "hub.example: not reachable"]
+SENT_LINES = ["office-laptop: sent just now", "hub.example: not reachable"]
 
 
 @unittest.skipUnless(NODE, "node not installed")
