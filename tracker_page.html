@@ -186,6 +186,7 @@ border-right:0;border-bottom:1px solid var(--line);flex-flow:row wrap;gap:8px 24
 /* In a short window a sticky footer (up to about 240px) covers filters, so it scrolls with the sidebar there. Only
    position goes in a height block: the tests' width readers skip these blocks. */
 @media (max-height:799px){#side .foot2{position:static}}
+#ver{font-size:11px;line-height:16px;color:var(--muted);max-width:100%;overflow-wrap:anywhere}
 </style></head><body>
 <div id="shell">
 <nav id="side" aria-label="Filters">
@@ -199,7 +200,7 @@ border-right:0;border-bottom:1px solid var(--line);flex-flow:row wrap;gap:8px 24
   <div class="foot2"><div id="footbackup" hidden><span class="small" id="bkinfo"></span>
   <button class="btn" id="backup" title="Copy the session files to your private backup repo now (README, Back up). The scheduled task does this every day at 13:00." hidden>Back up now</button></div>
   <div id="foothub" hidden><a id="alllink" href="/all" hidden>All machines</a><div class="small" id="hubnote" hidden></div>
-  <div class="small" id="hubinfo" hidden></div><div class="small" id="hubhint" hidden></div><button class="btn" id="sync" title="Send this machine's sessions to every hub now (README, Hubs). The tracker also sends them by itself every 30 s when they change." hidden>Sync now</button><button class="btn" id="check" hidden>Check connection</button></div></div>
+  <div class="small" id="hubinfo" hidden></div><div class="small" id="hubhint" hidden></div><button class="btn" id="sync" title="Send this machine's sessions to every hub now (README, Hubs). The tracker also sends them by itself every 30 s when they change." hidden>Sync now</button><button class="btn" id="check" hidden>Check connection</button></div><div class="small" id="ver" title="Version of the tracker running on this computer" hidden></div></div>
 </nav>
 <div id="body">
 <header>
@@ -348,7 +349,7 @@ function cmtCount(i){return(i.comments||[]).length}
 function fillBubble(c,i){const n=cmtCount(i);c.dataset.n=n;c.replaceChildren();if(!n)return;const b=el("button",null,"💬 "+n);b.type="button";
  const last=i.comments[n-1].text;b.title=(n>1?n+" comments; the last: ":"")+(last.length>300?last.slice(0,300)+"…":last)+"\n(click to show the comments)";
  b.setAttribute("aria-label",n+(n>1?" comments":" comment"));
- b.onclick=e=>{e.stopPropagation();const k=key(i);openCmt.add(k);open.add(k);redraw()};c.append(b)}
+ b.onclick=e=>{e.stopPropagation();const k=rowKey(i);openCmt.add(k);open.add(k);redraw()};c.append(b)}
 // cmtFix: row key -> [loadSeq when its comments changed here, the new list]; a /api/sessions reply requested
 // at or before that seq may carry the old list, so the new one is put on it; a later reply has it already.
 const cmtFix={};
@@ -362,6 +363,8 @@ function setComments(i,list){cmtFix[key(i)]=[loadSeq,list];i.comments=list;for(c
 // One session id can be on two rows (its copies in two folders, such as WSL and a Windows profile): both have the
 // same key, so each is rebuilt from its own item. i's own row goes first, so it gets the edit box's focus.
 function rowEls(k){return[...document.querySelectorAll(`#main .row[data-k="${CSS.escape(k)}"]`)]}
+// The row with rowKey rk among those of one session.
+function twin(k,rk){return rowEls(k).find(r=>r.rk===rk)}
 function redrawRow(i){for(const old of rowEls(key(i)).sort((a,b)=>(b.item===i)-(a.item===i))){
  const had=old.contains(document.activeElement),n=row(old.item||i);old.replaceWith(n);
  if(had){const t=n.querySelector(".cmts>textarea");if(t)t.focus({preventScroll:true})}}}
@@ -389,7 +392,7 @@ function lnk(text,title,fn){const b=el("button","lnk",text);b.type="button";b.ti
 async function delComment(i,x){if(!confirm("Delete this comment?\n\n"+(x.text.length>200?x.text.slice(0,200)+"…":x.text)))return;
  const j=await sendComment(i,{delete:x.id});if(j)setComments(i,j.comments)}
 // The comments panel, in a wrapper that slides open and shut (class "on") like a row's details.
-function cmtPanel(i){const k=key(i),w=el("div","cwrap"+(openCmt.has(k)?" on":"")),p=el("div","cmts");w.append(p);
+function cmtPanel(i){const k=key(i),w=el("div","cwrap"+(openCmt.has(rowKey(i))?" on":"")),p=el("div","cmts");w.append(p);
  for(const x of i.comments||[]){const c=el("div","c"),at=el("span","at",ago(x.at));
   at.title=full(x.at)+(x.edited?"\nedited "+full(x.edited):"");if(x.edited)at.append(el("div","ed","edited"));const ln=el("span","ln");
   if(edits[x.id]!=null){const ta=el("textarea","cmtin");ta.rows=2;ta.maxLength=MAX_COMMENT;ta.value=edits[x.id];ta.dataset.cid=x.id;
@@ -528,13 +531,13 @@ function diffClick(i,repo){if(diffState(i,repo)!=="warn")return showDiff(i,repo)
  toast("This repo changed while its last diff was open: read the red box at the top, then Dismiss it to diff again")}
 // While the list is held, each shown row still takes its new status text, pending count and dot colour from the
 // held data (in place: no row moves); a row that changed group moves there when the hold ends.
-function takeStatus(d){const m=new Map(rowsOf(d).map(i=>[key(i),i]));
+function takeStatus(d){const m=new Map(rowsOf(d).map(i=>[key(i),i])),own=new Map(rowsOf(d).map(i=>[rowKey(i),i]));
  // A rename (/rename, or the name /park or /close gives) shows in place: the shown item takes the new name too,
  // so search and the row's buttons use it. Legacy rows are keyed by name and are left to the next rebuild.
  if(data&&d!==data)for(const o of rowsOf(data)){const n=o.id&&m.get(key(o));if(n&&n.name!==o.name)o.name=n.name}
- document.querySelectorAll("#main .row[data-k]").forEach(r=>{const n=m.get(r.dataset.k),e=r.querySelector(".line .name");
+ document.querySelectorAll("#main .row[data-k]").forEach(r=>{const n=own.get(r.rk)||m.get(r.dataset.k),e=r.querySelector(".line .name");
   if(n&&n.id&&e&&e.textContent!==(n.name||"(no name)"))e.textContent=n.name||"(no name)"});
- document.querySelectorAll("#main .row[data-k]").forEach(r=>{const n=m.get(r.dataset.k);if(!n)return;
+ document.querySelectorAll("#main .row[data-k]").forEach(r=>{const n=own.get(r.rk)||m.get(r.dataset.k);if(!n)return;
   const st=n.state||"legacy",w=r.querySelector(".line .when"),p=r.querySelector(".line .pend"),t=status(n),pt=n.pending!=null?n.pending+" pending":"";
   if(w&&w.textContent!==t)w.textContent=t;if(p&&p.textContent!==pt)p.textContent=pt;
   const c=r.querySelector(".line .cost"),ct=usd(n.cost);if(c&&c.textContent!==ct)c.textContent=ct;
@@ -579,6 +582,9 @@ function status(i){if(i.kind==="legacy")return"old Notion row";switch(i.state){c
  case"parked":return"parked "+when(i.marked);case"done":return"done "+when(i.marked);
  case"exited":return"exited "+when(i.end);default:return"no exit (crash/reboot)"}}
 function key(i){return i.kind+":"+(i.id||i.name)}
+// One row on screen: a session can be listed twice (its copies in WSL and a Windows profile), and each copy opens on
+// its own. open and openCmt hold these; what is kept per session (pins, hidden, comments) stays on key(i).
+function rowKey(i){return key(i)+(i.host||i.profile?"|"+(i.host||"")+"|"+(i.profile||""):"")}
 const NO_CONVO="not resumable (no saved conversation)";   // RES-01: a row with no transcript (as tracker.NO_CONVERSATION)
 const NO_CONVO_WHY="Claude Code has no saved conversation for this session: it ended before its first message, or its conversation was deleted (cleanupPeriodDays).";
 function kv(box,k,v,mono){if(!v&&v!==0)return;box.append(el("div","k",k));box.append(el("div","v"+(mono?" mono":""),v))}
@@ -683,7 +689,9 @@ function typing(){return!!document.querySelector("#main textarea.cmtin:focus")&&
 function holding(){return pressing()||selecting()||typing()||!!document.querySelector(".repomenu")||!!document.querySelector("#pill:hover")||
  (!away()&&over()&&Date.now()-lastMove<STILL)}
 function later(){stale=true}
-function apply(d){keepStarted(d);data=d;const h=$("#heading");h.textContent=h.title=typeof d.machine==="string"?d.machine:"";if(setRegion(d.timezone)){if(setupOpen)renderSetup();if(regionOpen)renderRegion()}maybeSeed(d);setAreas(d.areas);$("#wslbox").hidden=!d.wsl;for(const id in leaving)fresh.add(id);
+// The running version, as the server worked it out at its start; nothing for an answer without one.
+function showVersion(v){const e=$("#ver");e.textContent=typeof v==="string"?v:"";e.hidden=!e.textContent}
+function apply(d){keepStarted(d);data=d;showVersion(d.version);const h=$("#heading");h.textContent=h.title=typeof d.machine==="string"?d.machine:"";if(setRegion(d.timezone)){if(setupOpen)renderSetup();if(regionOpen)renderRegion()}maybeSeed(d);setAreas(d.areas);$("#wslbox").hidden=!d.wsl;for(const id in leaving)fresh.add(id);
  if(settingsOpen&&settingsSigOf()!==settingsSig)renderSettings()}   // the Settings panel follows notify, areas and the zone
 // Rows on screen, as [key, top] pairs: compared before and after a rebuild to see whether anything moved.
 function onScreen(){const out=[];let n=0;for(const r of document.querySelectorAll("#main .row[data-k],#diffwarn .dw h3,header :is(label,button),#side :is(label,button)")){
@@ -711,7 +719,7 @@ let waitDue=false;   // "Waiting for me" is ticked and the waiting set changed: 
 setInterval(()=>{if(!data)return;if(onlyWaiting&&waitDue&&!pressing()&&!selecting()&&!document.querySelector(".repomenu")&&!typing()){waitDue=false;show();return}
  if((pending||stale)&&!holding())show();else pill()},1000);
 function rebuild(){if(data&&holding())later();else show()}   // every automatic rebuild goes through here
-function row(i){const r=el("div","row "+(i.state||"legacy")+(open.has(key(i))?" open":"")+(isPinned(i)?" pinned":"")+(isHidden(i)?" hid":""));r.dataset.k=key(i);r.dataset.state=i.state||"legacy";r.item=i;
+function row(i){const r=el("div","row "+(i.state||"legacy")+(open.has(rowKey(i))?" open":"")+(isPinned(i)?" pinned":"")+(isHidden(i)?" hid":""));r.dataset.k=key(i);r.rk=rowKey(i);r.dataset.state=i.state||"legacy";r.item=i;
  const l=el("div","line");l.title="Click to expand, drag to select text";
  l.append(caret());l.append(el("span","dot"));
  {const nc=el("span","namec"),p=el("button","pin","📌"),on=isPinned(i);p.type="button";p.title=on?"Unpin: back to its place in the group":"Pin: show first in its group";
@@ -732,7 +740,7 @@ function row(i){const r=el("div","row "+(i.state||"legacy")+(open.has(key(i))?" 
  {const c=el("span","cost",usd(i.cost));c.title="Claude Code's cost estimate for this session at list price, as the status line shows it (saved by the status line; blank where it never ran)";l.append(c)}
  const arts=(i.artifacts||[]).filter(a=>a.url.startsWith("https://claude.ai/"));
  {const a=el("span","art",arts.length?"↗ "+arts.length:"");if(arts.length)a.title=arts.length+(arts.length>1?" artifacts":" artifact")+" (open the row for the links)";l.append(a)}
- const flip=()=>{const k=key(i);open.has(k)?open.delete(k):open.add(k);const on=open.has(k);
+ const flip=()=>{const k=rowKey(i);open.has(k)?open.delete(k):open.add(k);const on=open.has(k);
   r.classList.add("slide");if(on)void r.offsetHeight;   // lay the details out at 0 height first, so opening slides
   r.classList.toggle("open",on);expLabel();clearTimeout(r.slideT);r.slideT=setTimeout(()=>r.classList.remove("slide"),300)};
  // Drag selects text without expanding; a double-click selects a word and undoes its first click.
@@ -761,7 +769,7 @@ function row(i){const r=el("div","row "+(i.state||"legacy")+(open.has(key(i))?" 
   b.onclick=()=>setHidden(i,!isHidden(i));a.append(b)}
  if(i.state!=="running"&&i.state!=="done"){const b=el("button","btn","Dismiss");
   b.onclick=()=>dismiss(i.kind==="legacy"?{kind:"legacy",name:i.name,id:i.id}:{kind:"session",id:i.id,profile:i.profile},i.name);a.append(b)}
- let cp=null;if(i.kind==="session"&&i.id){const n=cmtCount(i),k=key(i);cp=cmtPanel(i);
+ let cp=null;if(i.kind==="session"&&i.id){const n=cmtCount(i),k=rowKey(i);cp=cmtPanel(i);
   const b=el("button","btn",(openCmt.has(k)?"Hide comments":"💬 "+(n?"Comments ("+n+")":"Add comment")));
   b.title="Notes on this session, kept in ~/.claude/tracker-comments.json; the backup (if set up) also copies them to your private backup repo";
   b.onclick=()=>{openCmt.has(k)?openCmt.delete(k):openCmt.add(k);const on=openCmt.has(k);cp.classList.toggle("on",on);
@@ -800,11 +808,11 @@ function sets(every){const showDone=$("#done").checked;return GROUPS.filter(g=>g
  return[g,(every?[...items]:[...items].filter(notHiddenAway)).sort((a,b)=>isPinned(b)-isPinned(a)||(g[0]==="running"?isWaiting(b)-isWaiting(a):0))]})
  .filter(([g,items])=>(g[0]!=="batch"&&g[0]!=="legacy")||items.length||only.has(g[0]))}
 function render(){if(!data)return;stale=false;const fa=document.activeElement,fr=fa&&fa.closest&&fa.closest("#main .row[data-k]"),
-  fk=fr&&fa.matches(":focus-visible")?[fr.dataset.k,[...fr.querySelectorAll("button")].indexOf(fa)]:null;queueMicrotask(()=>{if(!fk)return;
-  const r=document.querySelector(`#main .row[data-k="${CSS.escape(fk[0])}"]`),b=r&&r.querySelectorAll("button")[fk[1]];if(b)b.focus({preventScroll:true})});
+  fk=fr&&fa.matches(":focus-visible")?[fr.dataset.k,fr.rk,[...fr.querySelectorAll("button")].indexOf(fa)]:null;queueMicrotask(()=>{if(!fk)return;
+  const r=twin(fk[0],fk[1]),b=r&&r.querySelectorAll("button")[fk[2]];if(b)b.focus({preventScroll:true})});
  // a comment box that had the cursor gets it back, at the same place (its text is kept in drafts / edits)
- const ct=fa&&fa.matches&&fa.matches("#main textarea.cmtin")?[fr.dataset.k,fa.dataset.cid||"",fa.selectionStart,fa.selectionEnd]:null;
- if(ct)queueMicrotask(()=>{const r=document.querySelector(`#main .row[data-k="${CSS.escape(ct[0])}"]`);
+ const ct=fa&&fa.matches&&fa.matches("#main textarea.cmtin")?[fr.dataset.k,fa.dataset.cid||"",fa.selectionStart,fa.selectionEnd,fr.rk]:null;
+ if(ct)queueMicrotask(()=>{const r=twin(ct[0],ct[4]);
   const t=r&&(ct[1]?r.querySelector(`textarea.cmtin[data-cid="${CSS.escape(ct[1])}"]`):r.querySelector(".cmts>textarea"));
   if(t){t.focus({preventScroll:true});try{t.setSelectionRange(ct[2],ct[3])}catch(e){}}});
  shownRunning=new Set([...data.groups.running,...Object.values(data.groups).flat().filter(held)].map(i=>i.id));const m=$("#main");m.replaceChildren();diffWarnings();
@@ -928,9 +936,9 @@ $("#check").onclick=async()=>{const btn=$("#check"),sync=$("#sync");if(btn.disab
  catch(e){toast("Page server not reachable")}btn.disabled=sync.disabled=false;btn.textContent="Check connection";load(true);renderSetup()};
 function allItems(){return sets().flatMap(([g,items])=>inGroup(g[0])?items.filter(match):[])}
 // One button: Expand all (also unfolds folded groups) while any shown row is closed, else Collapse all.
-function allOpen(){const it=allItems();return it.length>0&&it.every(i=>open.has(key(i)))}
+function allOpen(){const it=allItems();return it.length>0&&it.every(i=>open.has(rowKey(i)))}
 function expLabel(){$("#expand").textContent=data&&allOpen()?"Collapse all":"Expand all"}
-$("#expand").onclick=()=>{if(allOpen())open.clear();else{shut.clear();saveShut();allItems().forEach(i=>open.add(key(i)))}redraw()};
+$("#expand").onclick=()=>{if(allOpen())open.clear();else{shut.clear();saveShut();allItems().forEach(i=>open.add(rowKey(i)))}redraw()};
 // auto: a timed refresh, which must not drop a text selection
 function q(){const p=[];if($("#headless").checked)p.push("all=1");if(!$("#wsl").checked)p.push("wsl=0");return p.length?"?"+p.join("&"):""}
 let loadSeq=0,newestSeq=0;   // replies can overlap: an older one never replaces a newer one
@@ -1114,7 +1122,7 @@ function renderSetup(){if(!setupOpen)return;keepInputs();const p=$("#setup");p.r
     skey(sbtn("Cancel",()=>cancelJoinCode(c.ref)),"cancel:"+c.ref)))}
  const mach=ms.filter(m=>sObj(m)&&typeof m.label==="string");
  if(mach.length){p.append(el("div","sg","Machines"));
-  for(const m of mach)p.append(sb(el("span",null,m.label+", "+(m.last_contact?"last contact "+ago(m.last_contact):"no contact yet")+
+  for(const m of mach)p.append(sb(el("span",null,m.label+", "+(typeof m.version==="string"&&m.version?m.version.slice(0,80)+", ":"")+(m.last_contact?"last contact "+ago(m.last_contact):"no contact yet")+
     (typeof m.sessions==="number"?", "+m.sessions+(m.sessions===1?" session":" sessions"):"")),
    skey(sbtn("Remove",()=>removeMachine(m.label)),"remove:"+m.label),refreshBtn(m.label)))}
  const fromBox=()=>joinHub(setupIn.address?setupIn.address.value:"",setupIn.jcode?setupIn.jcode.value:"",true);

@@ -91,6 +91,28 @@ class SessionListedTwice(unittest.TestCase):
         self.assertEqual(r, [False, True])
 
 
+    def test_each_row_opens_and_shows_its_comments_on_its_own(self):
+        r = self.run_rows("""showSnap(twice([]));
+          const was = FakeEl.prototype.querySelector;   // "Add comment" puts the cursor in the box
+          FakeEl.prototype.querySelector = function (s) { return s === ".cmts>textarea" ? { focus() {} } : was.call(this, s); };
+          const line = n => inRow(rows()[n], "line")[0];
+          const state = () => rows().map((r, n) => [r.classList.contains("open"),
+            inRow(rows()[n], "cwrap")[0].classList.contains("on")]);
+          const click = n => line(n).onclick({ detail: 1, stopPropagation() {} });
+          const add = n => press(rows()[n], "BUTTON", "\\u{1F4AC} Add comment").onclick();
+          const out = []; click(0); click(1); out.push(state()); add(0); add(1); out.push(state());
+          redraw(); out.push(state()); click(0); out.push(state()); return out;""")
+        both, shown = [[True, False], [True, False]], [[True, True], [True, True]]
+        self.assertEqual(r, [both, shown, shown, [[False, True], [True, True]]])
+
+
+    def test_a_held_update_leaves_each_rows_bubble_on_its_own_row(self):
+        r = self.run_rows("""showSnap(twice([])); takeStatus(twice([C]));
+          [...inRow(rows()[0], "cmt")[0].walk()].find(e => e.tagName === "BUTTON").onclick({ stopPropagation() {} });
+          return rows().map(row => row.classList.contains("open"));""")
+        self.assertEqual(r, [True, False])
+
+
 @unittest.skipUnless(main.NODE, "node not installed")
 class OtherWindow(unittest.TestCase):
     def test_a_change_is_announced_and_another_window_reads_the_list_again(self):

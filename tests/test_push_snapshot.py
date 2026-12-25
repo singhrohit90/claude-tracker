@@ -512,9 +512,10 @@ class TrackerVersion(Isolated):
         self.addCleanup(restore)
         ts._version_cache.clear()
         v = ts.tracker_version()
-        self.assertEqual(v, ts.tracker_version(os.path.join(ROOT, "CHANGELOG.md")))
+        self.assertEqual(v, ts.running_version(ROOT))   # tests/test_hub_version.py has its forms
         self.assertNotEqual(v, "unknown")
-        with unittest.mock.patch("builtins.open", side_effect=AssertionError("read again")):
+        with unittest.mock.patch("builtins.open", side_effect=AssertionError("read again")), \
+                unittest.mock.patch.object(ts.subprocess, "run", side_effect=AssertionError("asked git again")):
             self.assertEqual(ts.tracker_version(), v)
 
 

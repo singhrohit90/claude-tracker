@@ -267,6 +267,7 @@ def snapshot(show_all=False, wsl=True, local=True):
     out = {"generated": t.stamp(), "run": RUN, "groups": groups, "legacy": [o for o in old if not o["batch"]],
            "batch": [o for o in old if o["batch"]], "bad_lines": bad, "last_error": t.last_error(),
            "backup": t.last_backup(), "wsl": t.wsl_config() is not None, "areas": areas(),
+           "version": ts.tracker_version(),
            "diff_warnings": warns, "machine": t.machine_label(),   # reads the machine file, never creates it
            # the profile labels in config order, only when two or more folders are read
            "profiles": [s["label"] for s in sources] if len(sources) > 1 else []}
@@ -2588,11 +2589,11 @@ def setup_state(effects=True):
     choice = t.setup_choice()
     entries, problem = th.machine_list()
     machines = [{"label": e["label"], "created": e["created"], "last_contact": e["last_contact"],
-                 "bound": e["machine_id"] is not None} for e in entries]
+                 "bound": e["machine_id"] is not None, "version": e["version"]} for e in entries]
     held = HUB.latest() if HUB_ON else {}   # what arrived here is newer than the store file
     for m, e in zip(machines, entries):
         if e["machine_id"] in held:
-            m["last_contact"], m["sessions"] = held[e["machine_id"]]
+            m["last_contact"], m["sessions"], m["version"] = held[e["machine_id"]]
     try:
         name = socket.gethostname()
     except OSError:
@@ -3278,6 +3279,7 @@ def _serve(args):
     global HUB_ON, FIRST_RUN, _pusher
     _setup_firewall.clear()   # the hub screen asks the firewall once per run
     HUB_ON = th.hub_mode()   # once, before the bind: a machine added or removed later needs a restart
+    ts.tracker_version()   # now, so it names the code that was started: a later pull changes the files, not this run
     _hub_state["closed"] = False
     host = "0.0.0.0" if HUB_ON else "127.0.0.1"
     url = f"http://127.0.0.1:{PORT}/"

@@ -509,7 +509,7 @@ NOT_HUB = "This machine is not a hub."
 STAYS_ON = "Hub mode stays on while machines are listed here: Remove them to stop being a hub."
 PRODUCT_LINE = "Acme Guard runs the firewall here: no Windows rule is needed; run the check above"
 HUB_KEYS = {"on", "flag", "restart", "name", "port", "address", "check", "firewall", "machines", "problem"}
-MACHINE_KEYS = {"label", "created", "last_contact", "bound"}
+MACHINE_KEYS = {"label", "created", "last_contact", "bound", "version"}
 CODE_NOT_HUB = ("Only a hub makes a join code: press Create hub on this machine first (if you just did, wait "
                 "for the restart).")
 CODE_CANCELLED = "Join code cancelled: it no longer works."

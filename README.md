@@ -250,7 +250,7 @@ python tracker.py uninstall            # remove the hook and the session command
   has something to show: the backup (last backup, **Back up now**) and the hub controls (**All machines**, the restart
   note, the last send to each hub, **Sync now**, **Check connection**). In a window at least 1236 pixels wide and 800
   pixels tall they stay in view while the sidebar scrolls; in a narrower or shorter one they scroll with the filters,
-  below them. **Expand all** (it reads **Collapse all** while every shown row is open), the search box, the done / headless /
+  below them. Under them is the running version ([Which version is running](#update)). **Expand all** (it reads **Collapse all** while every shown row is open), the search box, the done / headless /
   WSL boxes and **⚙ Settings** stay in the bar above the list, which starts with this machine's name (its label,
   [This machine](#this-machine)); the tab or window title ends with the same name. Press **/** (when not typing in a box) or
   **Ctrl+E** to jump to the search box; **Esc** there clears it. In a normal Chrome tab Ctrl+E may go to the
@@ -306,7 +306,9 @@ python tracker.py uninstall            # remove the hook and the session command
   **💬 N** bubble after its status time; point at it to read the last comment, click it to open the comments.
   The search box also finds words in comments. Up to 2,000 characters each. Comments are kept by the page
   server in `~/.claude/tracker-comments.json` (Files), so every browser and the app window show them; they stay
-  on the row after `/clear`. Text typed but not added stays in the box when the list refreshes. Not on old
+  on the row after `/clear`. Text typed but not added stays in the box when the list refreshes. A session
+  listed twice (a copy in WSL and one in a Windows profile) shows the same comments on both rows, and each row
+  opens and closes on its own. Not on old
   rows imported from Notion by an earlier version (`tracker-legacy.json`), which have no session ID.
 - **Folder (📂).** Click a row's folder path to open it in File Explorer (brought to the front). WSL folders
   open through `\\wsl.localhost\<distro>`.
@@ -1509,6 +1511,14 @@ the new server answers. From a version before 1.10.0 use **Server ▾ > Restart 
 menu, press **Stop server** once and
 double-click `sessions.cmd` (or use the Start-menu shortcut). Open Claude Code sessions keep the old command text
 until restarted.
+
+**Which version is running:** the foot of the sidebar shows it, such as `v2.0.1 build 14 (abc1234)`: the last
+release, the commits since it, and the commit (from git; the tracker has no version file). The page server works it
+out when it starts, so after `git pull` it shows the old one until **Restart server**. A clone without release tags
+shows the newest [CHANGELOG.md](CHANGELOG.md) heading and the commit (`git fetch --tags` brings the tags); a copy
+that is not a git checkout shows the heading alone, such as `v2.0.1+unreleased`. On a hub, **⚙ Settings > Hubs**
+shows beside each machine the version it last sent, and **All machines** shows it under the machine's name in the
+sidebar. A machine on an older version shows only the heading. Hub and senders need not run the same version.
 
 **Coming from v1.10.0:** if you use the backup, run `install-backup-task.ps1` once more (no `-Repo` needed): the task
 gets a 10-minute limit. The next backup writes into `machines/<id>/` in the backup repo, and its top `README.md`
