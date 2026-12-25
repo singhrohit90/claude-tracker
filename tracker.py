@@ -4151,7 +4151,7 @@ def _transcript_state(file):
         unread = st.st_size - (seen["pos"] if old else 0)
         unread = st.st_size if unread < 0 else unread
         if unread > INLINE_MAX or unread > budget:
-            reader.add(file, not old)
+            reader.add(file, not seen)   # a re-read shows the old links meanwhile: not counted on the page
             return seen
         _defer.budget = budget - unread
     return _read_transcript(file, st)
@@ -4246,15 +4246,30 @@ def _keep(file, state):
         store.save(file, state)
 
 
+def _keep_title(file):
+    """Save the transcript of a row collect() returns (never one of an ignored folder), so a restart does not read it
+    again, also for a headless or hidden row whose links are never asked for."""
+    if _store is None or not file:
+        return
+    state, reader = _artifacts.get(file), _reader
+    if state:
+        _keep(file, state)
+    if reader is not None:
+        reader.want(file)
+
+
 def _saved_states(file="", sid=""):
     """The states remembered for a session whose transcript cannot be read: of this path, else of any path of its ID,
     what files held before what the backup's text copy said."""
     one = _artifacts.get(file)
     if one:
         return [one]
-    if not (file or sid):
+    if not (file or sid) or not _artifacts:
         return []
-    import tracker_index
+    try:
+        import tracker_index
+    except ImportError:   # a single-file copy of tracker.py (WSL): nothing is saved there
+        return []
     sid = sid or tracker_index.sid_of(file)
     got = [(p, s) for p, s in list(_artifacts.items()) if tracker_index.sid_of(p) == sid]
     real = [s for p, s in got if not p.startswith(tracker_index.BACKUP)]
@@ -4292,21 +4307,36 @@ class _Reader:
     read, so a stopped server resumes where it was."""
 
     def __init__(self):
-        self.queue, self.keep, self.new = [], set(), set()
+        self.queue, self.keep, self.new, self.counted, self.failed = [], set(), set(), set(), {}
         self.current, self.total, self.done = None, 0, 0
         self.stop, self.cv = False, threading.Condition()
         self.thread = threading.Thread(target=self.run, name="tracker-reader", daemon=True)
 
     def add(self, file, new, keep=False):
         with self.cv:
-            if keep:
-                self.keep.add(file)
+            if time.monotonic() - self.failed.get(file, -FIND_AGAIN_SECONDS) < FIND_AGAIN_SECONDS:
+                return   # it could not be read a moment ago
             if file != self.current and file not in self.queue:
                 self.queue.append(file)
-                if new:   # counted on the page; a known file that only grew is read without saying so
+                if new:
                     self.new.add(file)
-                    self.total += 1
                 self.cv.notify()
+            if keep:
+                self._keep_it(file)
+
+    def want(self, file):
+        """A listed row has this transcript: save it when it is read, if it is waiting here."""
+        with self.cv:
+            if file == self.current or file in self.queue:
+                self._keep_it(file)
+
+    def _keep_it(self, file):
+        self.keep.add(file)
+        # counted on the page: a file never read that a row shows. Not one that only grew, nor one read for a title
+        # that is never saved (an ignored folder's)
+        if file in self.new and file not in self.counted:
+            self.counted.add(file)
+            self.total += 1
 
     def progress(self):
         with self.cv:
@@ -4329,14 +4359,16 @@ class _Reader:
                                                                                      RULES_VERSION):
                     state = _read_transcript(file, st)
             except OSError:
-                pass   # gone or locked: the next list build asks again
+                self.failed[file] = time.monotonic()   # gone or locked: asked again after FIND_AGAIN_SECONDS
             except Exception as e:
+                self.failed[file] = time.monotonic()
                 log(f"reading a transcript failed: {type(e).__name__}")
             with self.cv:   # keep is read and current cleared together: a row asking meanwhile is not lost
                 self.current = None
                 keep = saved or file in self.keep
-                if file in self.new:
-                    self.new.discard(file)
+                self.new.discard(file)
+                if file in self.counted:
+                    self.counted.discard(file)
                     self.done += 1
                 if not self.queue:
                     self.total = self.done = 0
@@ -4599,6 +4631,8 @@ def collect(show_all=False, wsl=True):
             if sources[0]["label"]:   # without profiles a row keeps today's keys (list --json)
                 r["with_profiles"] = True
         rows += got
+    for r in rows:   # in the page server: save what fold read for a title, also of rows the page does not show
+        _keep_title(r["transcript"])
     _alias = aliases
     _prev = {r["id"]: list(r["prev"]) for s in folded for r in s.values() if not r["hidden"] and r["prev"]}
     # an old Notion row is replaced as soon as the tracker has seen the same session (name + folder)
@@ -5591,9 +5625,9 @@ def backup_log(msg):
 def links_export(old_file):
     """(text, note) for the backup's copy of the saved links and titles (old_file: the copy the clone has); text is
     None when that copy is to stay as it is. It holds session IDs, titles and links, no paths and no conversation text.
-    Only sessions the list shows are added, never one in an "exclude_areas" project or an "ignore" folder or of a
-    profile that is no longer configured; a session the copy already holds stays unless its project is excluded now.
-    So a rebuilt or half-read index never drops what only the copy still has."""
+    Only sessions the list shows are added or updated, never one in an "exclude_areas" project or an "ignore" folder or
+    of a profile that is no longer configured. Nothing is ever taken out of the copy: it can be the only other place a
+    deleted conversation's links are, and a rebuilt or half-read index must not drop them."""
     import tracker_index
     states = tracker_index.Index(shared_path(tracker_index.FILE), False, log).open()
     if states is None:
@@ -5620,7 +5654,7 @@ def links_export(old_file):
             excluded.update(ids)
         else:
             allowed.update(dict.fromkeys(ids, host))
-    out = {sid: e for sid, e in old.items() if sid not in excluded}
+    out = dict(old)
     for sid, e in tracker_index.entries(states).items():
         if sid in allowed and sid not in excluded:
             out[sid] = dict(e, host="wsl") if allowed[sid] == "wsl" else e

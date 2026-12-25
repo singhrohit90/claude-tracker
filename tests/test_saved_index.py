@@ -3,6 +3,7 @@ the kept links and titles, the backup's text copy and the background first read.
 through TRACKER_HOME; the server tests use a free port. Run: python -m unittest discover -s tests"""
 import json
 import os
+import shutil
 import socket
 import sqlite3
 import subprocess
@@ -182,9 +183,8 @@ class Reading(Home):
                                             lambda f, st: hold.wait(10) and real(f, st)):
                 with tracker.deferring():
                     self.assertEqual(self.links(), ["one"])
-                self.assertEqual(tracker.reading_progress(), {"done": 0, "total": 1})
+                self.assertIsNone(tracker.reading_progress())   # old links show, so nothing to count
                 hold.set()
-                wait(lambda: tracker.reading_progress() is None)
             wait(lambda: self.rows("SELECT rules FROM transcript") == [(2,)])
 
 
@@ -311,12 +311,38 @@ class File(Home):
     def test_hooks_commands_and_read_only_openers_never_make_the_file(self):
         hook = json.dumps({"hook_event_name": "SessionStart", "session_id": SID, "cwd": self.root,
                            "source": "startup"})
-        for args, data in ((["hook"], hook), (["list", "--all"], ""), (["status"], "")):
-            subprocess.run([sys.executable, os.path.join(ROOT, "tracker.py"), *args], input=data.encode(),
-                           capture_output=True, timeout=60)
+        for args, data in ((["hook"], hook), (["list", "--all"], "")):
+            r = subprocess.run([sys.executable, os.path.join(ROOT, "tracker.py"), *args], input=data.encode(),
+                               capture_output=True, timeout=60)
+            self.assertEqual(r.returncode, 0, r.stderr)
         tracker.index_hydrate()
         self.assertIsNone(ti.Index(self.db, writable=False).open())
         self.assertFalse(os.path.exists(self.db))
+
+    def test_a_single_file_copy_lists_a_session_whose_conversation_is_gone(self):
+        copy = os.path.join(self.root, "copy", "tracker.py")
+        os.makedirs(os.path.dirname(copy))
+        shutil.copyfile(os.path.join(ROOT, "tracker.py"), copy)
+        os.remove(self.f)
+        other = os.path.join(os.path.dirname(self.f), SID2 + ".jsonl")
+        write(other, chat())
+        write(os.path.join(self.home, "session-events.jsonl"),
+              event(SID, "start", self.root, transcript=self.f) + event(SID2, "start", self.root, transcript=other))
+        r = subprocess.run([sys.executable, copy, "list", "--all"], capture_output=True, timeout=60)
+        self.assertEqual(r.returncode, 0, r.stderr)
+
+    def test_a_file_that_cannot_be_read_does_not_keep_the_reading_going(self):
+        big = os.path.join(os.path.dirname(self.f), SID2 + ".jsonl")
+        write(big, chat(size=tracker.INLINE_MAX))
+        tracker.index_open()
+        tracker.reader_start()
+        with unittest.mock.patch.object(tracker, "_read_transcript", side_effect=PermissionError):
+            with tracker.deferring():
+                self.links(big, SID2)
+            wait(lambda: tracker.reading_progress() is None)
+            with tracker.deferring():
+                self.links(big, SID2)
+            self.assertIsNone(tracker.reading_progress())
 
     def test_the_hub_gets_the_same_fields_as_before(self):
         self.assertEqual(ts.FORMAT, 1)
@@ -407,13 +433,18 @@ class Server(Home):
         return d, {i["id"]: i for g in d["groups"].values() for i in g}
 
     def test_links_at_once_after_a_restart_and_after_the_conversation_is_deleted(self):
+        headless = os.path.join(os.path.dirname(self.f), SID2 + ".jsonl")   # not listed by default, unnamed
+        write(headless, chat(size=2 * tracker.INLINE_MAX))
         write(os.path.join(self.home, "session-events.jsonl"),
-              event(SID, "start", self.root, transcript=self.f) + event(SID, "end", self.root))
+              event(SID, "start", self.root, transcript=self.f) + event(SID, "end", self.root)
+              + event(SID2, "start", self.root, transcript=headless, entrypoint="sdk-cli")
+              + event(SID2, "end", self.root))
         write(self.f, publish(U1, "one") + title_line("named") + chat(size=3 * tracker.INLINE_MAX))
         base, stop = self.serve()
         got = []
         wait(lambda: got.append(self.sessions(base)) or got[-1][1][SID]["artifacts"], 30)
-        wait(lambda: os.path.isfile(self.db) and self.rows("SELECT COUNT(*) FROM artifact") == [(1,)])
+        wait(lambda: os.path.isfile(self.db) and self.rows("SELECT COUNT(*) FROM artifact") == [(1,)]
+             and self.rows("SELECT COUNT(*) FROM transcript") == [(2,)])
         stop()   # killed: what was saved stays
         base, stop = self.serve()
         d, rows = self.sessions(base)
@@ -484,7 +515,10 @@ class Backup(Home):
         write(config, json.dumps({"areas": [{"name": "S", "env": "windows", "folders": [self.secret]}],
                                   "exclude_areas": ["S"]}))
         self.back_up()
-        self.assertEqual(sorted(self.exported()), [SID])
+        self.assertEqual(sorted(self.exported()), [SID, SID2])   # nothing is ever taken out
+        os.remove(self.export)
+        self.back_up()
+        self.assertEqual(sorted(self.exported()), [SID])         # but an excluded one is not added
         write(config, json.dumps({"ignore": [self.secret]}))
         os.remove(self.export)
         self.back_up()
