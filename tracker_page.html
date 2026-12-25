@@ -188,6 +188,8 @@ border-right:0;border-bottom:1px solid var(--line);flex-flow:row wrap;gap:8px 24
    position goes in a height block: the tests' width readers skip these blocks. */
 @media (max-height:799px){#side .foot2{position:static}}
 #ver{font-size:11px;line-height:16px;color:var(--muted);max-width:100%;overflow-wrap:anywhere}
+/* a short window: the footer scrolls with the sidebar, the version stays at its bottom */
+@media (min-width:1236px) and (max-height:799px){#ver{position:sticky;bottom:-12px;align-self:stretch;background:var(--card);padding:2px 0 4px}}
 </style></head><body>
 <div id="shell">
 <nav id="side" aria-label="Filters">
@@ -886,15 +888,19 @@ $("#backup").onclick=async()=>{const btn=$("#backup");btn.disabled=true;btn.text
 function hubHost(x){return typeof x.host==="string"&&x.host?x.host:"(unnamed hub)"}
 // Shown once under the lines when a hub is not reachable: a stored name can keep resolving to an old address.
 const OLD_ADDRESS_HINT="Name may point to an old address: check the hub IP or use a new code.";
-// A time on a hub line: the clock, with the date when it is not today. The same text in tracker_page.html and
-// tracker_all.html (a test compares them).
-function hubTime(iso){const d=new Date(typeof iso==="string"&&iso?iso:NaN);if(isNaN(d))return"unknown";const t=d.toLocaleTimeString([],{hour:"2-digit",minute:"2-digit"});
- return d.toDateString()===new Date().toDateString()?t:d.toLocaleDateString([],{day:"numeric",month:"short"})+" "+t}
+// A time on a hub line: the clock, with the date when it is not today, in this machine's Region (ZONE) like the
+// page's other times; tracker_all.html uses the browser's zone.
+function hubTime(iso){const d=new Date(typeof iso==="string"&&iso?iso:NaN);if(isNaN(d))return"unknown";
+ const day=x=>x.toLocaleDateString("en-CA",{timeZone:ZONE}),t=d.toLocaleTimeString([],{hour:"2-digit",minute:"2-digit",timeZone:ZONE});
+ return day(d)===day(new Date())?t:d.toLocaleDateString([],{day:"numeric",month:"short",timeZone:ZONE})+" "+t}
 // What a hub says of one machine: a silent one, how many sessions and from when; after a gap, what it brought.
+// The same text in tracker_page.html and tracker_all.html (a test compares them).
 function hubSeen(silent,back,sessions,contact){
  if(silent)return typeof sessions==="number"?sessions+(sessions===1?" session":" sessions")+" as of "+hubTime(contact)+" · changes since then unknown":"";
  if(!back||typeof back!=="object")return"";const n=Number(back.new)||0,c=Number(back.changed)||0,r=Number(back.removed)||0;
- return"back "+hubTime(back.at)+" · "+(n+c+r?"brought "+n+" new, "+c+" changed, "+r+" removed":"nothing changed")}
+ const w=Number(back.wsl)||0;   // WSL rows the sender has not listed again: not known to be removed
+ return"back "+hubTime(back.at)+" · "+(n+c+r?"brought "+n+" new, "+c+" changed, "+r+" removed":w?"nothing else changed":"nothing changed")+
+  (w?" · "+w+(w===1?" WSL session":" WSL sessions")+" not listed":"")}
 // The counts of one hub_status line, the one text both the sidebar and Settings show; "" without counts (an older
 // server, or nothing sent yet). After a failed send: what the hub still has right and what waits.
 function sendText(h){const w=h.waiting,s=h.sent,num=v=>Number(v)||0;
@@ -904,8 +910,7 @@ function sendText(h){const w=h.waiting,s=h.sent,num=v=>Number(v)||0;
 function hubLine(h){if(!h||typeof h!=="object")return null;let p,err=false;const counts=sendText(h);
  if(h.token===false)p="no token";else if(h.error){p=counts||String(h.error);err=true}else if(counts)p=counts;else if(h.last_ok)p="last contact "+ago(h.last_ok);else p="no contact yet";
  const t=hubHost(h)+": "+p,e=el("div","hubline"+(counts?" chk":"")+(err?" err":""),t);e.title=t+(h.last_ok?"\nLast contact: "+full(h.last_ok):"");return e}
-// A Sync now result replaces the status lines for SYNC_SHOW ms (one line per hub either way, so the footer keeps
-// its height); renders and held refreshes in that time keep it.
+// A Sync now result replaces the status lines for SYNC_SHOW ms; renders and held refreshes in that time keep it.
 const SYNC_SHOW=10000;let syncRes=null,syncT;
 // The same hold for a Check connection result. The newest of the two results is the one shown.
 const CHECK_SHOW=10000;let checkRes=null,checkT;
@@ -930,8 +935,8 @@ function showHubs(){showHub();const l=data&&Array.isArray(data.hubs)?data.hubs:[
  const shown=(Array.isArray(checkRes)?checkRes.map(checkLine):Array.isArray(syncRes)?syncRes.map(resLine):l.map(hubLine)).filter(Boolean);
  s.replaceChildren(...shown);
  hint.hidden=!shown.some(e=>e.textContent.includes(": not reachable"));hint.textContent=hint.hidden?"":OLD_ADDRESS_HINT}
-// Redraw when Check lines come or go: they wrap, so the footer's height changes and can move buttons and rows under
-// the pointer. Same rule as show(): a move holds back the next click.
+// Redraw when hub lines change outside a render: they can wrap, so the footer's height changes and can move buttons
+// and rows under the pointer. Same rule as show(): a move holds back the next click.
 function footRedraw(){const was=onScreen(),o=over();showHubs();if(onScreen()!==was){movedAt=Date.now();if(o)needMove=true}}
 // Sync now, in the sidebar and beside Leave hub in Settings: the only place the page sends /api/sync (no timer, load
 // path or retry does). `syncing` is kept here, not on a button: the Settings panel is rebuilt while a send runs.
@@ -941,7 +946,7 @@ async function syncNow(inPanel){const btn=$("#sync"),chk=$("#check");if(syncing|
  try{const r=await fetch("/api/sync",{method:"POST",headers:{"X-Tracker-Token":TOKEN}});
   let j=await r.json().catch(()=>({}));if(!j||typeof j!=="object")j={};
   if(r.status===200&&Array.isArray(j.hubs)&&j.hubs.length){syncRes=j.hubs;clearTimeout(syncT);checkRes=null;clearTimeout(checkT);
-   syncT=setTimeout(()=>{syncRes=null;showHubs()},SYNC_SHOW);footRedraw();if(inPanel)saySent(j.hubs)}
+   syncT=setTimeout(()=>{syncRes=null;footRedraw()},SYNC_SHOW);footRedraw();if(inPanel)saySent(j.hubs)}
   else toast(r.status===403?"Not synced. Server was restarted: reload this page first":j.message?String(j.message):"error "+r.status)}
  catch(e){toast("Page server not reachable")}syncing=false;btn.disabled=chk.disabled=false;btn.textContent="Sync now";
  load(true);renderSetup();loadSetup()}
@@ -972,7 +977,7 @@ async function load(auto){if(stopped)return;const my=++loadSeq;try{const r=await
  if(notifyFix&&my<=notifyFix[0]&&sObj(d))d.notify=JSON.parse(JSON.stringify(notifyFix[1]));loadFails=0;clearTimeout(retry);
  if(my<newestSeq){if(!auto&&pending)show();return}newestSeq=my;$("#banner").classList.remove("show");   // an older reply never replaces a newer one
  if(reloadFor(d.run))return;
- if(auto&&data&&holding()){readingSoon(d);pending=d;later();for(const id in leaving)fresh.add(id);data.backup=d.backup;showBackup();data.hub=d.hub;data.hubs=d.hubs;showHubs();takeDiff(d);takeStatus(d);patch();pill();return}
+ if(auto&&data&&holding()){readingSoon(d);pending=d;later();for(const id in leaving)fresh.add(id);data.backup=d.backup;showBackup();data.hub=d.hub;data.hubs=d.hubs;footRedraw();takeDiff(d);takeStatus(d);patch();pill();return}
  readingSoon(d);pending=null;apply(d);render();pill();if(restoredY){scrollTo(0,restoredY);restoredY=0}}
  catch(e){if(my<newestSeq)return;clearTimeout(retry);if(++loadFails<2){retry=setTimeout(()=>load(true),1000);return}
   const b=$("#banner");b.title=String(e&&e.message||e);

@@ -1191,7 +1191,21 @@ class ServeLifecycle(InProc):
         self.assertEqual(calls, [(tracker_web.PUSH, None, 7)])
         self.assertEqual(self.order, self.expected("bind", "serve", "notifier-end", "push-join", "save", "restart"))
 
-    def gated_hub_serve(self, open_after):
+    def saved_after(self, restart):
+        hub, _ = self.gated_hub_serve(0.3, restart)
+        for th_ in self.push_threads:
+            th_.join(5)
+        tracker.index_open()
+        self.addCleanup(tracker.index_close)
+        return tracker._store.sent_load(tp._record_key(hub.url, TOKEN5))
+
+    def test_a_send_in_flight_at_stop_is_saved(self):
+        self.assertTrue(self.saved_after(False))
+
+    def test_a_send_in_flight_at_restart_is_saved(self):
+        self.assertTrue(self.saved_after(True))
+
+    def gated_hub_serve(self, open_after, restart=True):
         """A real pusher and post to a gated fake hub; serve_forever returns once the start push has arrived."""
         self.events(start("wp-s", 0, cwd=self.proj_p), end("wp-s", 5))
         hub = self.hub(TOKEN5, gate=threading.Event())
@@ -1205,13 +1219,14 @@ class ServeLifecycle(InProc):
                 timer = threading.Timer(open_after, hub.gate.set)
                 self.addCleanup(timer.cancel)
                 timer.start()
-            stub.restart = True
+            self.push_threads = [x for x in threading.enumerate() if x.name.startswith("tracker-push")]
+            stub.restart = restart
             times["served"] = time.perf_counter()
 
-        def restart():
+        def restarted():
             times["restart"] = time.perf_counter()
             return True
-        with unittest.mock.patch.object(tracker_web, "restart_self", restart):
+        with unittest.mock.patch.object(tracker_web, "restart_self", restarted):
             self.assertEqual(self.run_serve(serve), 0)
         return hub, times
 

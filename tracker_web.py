@@ -2211,11 +2211,13 @@ class Handler(BaseHTTPRequestHandler):
         if url is None:
             return 400, {"ok": False, "message": SETUP_BAD_ADDRESS}
         host = t.hub_host(url)
+        token = next((h["token"] for h in t.hub_list() if h["url"] == url), None)
         removed, problem = t.hub_unstore(url)
         if problem:   # a problem is a failure even when removed is True
             return 400, {"ok": False, "message": problem}
         if not removed:
             return 400, {"ok": False, "message": SETUP_NOT_SENDING.format(host=host)}
+        tp.forget(PUSH, url, token)
         t.log(f"hub: left {host} from the page")
         return 200, {"ok": True, "message": SETUP_LEFT.format(host=host)}
 
@@ -3393,27 +3395,36 @@ def _serve(args):
         stop.set()
         server.server_close()
         t.reader_stop()
-        t.index_close()
         if HUB_ON:   # on every way out, and before restart_self: the new server reads the store at its start
             try:
                 _hub_close()
                 HUB.flush()
             except Exception as e:
                 t.log(f"page server: hub store not saved: {e!r}")
+        if not getattr(server, "restart", False):   # Stop: a send in flight ends and is saved before the index closes
+            _join_sends(run, push_state, "page server")
+            t.index_close()
     if getattr(server, "restart", False):
         try:
             if watcher:
                 watcher.join(NOTIFY_JOIN)   # let a look (and a toast) in progress finish before its state is saved
-            try:   # also with no push thread: Sync now sends may be in flight; bounded by PUSH_JOIN; nothing of the
-                with _pusher_lock:   # stop is set: no thread can start now; the one that did (at start or by Join hub)
-                    pusher = run["thread"]   # is the one joined
-                tp.join(push_state, pusher, tp.PUSH_JOIN)   # push state is handed over (the new run pushes in full)
-            except Exception as e:
-                t.log(f"page server restart: push sends not joined: {e!r}")
+            _join_sends(run, push_state, "page server restart")
+            t.index_close()   # after the join, so what a send in flight got is saved; before restart_self
             save_sent(state)
         finally:
             restart_self()
     return 0
+
+
+def _join_sends(run, push_state, who):
+    """Wait, at most PUSH_JOIN s, for this run's push thread and every send in flight; stop must be set. Also with no
+    push thread: Sync now sends may be in flight. Never raises."""
+    try:
+        with _pusher_lock:   # stop is set: no thread can start now; the one that did (at start or by Join hub)
+            pusher = run["thread"]   # is the one joined
+        tp.join(push_state, pusher, tp.PUSH_JOIN)
+    except Exception as e:
+        t.log(f"{who}: push sends not joined: {e!r}")
 
 
 def page():

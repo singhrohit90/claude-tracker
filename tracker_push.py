@@ -373,6 +373,7 @@ class HubEntry:
         self.record = None       # what this hub last accepted: {"at", "count", "sessions": row_prints}
         self.record_key = None   # the pairing's key in the saved index (never the URL or the token)
         self.loaded = False      # record was read from the saved index, or there is none to read
+        self.dropped = False     # the pairing is gone: a send still running saves no record
 
 
 class PushState:
@@ -394,8 +395,10 @@ class PushState:
     def prune(self, urls):
         keep = set(urls)
         with self.lock:
-            for url in [u for u in self.hubs if u not in keep]:
-                del self.hubs[url]
+            gone = [(url, self.hubs.pop(url)) for url in [u for u in self.hubs if u not in keep]]
+        for url, e in gone:
+            e.dropped = True
+            _drop_record(url, e.token)
 
     def _track(self, threads):
         """Start threads and add them to inflight, dropping the ones that have ended, in one step under lock (an
@@ -409,10 +412,28 @@ class PushState:
 _BUILD_FAILED = "snapshot failed, see tracker.log"
 
 
-def _adopt(entry, token):
+def _drop_record(url, token):
+    """Forget the saved counts of a pairing that is gone."""
+    store = getattr(t, "_store", None)
+    if store is not None and token:
+        store.sent_save(_record_key(url, token), None)
+
+
+def forget(state, url, token):
+    """Leave hub: drop what is held and saved for this pairing, also when no send of this run knows the hub."""
+    with state.lock:
+        e = state.hubs.pop(url, None)
+    if e is not None:
+        e.dropped = True
+        _drop_record(url, e.token)
+    _drop_record(url, token)
+
+
+def _adopt(entry, url, token):
     """A changed token is a new registration at that hub: forget what it accepted, so the next send is a full push.
     Runs only in the thread holding entry.send_lock, so an old-token send still in flight cannot overwrite it."""
     if entry.token != token:
+        _drop_record(url, entry.token)
         entry.accepted = entry.contact = entry.refused_at = entry.error = entry.logged = None
         entry.unconfirmed, entry.current, entry.record, entry.record_key, entry.loaded = False, None, None, None, False
         entry.token = token
@@ -541,12 +562,15 @@ def _keep(entry, record):
     entry.record, entry.loaded = record, True
     store = getattr(t, "_store", None)
     if store is not None and entry.record_key is not None:
-        store.sent_save(entry.record_key, record)
+        if not entry.dropped:
+            store.sent_save(entry.record_key, record)
+        if entry.dropped:   # the hub was left while this send ran, or between the two lines above
+            store.sent_save(entry.record_key, None)
 
 
 def _prepare(entry, hub, doc, digest):
     """Before a send, under the send lock: (doc, digest) as this hub gets them, and what the counts need."""
-    _adopt(entry, hub["token"])
+    _adopt(entry, hub["url"], hub["token"])
     try:   # counting must never stop a send
         _load_record(entry, hub["url"])
         entry.current = row_prints(doc.get("rows"))
@@ -599,7 +623,7 @@ def _build_problem(state, tokened, problem):
         entry = state.entry(h["url"], h["token"])
         if entry.send_lock.acquire(blocking=False):
             try:
-                _adopt(entry, h["token"])
+                _adopt(entry, h["url"], h["token"])
                 entry.error = problem
                 entry._problem = True
                 _log_once(entry, h["host"], problem, "")

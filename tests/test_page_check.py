@@ -473,6 +473,18 @@ return out;
                              "overShown": [True, True], "overEnded": [True, True],
                              "sameShown": [0, False], "sameEnded": [0, False]})
 
+    def test_moved_rows_guard_when_a_sync_result_ends_or_a_held_refresh_changes_the_lines(self):
+        r = self.check(r"""
+let n = 0; const now = Date.now(), out = {};
+onScreen = () => "pos" + n++;
+over = () => true;
+await syncClick(); movedAt = 0; needMove = false; fire(10000); out.syncEnded = [movedAt === now, needMove];
+route("/api/sessions", () => Promise.resolve(answer(200, S)));
+holding = () => true; movedAt = 0; needMove = false; await load(true); out.held = [movedAt === now, needMove];
+return out;
+""")
+        self.assertEqual(r, {"syncEnded": [True, True], "held": [True, True]})
+
     def test_400_toasts_message(self):
         r = self.check(r"""
 await click(answer(400, { ok: false, message: "no hubs configured", hubs: [] }));

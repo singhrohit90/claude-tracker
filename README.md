@@ -1033,8 +1033,8 @@ what waits, against the last list it accepted:
   has and never adds a second copy.
 - The counts survive a restart of the page server (they are kept in [the saved index](#the-saved-index)), and start
   again after **Leave hub** and a new join: everything is waiting.
-- WSL sessions count as removed after a restart until the page reads them again (WSL box ticked), as the list then
-  does not hold them.
+- WSL sessions count as removed in this line after a restart until the page reads them again (WSL box ticked), as the
+  list then does not hold them. The hub does not call them removed (below).
 - `list too large to send`: the list is over the 2 MB a hub takes (about 2000 sessions), so nothing is sent.
 
 **Check connection**, next to Sync now, tests each hub and its token at once. It sends a heartbeat to every hub with a
@@ -1329,7 +1329,12 @@ out as on the main page and starts with **All machines**.
 - When a machine is heard again after 10 minutes or more, it says `back 10:54 · brought 2 new, 1 changed, 0 removed`
   (the first list after the gap against the one before it), or `back 10:54 · nothing changed`, until its next such gap.
   A hub that was itself off that long says this of every machine. Both lines are also under Settings > Hubs >
-  Machines, and use your browser's time zone.
+  Machines, where times are in this machine's Region like the page's other times; **All machines** uses your browser's
+  time zone.
+- `nothing else changed · 3 WSL sessions not listed`: the list that came back holds no WSL sessions, as happens when
+  the sender restarted and its page has not read WSL yet. They are not counted as removed; once a list holds WSL
+  sessions again they are compared with those from before. The hub cannot tell this from WSL being switched off, so
+  the words then stay.
 - The page is read-only: nothing on it runs anything on any machine. The one button that hands over a command is Copy
   resume. Its button shows the machine to run it on, `⧉ home desktop`, and its tooltip starts
   `Copy resume (home desktop)`. A sent text that is not a resume command as the tracker writes it gets no button, and shows `not copyable`.

@@ -1065,15 +1065,56 @@ class _Record:
         self.back = None
 
 
-def _back(at, old, new, check_in=False):
+def _split(doc):
+    """(row_prints of the doc's other rows, row_prints of its WSL rows)."""
+    rows = doc.get("rows")
+    rows = [r for r in rows if isinstance(r, dict)] if isinstance(rows, list) else []
+    return (tp.row_prints([r for r in rows if r.get("host") != "wsl"]),
+            tp.row_prints([r for r in rows if r.get("host") == "wsl"]))
+
+
+def _join_prints(a, b):
+    """Two row_prints as one."""
+    return {sid: ",".join(sorted(x for x in (a.get(sid), b.get(sid)) if x)) for sid in a.keys() | b.keys()}
+
+
+def _back(at, old, new, prior=None, check_in=False):
     """_Record.back for a machine heard again at `at`: the session rows of its doc new against those of old. None
-    when they cannot be counted: a count must never refuse a push."""
+    when they cannot be counted: a count must never refuse a push.
+
+    A doc with no WSL rows may only mean that the sender has not read WSL (its page not opened since it restarted),
+    so those rows are not counted as removed: their prints are kept in "wsl" (from old, else from prior, the back
+    before this one) and counted when a list holds WSL rows again (_wsl_back)."""
     try:
-        n = tp.count_changes(tp.row_prints(old.get("rows")), tp.row_prints(new.get("rows")))
+        (was, was_wsl), (now, now_wsl) = _split(old), _split(new)
+        was_wsl = was_wsl or (prior or {}).get("wsl") or {}
+        unread = {} if now_wsl else was_wsl
+        if now_wsl:
+            was, now = _join_prints(was, was_wsl), _join_prints(now, now_wsl)
+        n = tp.count_changes(was, now)
     except Exception as e:
         t.log(f"hub: counts: {e!r}")
         return None
-    return {"at": at, "new": n["new"], "changed": n["changed"], "removed": n["removed"], "check_in": check_in}
+    back = {"at": at, "new": n["new"], "changed": n["changed"], "removed": n["removed"], "check_in": check_in}
+    if unread:
+        back["wsl"] = unread
+    return back
+
+
+def _wsl_back(back, new):
+    """back with the WSL rows it waits for counted against those of the doc new, once new holds any."""
+    try:
+        rows = _split(new)[1]
+        if not rows:
+            return back
+        n = tp.count_changes(back["wsl"], rows)
+    except Exception as e:
+        t.log(f"hub: counts: {e!r}")
+        return back
+    out = {k: v for k, v in back.items() if k != "wsl"}
+    for k in ("new", "changed", "removed"):
+        out[k] += n[k]
+    return out
 
 
 def _stored_back(v):
@@ -1081,15 +1122,27 @@ def _stored_back(v):
     try:
         if not all(type(v[k]) is int and v[k] >= 0 for k in ("new", "changed", "removed")):
             return None
-        return {"at": _epoch(v["at"]), "new": v["new"], "changed": v["changed"], "removed": v["removed"],
+        back = {"at": _epoch(v["at"]), "new": v["new"], "changed": v["changed"], "removed": v["removed"],
                 "check_in": v.get("check_in") is True}
+        wsl = v.get("wsl")
+        if isinstance(wsl, dict) and wsl and all(isinstance(x, str) for x in wsl.values()):
+            back["wsl"] = wsl
+        return back
     except (TypeError, KeyError, ValueError, AttributeError):
         return None
 
 
 def _back_out(back):
-    """_Record.back as the pages get it."""
-    return {"at": tp.utc_iso(back["at"]), "new": back["new"], "changed": back["changed"], "removed": back["removed"]}
+    """_Record.back as the pages get it; "wsl": how many WSL rows are not in the list, only when there are some."""
+    out = {"at": tp.utc_iso(back["at"]), "new": back["new"], "changed": back["changed"], "removed": back["removed"]}
+    if back.get("wsl"):
+        out["wsl"] = sum(len(v.split(",")) for v in back["wsl"].values())
+    return out
+
+
+def _back_stored(back):
+    """_Record.back as the store file holds it."""
+    return dict(back, at=tp.utc_iso(back["at"]))
 
 
 def _str_or_empty(v):
@@ -1171,7 +1224,7 @@ class Hub:
         parts = []
         for mid, r in self._records.items():
             back = "" if r.back is None else \
-                f', "back": {json.dumps(dict(_back_out(r.back), check_in=r.back["check_in"]))}'
+                f', "back": {json.dumps(_back_stored(r.back))}'
             parts.append(f'{json.dumps(mid, ensure_ascii=False)}: {{"doc": {r.text}, "hash": {json.dumps(r.hash)}, '
                          f'"received": {json.dumps(tp.utc_iso(r.received))}, '
                          f'"contact": {json.dumps(tp.utc_iso(r.contact))}{back}}}')
@@ -1336,9 +1389,11 @@ class Hub:
         if old is not None:
             back = old.back
             if now - old.contact >= STALE_AFTER:
-                back = _back(now, old.doc, body)
+                back = _back(now, old.doc, body, back)
             elif back and back["check_in"] and now - back["at"] <= BACK_SETTLE:   # Check connection checked in first
-                back = _back(back["at"], old.doc, body)
+                back = _back(back["at"], old.doc, body, back)
+            elif back and back.get("wsl"):   # the sender reads WSL again, at any later time
+                back = _wsl_back(back, body)
             self._records[mid].back = back
         self._write_store(now)
         return _ok()
@@ -1357,7 +1412,7 @@ class Hub:
             return _send_full()
         gap = now - record.contact >= STALE_AFTER
         if gap:
-            record.back = _back(now, record.doc, record.doc, True)
+            record.back = _back(now, record.doc, record.doc, record.back, True)
         record.contact = now
         if gap or self._written is None or now - self._written >= CONTACT_WRITE_EVERY:
             self._write_store(now)

@@ -801,6 +801,7 @@ class PushHolder(JoinCase):
             rec.append({"thread": threading.current_thread(), "stop": args[0]})
             time.sleep(1.5)
         self.patch(tp, "pusher", slow)
+        self.patch(tp, "PUSH_JOIN", 0.1)   # Stop waits this long for a send; this one outlasts it
         self.assertEqual(self.run_serve(), 0)
         self.assertEqual(len(rec), 1)
         seen = {}
@@ -1192,6 +1193,19 @@ BAD_BODIES = (b"", b"{", b"[]", b"[" * 5000)
 
 
 class Leave(JoinCase):
+    def test_leaving_drops_the_saved_counts(self):
+        """Also after a restart, when no send of this run knows the hub."""
+        self.recorder()
+        self.probe_ok()
+        self.server()
+        self.assertEqual(self.post("/api/hub/join", {"address": "office-laptop:47999"})[0], 200)
+        name = tp._record_key(U, tracker.hub_tokens()[U])
+        tracker.index_open()
+        self.addCleanup(tracker.index_close)
+        tracker._store.sent_save(name, {"at": 1.0, "count": 1, "sessions": {"s": "x"}})
+        self.assertEqual(self.post("/api/hub/leave", {"address": U})[0], 200)
+        self.assertIsNone(tracker._store.sent_load(name))
+
     def test_leave_route(self):
         self.recorder()
         self.probe_ok()

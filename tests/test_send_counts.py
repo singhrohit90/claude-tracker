@@ -195,7 +195,48 @@ class HubSide(Pair):
         self.assertEqual(self.hub.view(now=hub_now)[0]["last_contact"], tp.utc_iso(hub_now))
 
 
+    def test_wsl_not_read_since_a_sender_restart_is_not_removed_and_is_counted_when_it_returns(self):
+        linux = row(id="w1", name="linux", host="wsl")
+        self.rows.append(linux)
+        self.tick()
+        self.rows.pop()   # tracker_web._push_snap: none kept after a restart until the page reads WSL
+        self.restart_sender()
+        self.tick(after=700)
+        at = tp.utc_iso(self.now)
+        want = {"at": at, "new": 0, "changed": 0, "removed": 0, "wsl": 1}
+        self.assertEqual(self.block()["back"], want)
+        self.hub = th.Hub()   # the hub restarts: what it waits for is on its disk
+        self.hub.load()
+        self.assertEqual(self.block()["back"], want)
+        self.tick(after=th.STALE_AFTER)   # a second gap, WSL still not read
+        at = tp.utc_iso(self.now)
+        self.assertEqual(self.block()["back"], dict(want, at=at))
+        self.rows += [dict(linux, name="linux renamed"), row(id="w2", name="linux two", host="wsl")]
+        self.tick(after=th.BACK_SETTLE + 1)   # the page is opened later
+        self.assertEqual(self.block()["back"], {"at": at, "new": 1, "changed": 1, "removed": 0})
+
+
 class SenderSide(Pair):
+    def saved_rows(self):
+        db = sqlite3.connect(tracker.shared_path(tracker_index.FILE))
+        try:
+            return db.execute("SELECT COUNT(*) FROM sent").fetchone()[0]
+        finally:
+            db.close()
+
+    def test_a_dropped_hub_leaves_no_saved_counts(self):
+        self.tick()
+        self.assertEqual(self.saved_rows(), 1)
+        tp.push_once(self.state, self.document, [], lambda: self.now, self.send)
+        self.assertEqual(self.saved_rows(), 0)
+
+    def test_a_new_token_drops_the_old_token_s_counts(self):
+        self.tick()
+        self.token = "another-token"
+        self.hub_up = False
+        self.tick()
+        self.assertEqual(self.saved_rows(), 0)
+
     def test_sync_now_records_what_the_hub_accepted(self):
         tp.sync_now(self.state, self.document, self.hubs(), clock=lambda: self.now, send=self.send)
         self.assertEqual(self.status()["sent"], {"count": 3, "at": tp.utc_iso(self.now)})
@@ -493,12 +534,32 @@ return hubLines()[0].text;
 """)
         self.assertEqual(r, "office-laptop: last contact 2 min ago")
 
+    def test_wsl_sessions_not_listed_are_said(self):
+        r = run_page(r"""
+const at = "2020-03-04T10:42:00+00:00";
+return [hubSeen(false, { at, new: 0, changed: 0, removed: 0, wsl: 2 }),
+  hubSeen(false, { at, new: 1, changed: 0, removed: 0, wsl: 1 })];
+""")
+        self.assertRegex(r[0], r" · nothing else changed · 2 WSL sessions not listed$")
+        self.assertRegex(r[1], r" · brought 1 new, 0 changed, 0 removed · 1 WSL session not listed$")
+
+    def test_the_main_page_tells_hub_times_in_the_region_zone(self):
+        r = run_page(r"""
+const at = "2020-03-04T10:42:00+00:00", out = [];
+for (const z of ["Pacific/Kiritimati", "Pacific/Honolulu"]) { setRegion(z); const d = new Date(at);
+  out.push([hubTime(at), d.toLocaleDateString([], { day: "numeric", month: "short", timeZone: z }) + " " +
+    d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", timeZone: z })]); }
+return out;
+""")
+        for got, want in r:
+            self.assertEqual(got, want)
+
     def test_the_hub_lines_and_one_copy_of_their_words(self):
         def shared(name):
             with open(os.path.join(ROOT, name), encoding="utf-8") as f:
                 text = f.read()
-            start = text.index("// A time on a hub line:")
-            return text[start:text.index('new, "+c+" changed, "+r+" removed":"nothing changed")}', start)]
+            start = text.index("// What a hub says of one machine:")
+            return text[start:text.index('" not listed":"")}', start)]
         self.assertEqual(shared("tracker_page.html"), shared("tracker_all.html"))
         r = run_page(r"""
 const at = "2020-03-04T10:42:00+00:00";
