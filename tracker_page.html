@@ -1032,7 +1032,7 @@ async function loadSetup(){if(!setupOpen||stopped||setSec!=="hubs")return;clearT
 // last contact or error), the list is read at once.
 let hubsSeen=null;
 function followHubs(){const now=JSON.stringify((Array.isArray(setupData.hubs)?setupData.hubs:[]).map(e=>sObj(e)?[e.address,e.state,e.last_ok,e.error]:null)),
-  was=hubsSeen;hubsSeen=now;if(was!==null&&was!==now)load(true)}
+  was=hubsSeen;hubsSeen=now;if(was!==now&&(was!==null||now!=="[]"))load(true)}
 // a join code made here stays on screen only while the hub still lists it (not used, cancelled or expired)
 function dropMade(){if(!joinMade)return;const cs=Array.isArray(setupData.codes)?setupData.codes:[];
  if(!cs.some(c=>sObj(c)&&c.ref===joinMade.ref))joinMade=null}
@@ -1138,7 +1138,8 @@ function renderSetup(){if(!setupOpen)return;keepInputs();const p=$("#setup");p.r
  // Only for a hub already joined: while waiting, a join code may still be on its way.
  if(Array.isArray(d.hubs)&&d.hubs.some(e=>sObj(e)&&typeof e.address==="string"&&e.state==="sending"&&e.error==="not reachable"))
   p.append(sl(OLD_ADDRESS_HINT));
- p.append(sb(sbtn("Close",closeSettings)));restoreFocus()}
+ p.append(sb(sbtn("Close",closeSettings)));restoreFocus();
+ if(data)footRedraw()}   // the sidebar's "n min ago" is worked out at the same moment as this panel's
 // Sync now beside Leave hub: the sidebar's own action, so it sends to every hub.
 function syncBtn(address){const b=skey(sbtn(syncing?"Syncing…":"Sync now",()=>syncNow(true)),"sync:"+address);
  b.title="Send this machine's sessions to every hub now";b.disabled=syncing||!!$("#sync").disabled;return b}

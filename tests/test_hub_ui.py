@@ -71,6 +71,35 @@ return { beside: nm.indexOf("Sync now") - nm.indexOf("Leave hub"), before, busy,
 
 
 @unittest.skipUnless(__import__("shutil").which("node"), "node not installed")
+class SidebarAndSettingsAgree(unittest.TestCase):
+    """One hub, one moment, one age: the sidebar line and the Settings line."""
+
+    def test_a_sidebar_line_drawn_earlier_is_redrawn_with_the_settings_line(self):
+        r = ps.run_page(SENDER + r"""
+hubsNow = [1]; lastOk = ago_iso(100);
+const real = Date.now; Date.now = () => real() - 30000;   // the sidebar was drawn 30 s ago, at an age of 70 s
+showSnap(snapOf({ hubs: [{ host: "office-laptop", last_ok: lastOk, error: null, token: true }] }));
+const drawn = side().lines; Date.now = real;
+await openScreen(setupOf({}, [entry()]));
+return { drawn, side: side().lines, panel: screen() };
+""")
+        self.assertEqual(r["drawn"], ["office-laptop: last contact just now"])
+        self.assertIn("Sending to office-laptop, last contact 2 min ago", r["panel"])
+        self.assertEqual(r["side"], ["office-laptop: last contact 2 min ago"])
+
+    def test_the_sidebar_takes_the_newer_contact_the_panel_read_first(self):
+        r = ps.run_page(SENDER + r"""
+hubsNow = [1];
+showSnap(snapOf({ hubs: [{ host: "office-laptop", last_ok: ago_iso(600), error: null, token: true }] }));
+lastOk = ago_iso(1);   // a send since the list was read
+await openScreen(setupOf({}, [entry()]));
+return { side: side().lines, panel: screen() };
+""")
+        self.assertIn("Sending to office-laptop, last contact just now", r["panel"])
+        self.assertEqual(r["side"], ["office-laptop: last contact just now"])
+
+
+@unittest.skipUnless(__import__("shutil").which("node"), "node not installed")
 class HubScreenRefresh(unittest.TestCase):
     def test_refresh_beside_remove_reads_again_and_asks_no_machine_to_send(self):
         r = ps.run_page(r"""
