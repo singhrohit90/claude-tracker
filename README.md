@@ -1400,8 +1400,8 @@ machines can back up into one repo. One backup copies into `machines/<id>/`:
 - `tracker-links.json`, once [the saved index](#the-saved-index) exists: each listed session's ID, title and artifact
   links, also of conversations Claude Code has since deleted; no folder paths and no conversation text. Sessions of
   profiles that are no longer configured, in `ignore` folders or in `exclude_areas` projects are not added or updated.
-  Nothing is taken out of the file: a session added before you excluded it stays (delete its entry in the backup repo
-  by hand if it must go). When `exclude_areas` cannot be applied or the index cannot be read, the file is left as it
+  Nothing is taken out of the file: what the index knows is added to a session's entry, and a session added before
+  you excluded it stays (delete its entry in the backup repo by hand if it must go). When `exclude_areas` cannot be applied or the index cannot be read, the file is left as it
   was and the `backup:` line says so;
 - `machine-settings.json`, the safe part of `tracker-machine.json`, built fresh from a fixed list of keys: `id`,
   `label`, `timezone`, `hubs` (the address and label of each hub) and `profiles` (each profile's `dir` and `label`).

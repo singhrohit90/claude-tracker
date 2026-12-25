@@ -3499,7 +3499,10 @@ def transcript_title(file):
         state = _transcript_state(file)
     except (OSError, TypeError, ValueError):
         state = None
-    return state["title"] if state else next((s["title"] for s in _saved_states(file) if s["title"]), "")
+    if state:
+        return state["title"]
+    saved = _saved_states("", _sid_of(file)) if isinstance(file, str) else []
+    return next((s["title"] for s in reversed(saved) if s["title"]), "")
 
 
 def blank_rec(sid):
@@ -4032,7 +4035,41 @@ _SID = re.compile(r"[0-9a-fA-F-]{36}")
 # hash of the last of those bytes, never the bytes), "rules", "title", "found" (publishes and delete markers), "saved"}.
 # Transcripts are large, so only added bytes are read. The page server saves this in tracker-index.db (tracker_index),
 # and a state stays when its file is gone, so its links and title are kept.
-_artifacts = {}
+def _sid_of(path):
+    """The session ID a state belongs to (as tracker_index.sid_of, which a single-file copy does not have)."""
+    name = path[len("backup:"):] if path.startswith("backup:") else os.path.basename(path)
+    return name[:-6] if name.lower().endswith(".jsonl") else name
+
+
+class _States(dict):
+    """{path: state}, with the paths of each session ID kept beside it, so finding a session's states does not go
+    through all of them. Written with [], setdefault and clear only."""
+
+    def __init__(self):
+        super().__init__()
+        self.by_sid, self.lock = {}, threading.Lock()
+        self.loaded = None   # what the read-only reader last loaded (index_hydrate)
+
+    def __setitem__(self, path, state):
+        with self.lock:
+            super().__setitem__(path, state)
+            sid = _sid_of(path)
+            if path not in self.by_sid.get(sid, ()):
+                self.by_sid[sid] = self.by_sid.get(sid, ()) + (path,)   # a new tuple: safe to read meanwhile
+
+    def setdefault(self, path, state):
+        if path not in self:
+            self[path] = state
+        return self[path]
+
+    def clear(self):
+        with self.lock:
+            super().clear()
+            self.by_sid.clear()
+            self.loaded = None
+
+
+_artifacts = _States()
 TAIL_BYTES = 1024
 RULES_VERSION = 1   # raise it when _read_transcript reads more or differently: files are read again, old links show
 _store = None       # the page server's tracker_index.Index; None in every other process (nothing is saved)
@@ -4044,6 +4081,7 @@ READER_JOIN = 5                   # seconds a closing server waits for the reade
 READER_WAITS = 250                # 0.02 s waits the reader gives a list build, every GIVE_WAY_LINES lines, at most
 GIVE_WAY_LINES = 200
 _builds, _builds_lock = 0, threading.Lock()   # list builds (deferring()) running now
+_parsing, _awaited = {}, {}   # path -> its lock (one parse at a time), how many threads wait for it
 
 
 # session ID -> (transcript or "", when searched, the projects folders searched); a search looks in every one
@@ -4151,10 +4189,33 @@ def _transcript_state(file):
         unread = st.st_size - (seen["pos"] if old else 0)
         unread = st.st_size if unread < 0 else unread
         if unread > INLINE_MAX or unread > budget:
-            reader.add(file, not seen)   # a re-read shows the old links meanwhile: not counted on the page
+            # a re-read shows the old links meanwhile: not counted on the page
+            queued = reader.add(file, not seen)
+            unread_now = getattr(_defer, "unread", None)
+            if queued and not seen and unread_now is not None:
+                unread_now.add(file)   # collect: this row's title is not known yet
             return seen
         _defer.budget = budget - unread
-    return _read_transcript(file, st)
+    return _read_once(file, st)
+
+
+def _read_once(file, st):
+    """_read_transcript, one thread per file at a time; a thread that waited takes what the other one read."""
+    with _builds_lock:
+        lock = _parsing.setdefault(file, threading.Lock())
+        _awaited[file] = _awaited.get(file, 0) + 1
+    try:
+        with lock:
+            with _builds_lock:
+                _awaited[file] -= 1   # holds it now; what is left in _awaited waits for it
+            seen = _artifacts.get(file)
+            if seen and (seen["size"], seen["mtime"], seen["rules"]) == (st.st_size, st.st_mtime_ns, RULES_VERSION):
+                return seen
+            return _read_transcript(file, st)
+    finally:
+        with _builds_lock:
+            if not _awaited.get(file):
+                _awaited.pop(file, None)
 
 
 def _read_transcript(file, st):
@@ -4174,7 +4235,7 @@ def _read_transcript(file, st):
         background = threading.current_thread().name == "tracker-reader"
         for n, line in enumerate(f):
             if background and not n % GIVE_WAY_LINES:
-                _give_way()
+                _give_way(file)
             if not line.endswith(b"\n"):
                 break  # still being written; read it next time
             done += len(line)
@@ -4259,21 +4320,17 @@ def _keep_title(file):
 
 
 def _saved_states(file="", sid=""):
-    """The states remembered for a session whose transcript cannot be read: of this path, else of any path of its ID,
-    what files held before what the backup's text copy said."""
+    """The states remembered for a session whose transcript cannot be read: of this path, else of any path of its ID
+    (oldest first, as tracker_index.entries orders them), what files held before what the backup's text copy said."""
     one = _artifacts.get(file)
     if one:
         return [one]
-    if not (file or sid) or not _artifacts:
+    if not (file or sid):
         return []
-    try:
-        import tracker_index
-    except ImportError:   # a single-file copy of tracker.py (WSL): nothing is saved there
-        return []
-    sid = sid or tracker_index.sid_of(file)
-    got = [(p, s) for p, s in list(_artifacts.items()) if tracker_index.sid_of(p) == sid]
-    real = [s for p, s in got if not p.startswith(tracker_index.BACKUP)]
-    return sorted(real, key=lambda s: s["mtime"] or 0) or [s for _, s in got]
+    got = [(p, _artifacts.get(p)) for p in _artifacts.by_sid.get(sid or _sid_of(file), ())]
+    got = [(p, s) for p, s in got if s]
+    got = [(p, s) for p, s in got if not p.startswith("backup:")] or got
+    return [s for _, s in sorted(got, key=lambda x: (x[1]["mtime"] or 0, x[0]))]
 
 
 @contextlib.contextmanager
@@ -4294,10 +4351,11 @@ def deferring():
                 _builds -= 1
 
 
-def _give_way():
-    """The background reader waits while a list is being built, so a reply is not slowed by the reading."""
+def _give_way(file):
+    """The background reader waits while a list is being built, so a reply is not slowed by the reading; not while
+    someone waits for the file it is reading."""
     for _ in range(READER_WAITS):
-        if not _builds:
+        if not _builds or _awaited.get(file):
             return
         time.sleep(0.02)
 
@@ -4313,9 +4371,10 @@ class _Reader:
         self.thread = threading.Thread(target=self.run, name="tracker-reader", daemon=True)
 
     def add(self, file, new, keep=False):
+        """Queue a file; False when it is not queued."""
         with self.cv:
             if time.monotonic() - self.failed.get(file, -FIND_AGAIN_SECONDS) < FIND_AGAIN_SECONDS:
-                return   # it could not be read a moment ago
+                return False   # it could not be read a moment ago
             if file != self.current and file not in self.queue:
                 self.queue.append(file)
                 if new:
@@ -4323,6 +4382,7 @@ class _Reader:
                 self.cv.notify()
             if keep:
                 self._keep_it(file)
+            return True
 
     def want(self, file):
         """A listed row has this transcript: save it when it is read, if it is waiting here."""
@@ -4357,7 +4417,7 @@ class _Reader:
                 state = _artifacts.get(file)
                 if not state or (state["size"], state["mtime"], state["rules"]) != (st.st_size, st.st_mtime_ns,
                                                                                      RULES_VERSION):
-                    state = _read_transcript(file, st)
+                    state = _read_once(file, st)
             except OSError:
                 self.failed[file] = time.monotonic()   # gone or locked: asked again after FIND_AGAIN_SECONDS
             except Exception as e:
@@ -4410,31 +4470,44 @@ def _url_ok(url):
 
 
 def _export_files():
-    """The text copies a saved index can be filled from: one put into the shared data folder by hand (README, Back up,
-    Restore), and this machine's own folder of the backup clone."""
+    """The text copies a saved index can be filled from, the one that counts first: this machine's own folder of the
+    backup clone, then one put into the shared data folder by hand (README, Back up, Restore)."""
     import tracker_index
     files = [shared_path(tracker_index.EXPORT)]
     info = read_machine()[0]
     if info and valid_machine_id(info["id"]):
-        files.append(os.path.join(backup_dir(), "machines", info["id"], tracker_index.EXPORT))
+        files.insert(0, os.path.join(backup_dir(), "machines", info["id"], tracker_index.EXPORT))
     return files
 
 
-def _load_saved(states, store=None):
-    """Put saved states into memory (never over what this run read), then the sessions only the backup's copy
-    knows."""
+def _load_saved(states, store=None, refresh=False):
+    """Put saved states into memory (never over what this run read), then what the text copies know of sessions no
+    transcript state covers, added to what was saved from a copy before. refresh (the read-only reader): a saved state
+    newer than the one in memory, or than one loaded earlier, replaces it."""
     import tracker_index
     for p, s in (states or {}).items():
-        _artifacts.setdefault(p, dict(s, saved=True))
-    known = {tracker_index.sid_of(p) for p in list(_artifacts)}
-    for file in _export_files():
-        sessions = tracker_index.read_export(file, _url_ok) or {}
-        missing = {sid: e for sid, e in sessions.items() if sid not in known}
-        for key, s in tracker_index.backup_states(missing, RULES_VERSION).items():
-            known.add(tracker_index.sid_of(key))
-            _artifacts[key] = dict(s, saved=True)
-            if store is not None:
-                store.save(key, s)
+        have = _artifacts.get(p)
+        newer = have is not None and (s["mtime"] or 0, s["pos"]) > (have["mtime"] or 0, have["pos"])
+        if have is None or refresh and (have["saved"] or newer):
+            _artifacts[p] = dict(s, saved=True)
+    real = {_sid_of(p) for p in list(_artifacts) if not p.startswith(tracker_index.BACKUP)}
+    copies = {}
+    for file in _export_files():   # the one that counts first
+        for sid, e in (tracker_index.read_export(file, _url_ok) or {}).items():
+            copies[sid] = tracker_index.merge(e, copies[sid]) if sid in copies else e
+    for sid, e in copies.items():
+        if sid in real:
+            continue
+        key = tracker_index.BACKUP + sid
+        have = _artifacts.get(key)
+        if have:
+            e = tracker_index.merge({"title": have["title"], "links": have["found"]}, e)
+            if (e["title"], e["links"]) == (have["title"], have["found"]):
+                continue
+        s = tracker_index.backup_states({sid: e}, RULES_VERSION)[key]
+        _artifacts[key] = dict(s, saved=True)
+        if store is not None:
+            store.save(key, s)
 
 
 def index_open():
@@ -4452,10 +4525,24 @@ def index_open():
 
 
 def index_hydrate():
-    """The saved index for a process that must write nothing (the MCP server): read it, save nothing."""
+    """The saved index for a process that must write nothing (the MCP server): read it, save nothing. Called for
+    every request: newer saved states replace older ones, and unchanged files are not read again."""
     try:
         import tracker_index
-        _load_saved(tracker_index.Index(shared_path(tracker_index.FILE), False).open())
+        db = shared_path(tracker_index.FILE)
+        now = []
+        for file in [db] + _export_files():
+            try:
+                st = os.stat(file)
+                now.append((file, st.st_mtime_ns, st.st_size))
+            except OSError:
+                now.append((file, None, None))
+        if now == _artifacts.loaded:
+            return
+        states = tracker_index.Index(db, False).open()
+        _load_saved(states, refresh=True)
+        if states is not None or now[0][1] is None:   # a locked database is asked again
+            _artifacts.loaded = now
     except Exception:
         pass
 
@@ -4622,6 +4709,7 @@ def collect(show_all=False, wsl=True):
     old = legacy_rows()
     ignore = ignore_patterns()
     rows, folded, aliases, bad = [], [], {}, 0
+    unread_before, _defer.unread = getattr(_defer, "unread", None), set()   # transcripts queued for a title
     for src in sources:
         w = cfg if src is fold_src else None
         mine = live if len(sources) == 1 else {k: e for k, e in live.items()
@@ -4637,6 +4725,11 @@ def collect(show_all=False, wsl=True):
             if sources[0]["label"]:   # without profiles a row keeps today's keys (list --json)
                 r["with_profiles"] = True
         rows += got
+    unread, _defer.unread = _defer.unread, unread_before
+    # a folder with a row still named by the folder because its transcript waits for the reader: which of its old rows
+    # that row replaces is not known yet, so none of them is listed until it is read
+    waiting = {norm(r["cwd"]) for s in folded for r in s.values() if r["transcript"] in unread
+               and r["name"] == (os.path.basename(r["cwd"].rstrip("\\/")) or r["id"][:8])}
     for r in rows:   # in the page server: save what fold read for a title, also of rows the page does not show
         _keep_title(r["transcript"])
     _alias = aliases
@@ -4645,7 +4738,7 @@ def collect(show_all=False, wsl=True):
     marked = {(norm(r["cwd"]), base_name(n)) for s in folded for r in s.values() for n in r["names"] + [r["name"]]}
     legacy = [l for l in old
               if not l.get("dismissed") and not any(legacy_id(l) in s for s in folded)
-              and not ignored(l.get("cwd"), ignore)
+              and not ignored(l.get("cwd"), ignore) and norm(l.get("cwd")) not in waiting
               and (norm(l.get("cwd")), base_name(l.get("name"))) not in marked]
     return rows, legacy, bad
 
@@ -5632,8 +5725,9 @@ def links_export(old_file):
     """(text, note) for the backup's copy of the saved links and titles (old_file: the copy the clone has); text is
     None when that copy is to stay as it is. It holds session IDs, titles and links, no paths and no conversation text.
     Only sessions the list shows are added or updated, never one in an "exclude_areas" project or an "ignore" folder or
-    of a profile that is no longer configured. Nothing is ever taken out of the copy: it can be the only other place a
-    deleted conversation's links are, and a rebuilt or half-read index must not drop them."""
+    of a profile that is no longer configured. Nothing is ever taken out of the copy, and an entry is merged with what
+    the index knows, never replaced by it: the copy can be the only other place a deleted conversation's links are,
+    and a rebuilt or half-read index must not drop them."""
     import tracker_index
     states = tracker_index.Index(shared_path(tracker_index.FILE), False, log).open()
     if states is None:
@@ -5654,16 +5748,21 @@ def links_export(old_file):
     listed = [([r["id"]] + r["prev"], r["cwd"], r["host"]) for r in rows]
     listed += [([legacy_id(l)], l.get("cwd"), "") for l in legacy if legacy_id(l)]
     allowed, excluded = {}, set()
+    ignore = ignore_patterns(cfg)   # this cfg, checked above: collect() reads its own, {} when that read fails
     for ids, cwd, host in listed:
         name = ts.area_of({"cwd": cwd, "host": host}, areas) if excluded_names else None
-        if name is not None and ts.area_key(name) in excluded_names:
+        if ignored(cwd, ignore) or name is not None and ts.area_key(name) in excluded_names:
             excluded.update(ids)
         else:
             allowed.update(dict.fromkeys(ids, host))
     out = dict(old)
+    read = {_sid_of(p) for p in states if not p.startswith(tracker_index.BACKUP)}
     for sid, e in tracker_index.entries(states).items():
         if sid in allowed and sid not in excluded:
-            out[sid] = dict(e, host="wsl") if allowed[sid] == "wsl" else e
+            e = dict(e, host="wsl") if allowed[sid] == "wsl" else e
+            if sid in out:   # an entry the index only has from an older copy does not rename the clone's
+                e = tracker_index.merge(out[sid], e) if sid in read else tracker_index.merge(e, out[sid])
+            out[sid] = e
     if not out and not os.path.isfile(old_file):
         return None, ""
     return tracker_index.export_text(out), ""

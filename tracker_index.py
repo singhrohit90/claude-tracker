@@ -253,6 +253,22 @@ def entries(states):
     return out
 
 
+def merge(old, new):
+    """Two records ({"title", "links"[, "host"]}) of one session as one, nothing lost: old's links (delete markers
+    included) and then those only new has, so merging the same again changes nothing; new's title, else old's."""
+    links, seen = [], set()
+    for a in old["links"] + new["links"]:
+        key = json.dumps(a, sort_keys=True)
+        if key not in seen:
+            seen.add(key)
+            links.append(a)
+    out = {"title": new["title"] or old["title"], "links": links}
+    host = new.get("host") or old.get("host")
+    if host:
+        out["host"] = host
+    return out
+
+
 def read_export(file, url_ok):
     """{session id: {"title", "links"[, "host"]}} of an EXPORT file; {} when there is no file, None when it cannot be
     read or is not one (so the caller never overwrites it). The file comes from a Git repo: every value is checked,

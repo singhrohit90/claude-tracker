@@ -566,5 +566,215 @@ class Backup(Home):
         self.assertEqual(ti.read_export(self.export, tracker._url_ok), {SID: {"title": "", "links": []}})
 
 
+def link(url, title, m=1):
+    return {"url": url, "title": title, "version": "v", "at": f"2026-11-29T10:{m:02d}:00.000Z"}
+
+
+def state(title="", links=(), mtime=1):
+    return {"size": mtime, "mtime": mtime, "pos": mtime, "tail_len": 0, "tail": b"", "rules": tracker.RULES_VERSION,
+            "title": title, "found": list(links)}
+
+
+class Review(Home):
+    """The findings of the code review of the first version of the saved index."""
+
+    def setUp(self):
+        super().setUp()
+        self.clone = os.path.join(self.root, "clone")
+        os.environ["TRACKER_BACKUP"] = self.clone
+        bf.write_machine(self.home, "m1")
+        self.export = os.path.join(self.clone, "machines", "m1", ti.EXPORT)
+        self.hand = os.path.join(self.home, ti.EXPORT)
+        self.events = os.path.join(self.home, "session-events.jsonl")
+        self.work = os.path.join(self.root, "work")
+        self.f2 = os.path.join(os.path.dirname(self.f), SID2 + ".jsonl")
+
+    def saved(self, path, s):
+        db = ti.Index(self.db)
+        db.open()
+        db.save(path, s)
+
+    def test_the_backup_copy_is_merged_with_the_index_never_replaced_by_it(self):
+        write(self.events, event(SID, "start", self.work, transcript=self.f))
+        write(self.export, ti.export_text({SID: {"title": "named", "links": [link(U1, "one"), {"deleted": "gone"}]}}))
+        self.saved(self.f, state("", [link(U2, "two", 2)]))   # a rebuilt index knows less
+        text = tracker.links_export(self.export)[0]
+        got = json.loads(text)["sessions"][SID]
+        self.assertEqual(got["title"], "named")
+        self.assertEqual(sorted(a.get("title", "deleted") for a in got["links"]), ["deleted", "one", "two"])
+        write(self.export, text)
+        self.assertEqual(tracker.links_export(self.export)[0], text)   # and no new commit every time
+
+    def test_the_clones_copy_counts_over_one_left_from_a_restore(self):
+        write(self.hand, ti.export_text({SID2: {"title": "stale", "links": [link(U1, "one")]}}))
+        tracker.index_open()   # before the clone was there: the hand-placed copy is saved
+        write(self.export, ti.export_text({SID2: {"title": "new", "links": [link(U1, "one"), link(U2, "two", 2)]}}))
+        write(self.events, event(SID2, "start", self.work))
+        got = json.loads(tracker.links_export(self.export)[0])["sessions"][SID2]   # before the server reloads
+        self.assertEqual((got["title"], sorted(a["title"] for a in got["links"])), ("new", ["one", "two"]))
+        self.restart()
+        self.assertEqual(self.links("", SID2), ["two", "one"])
+        self.assertEqual(tracker.transcript_title(self.f2), "new")
+        self.restart()
+        self.assertEqual(self.links("", SID2), ["two", "one"])
+
+    def test_the_export_ignores_by_the_same_config_it_read(self):
+        secret, sid3 = os.path.join(self.root, "secret"), SID[:-1] + "9"
+        write(self.events, event(SID, "start", self.work) + event(SID2, "start", secret))
+        write(os.path.join(self.home, "tracker-legacy.json"),
+              json.dumps([{"name": "old", "session_id": sid3, "cwd": secret}]))
+        for sid in (SID, SID2, sid3):
+            self.saved(os.path.join(os.path.dirname(self.f), sid + ".jsonl"), state("t", [link(U1, "one")]))
+        write(os.path.join(self.home, "tracker-config.json"), json.dumps({"ignore": [secret]}))
+        with unittest.mock.patch.object(tracker, "read_config", lambda file=None: {}):   # mid-save for collect()
+            text = tracker.links_export(self.export)[0]
+        self.assertEqual(sorted(json.loads(text)["sessions"]), [SID])
+
+    def held_reader(self):
+        """A started reader that holds every file it takes until the returned event is set."""
+        real, go = tracker._read_transcript, threading.Event()
+        parsed = []   # files parsed on any other thread
+
+        def read(f, st):
+            if threading.current_thread().name == "tracker-reader":
+                go.wait(10)
+            else:
+                parsed.append(f)
+            return real(f, st)
+        p = unittest.mock.patch.object(tracker, "_read_transcript", read)
+        p.start()
+        self.addCleanup(p.stop)
+        self.addCleanup(go.set)
+        tracker.reader_start()
+        return parsed, go
+
+    def big_sessions(self):
+        for f in (self.f, self.f2):
+            write(f, title_line("named " + f[-7]) + chat(size=tracker.INLINE_MAX))
+        write(self.events, event(SID, "start", self.work, transcript=self.f) + event(SID, "end", self.work)
+              + event(SID2, "start", self.work, transcript=self.f2) + event(SID2, "end", self.work))
+
+    def test_the_page_actions_do_not_parse_large_transcripts(self):
+        import tracker_web as web
+        self.big_sessions()
+        parsed, _ = self.held_reader()
+        body = {"kind": "session", "id": SID, "wsl": False}
+        self.assertEqual(web.row_of(body), (self.work, ""))
+        web._row_prev(SID)
+        with unittest.mock.patch.object(tracker, "notify_wanted", lambda *a: True), \
+                unittest.mock.patch.object(tracker, "notify_mute", lambda cfg: {"areas": [], "sessions": ["x"]}):
+            web._notify_filter([((SID, ""), {})], {}, None)
+        self.assertTrue(web.comment(dict(body, text="hello"))[0])
+        self.assertEqual(parsed, [])
+
+    def test_dismiss_writes_the_real_name_and_parses_only_that_transcript(self):
+        import tracker_web as web
+        self.big_sessions()
+        parsed, _ = self.held_reader()
+        ok, msg = web.dismiss({"kind": "session", "id": SID2})
+        self.assertEqual((ok, msg), (True, "dismissed named " + self.f2[-7]))
+        self.assertLessEqual(set(parsed), {self.f2})
+
+    def test_one_transcript_is_never_parsed_twice_at_once(self):
+        write(self.f, publish(U1, "one") + title_line("named"))
+        real, go, started = tracker._read_transcript, threading.Event(), threading.Event()
+        running, most = [], []
+
+        def slow(f, st):
+            running.append(f)
+            most.append(len(running))
+            started.set()
+            go.wait(5)
+            try:
+                return real(f, st)
+            finally:
+                running.pop()
+        tracker.reader_start()
+        with unittest.mock.patch.object(tracker, "_read_transcript", slow), \
+                unittest.mock.patch.object(tracker, "INLINE_MAX", 0):
+            with tracker.deferring():
+                self.links()
+            self.assertTrue(started.wait(5))
+            got = []
+            other = threading.Thread(target=lambda: got.append(tracker.transcript_title(self.f)))
+            other.start()
+            time.sleep(0.3)
+            go.set()
+            other.join(5)
+        self.assertEqual((got, max(most)), (["named"], 1))
+
+    def test_the_reader_does_not_give_way_to_a_list_build_while_its_file_is_waited_for(self):
+        write(self.f, title_line("named") + chat() * 5)
+        entered, leave = threading.Event(), threading.Event()
+
+        def build():
+            with tracker.deferring():
+                entered.set()
+                leave.wait(20)
+        other = threading.Thread(target=build)
+        other.start()
+        self.addCleanup(other.join, 5)
+        self.addCleanup(leave.set)
+        self.assertTrue(entered.wait(5))
+        with unittest.mock.patch.object(tracker, "INLINE_MAX", 0), \
+                unittest.mock.patch.object(tracker, "GIVE_WAY_LINES", 1), \
+                unittest.mock.patch.object(tracker, "READER_WAITS", 500):   # 10 s a line
+            tracker.reader_start()
+            with tracker.deferring():
+                self.links()
+            time.sleep(0.2)
+            began = time.time()
+            self.assertEqual(tracker.transcript_title(self.f), "named")
+            self.assertLess(time.time() - began, 5)
+
+    def test_an_unreadable_source_does_not_scan_every_saved_state(self):
+        for n in range(200):
+            tracker._artifacts[os.path.join(self.root, "p", f"{n}.jsonl")] = state()
+        tracker._artifacts[self.f] = state("", [link(U1, "one")])
+        real, calls = ti.sid_of, []
+        with unittest.mock.patch.object(ti, "sid_of", lambda p: calls.append(p) or real(p)):
+            self.assertEqual(self.links(os.path.join(self.root, "nowhere", SID + ".jsonl")), ["one"])
+        self.assertLess(len(calls), 10)
+        tracker._artifacts.clear()
+        self.assertEqual(self.links(""), [])
+
+    def test_the_title_of_a_deleted_conversation_is_the_newest_one(self):
+        old = os.path.join(self.root, "a", SID + ".jsonl")
+        new = os.path.join(self.root, "b", SID + ".jsonl")
+        tracker._artifacts[new] = state("new name", mtime=2)
+        tracker._artifacts[old] = state("old name", mtime=1)
+        self.assertEqual(ti.entries(dict(tracker._artifacts))[SID]["title"], "new name")
+        self.assertEqual(tracker.transcript_title(old), "new name")
+        self.assertEqual(tracker.transcript_title(os.path.join(self.root, "c", SID + ".jsonl")), "new name")
+
+    def test_replaced_old_rows_do_not_come_back_while_titles_are_unread(self):
+        other = os.path.join(self.root, "other")
+        write(self.f, title_line("named") + chat(size=tracker.INLINE_MAX))
+        write(self.events, event(SID, "start", self.work, transcript=self.f) + event(SID, "end", self.work))
+        write(os.path.join(self.home, "tracker-legacy.json"),
+              json.dumps([{"name": "named", "cwd": self.work}, {"name": "else", "cwd": self.work},
+                          {"name": "named", "cwd": other}]))
+        _, go = self.held_reader()
+        kept = lambda: [(l["name"], l["cwd"]) for l in tracker.collect(show_all=True, wsl=False)[1]]
+        with tracker.deferring():
+            self.assertEqual(kept(), [("named", other)])   # which of the folder's rows are replaced is not known yet
+        go.set()
+        wait(lambda: tracker.reading_progress() is None and self.f in tracker._artifacts)
+        with tracker.deferring():
+            self.assertEqual(kept(), [("else", self.work), ("named", other)])
+
+    def test_the_read_only_reader_takes_newer_states_and_skips_an_unchanged_file(self):
+        self.saved(self.f, state("first", [link(U1, "one")]))
+        tracker.index_hydrate()
+        self.assertEqual(self.links(""), ["one"])
+        real, opened = ti.Index.open, []
+        with unittest.mock.patch.object(ti.Index, "open", lambda i: opened.append(1) or real(i)):
+            tracker.index_hydrate()
+        self.assertEqual(opened, [])
+        self.saved(self.f, state("second", [link(U1, "one"), link(U2, "two", 2)], mtime=2))   # the page server
+        tracker.index_hydrate()
+        self.assertEqual(self.links(""), ["two", "one"])
+
+
 if __name__ == "__main__":
     unittest.main()

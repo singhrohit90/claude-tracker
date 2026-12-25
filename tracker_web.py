@@ -644,8 +644,14 @@ def _find_row(rows, body):
 def dismiss(body):
     kind = body.get("kind")
     if kind == "session":
-        rows, _, _ = t.collect(show_all=True)
+        with t.deferring():
+            rows, _, _ = t.collect(show_all=True)
         r = _find_row(rows, body)
+        if r:   # the line written below needs the real name: read this one transcript now, and no other
+            title = t.transcript_title(r["transcript"])
+            if title and title != r["name"]:
+                with t.deferring():
+                    r = _find_row(t.collect(show_all=True)[0], body)
         if not r or r["state"] == "running":
             return False, "not found or still running"
         # into the folder the row was read from (its own profile; WSL rows: the folder WSL is read with), taken
@@ -748,7 +754,8 @@ def comment(body):
     page asks first). Only rows the tracker lists (the page sends the row, as for diff); returns the row's comments."""
     if body.get("kind") != "session" or not isinstance(body.get("id"), str):
         return False, "comments are for session rows only"
-    rows, _, _ = t.collect(show_all=True, wsl=body.get("wsl") is not False)
+    with t.deferring():
+        rows, _, _ = t.collect(show_all=True, wsl=body.get("wsl") is not False)
     r = _find_row(rows, body)   # comments stay keyed by the bare id in the default folder's file
     if not r:
         return False, "not found"
@@ -808,7 +815,8 @@ def row_of(body):
     """(folder as recorded, host) of the row the page clicked, looked up in the tracker's own rows so the page can
     only name a folder one of its sessions ran in; (None, "") when there is no such row. Old Notion rows are host
     "windows". WSL is read only when the page's WSL box is ticked (body "wsl"), as for the list itself."""
-    rows, legacy, _ = t.collect(show_all=True, wsl=body.get("wsl") is not False)
+    with t.deferring():
+        rows, legacy, _ = t.collect(show_all=True, wsl=body.get("wsl") is not False)
     if body.get("kind") == "session":
         r = _find_row(rows, body)   # id, and the profile when the page sends one
         return (r["cwd"], r["host"]) if r else (None, "")
@@ -2674,7 +2682,8 @@ def _row_prev(session):
     order. Never read from a request; a collect error logs its type only and uses t._prev."""
     prev = None
     try:
-        rows = t.collect(show_all=True, wsl=time.time() - _page_wsl[0] < PAGE_WSL_FRESH)[0]
+        with t.deferring():
+            rows = t.collect(show_all=True, wsl=time.time() - _page_wsl[0] < PAGE_WSL_FRESH)[0]
         row = next((r for r in rows if r.get("id") == session and not r.get("hidden")), None)
         if row is not None:
             prev = row.get("prev")
@@ -3058,7 +3067,8 @@ def _notify_filter(due, cfg, wsl):
         kept = wanted(due)
         if kept and t.notify_mute(cfg)["sessions"]:
             try:
-                t.collect(show_all=True, wsl=wsl is not None)
+                with t.deferring():
+                    t.collect(show_all=True, wsl=wsl is not None)
             except Exception as x:
                 t.log(f"notifications: /clear ids not refreshed: {type(x).__name__}")
             else:
