@@ -344,6 +344,14 @@ class SenderSide(Pair):
         self.tick()
         self.assertEqual(self.status()["sent"]["count"], 3)
 
+    def test_a_record_that_cannot_be_read_is_logged_once(self):
+        self.tick()
+        self.state.hubs[URL].record = {"count": 3}   # no time: as another program might leave it
+        with unittest.mock.patch.object(tracker, "log") as log:
+            for _ in range(3):
+                self.assertNotIn("sent", self.status())
+        self.assertEqual(log.call_count, 1)
+
     def test_without_a_saved_index_the_counts_work_from_memory(self):
         tracker.index_close()
         self.tick()

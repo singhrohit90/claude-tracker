@@ -939,6 +939,9 @@ def hub_status(state, hubs):
     return out
 
 
+_count_problems = set()   # _counts' log-once memory
+
+
 def _counts(e):
     """The counts keys of one hub_status line, each only when there is something to say: "sent" {"count", "at"} (what
     the hub last accepted, also from before a restart), and after a failed send "waiting" (count_changes of the list as
@@ -953,7 +956,9 @@ def _counts(e):
             if e.unconfirmed:
                 out["unconfirmed"] = True
     except Exception as ex:   # a saved record another program changed
-        t.log(f"push: counts: {ex!r}")
+        if repr(ex) not in _count_problems:   # once: the page asks every 2 s
+            _count_problems.add(repr(ex))
+            t.log(f"push: counts: {ex!r}")
         return {}
     return out
 
