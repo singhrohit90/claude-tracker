@@ -36,6 +36,8 @@ Data (all in ~/.claude, override the folder with env TRACKER_HOME):
   tracker-legacy.json    old Notion rows with no session ID, shown until parked or dismissed
   tracker.log            hook errors
   tracker-comments.json  comments on session rows, written by the page (POST /api/comment)
+  tracker-index.db       what was read from the transcripts (paths, titles, artifact links; no conversation text),
+                         written only by the page server (tracker_index.py, README "The saved index")
   tracker-config.json    your settings (optional): "areas" (page filters), "ignore" (folders never tracked),
                          "diff" (the diff button's command), "notify" (false: no Windows notifications),
                          "notify_after" (seconds before a notification),
@@ -87,6 +89,7 @@ The hook touches no other process and starts no child.
 Only `backup` (a daily scheduled task, install-backup-task.ps1, or the page's Back up now button) runs git, which pushes to
 your own private backup repo; its clone is ~/.claude/tracker-backup (env TRACKER_BACKUP overrides it).
 """
+import contextlib
 import datetime as dt
 import glob
 import hashlib
@@ -3487,28 +3490,16 @@ def handoff_for(cwd, sids, memo=None):
 
 # ---------------------------------------------------------------- fold
 
-_titles = {}  # transcript -> (size, mtime, title); transcripts are large, read one again only when it changed
-
-
 def transcript_title(file):
-    """Latest custom title (/rename or -n) in a transcript, or ''."""
-    title = ""
+    """Latest custom title (/rename or -n) in a transcript, or ''. When the file cannot be read (Claude Code deleted
+    the conversation, WSL is off) or still waits for the background reader: the title last read, if any."""
+    if not file:
+        return ""
     try:
-        st = os.stat(file)
-        key = (st.st_size, st.st_mtime_ns)
-        if _titles.get(file, ())[:2] == key:
-            return _titles[file][2]
-        with open(file, "rb") as f:
-            for line in f:
-                if b'"custom-title"' in line[:80]:
-                    try:
-                        title = json.loads(line).get("customTitle") or title
-                    except ValueError:
-                        pass
-        _titles[file] = key + (title,)
+        state = _transcript_state(file)
     except (OSError, TypeError, ValueError):
-        pass
-    return title
+        state = None
+    return state["title"] if state else next((s["title"] for s in _saved_states(file) if s["title"]), "")
 
 
 def blank_rec(sid):
@@ -4037,11 +4028,22 @@ def cmd_asks(args):
 
 _ARTIFACT_URL = re.compile(r"https://claude\.ai/(code/)?artifact/[A-Za-z0-9_-]+")
 _SID = re.compile(r"[0-9a-fA-F-]{36}")
-# transcript -> (size and time when read, bytes read, the last of those bytes, publishes);
-# transcripts are large, so only added bytes are read
+# What was read from each transcript, by path: {"size", "mtime" (when read), "pos" (bytes read), "tail_len", "tail" (a
+# hash of the last of those bytes, never the bytes), "rules", "title", "found" (publishes and delete markers), "saved"}.
+# Transcripts are large, so only added bytes are read. The page server saves this in tracker-index.db (tracker_index),
+# and a state stays when its file is gone, so its links and title are kept.
 _artifacts = {}
 TAIL_BYTES = 1024
-_artifacts_lock = threading.Lock()
+RULES_VERSION = 1   # raise it when _read_transcript reads more or differently: files are read again, old links show
+_store = None       # the page server's tracker_index.Index; None in every other process (nothing is saved)
+_reader = None      # the page server's background _Reader; None everywhere else (every read happens at once)
+_defer = threading.local()   # .budget: this thread may leave large unread files to the _Reader (deferring())
+INLINE_MAX = 1024 * 1024          # a file with more unread bytes than this waits for the background reader
+INLINE_BUDGET = 8 * 1024 * 1024   # and so does any file once one list build has read this much by itself
+READER_JOIN = 5                   # seconds a closing server waits for the reader
+READER_WAITS = 250                # 0.02 s waits the reader gives a list build, every GIVE_WAY_LINES lines, at most
+GIVE_WAY_LINES = 200
+_builds, _builds_lock = 0, threading.Lock()   # list builds (deferring()) running now
 
 
 # session ID -> (transcript or "", when searched, the projects folders searched); a search looks in every one
@@ -4136,24 +4138,54 @@ def resume_target(r, known, dirs, wsl_readable, index=None):
     return r.get("id"), True
 
 
-def _read_artifacts(file):
-    """Every artifact publish in a transcript, in order."""
+def _transcript_state(file):
+    """The state of a transcript, read now as far as needed. Inside deferring(), with the background reader running,
+    a file with much to read is queued instead and the state as it was returns (None: never read). Raises OSError."""
     st = os.stat(file)
-    stat = (st.st_size, st.st_mtime_ns)
     seen = _artifacts.get(file)
-    if seen and seen[0] == stat:
-        return seen[3]
-    _, done, tail, found = seen or (None, 0, b"", [])
-    found = list(found)  # the remembered state changes only after a complete read
+    old = bool(seen) and seen["rules"] == RULES_VERSION
+    if old and seen["size"] == st.st_size and seen["mtime"] == st.st_mtime_ns:
+        return seen
+    reader, budget = _reader, getattr(_defer, "budget", None)
+    if reader is not None and budget is not None:
+        unread = st.st_size - (seen["pos"] if old else 0)
+        unread = st.st_size if unread < 0 else unread
+        if unread > INLINE_MAX or unread > budget:
+            reader.add(file, not old)
+            return seen
+        _defer.budget = budget - unread
+    return _read_transcript(file, st)
+
+
+def _read_transcript(file, st):
+    """Read the added lines of a transcript (all of it when it is not the file read before): every artifact publish in
+    order, and the latest custom title."""
+    seen = _artifacts.get(file)
+    if not seen or seen["rules"] != RULES_VERSION:
+        seen = {"pos": 0, "tail_len": 0, "tail": None, "title": "", "found": []}
+    done, title = seen["pos"], seen["title"]
+    found = list(seen["found"])  # the remembered state changes only after a complete read
     with open(file, "rb") as f:
-        f.seek(done - len(tail))
-        if st.st_size < done or f.read(len(tail)) != tail:  # not the file read before: start over
-            done, found = 0, []
-            f.seek(0)
-        for line in f:
+        if done:
+            f.seek(done - seen["tail_len"])
+            if st.st_size < done or hashlib.sha256(f.read(seen["tail_len"])).digest() != seen["tail"]:
+                done, title, found = 0, "", []  # not the file read before: start over
+                f.seek(0)
+        background = threading.current_thread().name == "tracker-reader"
+        for n, line in enumerate(f):
+            if background and not n % GIVE_WAY_LINES:
+                _give_way()
             if not line.endswith(b"\n"):
                 break  # still being written; read it next time
             done += len(line)
+            if b'"custom-title"' in line[:80]:
+                try:
+                    o = json.loads(line)
+                    name = o.get("customTitle") if isinstance(o, dict) else None
+                    title = name if name and isinstance(name, str) else title
+                except (ValueError, RecursionError):
+                    pass
+                continue
             if b'"toolUseResult"' not in line or not (b'"artifact_id"' in line or b'"mcpMeta"' in line):
                 continue
             try:
@@ -4198,47 +4230,264 @@ def _read_artifacts(file):
             found.append(a)
         n = min(done, TAIL_BYTES)
         f.seek(done - n)
-        tail = f.read(n)
-    _artifacts[file] = (stat, done, tail, found)
-    return found
+        tail = hashlib.sha256(f.read(n)).digest()
+    state = {"size": st.st_size, "mtime": st.st_mtime_ns, "pos": done, "tail_len": n, "tail": tail,
+             "rules": RULES_VERSION, "title": title, "found": found, "saved": False}
+    _artifacts[file] = state
+    return state
+
+
+def _keep(file, state):
+    """Save the state of a listed row's transcript (the page server only). A title read for a row that is never listed,
+    such as one in an ignored folder, stays in memory: only artifacts_of calls this."""
+    store = _store
+    if store is not None and not state["saved"]:
+        state["saved"] = True
+        store.save(file, state)
+
+
+def _saved_states(file="", sid=""):
+    """The states remembered for a session whose transcript cannot be read: of this path, else of any path of its ID,
+    what files held before what the backup's text copy said."""
+    one = _artifacts.get(file)
+    if one:
+        return [one]
+    if not (file or sid):
+        return []
+    import tracker_index
+    sid = sid or tracker_index.sid_of(file)
+    got = [(p, s) for p, s in list(_artifacts.items()) if tracker_index.sid_of(p) == sid]
+    real = [s for p, s in got if not p.startswith(tracker_index.BACKUP)]
+    return sorted(real, key=lambda s: s["mtime"] or 0) or [s for _, s in got]
+
+
+@contextlib.contextmanager
+def deferring():
+    """In this block, with the background reader running, large unread transcripts do not hold up the caller."""
+    global _builds
+    before = getattr(_defer, "budget", None)
+    if before is None:
+        _defer.budget = INLINE_BUDGET
+        with _builds_lock:
+            _builds += 1
+    try:
+        yield
+    finally:
+        _defer.budget = before
+        if before is None:
+            with _builds_lock:
+                _builds -= 1
+
+
+def _give_way():
+    """The background reader waits while a list is being built, so a reply is not slowed by the reading."""
+    for _ in range(READER_WAITS):
+        if not _builds:
+            return
+        time.sleep(0.02)
+
+
+class _Reader:
+    """The one background reader: transcripts a list build would have waited for, one at a time, each saved when it is
+    read, so a stopped server resumes where it was."""
+
+    def __init__(self):
+        self.queue, self.keep, self.new = [], set(), set()
+        self.current, self.total, self.done = None, 0, 0
+        self.stop, self.cv = False, threading.Condition()
+        self.thread = threading.Thread(target=self.run, name="tracker-reader", daemon=True)
+
+    def add(self, file, new, keep=False):
+        with self.cv:
+            if keep:
+                self.keep.add(file)
+            if file != self.current and file not in self.queue:
+                self.queue.append(file)
+                if new:   # counted on the page; a known file that only grew is read without saying so
+                    self.new.add(file)
+                    self.total += 1
+                self.cv.notify()
+
+    def progress(self):
+        with self.cv:
+            return {"done": self.done, "total": self.total} if self.done < self.total else None
+
+    def run(self):
+        while True:
+            with self.cv:
+                while not (self.stop or self.queue):
+                    self.cv.wait()
+                if self.stop:
+                    return
+                file = self.current = self.queue.pop(0)
+            state = None
+            saved = (_artifacts.get(file) or {}).get("saved")   # a saved file that grew, or read by older rules
+            try:
+                st = os.stat(file)
+                state = _artifacts.get(file)
+                if not state or (state["size"], state["mtime"], state["rules"]) != (st.st_size, st.st_mtime_ns,
+                                                                                     RULES_VERSION):
+                    state = _read_transcript(file, st)
+            except OSError:
+                pass   # gone or locked: the next list build asks again
+            except Exception as e:
+                log(f"reading a transcript failed: {type(e).__name__}")
+            with self.cv:   # keep is read and current cleared together: a row asking meanwhile is not lost
+                self.current = None
+                keep = saved or file in self.keep
+                if file in self.new:
+                    self.new.discard(file)
+                    self.done += 1
+                if not self.queue:
+                    self.total = self.done = 0
+            if keep and state:
+                _keep(file, state)
+
+
+def reader_start():
+    global _reader
+    if _reader is None:
+        _reader = _Reader()
+        _reader.thread.start()
+
+
+def reader_stop():
+    global _reader
+    r, _reader = _reader, None
+    if r is not None:
+        with r.cv:
+            r.stop = True
+            r.cv.notify()
+        r.thread.join(READER_JOIN)
+
+
+def reading_progress():
+    """{"done", "total"} while the background reader still reads files never read before, else None."""
+    r = _reader
+    return r.progress() if r is not None else None
+
+
+def _url_ok(url):
+    return isinstance(url, str) and bool(_ARTIFACT_URL.fullmatch(url))
+
+
+def _export_files():
+    """The text copies a saved index can be filled from: one put into the shared data folder by hand (README, Back up,
+    Restore), and this machine's own folder of the backup clone."""
+    import tracker_index
+    files = [shared_path(tracker_index.EXPORT)]
+    info = read_machine()[0]
+    if info and valid_machine_id(info["id"]):
+        files.append(os.path.join(backup_dir(), "machines", info["id"], tracker_index.EXPORT))
+    return files
+
+
+def _load_saved(states, store=None):
+    """Put saved states into memory (never over what this run read), then the sessions only the backup's copy
+    knows."""
+    import tracker_index
+    for p, s in (states or {}).items():
+        _artifacts.setdefault(p, dict(s, saved=True))
+    known = {tracker_index.sid_of(p) for p in list(_artifacts)}
+    for file in _export_files():
+        sessions = tracker_index.read_export(file, _url_ok) or {}
+        missing = {sid: e for sid, e in sessions.items() if sid not in known}
+        for key, s in tracker_index.backup_states(missing, RULES_VERSION).items():
+            known.add(tracker_index.sid_of(key))
+            _artifacts[key] = dict(s, saved=True)
+            if store is not None:
+                store.save(key, s)
+
+
+def index_open():
+    """The page server's saved index: load it and save to it from now on. Without it (damaged, newer, no
+    tracker_index.py) everything works from memory. Never raises."""
+    global _store
+    try:
+        import tracker_index
+        store = tracker_index.Index(shared_path(tracker_index.FILE), True, log)
+        states = store.open()
+        _store = store
+        _load_saved(states, store)
+    except Exception as e:
+        log(f"saved index: not used: {type(e).__name__}: {e}")
+
+
+def index_hydrate():
+    """The saved index for a process that must write nothing (the MCP server): read it, save nothing."""
+    try:
+        import tracker_index
+        _load_saved(tracker_index.Index(shared_path(tracker_index.FILE), False).open())
+    except Exception:
+        pass
+
+
+def index_close():
+    global _store
+    store, _store = _store, None
+    if store is not None:
+        store.flush()
+
+
+def index_notice():
+    store = _store
+    return store.notice if store is not None else ""
+
+
+class Source(tuple):
+    """(transcript, until) with the session ID as .sid, under which its links are saved."""
+
+    def __new__(cls, file, until, sid):
+        self = super().__new__(cls, (file, until))
+        self.sid = sid
+        return self
 
 
 def artifact_sources(s, r):
-    """(transcript, until) of a session and of the IDs it had before /clear. What an earlier ID published
-    after it was resumed belongs to that ID alone."""
-    out = [(transcript_of(r["id"], r["transcript"]), None)]
+    """(transcript, until) of a session and of the IDs it had before /clear, each a Source. What an earlier ID
+    published after it was resumed belongs to that ID alone."""
+    out = [Source(transcript_of(r["id"], r["transcript"]), None, r["id"])]
     for sid, linked in r["links"]:
         o = s.get(sid)
-        out.append((transcript_of(sid, o["transcript"] if o else ""), resumed_after(o, linked) if o else None))
+        out.append(Source(transcript_of(sid, o["transcript"] if o else ""), resumed_after(o, linked) if o else None,
+                          sid))
     return out
 
 
 def artifacts_of(sources):
-    """Artifacts published in these (transcript, until) sources, newest first, one per link, without the pages
-    deleted in any of them."""
+    """Artifacts published in these (transcript, until) sources, newest first, one per link, without the pages deleted
+    in any of them. For a Source whose transcript cannot be read (no path, deleted, WSL off, not read yet): the links
+    saved for its session."""
     out, read, gone = {}, [], set()
-    with _artifacts_lock:
-        for f, until in sources:
-            if not f:
-                continue
+    for source in sources:
+        (f, until), sid = source, getattr(source, "sid", "")
+        state = None
+        if f:
             try:
-                found = _read_artifacts(f)
+                state = _transcript_state(f)
+                if state is None:
+                    reader = _reader
+                    if reader is not None:
+                        reader.add(f, False, keep=True)   # queued: saved once the reader has it
+                else:
+                    _keep(f, state)
             except FileNotFoundError:
-                _artifacts.pop(f, None)
-                continue
+                pass
             except OSError:  # locked for a moment: show what was read before
-                found = _artifacts[f][3] if f in _artifacts else []
-            read.append((found, until))
-            gone.update(a["deleted"] for a in found if "deleted" in a)
-        for found, until in read:
-            for a in found:
-                if "deleted" in a or a.get("slug") in gone:
-                    continue
-                t = parse_time(a["at"]) if until else None
-                if t and t >= until:
-                    continue
-                if a["url"] not in out or a["at"] >= out[a["url"]]["at"]:
-                    out[a["url"]] = {k: a[k] for k in ("url", "title", "version", "at")}
+                state = _artifacts.get(f)
+        got = [state] if state else _saved_states(f, sid) if sid else []
+        found = [a for s in got for a in s["found"]]
+        read.append((found, until))
+        gone.update(a["deleted"] for a in found if "deleted" in a)
+    for found, until in read:
+        for a in found:
+            if "deleted" in a or a.get("slug") in gone:
+                continue
+            t = parse_time(a["at"]) if until else None
+            if t and t >= until:
+                continue
+            if a["url"] not in out or a["at"] >= out[a["url"]]["at"]:
+                out[a["url"]] = {k: a[k] for k in ("url", "title", "version", "at")}
     return sorted(out.values(), key=lambda a: a["at"], reverse=True)
 
 
@@ -5339,6 +5588,47 @@ def backup_log(msg):
         pass
 
 
+def links_export(old_file):
+    """(text, note) for the backup's copy of the saved links and titles (old_file: the copy the clone has); text is
+    None when that copy is to stay as it is. It holds session IDs, titles and links, no paths and no conversation text.
+    Only sessions the list shows are added, never one in an "exclude_areas" project or an "ignore" folder or of a
+    profile that is no longer configured; a session the copy already holds stays unless its project is excluded now.
+    So a rebuilt or half-read index never drops what only the copy still has."""
+    import tracker_index
+    states = tracker_index.Index(shared_path(tracker_index.FILE), False, log).open()
+    if states is None:
+        return None, f" ({tracker_index.EXPORT} not updated: the saved index cannot be read)"
+    old = tracker_index.read_export(old_file, _url_ok)
+    if old is None:
+        return None, f" ({tracker_index.EXPORT} not updated: the backup's copy cannot be read)"
+    import tracker_snapshot as ts
+    cfg, problem, _ = ts.shared_config()
+    areas, excluded_names = [], set()
+    if not problem and cfg.get("exclude_areas"):
+        import tracker_web
+        areas = tracker_web.areas(cfg)
+        excluded_names, problem = ts.exclude_set(cfg.get("exclude_areas"), areas)
+    if problem:
+        return None, f" ({tracker_index.EXPORT} not updated: exclude_areas cannot be applied)"
+    rows, legacy, _ = collect(show_all=True)
+    listed = [([r["id"]] + r["prev"], r["cwd"], r["host"]) for r in rows]
+    listed += [([legacy_id(l)], l.get("cwd"), "") for l in legacy if legacy_id(l)]
+    allowed, excluded = {}, set()
+    for ids, cwd, host in listed:
+        name = ts.area_of({"cwd": cwd, "host": host}, areas) if excluded_names else None
+        if name is not None and ts.area_key(name) in excluded_names:
+            excluded.update(ids)
+        else:
+            allowed.update(dict.fromkeys(ids, host))
+    out = {sid: e for sid, e in old.items() if sid not in excluded}
+    for sid, e in tracker_index.entries(states).items():
+        if sid in allowed and sid not in excluded:
+            out[sid] = dict(e, host="wsl") if allowed[sid] == "wsl" else e
+    if not out and not os.path.isfile(old_file):
+        return None, ""
+    return tracker_index.export_text(out), ""
+
+
 def run_backup():
     """Back up this machine into machines/<id>/ of the backup clone, commit what changed and push. Returns (ok,
     message).
@@ -5435,6 +5725,19 @@ def run_backup():
             with open(os.path.join(top, MACHINE_SETTINGS), "w", encoding="utf-8", newline="\n") as f:
                 f.write(text)
             files.append(f"machines/{mid}/{MACHINE_SETTINGS}")
+            try:   # the saved links and titles, as text; a failure here never stops the data backup
+                if os.path.isfile(shared_path("tracker-index.db")):
+                    import tracker_index
+                    dst = os.path.join(top, tracker_index.EXPORT)
+                    text, why_not = links_export(dst)
+                    note += why_not
+                    if text is not None:
+                        with open(dst + ".tmp", "w", encoding="utf-8", newline="\n") as f:
+                            f.write(text)
+                        _replace_retry(dst + ".tmp", dst)
+                        files.append(f"machines/{mid}/{tracker_index.EXPORT}")
+            except Exception as e:
+                note += f" (saved links not backed up: {type(e).__name__})"
             viewed = False
             try:
                 more, view_note = write_phone_view(d, mid, remote_has)

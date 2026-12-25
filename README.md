@@ -448,6 +448,30 @@ python tracker.py uninstall            # remove the hook and the session command
   If a Reset cannot write the file after it kept the `.bak-<time>` copy, its message names that copy:
   `...; the old file was kept as tracker-config.json.bak-<time>.`
 
+### The saved index
+
+The page server saves what it has read from Claude Code's transcripts in `~/.claude/tracker-index.db` (SQLite, part of
+Python; one file, also with several profiles), so a restart reads only what was added since.
+
+- **What is in it:** for each transcript it read for a listed row: its path, session ID, size and time, how far it was
+  read, a hash of the last 1024 bytes before that point (a fingerprint, not the bytes), its title (`/rename`) and its
+  artifact links (address, title, version, time). **No conversation text.**
+- **Deleted conversations:** Claude Code deletes conversations after `cleanupPeriodDays`. Their artifact links and
+  titles stay in this file and on their rows, so treat it as data to keep, not as a cache. A conversation deleted
+  before the tracker ever read it cannot be recovered. While WSL cannot be reached, saved links show too.
+- **First start:** large conversations are read beside the page, which does not wait; the **Artifacts** heading says
+  `reading 40 of 190` until that is done (a narrow window has no Artifacts column, so it shows nothing). Stopping the
+  server keeps what was read. A row not yet read can show its folder name instead of its title for a moment, and a hub
+  gets its links with a later send.
+- **Who opens it:** the page server writes it; the MCP server and the backup only read it. Hooks and the other
+  commands never open it. A tracker inside WSL has its own. It is not used on a network share.
+- **If something is wrong:** a damaged file is renamed to `tracker-index.db.damaged-<time>` (never deleted), a new one
+  is built, links are loaded back from the backup's copy, and the foot of the page says so. A file written by a newer
+  tracker is left untouched. When it cannot be saved (disk full, locked), the tracker works from memory and says so
+  once in `tracker.log`.
+- **Backup:** with a [backup](#back-up-optional), links and titles go to `machines/<id>/tracker-links.json` as text;
+  the database itself is never copied.
+
 ## Notifications and the taskbar app (Windows)
 
 You do not need to keep the page open to see that a session needs you.
@@ -1373,6 +1397,12 @@ machines can back up into one repo. One backup copies into `machines/<id>/`:
   file that cannot be read or does not parse as UTF-8 JSON, such as one Windows PowerShell 5 saved as UTF-16, is not
   copied, and the `backup:` line says so; a lone surrogate escape anywhere in the file, also in a profile or hub
   label, does not fail the backup: the values are kept and the backup's file is written with ASCII escapes);
+- `tracker-links.json`, once [the saved index](#the-saved-index) exists: each listed session's ID, title and artifact
+  links, also of conversations Claude Code has since deleted; no folder paths and no conversation text. Sessions of
+  profiles that are no longer configured, in `ignore` folders or in `exclude_areas` projects are not added, and a
+  session in an `exclude_areas` project is taken out of the file (the repo's history keeps what was committed before).
+  A session already in the file otherwise stays, so a rebuilt index never empties it. When `exclude_areas` cannot be
+  applied or the index cannot be read, the file is left as it was and the `backup:` line says so;
 - `machine-settings.json`, the safe part of `tracker-machine.json`, built fresh from a fixed list of keys: `id`,
   `label`, `timezone`, `hubs` (the address and label of each hub) and `profiles` (each profile's `dir` and `label`).
   It never holds `hub_tokens`, `hub_pending`, a hub token, a join code or anything from `tracker-hub.json`; a restore
@@ -1465,7 +1495,10 @@ results go to `$env:USERPROFILE\.claude\tracker.log`.
    Copy-Item "$b\tracker-comments.json" "$env:USERPROFILE\.claude\"
    Copy-Item "$b\tracker-legacy.json" "$env:USERPROFILE\.claude\"
    Copy-Item "$b\tracker-config.json" "$env:USERPROFILE\.claude\"
+   Copy-Item "$b\tracker-links.json" "$env:USERPROFILE\.claude\"
    ```
+   `tracker-links.json` is there only if the old laptop had one; the page server loads it into its saved index at
+   its next start.
    With profiles, copy each other profile's files into that profile's folder (the folder name in the backup starts
    with the profile's label; `machine-settings.json` lists the profiles with their folders):
    `Copy-Item "$b\profiles\<folder>\session-*.jsonl" "<that profile's folder>\"`
@@ -1598,7 +1631,7 @@ To use another port than 47321, set it for your user:
    ```
 6. Delete the clone. If you want no trace, also delete these from `$env:USERPROFILE\.claude`:
    `session-events.jsonl`, `session-intent.jsonl`, `tracker-legacy.json`, `tracker.log`, `tracker-config.json`,
-   `tracker-config.json.last`, `tracker-config.json.bak-*`, `tracker-comments.json`, `tracker-wsl.json`, `tracker-machine.json`, `tracker-hub.json`, `tracker-hub.lock`, `tracker-hub-exclude.txt`, `tracker-hub-snapshots.json`, `diff-warnings.json`, `toast-icon.png`, `restart.log`, `notify-sent.json`, `tracker-backup\` and `settings.json.bak-*`. With profiles, the same data
+   `tracker-config.json.last`, `tracker-config.json.bak-*`, `tracker-comments.json`, `tracker-wsl.json`, `tracker-machine.json`, `tracker-hub.json`, `tracker-hub.lock`, `tracker-hub-exclude.txt`, `tracker-hub-snapshots.json`, `diff-warnings.json`, `toast-icon.png`, `restart.log`, `notify-sent.json`, `tracker-index.db` (also `tracker-index.db.damaged-*`; it holds the artifact links of conversations Claude Code has deleted), `tracker-links.json`, `tracker-backup\` and `settings.json.bak-*`. With profiles, the same data
    files (`session-events.jsonl`, `session-intent.jsonl`, `session-cost\`) also exist in each profile folder.
    Do **not** delete `sessions\` or `projects\`: they are Claude Code's own (your session history).
 
@@ -1618,6 +1651,8 @@ Check: `tracker.py hook` no longer appears in `settings.json`, and a new session
 | `~/.claude/tracker-legacy.json` | Old rows with no session ID (from an earlier version; most installs have none) |
 | `~/.claude/tracker.log` | Hook errors, backup results, page actions (`web diff:`, `web dismiss:` ...), config problems |
 | `~/.claude/tracker-comments.json` | Windows only: your comments on session rows (💬 on the page, Windows and WSL rows), by session ID; written by the page server |
+| `~/.claude/tracker-index.db` | [The saved index](#the-saved-index): what was read from the transcripts (paths, titles, artifact links; no conversation text), written by the page server |
+| `~/.claude/tracker-links.json` | Only when you copied it there during a restore: saved titles and links to load at the next start |
 | `~/.claude/diff-warnings.json` | Windows only: warnings from diff runs (the repo changed while the viewer was open), until dismissed on the page |
 | `~/.claude/toast-icon.png` | Windows only: the notifications' icon, written by the page server |
 | `~/.claude/restart.log` | Errors of the server that **Restart server** started (empty when it started fine) |
@@ -1639,6 +1674,7 @@ Check: `tracker.py hook` no longer appears in `settings.json`, and a new session
 | `tracker-config.default.json` | The default settings: what **Reset to default** writes as the whole `tracker-config.json` ([Project areas](#project-areas-optional), Defaults); it never holds `hubs` or `profiles` |
 | `tracker_web.py`, `tracker_page.html`, `tracker_all.html` | Page server, the page, and the merged page `/all` of [hub mode](#hub-mode) |
 | `tracker_mcp.py` | The read-only server for an agent, `python tracker.py mcp` ([Ask an agent](#ask-an-agent-mcp)); stdin and stdout only |
+| `tracker_index.py` | [The saved index](#the-saved-index): the SQLite file and the backup's text copy of its links and titles |
 | `tracker_snapshot.py` | Builds the snapshot sent to hubs ([Hubs (v2)](#hubs-v2)); no network |
 | `tracker_push.py` | Sends the snapshot to each hub with a token: the only code that connects to a hub, with Join hub's one reachability check |
 | `tracker_hub.py` | The hub side ([Hub mode](#hub-mode)): the hub flag, the pairing code (made and read there), tokens, the stored lists, the answer to each push; opens no connection |
