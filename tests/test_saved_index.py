@@ -304,6 +304,7 @@ class File(Home):
         self.restart()
         self.assertEqual(self.links(""), ["bad ? title"])
 
+    @unittest.skipUnless(os.name == "nt", "\\\\server\\share names a network folder on Windows only")
     def test_a_network_folder_is_not_used(self):
         self.assertTrue(ti.network_path("\\\\server\\share\\x.db"))
         self.assertIsNone(ti.Index("\\\\wsl.localhost\\x\\y\\tracker-index.db").open())
