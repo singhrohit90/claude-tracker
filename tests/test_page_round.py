@@ -163,7 +163,7 @@ class SettingsFromAll(unittest.TestCase):
 
 
 class TopRow(unittest.TestCase):
-    """Switching pages moves nothing: the same rules for the top row and the list on both (no node)."""
+    """The same rules for the top row and the list on both pages, so switching moves little (no node)."""
 
     RULES = ("header{", "#heading{", ".tools{", ".tools div{", ".tools div+div{", "#expand{", ".brand{", "main{")
 

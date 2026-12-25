@@ -40,14 +40,14 @@ color:var(--ink);font:inherit}.chip b{display:inline-block;min-width:3ch;margin-
 .envlbl.zero{opacity:.55}.areagrid .envlbl{color:var(--muted);font-size:12px;display:flex;gap:5px;align-items:center;padding:0 2px 0 4px}
 .areagrid .counts{grid-column:3}.areagrid>.small{grid-column:1/-1}
 /* The top row, the same on both pages so that switching pages moves nothing: the name on the left, and on the right a
-   block of a fixed width. Its first line is Expand all and the search box; on the second "done" starts it and Settings
-   ends it, with each page's own controls between them. */
+   block of a fixed width. Its first line is Expand all and the search box; the second holds "done", each page's own
+   controls and Settings, together at the right edge so that no gap opens between them. */
 #heading{margin:0;flex:1 1 140px;min-width:0;font-size:18px;line-height:34px;overflow:hidden;text-overflow:ellipsis;
 white-space:nowrap}
 .tools{flex:0 1 408px;min-width:0;margin-left:auto;display:flex;flex-direction:column;gap:6px}
 .tools div{display:flex;gap:12px;align-items:center;min-height:34px}
-.tools div+div{flex-wrap:wrap;min-height:26px}
-#expand{flex:none;min-width:96px}#settings{margin-left:auto}
+.tools div+div{flex-wrap:wrap;min-height:26px;justify-content:flex-end}
+#expand{flex:none;min-width:96px}
 .tools input[type=search]{flex:1;width:auto;min-width:0}
 .brand{font-size:18px;font-weight:700;line-height:28px;padding:0 8px;white-space:nowrap}
 .chip.room{visibility:hidden}input[type=search]{border:1px solid var(--line);background:var(--card);color:var(--ink);
@@ -881,7 +881,7 @@ const SYNC_SHOW=10000;let syncRes=null,syncT;
 // The same hold for a Check connection result. The newest of the two results is the one shown.
 const CHECK_SHOW=10000;let checkRes=null,checkT;
 function resLine(r){if(!r||typeof r!=="object")return null;const ok=r.ok===true,
- t=hubHost(r)+": "+(ok?"sent":r.error?String(r.error):"error"),e=el("div","hubline"+(ok?"":" err"),t);
+ t=hubHost(r)+": "+(ok?"sent"+(typeof r.at==="string"&&r.at?" "+ago(r.at):""):r.error?String(r.error):"error"),e=el("div","hubline"+(ok?"":" err"),t);
  e.title=t+(r.at?"\n"+full(r.at):"");return e}
 // One Check connection result: the server's line as it is, plus the last contact. Only host, ok, line, last_ok and at
 // are read. The `chk` class lets the line wrap, so the last contact stays visible in the sidebar.
@@ -904,23 +904,28 @@ function showHubs(){showHub();const l=data&&Array.isArray(data.hubs)?data.hubs:[
 // Redraw when Check lines come or go: they wrap, so the footer's height changes and can move buttons and rows under
 // the pointer. Same rule as show(): a move holds back the next click.
 function footRedraw(){const was=onScreen(),o=over();showHubs();if(onScreen()!==was){movedAt=Date.now();if(o)needMove=true}}
-// Sync now: the only place the page sends /api/sync (no timer, load path or retry does).
-$("#sync").onclick=async()=>{const btn=$("#sync");btn.disabled=$("#check").disabled=true;btn.textContent="Syncing…";
+// Sync now, in the sidebar and beside Leave hub in Settings: the only place the page sends /api/sync (no timer, load
+// path or retry does). `syncing` is kept here, not on a button: the Settings panel is rebuilt while a send runs.
+let syncing=false;
+async function syncNow(inPanel){const btn=$("#sync"),chk=$("#check");if(syncing||btn.disabled)return;
+ syncing=true;btn.disabled=chk.disabled=true;btn.textContent="Syncing…";renderSetup();
  try{const r=await fetch("/api/sync",{method:"POST",headers:{"X-Tracker-Token":TOKEN}});
   let j=await r.json().catch(()=>({}));if(!j||typeof j!=="object")j={};
   if(r.status===200&&Array.isArray(j.hubs)&&j.hubs.length){syncRes=j.hubs;clearTimeout(syncT);checkRes=null;clearTimeout(checkT);
-   syncT=setTimeout(()=>{syncRes=null;showHubs()},SYNC_SHOW);footRedraw()}
+   syncT=setTimeout(()=>{syncRes=null;showHubs()},SYNC_SHOW);footRedraw();if(inPanel)saySent(j.hubs)}
   else toast(r.status===403?"Not synced. Server was restarted: reload this page first":j.message?String(j.message):"error "+r.status)}
- catch(e){toast("Page server not reachable")}btn.disabled=$("#check").disabled=false;btn.textContent="Sync now";load(true)};
+ catch(e){toast("Page server not reachable")}syncing=false;btn.disabled=chk.disabled=false;btn.textContent="Sync now";
+ load(true);renderSetup();loadSetup()}
+$("#sync").onclick=()=>syncNow();
 // Check connection: the only place the page sends /api/check. One answer for all hubs (the server caps the wait).
 $("#check").onclick=async()=>{const btn=$("#check"),sync=$("#sync");if(btn.disabled||sync.disabled)return;
- btn.disabled=sync.disabled=true;btn.textContent="Checking…";
+ btn.disabled=sync.disabled=true;btn.textContent="Checking…";renderSetup();
  try{const r=await fetch("/api/check",{method:"POST",headers:{"X-Tracker-Token":TOKEN}});
   let j=await r.json().catch(()=>({}));if(!j||typeof j!=="object")j={};
   if(r.status===200&&Array.isArray(j.hubs)&&j.hubs.length){checkRes=j.hubs;clearTimeout(checkT);
    checkT=setTimeout(()=>{checkRes=null;footRedraw()},CHECK_SHOW);syncRes=null;clearTimeout(syncT);footRedraw()}
   else toast(r.status===403?"Not checked. Server was restarted: reload this page first":j.message?String(j.message):"error "+r.status)}
- catch(e){toast("Page server not reachable")}btn.disabled=sync.disabled=false;btn.textContent="Check connection";load(true)};
+ catch(e){toast("Page server not reachable")}btn.disabled=sync.disabled=false;btn.textContent="Check connection";load(true);renderSetup()};
 function allItems(){return sets().flatMap(([g,items])=>inGroup(g[0])?items.filter(match):[])}
 // One button: Expand all (also unfolds folded groups) while any shown row is closed, else Collapse all.
 function allOpen(){const it=allItems();return it.length>0&&it.every(i=>open.has(key(i)))}
@@ -1020,9 +1025,14 @@ async function loadSetup(){if(!setupOpen||stopped||setSec!=="hubs")return;clearT
   if(my<setupNewest)return;setupNewest=my;
   if(!r.ok)setupGetErr="Could not read the hub setup: "+(sObj(j)&&j.error||"error "+r.status);
   else{if(sObj(j)&&typeof j.run==="string"&&j.run!==RUN&&reloadFor(j.run))return;if(regionFix&&my<=regionFix[1]&&sObj(j))j.timezone=regionFix[2];
-  if(!data&&sObj(j)&&"timezone"in j){setRegion(j.timezone);maybeSeed(j)}setupData=sObj(j)?j:{};setupGetErr="";dropMade();dropCode()}}
+  if(!data&&sObj(j)&&"timezone"in j){setRegion(j.timezone);maybeSeed(j)}setupData=sObj(j)?j:{};setupGetErr="";dropMade();dropCode();followHubs()}}
  catch(e){if(my<setupNewest)return;setupNewest=my;setupGetErr="Could not read the hub setup: page server not reachable"}
  renderSetup();clearTimeout(setupTimer);if(setupOpen&&!stopped&&setSec==="hubs")setupTimer=setTimeout(loadSetup,SETUP_POLL)}
+// The sidebar's hub lines come with the 30 s list. When this panel sees the hubs change (joined, left, accepted, a new
+// last contact or error), the list is read at once.
+let hubsSeen=null;
+function followHubs(){const now=JSON.stringify((Array.isArray(setupData.hubs)?setupData.hubs:[]).map(e=>sObj(e)?[e.address,e.state,e.last_ok,e.error]:null)),
+  was=hubsSeen;hubsSeen=now;if(was!==null&&was!==now)load(true)}
 // a join code made here stays on screen only while the hub still lists it (not used, cancelled or expired)
 function dropMade(){if(!joinMade)return;const cs=Array.isArray(setupData.codes)?setupData.codes:[];
  if(!cs.some(c=>sObj(c)&&c.ref===joinMade.ref))joinMade=null}
@@ -1104,8 +1114,9 @@ function renderSetup(){if(!setupOpen)return;keepInputs();const p=$("#setup");p.r
     skey(sbtn("Cancel",()=>cancelJoinCode(c.ref)),"cancel:"+c.ref)))}
  const mach=ms.filter(m=>sObj(m)&&typeof m.label==="string");
  if(mach.length){p.append(el("div","sg","Machines"));
-  for(const m of mach)p.append(sb(el("span",null,m.label+", "+(m.last_contact?"last contact "+ago(m.last_contact):"no contact yet")),
-   skey(sbtn("Remove",()=>removeMachine(m.label)),"remove:"+m.label)))}
+  for(const m of mach)p.append(sb(el("span",null,m.label+", "+(m.last_contact?"last contact "+ago(m.last_contact):"no contact yet")+
+    (typeof m.sessions==="number"?", "+m.sessions+(m.sessions===1?" session":" sessions"):"")),
+   skey(sbtn("Remove",()=>removeMachine(m.label)),"remove:"+m.label),refreshBtn(m.label)))}
  const fromBox=()=>joinHub(setupIn.address?setupIn.address.value:"",setupIn.jcode?setupIn.jcode.value:"",true);
  p.append(el("div","sg","Join hub"),sb(sfield("address","Hub address","Hub name or address, e.g. HUB-PC or 192.168.1.20",fromBox),
   sfield("jcode","Join code","Code from the hub: cthub-... (whole line) or ctjoin-...",fromBox),sbtn("Join hub",fromBox,"join")));
@@ -1115,7 +1126,7 @@ function renderSetup(){if(!setupOpen)return;keepInputs();const p=$("#setup");p.r
   const host=typeof e.host==="string"&&e.host?e.host:e.address,err=typeof e.error==="string"&&e.error?e.error:"",
    mk=skey(sbtn("Make a new code",()=>joinHub(e.address,"")),"code:"+e.address),
    lv=skey(sbtn("Leave hub",()=>leaveHub(e.address,host)),"leave:"+e.address),v=Date.parse(e.valid_until);
-  if(e.state==="sending")lines.push(sb(el("span",err?"err":null,"Sending to "+host+(err?": "+err:"")+(e.last_ok?", last contact "+ago(e.last_ok):", no contact yet")),lv));
+  if(e.state==="sending")lines.push(sb(el("span",err?"err":null,"Sending to "+host+(err?": "+err:"")+(e.last_ok?", last contact "+ago(e.last_ok):", no contact yet")),lv,syncBtn(e.address)));
   // new_code false: a join code may still be on its way, and a new code would replace the token that send carries.
   // No valid-until time there: it counts from the check, and the hub's window runs past it.
   else if(e.state==="waiting"&&e.new_code===false)lines.push(sb(el("span",null,"Waiting for "+host+" to accept this machine: the join code may still be on its way to "+host+(err?" ("+err+")":"")),lv));
@@ -1128,6 +1139,19 @@ function renderSetup(){if(!setupOpen)return;keepInputs();const p=$("#setup");p.r
  if(Array.isArray(d.hubs)&&d.hubs.some(e=>sObj(e)&&typeof e.address==="string"&&e.state==="sending"&&e.error==="not reachable"))
   p.append(sl(OLD_ADDRESS_HINT));
  p.append(sb(sbtn("Close",closeSettings)));restoreFocus()}
+// Sync now beside Leave hub: the sidebar's own action, so it sends to every hub.
+function syncBtn(address){const b=skey(sbtn(syncing?"Syncing…":"Sync now",()=>syncNow(true)),"sync:"+address);
+ b.title="Send this machine's sessions to every hub now";b.disabled=syncing||!!$("#sync").disabled;return b}
+// The panel's own word on its Sync now: its line can read "just now" both before and after a send.
+function saySent(hubs){const l=hubs.filter(sObj);setupMsg=[l.map(r=>r.ok===true?"Sent to "+hubHost(r):hubHost(r)+": "+
+ (r.error?String(r.error):"error")).join("; "),l.some(r=>r.ok!==true)]}
+// A hub cannot ask a machine to send (a sender accepts no connections): this reads again what the hub already has.
+function refreshBtn(label){const b=skey(sbtn("Refresh",refreshMachines,"refresh"),"refresh:"+label);
+ b.title="Read again what this hub has received. A hub cannot ask a machine to send: press Sync now on that machine.";
+ return b}
+async function refreshMachines(){if(setupBusy.has("refresh"))return;setupBusy.add("refresh");renderSetup();
+ try{await loadSetup();await load(true)}finally{setupBusy.delete("refresh")}
+ if(!setupGetErr)toast("Showing what this hub has received");renderSetup()}
 // Join hub: a bare hub name makes a pairing code (shown once, in this box, to paste into Add a machine on the hub); with a
 // join code from the hub (or its whole line in the address box) the hub is joined at once and nothing is pasted back.
 let joinCode=null,firstRunDone=false,firstRunShown=false,firstBtns=[],firstMsg=null;
@@ -1136,12 +1160,12 @@ async function joinHub(address,codeText,fromBox){address=String(address||"").tri
  if(!address){setupMsg=["Type the hub's computer name first.",true];renderSetup();return}
  if(setupBusy.has("join"))return;const code=String(codeText||"").trim();
  const a=await setupAct("join","/api/hub/join",code?{address,code}:{address});
- if(a&&a.status===200&&a.j.ok!==false){
+ if(a&&a.status===200&&a.j.ok!==false){syncRes=checkRes=null;
   if(typeof a.j.code==="string")joinCode={address:a.j.address,host:a.j.host,code:a.j.code,msg:String(a.j.message||"")};
   else if(fromBox){for(const k of["address","jcode"]){if(setupIn[k])setupIn[k].value="";setupVals[k]=""}}}
  setupDone(a)}
 async function leaveHub(address,host){if(!confirm("Leave "+host+"?\nThis machine stops sending its sessions there."))return;
- const a=await setupAct("leave","/api/hub/leave",{address});
+ const a=await setupAct("leave","/api/hub/leave",{address});if(a&&a.status===200)syncRes=checkRes=null;
  if(a&&a.status===200&&joinCode&&joinCode.address===address)joinCode=null;
  setupDone(a)}
 // First start of a new install: /api/sessions carries first_run true once; the answer is recorded with POST /api/setup-choice.
