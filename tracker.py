@@ -4376,16 +4376,22 @@ class _Reader:
                 _keep(file, state)
 
 
+_reader_lock = threading.Lock()   # several servers of one process (tests) may start and stop it at once
+
+
 def reader_start():
     global _reader
-    if _reader is None:
-        _reader = _Reader()
-        _reader.thread.start()
+    with _reader_lock:
+        if _reader is None:
+            r = _Reader()
+            r.thread.start()
+            _reader = r   # only a started thread is ever seen: reader_stop joins it
 
 
 def reader_stop():
     global _reader
-    r, _reader = _reader, None
+    with _reader_lock:
+        r, _reader = _reader, None
     if r is not None:
         with r.cv:
             r.stop = True
