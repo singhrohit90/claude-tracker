@@ -640,6 +640,8 @@ async function poll(){clearTimeout(pollTimer);if(stopped||polling)return;polling
   const d=await r.json();if(stopped){polling=false;return}
   for(const id in live)if(d.available&&!d.sessions[id]){leaving[id]=Date.now();fresh.delete(id);setTimeout(rebuild,HOLD+50)}
   live=d.sessions;for(const id in leaving)if(live[id]||Date.now()-leaving[id]>30000)delete leaving[id];
+  if(Array.isArray(d.hubs)&&data&&JSON.stringify(d.hubs)!==JSON.stringify(data.hubs)){data.hubs=d.hubs;if(pending)pending.hubs=d.hubs;
+   if(setupOpen)renderSetup();else footRedraw()}
   const ids=Object.keys(live).sort();let dirty=false;
   for(const id of ids)if(!(id in seen)){seen[id]=Math.max(Date.now(),sinceMs(live[id]));dirty=true}
   if(ids.length)for(const id of Object.keys(seen))if(!live[id]){delete seen[id];dirty=true}
@@ -884,9 +886,24 @@ $("#backup").onclick=async()=>{const btn=$("#backup");btn.disabled=true;btn.text
 function hubHost(x){return typeof x.host==="string"&&x.host?x.host:"(unnamed hub)"}
 // Shown once under the lines when a hub is not reachable: a stored name can keep resolving to an old address.
 const OLD_ADDRESS_HINT="Name may point to an old address: check the hub IP or use a new code.";
-function hubLine(h){if(!h||typeof h!=="object")return null;let p,err=false;
- if(h.token===false)p="no token";else if(h.error){p=String(h.error);err=true}else if(h.last_ok)p="last contact "+ago(h.last_ok);else p="no contact yet";
- const t=hubHost(h)+": "+p,e=el("div","hubline"+(err?" err":""),t);e.title=t+(h.last_ok?"\nLast contact: "+full(h.last_ok):"");return e}
+// A time on a hub line: the clock, with the date when it is not today. The same text in tracker_page.html and
+// tracker_all.html (a test compares them).
+function hubTime(iso){const d=new Date(typeof iso==="string"&&iso?iso:NaN);if(isNaN(d))return"unknown";const t=d.toLocaleTimeString([],{hour:"2-digit",minute:"2-digit"});
+ return d.toDateString()===new Date().toDateString()?t:d.toLocaleDateString([],{day:"numeric",month:"short"})+" "+t}
+// What a hub says of one machine: a silent one, how many sessions and from when; after a gap, what it brought.
+function hubSeen(silent,back,sessions,contact){
+ if(silent)return typeof sessions==="number"?sessions+(sessions===1?" session":" sessions")+" as of "+hubTime(contact)+" · changes since then unknown":"";
+ if(!back||typeof back!=="object")return"";const n=Number(back.new)||0,c=Number(back.changed)||0,r=Number(back.removed)||0;
+ return"back "+hubTime(back.at)+" · "+(n+c+r?"brought "+n+" new, "+c+" changed, "+r+" removed":"nothing changed")}
+// The counts of one hub_status line, the one text both the sidebar and Settings show; "" without counts (an older
+// server, or nothing sent yet). After a failed send: what the hub still has right and what waits.
+function sendText(h){const w=h.waiting,s=h.sent,num=v=>Number(v)||0;
+ if(h.token===false)return"";
+ if(h.error)return w&&typeof w==="object"?String(h.error)+(h.unconfirmed===true?" · sent, not confirmed":"")+" · "+num(w.same)+" up to date · waiting: "+num(w.new)+" new, "+num(w.changed)+" changed, "+num(w.removed)+" removed":"";
+ return s&&typeof s==="object"?num(s.count)+(num(s.count)===1?" session":" sessions")+" sent · "+ago(s.at):""}
+function hubLine(h){if(!h||typeof h!=="object")return null;let p,err=false;const counts=sendText(h);
+ if(h.token===false)p="no token";else if(h.error){p=counts||String(h.error);err=true}else if(counts)p=counts;else if(h.last_ok)p="last contact "+ago(h.last_ok);else p="no contact yet";
+ const t=hubHost(h)+": "+p,e=el("div","hubline"+(counts?" chk":"")+(err?" err":""),t);e.title=t+(h.last_ok?"\nLast contact: "+full(h.last_ok):"");return e}
 // A Sync now result replaces the status lines for SYNC_SHOW ms (one line per hub either way, so the footer keeps
 // its height); renders and held refreshes in that time keep it.
 const SYNC_SHOW=10000;let syncRes=null,syncT;
@@ -1128,26 +1145,31 @@ function renderSetup(){if(!setupOpen)return;keepInputs();const p=$("#setup");p.r
     skey(sbtn("Cancel",()=>cancelJoinCode(c.ref)),"cancel:"+c.ref)))}
  const mach=ms.filter(m=>sObj(m)&&typeof m.label==="string");
  if(mach.length){p.append(el("div","sg","Machines"));
-  for(const m of mach)p.append(sb(el("span",null,m.label+", "+(typeof m.version==="string"&&m.version?m.version.slice(0,80)+", ":"")+(m.last_contact?"last contact "+ago(m.last_contact):"no contact yet")+
+  for(const m of mach){p.append(sb(el("span",null,m.label+", "+(typeof m.version==="string"&&m.version?m.version.slice(0,80)+", ":"")+(m.last_contact?"last contact "+ago(m.last_contact):"no contact yet")+
     (typeof m.sessions==="number"?", "+m.sessions+(m.sessions===1?" session":" sessions"):"")),
-   skey(sbtn("Remove",()=>removeMachine(m.label)),"remove:"+m.label),refreshBtn(m.label)))}
+   skey(sbtn("Remove",()=>removeMachine(m.label)),"remove:"+m.label),refreshBtn(m.label)));
+   const seen=hubSeen(m.silent===true,m.back,m.sessions,m.last_contact);if(seen)p.append(sl(m.label+": "+seen))}}
  const fromBox=()=>joinHub(setupIn.address?setupIn.address.value:"",setupIn.jcode?setupIn.jcode.value:"",true);
  p.append(el("div","sg","Join hub"),sb(sfield("address","Hub address","Hub name or address, e.g. HUB-PC or 192.168.1.20",fromBox),
   sfield("jcode","Join code","Code from the hub: cthub-... (whole line) or ctjoin-...",fromBox),sbtn("Join hub",fromBox,"join")));
  if(joinCode)p.append(codeBox("Pairing code to copy",joinCode.code,"Add a machine on "+joinCode.host));
- const lines=[];
- for(const e of Array.isArray(d.hubs)?d.hubs:[]){if(!sObj(e)||typeof e.address!=="string")continue;
+ const lines=[];let nth=-1;
+ for(const e of Array.isArray(d.hubs)?d.hubs:[]){if(!sObj(e)||typeof e.address!=="string")continue;nth++;
   const host=typeof e.host==="string"&&e.host?e.host:e.address,err=typeof e.error==="string"&&e.error?e.error:"",
    mk=skey(sbtn("Make a new code",()=>joinHub(e.address,"")),"code:"+e.address),
    lv=skey(sbtn("Leave hub",()=>leaveHub(e.address,host)),"leave:"+e.address),v=Date.parse(e.valid_until);
-  if(e.state==="sending")lines.push(sb(el("span",err?"err":null,"Sending to "+host+(err?": "+err:"")+(e.last_ok?", last contact "+ago(e.last_ok):", no contact yet")),lv,syncBtn(e.address)));
+  // the counts come from the sidebar's own list (configured hubs keep its order), so the two cannot disagree
+  const main=data&&Array.isArray(data.hubs)?data.hubs[nth]:null,same=sObj(main)&&main.host===e.host&&e.state!=="expired",
+   counts=same?sendText(main):"";
+  if(e.state==="sending")lines.push(sb(el("span",(counts?main.error:err)?"err":null,counts?"Sending to "+host+": "+counts:"Sending to "+host+(err?": "+err:"")+(e.last_ok?", last contact "+ago(e.last_ok):", no contact yet")),lv,syncBtn(e.address)));
   // new_code false: a join code may still be on its way, and a new code would replace the token that send carries.
   // No valid-until time there: it counts from the check, and the hub's window runs past it.
   else if(e.state==="waiting"&&e.new_code===false)lines.push(sb(el("span",null,"Waiting for "+host+" to accept this machine: the join code may still be on its way to "+host+(err?" ("+err+")":"")),lv));
   else if(e.state==="waiting")lines.push(sb(el("span",null,"Waiting for "+host+" to accept this machine"+(isNaN(v)?"":v>Date.now()?" (code valid until "+hhmm(e.valid_until)+")":
    " (code expired at "+hhmm(e.valid_until)+"; "+host+" has not answered"+(err?": "+err:"")+")")),mk,lv));
   else if(e.state==="expired")lines.push(sb(el("span",null,"The pairing code for "+host+" expired before "+host+" accepted it: make a new code and paste it into Add a machine there."),mk,lv));
-  else if(e.state==="no token")lines.push(sb(el("span",null,host+" is listed without a token here: Leave hub, then Join hub again."),lv))}
+  else if(e.state==="no token")lines.push(sb(el("span",null,host+" is listed without a token here: Leave hub, then Join hub again."),lv))
+  if(e.state==="waiting"&&counts)lines.push(sl(host+": "+counts))}
  if(lines.length)p.append(...lines);else p.append(sl("Not sending to a hub"));
  // Only for a hub already joined: while waiting, a join code may still be on its way.
  if(Array.isArray(d.hubs)&&d.hubs.some(e=>sObj(e)&&typeof e.address==="string"&&e.state==="sending"&&e.error==="not reachable"))

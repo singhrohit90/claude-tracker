@@ -412,12 +412,13 @@ class StaleMachines(unittest.TestCase):
         r = run2("""const at = iso(900); give([own("home desktop", [row("a")]),
             block("m2", "office laptop", [row("b"), row("c", { group: "done", state: "done" })], { stale: true, last_contact: at }),
             block("m3", "work", [], { stale: true, last_contact: at }), block("m4", "personal", [row("d")], { stale: true, last_contact: null })]);
-          await load(); return { want: "last contact " + clock(at), mins: mins(at),
+          await load(); return { want: ["2 sessions", "0 sessions"].map(n => n + " as of " + clock(at) + " · changes since then unknown"),
+            mins: mins(at),
             chips: chipEls().map(c => [c.classList.contains("stale"), (c.querySelector(".lc") || { textContent: null }).textContent]),
             rows: Object.fromEntries(lines().map(l => [cell(l, "name").textContent, l.classList.contains("stale")])) }""")
-        self.assertIn(r["mins"], r["want"])
-        self.assertEqual(r["chips"], [[False, None], [False, None], [True, r["want"]], [True, r["want"]],
-                                      [True, "last contact unknown"]])
+        self.assertIn(r["mins"], r["want"][0])
+        self.assertEqual(r["chips"], [[False, None], [False, None], [True, r["want"][0]], [True, r["want"][1]],
+                                      [True, "1 session as of unknown · changes since then unknown"]])
         self.assertEqual(r["rows"], {"session a": False, "session b": True, "session c": True, "session d": True})
 
     def test_only_true_greys(self):
@@ -669,7 +670,7 @@ class Robustness(unittest.TestCase):
             rows: lines().map(l => [cell(l, "name").textContent, cell(l, "mach").textContent, cell(l, "sig").textContent,
               cell(l, "dir").textContent, cell(l, "when").textContent !== "", buttons(cell(l, "copy")).length]), h2: h2s() }""")
         self.assertEqual(r["chips"], ["All6", "(unnamed machine)0", "home desktop0", "office laptop6",
-                                      "(unnamed machine)0last contact unknown"])
+                                      "(unnamed machine)00 sessions as of unknown · changes since then unknown"])
         self.assertEqual(r["other"], [["❓ Asks you1"], [], []])
         self.assertEqual(r["problems"], [])
         m, d = "office laptop · personal", "C:\\demo\\proj"

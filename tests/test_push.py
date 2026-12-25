@@ -1005,11 +1005,13 @@ class HubStatus(PushCase):
         old.contact, old.error = T0, "HTTP 500"
         hubs = [hub_dict(ua, TOKEN1), hub_dict(ub, TOKEN2), hub_dict(uc, None), hub_dict(ud, TOKEN1)]
         res = tp.hub_status(state, hubs)
-        for item in res:
-            self.assertEqual(list(item), ["host", "last_ok", "error", "token"])
+        self.assertEqual([list(item)[:4] for item in res], [["host", "last_ok", "error", "token"]] * 4)
+        rows = len(make_doc()["rows"])
         self.assertEqual(res, [
-            {"host": "127.0.0.1", "last_ok": T0_ISO, "error": None, "token": True},
-            {"host": "127.0.0.1", "last_ok": None, "error": "token refused (HTTP 401)", "token": True},
+            {"host": "127.0.0.1", "last_ok": T0_ISO, "error": None, "token": True,
+             "sent": {"count": rows, "at": T0_ISO}},
+            {"host": "127.0.0.1", "last_ok": None, "error": "token refused (HTTP 401)", "token": True,
+             "waiting": {"same": 0, "new": rows, "changed": 0, "removed": 0}},
             {"host": "127.0.0.1", "last_ok": None, "error": None, "token": False},
             {"host": "127.0.0.1", "last_ok": None, "error": None, "token": True}])
         text = json.dumps(res)

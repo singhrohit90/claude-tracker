@@ -455,7 +455,7 @@ class AllViewerTimes(unittest.TestCase):
           route("/api/all", async () => answer(500)); await load();
           return { lc, banner: banner()[1], zAt: zclock(AT, "America/New_York"), zT1: zclock(T1, "America/New_York") }""",
                      "America/New_York")
-        self.assertEqual(r["lc"], "last contact " + r["zAt"])
+        self.assertEqual(r["lc"], "0 sessions as of " + r["zAt"] + " · changes since then unknown")
         self.assertEqual(r["banner"], "Hub not reachable - showing the list from " + r["zT1"])
 
 

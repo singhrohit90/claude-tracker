@@ -493,7 +493,7 @@ class TokenAnswer(PushCase):
         self.tick(state, hubs, T0, rec)
         status = tp.hub_status(state, hubs)
         self.assertEqual(len(status), 1)
-        self.assertEqual(set(status[0]), {"host", "last_ok", "error", "token"})
+        self.assertEqual(set(status[0]), {"host", "last_ok", "error", "token", "waiting"})   # counts after a failure
         self.assertNotIn(TOKEN1, "".join(self.log_lines()))
 
 

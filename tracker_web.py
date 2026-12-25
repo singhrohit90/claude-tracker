@@ -67,7 +67,8 @@ machine's snapshot to each such hub: a push thread, started at server start when
 when Join hub (POST /api/hub/join) stores one (one per server run), on every OS, and joined before a restart, sends it at start, when it changed (checked every 30 s) and as a small heartbeat every 5 minutes,
 and Sync now (POST /api/sync) sends it at once. Check connection (POST /api/check) sends each such hub a heartbeat (the
 whole snapshot where the hub has none or an old one) and answers one line per hub within 12 s. GET /api/sessions then carries each hub's status ("hubs": host, last
-contact, error and the token flag, never the URL or the token). Every such send goes through tracker_push.post to
+contact, error and the token flag, never the URL or the token; also the sent and waiting counts), and GET /api/status,
+the page's fast poll, carries the same list. Every such send goes through tracker_push.post to
 that hub's URL and to nothing else, except that Join hub first sends one request through tracker_push.probe_hub to the
 address the owner typed (a throwaway token, the body {}: no machine data). POST /api/hub/join stores the hub, a new
 token and the pending join ("hub_pending" in tracker-machine.json: the creation time of the code, never the token) and
@@ -1955,7 +1956,14 @@ class Handler(BaseHTTPRequestHandler):
                 snap["index_note"] = note
             return self._send(200, json.dumps(snap, default=str))
         if route == "/api/status":
-            return self._send(200, json.dumps(t.live_status(wsl=wsl)))
+            status = t.live_status(wsl=wsl)
+            try:   # the hub lines too, as this poll is the fast one: a failed send shows within seconds
+                hubs = t.hub_list()
+                if hubs:
+                    status = dict(status, hubs=tp.hub_status(PUSH, hubs))
+            except Exception as e:
+                t.log(f"web /api/status error: {type(e).__name__}")
+            return self._send(200, json.dumps(status))
         if self.path == "/ping":
             return self._send(200, json.dumps({"app": "claude-tracker", "run": RUN}))
         # the Hub setup screen's one state read (D-05), never a secret. It answers without the page token too, but only
@@ -2611,9 +2619,11 @@ def setup_state(effects=True):
     machines = [{"label": e["label"], "created": e["created"], "last_contact": e["last_contact"],
                  "bound": e["machine_id"] is not None, "version": e["version"]} for e in entries]
     held = HUB.latest() if HUB_ON else {}   # what arrived here is newer than the store file
+    gaps = HUB.gaps() if HUB_ON else {}
     for m, e in zip(machines, entries):
         if e["machine_id"] in held:
             m["last_contact"], m["sessions"], m["version"] = held[e["machine_id"]]
+            m.update(gaps.get(e["machine_id"], {}))
     try:
         name = socket.gethostname()
     except OSError:

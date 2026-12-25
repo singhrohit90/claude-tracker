@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- New: a sending machine's hub line, in the sidebar and in Settings > Hubs, says how many sessions the hub accepted
+  and when, and after a failed send how many are up to date and how many wait (new, changed, removed). The counts
+  survive a restart (README "How sending works"). A list over 2 MB now says `list too large to send`.
+- New: on a hub, a machine not heard for 10 minutes says how many sessions the hub holds and from what time, and one
+  that comes back says what it brought (**All machines** and Settings > Hubs). Nothing sent between machines changed,
+  so a machine one version behind keeps working.
 - New: the foot of the sidebar shows the version that is running, such as `v2.0.1 build 14 (abc1234)` (release,
   commits since it, commit). A hub shows each machine's in **Settings > Hubs** and on **All machines**; a machine not
   yet updated shows the release heading it sends, and keeps working (README "Update").

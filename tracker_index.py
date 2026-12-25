@@ -2,7 +2,8 @@
 
 One SQLite file in the tracker's shared data folder: for each transcript its size, time, the position read, a hash of
 the last bytes before it (never the bytes: no conversation text is saved), its latest custom title, and the artifact
-links found. It lets a restarted page server read only new bytes, and keeps the links and titles of a conversation that
+links found. It also keeps what each hub last accepted from this machine (table "sent", tracker_push's send counts:
+a key that names neither the address nor the token, a time and one fingerprint per session). It lets a restarted page server read only new bytes, and keeps the links and titles of a conversation that
 Claude Code has since deleted, so it is data to keep, not a cache.
 
 Only the page server opens it for writing. The MCP server and the backup open it read-only and never create it. Hooks
@@ -33,6 +34,9 @@ _TABLES = (
     "CREATE TABLE IF NOT EXISTS artifact (path TEXT NOT NULL, ord INTEGER NOT NULL, sid TEXT NOT NULL, url TEXT,"
     " slug TEXT, title TEXT, version TEXT, at TEXT, deleted TEXT, PRIMARY KEY (path, ord))",
 )
+# What each hub last accepted (tracker_push, send counts). Made when first saved, not by a higher SCHEMA: an older
+# tracker goes on using the file and never looks at this table.
+_SENT = "CREATE TABLE IF NOT EXISTS sent (hub TEXT PRIMARY KEY, at REAL, count INTEGER, sessions TEXT)"
 
 
 def sid_of(path):
@@ -76,6 +80,7 @@ class Index:
         self.path, self.writable, self._log = path, writable, log
         self.usable, self.created, self.notice = False, False, ""
         self._states, self._dirty, self._logged = {}, {}, set()
+        self._sent = {}   # send counts not saved yet: {hub key: record or None (delete)}
         self._lock = threading.Lock()
 
     def _say(self, msg):
@@ -181,6 +186,62 @@ class Index:
         if self.usable and self.writable:
             with self._lock:
                 self._flush()
+                self._flush_sent()
+
+    def sent_load(self, key):
+        """{"at", "count", "sessions"} a hub last accepted; None when none is saved (or it is not one); False when
+        the file cannot be read now (another program holds it)."""
+        if not self.usable:
+            return None
+        with self._lock:
+            if key in self._sent:
+                return self._sent[key]
+        try:
+            db = self._connect()
+            try:
+                row = db.execute("SELECT at, count, sessions FROM sent WHERE hub = ?", (key,)).fetchone()
+            finally:
+                db.close()
+            if row is None:
+                return None
+            sessions = json.loads(row[2])
+            if not (isinstance(row[0], float) and isinstance(row[1], int) and isinstance(sessions, dict)):
+                return None
+            return {"at": row[0], "count": row[1], "sessions": sessions}
+        except sqlite3.OperationalError as e:
+            return None if "no such table" in str(e) else False
+        except (sqlite3.Error, OSError):
+            return False
+        except (ValueError, TypeError, RecursionError):
+            return None
+
+    def sent_save(self, key, record):
+        """Save (None: forget) what a hub accepted. Busy or full: kept in memory and saved with a later one."""
+        if not (self.usable and self.writable):
+            return
+        with self._lock:
+            self._sent[key] = record
+            self._flush_sent()
+
+    def _flush_sent(self):
+        if not self._sent:
+            return
+        try:
+            db = self._connect()
+            try:
+                with db:
+                    db.execute(_SENT)
+                    for key, r in self._sent.items():
+                        if r is None:
+                            db.execute("DELETE FROM sent WHERE hub = ?", (key,))
+                        else:
+                            db.execute("INSERT OR REPLACE INTO sent VALUES (?,?,?,?)",
+                                       (key, float(r["at"]), r["count"], json.dumps(r["sessions"])))
+            finally:
+                db.close()
+            self._sent.clear()
+        except (sqlite3.Error, OSError, ValueError, TypeError, OverflowError) as e:
+            self._say(f"send counts not saved, working from memory: {e}")
 
     def _flush(self):
         for attempt in (0, 1):

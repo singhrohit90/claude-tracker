@@ -37,6 +37,7 @@ Data (all in ~/.claude, override the folder with env TRACKER_HOME):
   tracker.log            hook errors
   tracker-comments.json  comments on session rows, written by the page (POST /api/comment)
   tracker-index.db       what was read from the transcripts (paths, titles, artifact links; no conversation text),
+                         and, with a hub, what each hub last accepted (send counts: fingerprints, no address);
                          written only by the page server (tracker_index.py, README "The saved index")
   tracker-config.json    your settings (optional): "areas" (page filters), "ignore" (folders never tracked),
                          "diff" (the diff button's command), "notify" (false: no Windows notifications),

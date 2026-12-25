@@ -76,6 +76,7 @@ STORE_FILE = "tracker-hub-snapshots.json"
 STORE_FORMAT = 1
 PUSH_MAX = 2 * 1024 * 1024    # bytes of a push body; exactly this many are accepted
 STALE_AFTER = 600             # seconds without contact before a machine is shown as stale
+BACK_SETTLE = 90              # seconds after a check-in ended such a gap in which a full list still belongs to it
 CONTACT_WRITE_EVERY = 60      # a heartbeat's last contact reaches the store file at most this often (seconds)
 LOG_401_EVERY = 3600          # one log line per client address (and reason) in this many seconds
 VIEW_COOKIE = "tracker_view"
@@ -1059,6 +1060,36 @@ class _Record:
         self.hash = digest
         self.received = received    # epoch seconds
         self.contact = contact
+        # What the machine brought back after its latest gap of STALE_AFTER or more, kept until the next one:
+        # {"at", "new", "changed", "removed", "check_in"}; check_in: only a check-in has come so far.
+        self.back = None
+
+
+def _back(at, old, new, check_in=False):
+    """_Record.back for a machine heard again at `at`: the session rows of its doc new against those of old. None
+    when they cannot be counted: a count must never refuse a push."""
+    try:
+        n = tp.count_changes(tp.row_prints(old.get("rows")), tp.row_prints(new.get("rows")))
+    except Exception as e:
+        t.log(f"hub: counts: {e!r}")
+        return None
+    return {"at": at, "new": n["new"], "changed": n["changed"], "removed": n["removed"], "check_in": check_in}
+
+
+def _stored_back(v):
+    """_Record.back from the store file's "back", None for anything else."""
+    try:
+        if not all(type(v[k]) is int and v[k] >= 0 for k in ("new", "changed", "removed")):
+            return None
+        return {"at": _epoch(v["at"]), "new": v["new"], "changed": v["changed"], "removed": v["removed"],
+                "check_in": v.get("check_in") is True}
+    except (TypeError, KeyError, ValueError, AttributeError):
+        return None
+
+
+def _back_out(back):
+    """_Record.back as the pages get it."""
+    return {"at": tp.utc_iso(back["at"]), "new": back["new"], "changed": back["changed"], "removed": back["removed"]}
 
 
 def _str_or_empty(v):
@@ -1131,6 +1162,7 @@ class Hub:
                 mid.encode("utf-8")
                 self._records[mid] = _Record(m["doc"], _store_json(m["doc"]), m["hash"], _epoch(m.get("received")),
                                              _epoch(m.get("contact")))
+                self._records[mid].back = _stored_back(m.get("back"))
             except (ValueError, RecursionError):
                 continue
 
@@ -1138,9 +1170,11 @@ class Hub:
         """A failed write keeps everything in memory, pending for the next one."""
         parts = []
         for mid, r in self._records.items():
+            back = "" if r.back is None else \
+                f', "back": {json.dumps(dict(_back_out(r.back), check_in=r.back["check_in"]))}'
             parts.append(f'{json.dumps(mid, ensure_ascii=False)}: {{"doc": {r.text}, "hash": {json.dumps(r.hash)}, '
                          f'"received": {json.dumps(tp.utc_iso(r.received))}, '
-                         f'"contact": {json.dumps(tp.utc_iso(r.contact))}}}')
+                         f'"contact": {json.dumps(tp.utc_iso(r.contact))}{back}}}')
         text = f'{{"format": {STORE_FORMAT}, "machines": {{{", ".join(parts)}}}}}\n'
         why = _write_text(store_path(), text, "tracker-hub-snapshots")
         if why:
@@ -1297,7 +1331,15 @@ class Hub:
             refused = self._bind(entry["sha256"], mid, machine.get("label"))
             if refused:
                 return refused
+        old = self._records.get(mid)
         self._records[mid] = _Record(body, text, digest, now, now)
+        if old is not None:
+            back = old.back
+            if now - old.contact >= STALE_AFTER:
+                back = _back(now, old.doc, body)
+            elif back and back["check_in"] and now - back["at"] <= BACK_SETTLE:   # Check connection checked in first
+                back = _back(back["at"], old.doc, body)
+            self._records[mid].back = back
         self._write_store(now)
         return _ok()
 
@@ -1313,8 +1355,11 @@ class Hub:
         record = self._records.get(mid)
         if entry["machine_id"] != mid or record is None or not isinstance(digest, str) or digest != record.hash:
             return _send_full()
+        gap = now - record.contact >= STALE_AFTER
+        if gap:
+            record.back = _back(now, record.doc, record.doc, True)
         record.contact = now
-        if self._written is None or now - self._written >= CONTACT_WRITE_EVERY:
+        if gap or self._written is None or now - self._written >= CONTACT_WRITE_EVERY:
             self._write_store(now)
         else:
             self._pending = True
@@ -1373,6 +1418,23 @@ class Hub:
                 self._log_once("receive error", f"hub: receive error: {e!r}")
                 return {}
 
+    def gaps(self, now=None):
+        """{machine id: the keys for the hub's Machines list that depend on time}: "silent" True when not heard for
+        STALE_AFTER, "back" after a gap. Reads and writes no file. Never raises."""
+        now = time.time() if now is None else now
+        with self.lock:
+            try:
+                out = {}
+                for mid, r in self._records.items():
+                    got = {"silent": True} if now - r.contact >= STALE_AFTER else {}
+                    if r.back is not None:
+                        got["back"] = _back_out(r.back)
+                    out[mid] = got
+                return out
+            except Exception as e:
+                self._log_once("receive error", f"hub: receive error: {e!r}")
+                return {}
+
     def view(self, now=None, skip=None):
         """The remote machine blocks of /api/all, ordered by label; skip = a machine id to leave out (this machine's
         own, shown live). Never raises."""
@@ -1409,5 +1471,7 @@ class Hub:
                 "stale": now - r.contact >= STALE_AFTER,
                 "problem": "",
                 "rows": [_view_row(x) for x in rows if isinstance(x, dict)] if isinstance(rows, list) else []})
+            if r.back is not None:
+                blocks[-1]["back"] = _back_out(r.back)
         blocks.sort(key=lambda b: (b["label"].casefold(), b["id"]))
         return blocks

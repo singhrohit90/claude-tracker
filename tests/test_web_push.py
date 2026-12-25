@@ -381,7 +381,8 @@ class TracerPush(RealServer):
         self.assertTrue(snap, "/api/sessions never showed the hub's last contact")
         hubs = snap["hubs"]
         self.assertEqual(len(hubs), 1)
-        self.assertEqual(set(hubs[0]), {"host", "last_ok", "error", "token"})
+        self.assertEqual(set(hubs[0]), {"host", "last_ok", "error", "token", "sent"})
+        self.assertEqual(hubs[0]["sent"]["count"], 1)
         self.assertEqual(hubs[0]["host"], "127.0.0.1")
         self.assertIsNone(hubs[0]["error"])
         self.assertIs(hubs[0]["token"], True)

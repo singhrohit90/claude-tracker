@@ -14,10 +14,14 @@ with 409 has an old or no snapshot of this machine, so the next send to it is a 
 (Check connection) sends, on demand, a heartbeat or a full push to each tokened hub and reports one line per hub;
 it sends to nothing else.
 
+For the send counts it keeps, per pairing, what each hub last accepted (one fingerprint per session) in the saved
+index the page server opened (t._store, tracker_index's "sent" table); elsewhere in memory only.
+
 It never imports tracker_web or tracker_snapshot: the hub list arrives as plain dicts {"url", "host", "token"} and
 the document only through a build() callable returning (doc, digest, problem). Time (clock) and the transport (send)
 are injectable for tests; the constants below are read at call time, so tests patch them.
 """
+import collections
 import datetime
 import hashlib
 import hmac
@@ -41,6 +45,8 @@ PROBE_TIMEOUT = 5        # seconds Join hub's reachability check waits for the h
 SYNC_WAIT = 12           # seconds Sync now answers within, counted from the call, the build included
 PUSH_JOIN = 15           # seconds a restart waits for the push thread and its sends
 PUSH_PATH = "/api/push"
+PUSH_MAX = 2 * 1024 * 1024   # tracker_hub.PUSH_MAX: a longer push body is not sent, every hub would refuse it
+TOO_LARGE = "list too large to send"
 PROOF_PATH = "/api/prove"
 # A token that starts with this was made by, or for, a hub that can prove itself: it is never sent without a proof.
 PROOF_TOKEN = "ctp1_"
@@ -267,6 +273,8 @@ def post(url, token, body, timeout=None, prove=True):
         data = json.dumps(body, ensure_ascii=False, separators=(",", ":"), allow_nan=False).encode("utf-8")
     except (ValueError, TypeError) as e:
         return None, "snapshot not sendable", _scrub(repr(e), token)
+    if len(data) > PUSH_MAX:   # decided here: the hub refuses before reading, which the sender can see as a reset
+        return 413, TOO_LARGE, ""
     timeout = REQUEST_TIMEOUT if timeout is None else timeout
     if not prove:
         return _send_bearer(url, token, data, timeout)
@@ -360,6 +368,11 @@ class HubEntry:
         self.logged = None       # set of error texts logged since the last 2xx (None: none yet)
         self.token = token       # the token it was last used with; never output
         self._problem = False    # error holds a build problem (cleared by the next build that works)
+        self.unconfirmed = False   # a full push left and got no answer: send the whole list again
+        self.current = None      # row_prints of the list as last built
+        self.record = None       # what this hub last accepted: {"at", "count", "sessions": row_prints}
+        self.record_key = None   # the pairing's key in the saved index (never the URL or the token)
+        self.loaded = False      # record was read from the saved index, or there is none to read
 
 
 class PushState:
@@ -401,6 +414,7 @@ def _adopt(entry, token):
     Runs only in the thread holding entry.send_lock, so an old-token send still in flight cannot overwrite it."""
     if entry.token != token:
         entry.accepted = entry.contact = entry.refused_at = entry.error = entry.logged = None
+        entry.unconfirmed, entry.current, entry.record, entry.record_key, entry.loaded = False, None, None, None, False
         entry.token = token
 
 
@@ -414,12 +428,14 @@ def _log_once(entry, host, error, detail):
         entry.logged.add(error)
 
 
-def _record(entry, host, status, error, detail, digest, clock):
+def _record(entry, host, status, error, detail, digest, clock, sent=None):
     """Store the outcome of one send. A 2xx: accepted = digest (a full push; None for a heartbeat keeps it),
     contact = clock(). A 409 to a heartbeat (digest None): the hub has an old or no snapshot of this machine, so
     accepted is cleared and the next send is a full push; no error, no log line, contact stays the last 2xx.
     Anything else, a 409 to a full push included: accepted and contact unchanged, error set and logged once. A 401
-    also sets refused_at = clock() (the latest refusal); a 2xx clears it, any other answer leaves it."""
+    also sets refused_at = clock() (the latest refusal); a 2xx clears it, any other answer leaves it.
+    sent: _sent_list of a full push. The counts' record follows: a 2xx full push replaces it, a 2xx heartbeat renews
+    its time, a 409 to a heartbeat drops it. A full push that left and got no answer sets unconfirmed."""
     entry._problem = False
     if error is None and isinstance(status, int) and 200 <= status < 300:
         if digest is not None:
@@ -428,10 +444,19 @@ def _record(entry, host, status, error, detail, digest, clock):
         entry.refused_at = None
         entry.error = None
         entry.logged = None
+        entry.unconfirmed = False
+        if digest is not None and sent is not None:
+            _keep(entry, dict(sent, at=entry.contact))
+        elif digest is None and entry.record is not None:
+            _keep(entry, dict(entry.record, at=entry.contact))
         return
     if status == 409 and digest is None:
         entry.accepted = entry.error = entry.logged = None
+        entry.unconfirmed = False
+        _keep(entry, None)
         return
+    if digest is not None and str(detail).startswith(_SENT):
+        entry.unconfirmed = True
     if status == 401:
         entry.refused_at = clock()
     entry.error = error or f"HTTP {status}"
@@ -468,21 +493,93 @@ def _shape(hub, doc, digest):
     return doc, digest
 
 
+# ---------------------------------------------------------------- send counts
+
+def row_prints(rows):
+    """{session id: the fingerprints of its rows, comma-joined} of a list. A session is normally one row; one listed
+    twice (a copy in WSL and in a Windows profile) has two, and each counts, as in the list's own length."""
+    got = {}
+    for r in rows if isinstance(rows, list) else []:
+        if isinstance(r, dict):
+            text = json.dumps(r, sort_keys=True, default=repr)   # ASCII, so any text a row holds can be encoded
+            got.setdefault(str(r.get("id")), []).append(hashlib.sha256(text.encode("ascii")).hexdigest()[:16])
+    return {sid: ",".join(sorted(v)) for sid, v in got.items()}
+
+
+def count_changes(old, new):
+    """{"same", "new", "changed", "removed"}: the sessions of new against those of old (two row_prints)."""
+    out = {"same": 0, "new": 0, "changed": 0, "removed": 0}
+    for sid in old.keys() | new.keys():
+        was, now = (collections.Counter(str(d[sid]).split(",") if sid in d else ()) for d in (old, new))
+        same = sum((was & now).values())
+        gone, came = sum(was.values()) - same, sum(now.values()) - same
+        out["same"] += same
+        out["changed"] += min(gone, came)
+        out["new"] += came - min(gone, came)
+        out["removed"] += gone - min(gone, came)
+    return out
+
+
+def _record_key(url, token):
+    return _mac(proof_key(token), "sent", url)
+
+
+def _load_record(entry, url):
+    """The entry's record from the saved index, once; the index is the page server's (t._store), else memory only."""
+    if entry.record_key is None:
+        entry.record_key = _record_key(url, entry.token)
+    store = getattr(t, "_store", None)
+    if not entry.loaded and store is not None:
+        saved = store.sent_load(entry.record_key)
+        if saved is not False:   # False: it cannot be read now, so ask again at the next send
+            entry.record, entry.loaded = entry.record or saved, True
+
+
+def _keep(entry, record):
+    """entry.record = record (None: the hub holds nothing of ours), here and in the saved index. The dict is replaced,
+    never changed, as other threads read it."""
+    entry.record, entry.loaded = record, True
+    store = getattr(t, "_store", None)
+    if store is not None and entry.record_key is not None:
+        store.sent_save(entry.record_key, record)
+
+
+def _prepare(entry, hub, doc, digest):
+    """Before a send, under the send lock: (doc, digest) as this hub gets them, and what the counts need."""
+    _adopt(entry, hub["token"])
+    try:   # counting must never stop a send
+        _load_record(entry, hub["url"])
+        entry.current = row_prints(doc.get("rows"))
+    except Exception as e:
+        entry.current = None
+        t.log(f"push: counts: {e!r}")
+    return _shape(hub, doc, digest)
+
+
+def _sent_list(hub, doc):
+    """What a 2xx to this full push of doc makes the record hold, without the time; None for a waiting join (its list
+    is bare)."""
+    if hub.get("waiting"):
+        return None
+    rows = doc.get("rows")
+    rows = rows if isinstance(rows, list) else []
+    return {"count": len(rows), "sessions": row_prints(rows)}
+
+
 # ---------------------------------------------------------------- one tick
 
 def _push_hub(state, entry, hub, doc, digest, clock, send):
     if not entry.send_lock.acquire(blocking=False):
         return   # an earlier send or a Sync holds it: skip this tick, nothing queued
     try:
-        _adopt(entry, hub["token"])
+        doc, digest = _prepare(entry, hub, doc, digest)
         if entry._problem:   # the build works again: clear its problem text (the log memory waits for a 2xx)
             entry.error = None
             entry._problem = False
         now = clock()
-        doc, digest = _shape(hub, doc, digest)
-        if entry.accepted is None or digest != entry.accepted:
+        if entry.accepted is None or digest != entry.accepted or entry.unconfirmed:
             status, error, detail = _send(send, hub["url"], hub["token"], dict(doc, sent=utc_iso(now)))
-            _record(entry, hub["host"], status, error, detail, digest, clock)
+            _record(entry, hub["host"], status, error, detail, digest, clock, _sent_list(hub, doc))
         elif entry.contact is None or now - entry.contact >= HEARTBEAT_AFTER:
             status, error, detail = _send(send, hub["url"], hub["token"], heartbeat_body(doc, entry.accepted, now))
             _record(entry, hub["host"], status, error, detail, None, clock)
@@ -662,11 +759,10 @@ def sync_now(state, build, hubs, wait=None, clock=None, send=None):
                 if closed[0]:
                     return   # the call has already answered: send nothing
                 sending.add(i)
-            _adopt(entry, h["token"])
+            shaped, shaped_digest = _prepare(entry, h, doc, digest)
             now = clock()
-            shaped, shaped_digest = _shape(h, doc, digest)
             status, error, detail = _send(send, h["url"], h["token"], dict(shaped, sent=utc_iso(now)))
-            _record(entry, h["host"], status, error, detail, shaped_digest, clock)
+            _record(entry, h["host"], status, error, detail, shaped_digest, clock, _sent_list(h, shaped))
             ok = error is None and isinstance(status, int) and 200 <= status < 300
             res = _result(h["host"], ok, status if ok else (error or f"HTTP {status}"), utc_iso(clock()))
             with guard:
@@ -777,7 +873,7 @@ def check_now(state, build, hubs, wait=None, clock=None, send=None):
     def full_push(h, entry, now):
         shaped, shaped_digest = _shape(h, doc, digest)
         status, error, detail = _send(send, h["url"], h["token"], dict(shaped, sent=utc_iso(now)))
-        _record(entry, h["host"], status, error, detail, shaped_digest, clock)
+        _record(entry, h["host"], status, error, detail, shaped_digest, clock, _sent_list(h, shaped))
         return status, error
 
     def run(i, h, entry):
@@ -789,9 +885,9 @@ def check_now(state, build, hubs, wait=None, clock=None, send=None):
                 if closed[0]:
                     return   # the call has already answered: send nothing
                 sending.add(i)
-            _adopt(entry, h["token"])
+            _prepare(entry, h, doc, digest)
             now = clock()
-            if entry.accepted is None:
+            if entry.accepted is None or entry.unconfirmed:
                 status, error = full_push(h, entry, now)
             else:
                 status, error, detail = _send(send, h["url"], h["token"], heartbeat_body(doc, entry.accepted, now))
@@ -838,6 +934,27 @@ def hub_status(state, hubs):
         if token and e is not None:
             last_ok, error = utc_iso(e.contact), e.error or None
         out.append({"host": h.get("host"), "last_ok": last_ok, "error": error, "token": token})
+        if token and e is not None and e.token == h["token"]:
+            out[-1].update(_counts(e))
+    return out
+
+
+def _counts(e):
+    """The counts keys of one hub_status line, each only when there is something to say: "sent" {"count", "at"} (what
+    the hub last accepted, also from before a restart), and after a failed send "waiting" (count_changes of the list as
+    last built) and "unconfirmed"."""
+    record, current, out = e.record, e.current, {}
+    try:
+        if record is not None:
+            out["sent"] = {"count": record["count"], "at": utc_iso(record["at"])}
+        known = record is not None or e.loaded or getattr(t, "_store", None) is None   # not while it cannot be read
+        if e.error and not e._problem and current is not None and known:
+            out["waiting"] = count_changes(record["sessions"] if record else {}, current)
+            if e.unconfirmed:
+                out["unconfirmed"] = True
+    except Exception as ex:   # a saved record another program changed
+        t.log(f"push: counts: {ex!r}")
+        return {}
     return out
 
 
