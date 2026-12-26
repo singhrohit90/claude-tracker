@@ -342,6 +342,9 @@ class AllMachines(Fleet):
         got = self.call("list_sessions")
         self.assertEqual((got["hub_problem"], [s["id"] for s in got["sessions"]]), (m.STORE_PROBLEM, [MINE]))
         self.assertEqual(self.call("machines")["hub_problem"], m.STORE_PROBLEM)
+        self.assertEqual(self.call("list_sessions", machine="old box"), m.STORE_PROBLEM)   # not "no such machine"
+        self.assertEqual((m._time("  2026-12-01T10:00:00+0800 \n"), m._time(" " * 99), m._time("x" * 99)),
+                         ("2026-12-01T10:00:00+0800", None, None))
         text(hub_file, "{ broken")
         got = self.call("list_sessions")
         self.assertEqual((got["hub_problem"], "machines" in got), (m.HUB_PROBLEM, False))

@@ -835,7 +835,7 @@ claude mcp add --scope user claude-tracker -- python "<clone>\tracker.py" mcp --
 | `machines` | On a hub: every machine, its last contact, whether it is stale, and its session counts |
 | `waiting_everywhere` | On a hub: the sessions on every machine that wait for you |
 
-#### On a hub: all machines
+### On a hub: all machines
 
 Register the server on the [hub](#hub-mode) machine and the same tools answer for every machine that sends to it. Ask
 "what is waiting for me on all machines?". Each session says which `machine` it is on, and the `machine` filter takes
@@ -1415,7 +1415,7 @@ read, every push and every viewer from the network gets 401 (`tracker.log`: `hub
 and a page server started then starts with hub mode off.
 
 **The store.** `~/.claude/tracker-hub-snapshots.json` keeps the latest list of each machine and nothing older. Only the
-page server writes it, the last contact at most once a minute. If it is deleted or broken, the hub starts empty and
+page server writes it, the last contact at most once a minute; the [agent server](#ask-an-agent-mcp) only reads it. If it is deleted or broken, the hub starts empty and
 each machine sends its full list again after its next heartbeat (409). While the file is there but cannot be read, or
 is not a store the tracker wrote, the hub does not take a listed machine for one that never pushed: a new pairing code
 of that machine is refused until you **Remove** it, for "home desktop" with

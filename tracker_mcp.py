@@ -249,9 +249,12 @@ def _count(v):
 
 
 def _time(v):
-    """v when it is a time that can be ordered, else None."""
+    """v, stripped, when it is a time that can be ordered, else None."""
+    v = v.strip() if isinstance(v, str) else ""
+    if len(v) > 40:   # parse_time strips and rewrites: what is returned is the text itself
+        return None
     try:
-        at = t.parse_time(v) if isinstance(v, str) else None
+        at = t.parse_time(v)
         if at:
             at.timestamp()
     except (ValueError, OverflowError, OSError):
@@ -355,7 +358,7 @@ def collect(labels, machine=None):
         found.append((_machine_entry(block, False), theirs, unknown))
     found = [x for x in found if _matches(x[0], machine)]
     if not found:
-        raise Refused(NO_MACHINE)
+        raise Refused(problem or NO_MACHINE)   # an unread store may hold the machine
     for entry, theirs, unknown in found:
         for row in theirs:
             row.update(machine=entry["name"], machine_id=entry["id"], machine_stale=entry["stale"])
