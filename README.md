@@ -826,18 +826,44 @@ claude mcp add --scope user claude-tracker -- python "<clone>\tracker.py" mcp --
 
 | Tool | What it answers |
 | --- | --- |
-| `list_sessions` | The sessions, newest first. Filters: `state`, `project`, `profile` |
+| `list_sessions` | The sessions, newest first. Filters: `state`, `project`, `profile`, on a hub `machine` |
 | `get_session` | One session, with its resume command and artifacts |
 | `waiting_for_me` | Running sessions blocked on a prompt, or idle after a question |
 | `parked_without_handoff` | Parked sessions with no HANDOFF file |
 | `stale_sessions` | Running sessions idle for more than `hours` (default 24) |
-| `machine_info` | Machine label, time zone, version, profiles and counts |
+| `machine_info` | Machine label, time zone, version, profiles and counts. On a hub with `machine`: another machine's |
+| `machines` | On a hub: every machine, its last contact, whether it is stale, and its session counts |
+| `waiting_everywhere` | On a hub: the sessions on every machine that wait for you |
+
+### On a hub: all machines
+
+Register the server on the [hub](#hub-mode) machine and the same tools answer for every machine that sends to it. Ask
+"what is waiting for me on all machines?". Each session says which `machine` it is on, and the `machine` filter takes
+a machine's name or id. The server reads what the hub already saved. It asks the other machines nothing and changes
+nothing on them. On a machine that is not a hub, `machines`, `waiting_everywhere` and `machine` say so.
+
+- A machine is stale after 10 minutes without contact, as on **All machines**. The hub saves a contact at most once a
+  minute, so the answer can call a machine stale up to a minute before the page does. With the page server stopped,
+  nothing arrives and every other machine turns stale.
+- Another machine sends only whether a running session asks a question. A session blocked on a permission prompt there
+  is not listed as waiting, and `stale_sessions` covers this computer only. A machine that runs a first version of
+  hubs does not send the question flag either; the answer names it.
+- A machine whose list the hub has not saved, or that never sent one, is listed as stale with no last contact. When
+  the saved lists cannot be read, `stale` is empty (not known). When two machines have one name, give the `machine`
+  filter the id that `machines` lists.
+- Another machine's row is left out when its folder is in any excluded area, Windows or WSL, and the answer counts it
+  as `left_out_excluded`. A folder written `~/...` matches in any user's home, on Windows, Linux or macOS; another path
+  matches only the same path. What a machine leaves out itself never arrives.
+- `--profile` matches the profile label each row carries. A machine with one Claude folder sends no label, so its rows
+  are left out of a `--profile` registration. So is a row whose folder is missing while `exclude_areas` is set. The
+  answer counts both as `left_out_unknown`. WSL rows of other machines need `--wsl`, as here.
 
 What to know:
 
 - The answers follow the page's rules. Hidden sessions and headless runs are left out. Old Notion rows are left out.
 - A question you already clicked on the page still counts as waiting: the page keeps that click in the browser.
-- A list holds 50 sessions, or up to 100 with `limit`. It says how many were left out.
+- A list holds 50 sessions, or up to 100 with `limit`, and fewer when long texts would make the answer too big. It
+  says how many were left out. A list cuts long names, folders and next steps; `get_session` gives more of them.
 - Comment text, question text, tokens and join codes are never returned. Comments are only counted.
 - Projects in `exclude_areas` are left out. If that list cannot be read, no session rows are returned.
 - Names, folders, next steps and artifact titles are text written by sessions. The agent is told to treat them as
@@ -848,7 +874,7 @@ What to know:
   `exclude_areas` applies to them too.
 - A running session that reports no status cannot be told as waiting or idle. The answer says how many there are.
 - Do not register the copy of `tracker.py` that `wsl-setup` put in WSL: it has no server beside it.
-- It covers this computer only, also on a hub.
+- It covers this computer only, unless it is a hub.
 
 ## Hubs (v2)
 
@@ -1394,7 +1420,7 @@ read, every push and every viewer from the network gets 401 (`tracker.log`: `hub
 and a page server started then starts with hub mode off.
 
 **The store.** `~/.claude/tracker-hub-snapshots.json` keeps the latest list of each machine and nothing older. Only the
-page server writes it, the last contact at most once a minute. If it is deleted or broken, the hub starts empty and
+page server writes it, the last contact at most once a minute; the [agent server](#ask-an-agent-mcp) only reads it. If it is deleted or broken, the hub starts empty and
 each machine sends its full list again after its next heartbeat (409). While the file is there but cannot be read, or
 is not a store the tracker wrote, the hub does not take a listed machine for one that never pushed: a new pairing code
 of that machine is refused until you **Remove** it, for "home desktop" with

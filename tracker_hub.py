@@ -1180,9 +1180,13 @@ def _view_row(row):
 
 class Hub:
     """The pushed snapshots of one server run. lock guards everything; the public methods take it, the private ones
-    expect it to be held. Hub() itself reads nothing."""
+    expect it to be held. Hub() itself reads nothing.
+    Hub(readonly=True) is for a reader beside the running server (the MCP server): only view() is used, it writes
+    nothing, and "problem" is True after a view that could not tell what the other machines sent."""
 
-    def __init__(self):
+    def __init__(self, readonly=False):
+        self.readonly = readonly
+        self.problem = False
         self.lock = threading.Lock()
         self._records = {}          # machine id -> _Record
         self._loaded = False
@@ -1208,6 +1212,7 @@ class Hub:
                 self._store_unreadable(repr(e))
 
     def _store_unreadable(self, why):
+        self.problem = True
         self._log_once("store read", f"hub: {STORE_FILE} cannot be read, starting empty: {why}")
 
     def _load(self):
@@ -1226,6 +1231,7 @@ class Hub:
             return
         for mid, m in machines.items():
             if not isinstance(m, dict) or not isinstance(m.get("doc"), dict) or not _is_hash(m.get("hash")):
+                self.problem = True
                 continue
             try:
                 mid.encode("utf-8")
@@ -1234,10 +1240,13 @@ class Hub:
                 self._records[mid].back = _stored_back(m.get("back"))
                 self._records[mid].wsl = _stored_wsl(m.get("wsl"))
             except (ValueError, RecursionError):
+                self.problem = True
                 continue
 
     def _write_store(self, now):
         """A failed write keeps everything in memory, pending for the next one."""
+        if self.readonly:
+            return
         parts = []
         for mid, r in self._records.items():
             back = "" if r.back is None else \
@@ -1517,6 +1526,7 @@ class Hub:
             try:
                 return self._view(time.time() if now is None else now, skip)
             except Exception as e:
+                self.problem = True
                 self._log_once("receive error", f"hub: receive error: {e!r}")
                 return []
 
@@ -1524,7 +1534,11 @@ class Hub:
         if not self._loaded:
             self._load()
         labels = {}
-        for e in self._refresh(now) or []:
+        entries = self._refresh(now)
+        if entries is None and self.readonly:   # a removed machine could not be told from a listed one
+            self.problem = True
+            return []
+        for e in entries or []:
             labels.setdefault(e["machine_id"], e["label"])
         blocks = []
         for mid, r in self._records.items():
@@ -1548,5 +1562,8 @@ class Hub:
                 "rows": [_view_row(x) for x in rows if isinstance(x, dict)] if isinstance(rows, list) else []})
             if r.back is not None:
                 blocks[-1]["back"] = _back_out(r.back)
+            if self.readonly:   # a first-version sender sends no "asks": _view_row cannot tell that from False
+                blocks[-1]["no_asks"] = isinstance(rows, list) and any(isinstance(x, dict) and "asks" not in x
+                                                                       for x in rows)
         blocks.sort(key=lambda b: (b["label"].casefold(), b["id"]))
         return blocks
