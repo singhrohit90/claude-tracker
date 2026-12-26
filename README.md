@@ -848,8 +848,9 @@ nothing on them. On a machine that is not a hub, `machines`, `waiting_everywhere
 - Another machine sends only whether a running session asks a question. A session blocked on a permission prompt there
   is not listed as waiting, and `stale_sessions` covers this computer only. A machine that runs a first version of
   hubs does not send the question flag either; the answer names it.
-- A machine whose list the hub has not saved is listed as stale with no last contact. When two machines have one
-  name, give the `machine` filter the id that `machines` lists.
+- A machine whose list the hub has not saved, or that never sent one, is listed as stale with no last contact. When
+  the saved lists cannot be read, `stale` is empty (not known). When two machines have one name, give the `machine`
+  filter the id that `machines` lists.
 - This computer's `exclude_areas` is applied to every machine's rows, by the folder. A folder written `~/...` matches
   in any user's home, on Windows, Linux or macOS; another path matches only the same path. What a machine leaves out
   itself never arrives.

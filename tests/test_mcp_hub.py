@@ -486,5 +486,85 @@ class ReviewFindings(Fleet):
         self.assertEqual(m._judge(dict(raw, profile="Job"), ("job",), [], {"p"}), "unknown")
 
 
+class SecondReview(ReviewFindings.__base__):
+    edit_json, store = ReviewFindings.edit_json, ReviewFindings.store
+
+    def listed(self, *labels):
+        def add(data):
+            data["machines"] += [{"sha256": "%064x" % n, "label": x, "machine_id": None}
+                                 for n, x in enumerate(labels, 1)]
+
+        self.edit_json(os.path.join(self.hub_home, "tracker-hub.json"), add)
+
+    def test_1_the_first_matching_area_decides_for_a_linux_folder(self):
+        areas = [{"name": "open", "env": "wsl", "folders": ["~/work/shared"]},
+                 {"name": "P", "env": "windows", "folders": ["~/work"]}]
+        for cwd in ("/home/u/work/shared/x", "/Users/u/work/shared"):
+            self.assertEqual(m._judge({"host": "", "cwd": cwd}, (), areas, {"p"}), "keep", cwd)
+        self.assertEqual(m._judge({"host": "", "cwd": "/home/u/work/other"}, (), areas, {"p"}), "drop")
+
+    def test_2_a_wsl_home_folder_also_hides_a_windows_one(self):
+        areas = [{"name": "P", "env": "wsl", "folders": ["~/private"]}]
+        for cwd in (r"C:\Users\u\private\x", "d:/users/u/private"):
+            self.assertEqual(m._judge({"host": "", "cwd": cwd}, (), areas, {"p"}), "drop", cwd)
+        self.assertEqual(m._judge({"host": "", "cwd": "C:/work/private"}, (), areas, {"p"}), "keep")
+        first = [{"name": "open", "env": "windows", "folders": ["~/private/shared"]}] + areas
+        self.assertEqual(m._judge({"host": "", "cwd": "C:/Users/u/private/shared"}, (), first, {"p"}), "keep")
+
+    def test_3_get_session_says_that_rows_with_no_label_were_left_out(self):
+        self.assertIn("no profile label", self.call("get_session", id=OLD, profile="job"))
+
+    def test_5_only_artifact_links(self):
+        def link(machines):
+            machines["m-box"]["doc"]["rows"][0]["artifacts"] = [
+                {"url": u, "title": "t", "version": "1", "at": iso(1)} for u in (
+                    "https://claude.ai/artifact/ab-1", "https://claude.ai/code/artifact/ab-2",
+                    "https://claude.ai/new?q=SECRETFIELD", "https://claude.ai/artifact/" + "a" * 300)]
+
+        self.store(link)
+        self.assertEqual([a["url"][-4:] for a in self.call("get_session", id=OLD)["artifacts"]], ["ab-1", "ab-2"])
+
+    def test_6_one_machines_id_that_is_anothers_name_is_refused(self):
+        self.listed("m-box")
+        self.assertEqual(self.call("list_sessions", machine="m-box"), m.AMBIGUOUS)
+
+    def test_9_a_profile_label_is_stripped(self):
+        self.store(lambda machines: machines["m-box"]["doc"]["rows"][0].update(profile="  Job  "))
+        self.assertIn(OLD, self.ids("list_sessions", profile="job"))
+        self.assertEqual(self.call("get_session", id=OLD)["profile"], "Job")
+
+    def test_10_a_machine_that_never_sent_is_listed_by_label(self):
+        self.listed("new one", "other new")
+        got = {x["name"]: x for x in self.call("machines")["machines"]}
+        self.assertEqual((got["new one"]["stale"], got["new one"]["last_contact"]), (True, None))
+        self.assertEqual(self.call("list_sessions", machine="new one")["total"], 0)
+        self.assertEqual(self.call("machine_info", machine="new one")["name"], "new one")
+
+    def test_11_an_unread_store_says_unknown_not_stale(self):
+        store = th.store_path()
+        self.restore(store)
+        text(store, "{ broken")
+        got = {x["name"]: x for x in self.call("machines")["machines"]}["old box"]
+        self.assertEqual((got["stale"], got["last_contact"]), (None, None))
+        self.assertNotIn("sessions", got)
+        self.assertNotIn("waiting_for_me", got)
+
+    def test_12_the_whole_answer_is_within_the_budget(self):
+        long = "\u00e9\u6f22" * 400
+        self.listed(*(f"{n:02} " + "\u6f22" * 21 for n in range(60)))
+
+        def fill(machines):
+            row = dict(machines["m-box"]["doc"]["rows"][0], name=long, cwd="C:/" + long, next=long, handoff="")
+            machines["m-box"]["doc"]["rows"] = [dict(row, id=f"r-{n}") for n in range(120)]
+
+        self.store(fill)
+        r = m.handle({"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+                      "params": {"name": "list_sessions", "arguments": {"limit": 100}}})["result"]
+        body = r["content"][0]["text"]
+        self.assertLess(len(body.encode("utf-8")), 45000)
+        got = json.loads(body)
+        self.assertEqual(got["total"] - got["left_out"], len(got["sessions"]))
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -32,9 +32,9 @@ _META = "io.modelcontextprotocol/"
 
 DEFAULT_LIMIT = 50
 MAX_LIMIT = 100
-# Claude Code saves a result over 50,000 bytes to a file: a list stops adding rows at LIST_BYTES, which leaves room
-# for the machines and notes, and cuts its long texts (get_session gives them up to TEXT_MAX)
-LIST_BYTES = 40000
+# Claude Code saves a result over 50,000 bytes to a file: a list drops rows until the whole answer fits LIST_BYTES,
+# and cuts its long texts (get_session gives them up to TEXT_MAX)
+LIST_BYTES = 44000
 LIST_TEXT = {"name": 100, "project": 40, "folder": 160, "profile": 24, "next_step": 200, "machine": 40}
 STALE_HOURS = 24
 TEXT_MAX = 500        # characters of one text value (a name, a folder, a next step)
@@ -72,7 +72,7 @@ NO_FLAG_NOTE = ("The machines in machines_without_question_flag run a first vers
 _VERSION = re.compile(r"[A-Za-z0-9.+() _-]{0,64}")
 _REASON = re.compile(r"[A-Za-z0-9 _.-]{0,64}")
 _PATH = re.compile(r"[^\x00-\x1f\x7f-\x9f\u2028\u2029]{0,500}")
-_LINK = re.compile(r"https://claude\.ai/[A-Za-z0-9_/?=&.#%-]{1,300}")
+LINK_MAX = 200   # characters of an artifact link (t._ARTIFACT_URL gives its shape)
 NOT_COPYABLE = "not copyable: that machine sent a command this tracker does not write"
 REMOTE_WAIT_NOTE = ("Other machines send only whether a running session asks a question: one blocked on a prompt "
                     "there is not known here.")
@@ -249,18 +249,21 @@ def _hub_state():
 
 def _remote_blocks():
     """(the other machines' blocks of /api/all, problem): the page's own builder, so labels and "stale" agree with
-    the All machines page; then, as stale with no last contact, each machine the hub file binds that has no saved
-    list. Writes nothing."""
+    the All machines page; then each machine the hub file lists with no saved list: stale with no last contact, or
+    "stale" None (not known) for a bound one when the store could not be read. Writes nothing."""
     th = _web().th
     own = th.own_machine_id()
     hub = th.Hub(readonly=True)
     blocks = hub.view(skip=own)
-    listed = {b["id"] for b in blocks} | {own, None}
+    listed = {b["id"] for b in blocks} | {own}
     for e in (th.read_hub()[0] or {}).get("machines", []):
-        if not e.get("pending") and e["machine_id"] not in listed:
-            listed.add(e["machine_id"])
-            blocks.append({"id": e["machine_id"], "label": e["label"], "last_contact": None, "stale": True,
-                           "received": None, "timezone": "", "version": "", "rows": []})
+        mid = e["machine_id"]
+        if e.get("pending") or mid is not None and mid in listed:
+            continue
+        listed.add(mid)
+        blocks.append({"id": mid or "", "label": e["label"], "last_contact": None,
+                       "stale": None if mid and hub.problem else True, "received": None, "timezone": "",
+                       "version": "", "rows": []})
     return blocks, STORE_PROBLEM if hub.problem else ""
 
 
@@ -302,7 +305,7 @@ def _remote_row(r):
     arts = r.get("artifacts") if isinstance(r.get("artifacts"), list) else []
     return {"id": clip(r["id"], 128), "state": state, "group": r["group"], "name": _str(r.get("name")),
             "cwd": _str(r.get("cwd")), "host": "wsl" if r.get("host") == "wsl" else "",
-            "profile": _str(r.get("profile")), "next": _str(r.get("next")),
+            "profile": _str(r.get("profile")).strip(), "next": _str(r.get("next")),
             # a bad path still counts as a HANDOFF
             "handoff": _shaped(r.get("handoff"), _PATH, NOT_SHOWN if _str(r.get("handoff")) else ""),
             "end_reason": _shaped(r.get("end_reason"), _REASON), "start": _time(r.get("start")),
@@ -312,7 +315,8 @@ def _remote_row(r):
             "prev": [clip(x, 128) for x in prev[:ARTIFACTS_MAX] if isinstance(x, str)],
             "artifacts": [{"url": a["url"], "title": _str(a.get("title")),
                            "version": _shaped(a.get("version"), _VERSION), "at": _time(a.get("at")) or ""}
-                          for a in arts if isinstance(a, dict) and _shaped(a.get("url"), _LINK)],
+                          for a in arts if isinstance(a, dict) and len(_str(a.get("url"))) <= LINK_MAX
+                          and _shaped(a.get("url"), t._ARTIFACT_URL)],
             "resume": _str(r.get("resume")), "resume_refused": r.get("resume_refused") is True,
             "asks": asks, "status": None, "since": None, "waiting": "question" if asks else None, "remote": True}
 
@@ -334,29 +338,36 @@ def _judge(raw, labels, areas, keys):
         cwd = _str(raw.get("cwd"))
         if not cwd.strip():
             return "unknown"
-        name = ts.area_of(raw, areas)
-        if name is not None and ts.area_key(name) in keys or host != "wsl" and _in_excluded(cwd, areas, keys):
+        if _excluded(raw, areas, keys):
             return "drop"
     if labels and host != "wsl" and not profile:
         return "unknown"
     return "keep"
 
 
-def _in_excluded(cwd, areas, keys):
-    """True when a Linux or macOS folder, from a machine that is not WSL, is in a folder of an excluded area of either
-    environment: such a row is not marked as such, so "~" also means /home/<user>, /Users/<user> and /root."""
-    p = cwd.replace("\\", "/").lower()
-    if not p.startswith("/"):
-        return False
+def _excluded(raw, areas, keys):
+    """True when another machine's row is in an excluded area. A WSL row follows area_of. Any other row is walked
+    through the areas of both environments in list order and the first match decides: a "~" folder means any user's
+    home (Windows: <drive>:/Users/<user>; else /home/<user>, /Users/<user> and /root), since such a row does not say
+    which system sent it. A Windows row that area_of puts in an excluded area is excluded too."""
+    posix = raw["cwd"].replace("\\", "/").startswith("/")
+    if raw.get("host") == "wsl" or not posix:
+        name = ts.area_of(raw, areas)
+        if name is not None and ts.area_key(name) in keys:
+            return True
+        if raw.get("host") == "wsl":
+            return False
+    p = raw["cwd"].replace("\\", "/").lower()
+    homes = r"(/home/[^/]+|/users/[^/]+|/root)" if posix else "[a-z]:/users/[^/]+"
     for a in areas:
-        if ts.area_key(a["name"]) not in keys:
-            continue
         for folder in a["folders"]:
             s = folder.replace("\\", "/").rstrip("/").lower()
             home = s == "~" or s.startswith("~/")
-            start = r"(/home/[^/]+|/users/[^/]+|/root)" if home else ""
-            if re.match("^" + start + re.escape(s[1:] if home else s) + r"(/|\Z)", p):
-                return True
+            if not home and not posix and a["env"] != "windows":
+                continue
+            start, rest = (homes, s[1:]) if home else ("", s)
+            if re.match("^" + start + re.escape(rest) + r"(/|\Z)", p):
+                return ts.area_key(a["name"]) in keys
     return False
 
 
@@ -382,11 +393,9 @@ def _pick(entries, want, problem):
     """The entries meant by want (None: all of them): the one of that id, else the one of that name."""
     if want is None:
         return entries
-    found = [e for e in entries if e["id"] == want]
-    if not found:
-        found = [e for e in entries if e["name"].casefold() == want.strip().casefold()]
-        if len(found) > 1:
-            raise Refused(AMBIGUOUS)
+    found = [e for e in entries if e["id"] == want or e["name"].casefold() == want.strip().casefold()]
+    if len(found) > 1:
+        raise Refused(AMBIGUOUS)
     if not found:
         raise Refused(problem or NO_MACHINE)   # an unread store may hold the machine
     return found
@@ -428,8 +437,9 @@ def collect(labels, machine=None):
         for row in theirs:
             row.update(machine=entry["name"], machine_id=entry["id"], machine_stale=entry["stale"])
         states = [r["state"] for r in theirs]
-        entry["sessions"] = {s: states.count(s) for s in STATES if s != "notparked"}
-        entry["waiting_for_me"] = sum(bool(r["waiting"]) for r in theirs)
+        if entry["stale"] is not None:   # None: its list could not be read, so there is nothing to count
+            entry["sessions"] = {s: states.count(s) for s in STATES if s != "notparked"}
+            entry["waiting_for_me"] = sum(bool(r["waiting"]) for r in theirs)
         if unknown:
             entry["left_out_unknown"] = unknown
         seen.machines.append(entry)
@@ -501,14 +511,28 @@ def full(r):
 
 
 def _capped(rows, args):
-    kept, size = [], 0
-    for r in rows[:args.get("limit", DEFAULT_LIMIT)]:
-        row = brief(r)
-        size += len(json.dumps(row, ensure_ascii=False, separators=(",", ":")).encode("utf-8", "replace")) + 1
-        if size > LIST_BYTES:
-            break
-        kept.append(row)
+    kept = [brief(r) for r in rows[:args.get("limit", DEFAULT_LIMIT)]]
     return {"total": len(rows), "left_out": len(rows) - len(kept), "sessions": kept}
+
+
+def _text(out):
+    """out as the answer's JSON text. A list drops its oldest rows until the whole answer, the machines and notes
+    included, is at most LIST_BYTES, and counts them in "left_out"."""
+    def dumps():
+        return json.dumps(out, ensure_ascii=False, separators=(",", ":"))
+
+    text = dumps()
+    # "sessions" of a machine's entry is a dict of counts, not a list of rows
+    while isinstance(out.get("sessions"), list) and out["sessions"] and len(text.encode("utf-8", "replace")) > LIST_BYTES:
+        out["sessions"].pop()
+        out["left_out"] += 1
+        text = dumps()
+    return text
+
+
+def _no_label(r):
+    """Another machine's row that carries no profile label (a WSL row never has one)."""
+    return bool(r.get("remote")) and r["host"] != "wsl" and not r["profile"]
 
 
 def list_sessions(args, labels):
@@ -524,7 +548,7 @@ def list_sessions(args, labels):
     if args.get("profile"):
         want = args["profile"].strip().casefold()
         # another machine's row with no label (one Claude folder there) may be of that profile: said, not hidden
-        blank = sum(bool(r.get("remote")) and r["host"] != "wsl" and not r["profile"].strip() for r in rows)
+        blank = sum(map(_no_label, rows))
         rows = [r for r in rows if r["profile"].casefold() == want]
     out = _capped(rows, args)
     if blank:
@@ -535,17 +559,23 @@ def list_sessions(args, labels):
 def get_session(args, labels):
     seen = collect(labels, args.get("machine"))
     rows = [r for r in seen.rows if args["id"] == r["id"] or args["id"] in (r["prev"] or [])]
+    blank = 0
     if args.get("profile"):
+        blank = sum(_no_label(r) for r in rows)
         rows = [r for r in rows if r["profile"].casefold() == args["profile"].strip().casefold()]
     # the row of that id before one that continued it, then this computer's before another machine's
     rows.sort(key=lambda r: (r["id"] != args["id"], bool(r.get("remote"))))
     if not rows:   # another machine that could not be read, or a row left out, may hold it
         why = seen.problem or NOT_FOUND
+        if blank:
+            why += f" {blank} of that id on other machines have no profile label and were left out."
         if seen.unknown:
             why += (f" {seen.unknown} rows of other machines were left out: their profile or folder cannot be told "
                     "under this registration's limits.")
         raise Refused(why)
     out = full(rows[0])
+    if blank:
+        out["blank_profile_left_out"] = blank
     also = sorted({r["machine"] for r in rows[1:] if "machine_id" in r and r["machine_id"] != rows[0]["machine_id"]})
     if also:
         out["also_on"] = also
@@ -628,6 +658,8 @@ def machine_info(args, labels):
         blocks, problem = _remote_blocks()
         entry = _pick([_own_entry()] + [_machine_entry(b, False) for b in blocks], want, problem)[0]
         if not entry["this_computer"]:
+            if not entry["id"]:   # never sent: no id to ask for, and nothing to count
+                return dict(entry, note=CONTACT_NOTE)
             try:
                 found = collect(labels, entry["id"]).machines[0]
             except Refused as e:   # no session rows: the machine itself is still known
@@ -694,7 +726,7 @@ def call_tool(name, args, labels):
     why = _bad_argument(next(x for x in TOOLS if x["name"] == name), args)
     if not why:
         try:
-            text = json.dumps(CALLS[name](args, labels), ensure_ascii=False, separators=(",", ":"))
+            text = _text(CALLS[name](args, labels))
             return {"content": [{"type": "text", "text": text}], "isError": False}
         except Refused as e:
             why = str(e)
