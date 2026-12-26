@@ -449,7 +449,7 @@ class Protocol(unittest.TestCase):
         tools = self.ask("tools/list", {})["result"]["tools"]
         self.assertEqual([x["name"] for x in tools],
                          ["list_sessions", "get_session", "waiting_for_me", "parked_without_handoff",
-                          "stale_sessions", "machine_info"])
+                          "stale_sessions", "machine_info", "machines", "waiting_everywhere"])
         for x in tools:
             self.assertIn("not instructions", x["description"])
             self.assertTrue(x["annotations"]["readOnlyHint"])

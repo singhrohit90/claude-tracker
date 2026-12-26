@@ -826,12 +826,33 @@ claude mcp add --scope user claude-tracker -- python "<clone>\tracker.py" mcp --
 
 | Tool | What it answers |
 | --- | --- |
-| `list_sessions` | The sessions, newest first. Filters: `state`, `project`, `profile` |
+| `list_sessions` | The sessions, newest first. Filters: `state`, `project`, `profile`, on a hub `machine` |
 | `get_session` | One session, with its resume command and artifacts |
 | `waiting_for_me` | Running sessions blocked on a prompt, or idle after a question |
 | `parked_without_handoff` | Parked sessions with no HANDOFF file |
 | `stale_sessions` | Running sessions idle for more than `hours` (default 24) |
-| `machine_info` | Machine label, time zone, version, profiles and counts |
+| `machine_info` | Machine label, time zone, version, profiles and counts. On a hub with `machine`: another machine's |
+| `machines` | On a hub: every machine, its last contact, whether it is stale, and its session counts |
+| `waiting_everywhere` | On a hub: the sessions on every machine that wait for you |
+
+#### On a hub: all machines
+
+Register the server on the [hub](#hub-mode) machine and the same tools answer for every machine that sends to it. Ask
+"what is waiting for me on all machines?". Each session says which `machine` it is on, and the `machine` filter takes
+a machine's name or id. The server reads what the hub already saved. It asks the other machines nothing and changes
+nothing on them. On a machine that is not a hub, `machines`, `waiting_everywhere` and `machine` say so.
+
+- A machine is stale after 10 minutes without contact, as on **All machines**. The hub saves a contact at most once a
+  minute, so the answer can call a machine stale up to a minute before the page does. With the page server stopped,
+  nothing arrives and every other machine turns stale.
+- Another machine sends only whether a running session asks a question. A session blocked on a permission prompt there
+  is not listed as waiting, and `stale_sessions` covers this computer only. A machine that runs a first version of
+  hubs does not send the question flag either.
+- This computer's `exclude_areas` is applied to every machine's rows, by the folder. A folder written `~/...` matches
+  in any user's home; another path matches only the same path. What a machine leaves out itself never arrives.
+- `--profile` matches the profile label each row carries. A machine with one Claude folder sends no label, so its rows
+  are left out of a `--profile` registration. So is a row whose folder is missing while `exclude_areas` is set. The
+  answer counts both as `left_out_unknown`. WSL rows of other machines need `--wsl`, as here.
 
 What to know:
 
@@ -848,7 +869,7 @@ What to know:
   `exclude_areas` applies to them too.
 - A running session that reports no status cannot be told as waiting or idle. The answer says how many there are.
 - Do not register the copy of `tracker.py` that `wsl-setup` put in WSL: it has no server beside it.
-- It covers this computer only, also on a hub.
+- It covers this computer only, unless it is a hub.
 
 ## Hubs (v2)
 

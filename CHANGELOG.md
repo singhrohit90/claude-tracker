@@ -40,6 +40,9 @@
   did I park without a handoff?" for this computer. Nothing is registered until you run the `claude mcp add` line
   (README "Ask an agent (MCP)"). It never returns comment or question text, and leaves out `exclude_areas` projects.
   A registration limited with `--profile` sees WSL sessions only with `--wsl`.
+- New: on a hub, the MCP server answers for every machine that sends to it, with a `machine` filter and two new tools,
+  `machines` (last contact, stale or not) and `waiting_everywhere`. It only reads what the hub saved. From another
+  machine it knows which sessions ask a question, not which are blocked on a prompt (README "On a hub: all machines").
 - Page: the sidebar counts follow your other choices. Each number counts the sessions that pass the ticks of every other
   section, and an option at 0 is dimmed.
 - The top bar and the list are laid out the same on the main page and on **All machines**, so switching pages does not
