@@ -47,6 +47,10 @@ key read its `/all` page.
   [git-pushdiff](https://github.com/singhrohit90/git-pushdiff) with VS Code or IntelliJ (for the **diff** button),
   the GitHub CLI `gh`.
 
+Platforms: Windows, and WSL added from Windows ([Add WSL](#add-wsl-optional)). `install` and `uninstall` refuse to
+run anywhere else. Where this README says Linux, it means WSL or the tests; the one mention of macOS is a home-folder
+form (`/Users/<user>`) that a hub recognises in excluded paths.
+
 Commands below are for PowerShell unless a line says otherwise. Replace every `<...>`, brackets included.
 
 ## Install on Windows
@@ -113,7 +117,8 @@ About 10 minutes.
    open) and opens `http://127.0.0.1:47321/` in your browser, or the taskbar app once it is installed
    ([below](#notifications-and-the-taskbar-app-windows)). The server listens on `127.0.0.1` only
    (unless you turn on [hub mode](#hub-mode)), uses about 25 MB, and runs until you sign out or choose **⚙ Settings > Server > Stop server** on the page (**Restart server** there
-   starts it again with the clone's current code). On a brand-new install the page first asks once: **Just this
+   starts it again with the clone's current code). **Stop server** and Ctrl+C first wait, up to 15 s, for a send to a
+   hub that is still running. On a brand-new install the page first asks once: **Just this
    machine**, **Create hub** or **Join hub** ([Hubs (v2)](#hubs-v2)). If no page opens, see
    [Troubleshooting](#troubleshooting). In Claude Code, `/sessions` opens the page
    while the server runs.
@@ -195,6 +200,9 @@ python tracker.py hub                  # the hubs this machine sends its session
 python tracker.py hub --add http://office-laptop:47321 --token <token>   # add a hub and this machine's token (Hubs (v2))
 python tracker.py hub --remove http://office-laptop:47321                # remove a hub and its token (Hubs (v2))
 python tracker.py mcp                  # read-only server for an agent; Claude Code starts it (Ask an agent)
+python tracker.py serve                # run the page server in this window (--no-browser: do not open the page)
+python tracker.py hub-serve            # on a hub: list machines; add or remove one, viewer key (Hub mode)
+python tracker.py backup               # back up now, as the daily task does (Back up)
 python tracker.py uninstall            # remove the hook and the session commands (Uninstall)
 ```
 
@@ -218,8 +226,8 @@ python tracker.py uninstall            # remove the hook and the session command
   after `/clear` whose newest id has no file resumes the newest earlier id that has one, and is labelled only when
   none has. A running session is never labelled (its file is written with the first message), nor a WSL session
   while WSL's `projects` folder cannot be read. `python tracker.py` prints
-  `resume: not resumable (no saved conversation)` for such a row, and `/all` and the phone view show the label in
-  place of the command.
+  `resume: not resumable (no saved conversation)` for such a row, and `/all` and the phone view (the copy of this
+  list that a [backup](#back-up-optional) makes readable on GitHub) show the label in place of the command.
 - **❓ asks you**: the session is idle and its last reply ends with a question ("Shall I push?"), so it waits for
   your answer as much as a permission prompt does. It is highlighted and counted like ✋, until you click
   the row; then it shows **❓ asked** and is no longer counted, so a question you chose to skip does not stay in
@@ -805,7 +813,8 @@ claude mcp add --scope user claude-tracker -- python "<clone>\tracker.py" mcp
 ```
 
 Then open a new Claude Code session. `/mcp` lists `claude-tracker` as connected. Claude Code asks before it uses a
-tool the first time. To remove it: `claude mcp remove --scope user claude-tracker`.
+tool the first time. To remove it: `claude mcp remove --scope user claude-tracker`. To change a registration (for
+example to add `--profile`), remove it first: `claude mcp add` refuses a name that already exists.
 
 With [profiles](#profiles-optional), register once in each profile and limit each one to its own sessions with
 `--profile <label>` (you may give it more than once). Without `--profile` a session in one profile can read the
@@ -816,6 +825,9 @@ $env:CLAUDE_CONFIG_DIR = "$env:USERPROFILE\.claude-work"
 claude mcp add --scope user claude-tracker -- python "<clone>\tracker.py" mcp --profile work
 Remove-Item Env:CLAUDE_CONFIG_DIR
 ```
+
+A profile's registration is removed the same way: set `CLAUDE_CONFIG_DIR` to that profile's folder first, then run
+`claude mcp remove --scope user claude-tracker`.
 
 A registration with `--profile` leaves out WSL sessions, since they belong to no profile. Add `--wsl` to the one
 registration that should also see them. Example, the personal profile also sees WSL:
@@ -860,7 +872,9 @@ nothing on them. On a machine that is not a hub, `machines`, `waiting_everywhere
 
 What to know:
 
-- The answers follow the page's rules. Hidden sessions and headless runs are left out. Old Notion rows are left out.
+- The answers leave out headless runs, old Notion rows and the old IDs a session left behind with `/clear`. Rows you
+  hid with 🙈 on the page **are returned**: the page keeps that choice in your browser only, so the agent gets those
+  rows and they go to the model.
 - A question you already clicked on the page still counts as waiting: the page keeps that click in the browser.
 - A list holds 50 sessions, or up to 100 with `limit`, and fewer when long texts would make the answer too big. It
   says how many were left out. A list cuts long names, folders and next steps; `get_session` gives more of them.
@@ -884,9 +898,13 @@ sending side: the page server sends this machine's session list to each hub you 
 nothing changes: no push thread starts and no connection is opened. **Join hub** connects once, to the address you
 typed, only when you press it.
 
+"v2" means hubs came with version 2.0.0, so both machines need that version or newer. Each sending machine must be
+able to reach the hub over the network (the same office network or a VPN, say); the hub never connects to a sender.
+
 ### Set up from the page
 
-The other machine must be a hub first: **Create hub** in **⚙ Settings > Hubs** on its page ([Hub mode](#hub-mode)).
+The other machine must be a hub first: **Create hub** on its Hub setup screen, open its firewall, and check that this
+machine reaches it (steps 1 to 4 under [Hub mode](#hub-mode), Set up from the page).
 
 1. On this machine, choose **⚙ Settings > Hubs**, type the hub's name as its Hub setup screen shows it
    (`office-laptop`, which means port 47321, or `http://office-laptop:47400` for another port) and press **Join hub**.
@@ -950,7 +968,8 @@ and prints the exact command to run here:
 ```powershell
 python tracker.py hub --add http://office-laptop:47321 --token <token>
 ```
-and click **Restart server** once (Settings > Server > Restart server), so the page server starts sending. The page server
+and on this machine (the sender, not the hub) click **Restart server** once (Settings > Server > Restart server), so
+its page server starts sending. The page server
 starts its push thread when a hub has a token at the moment it starts, or when Join hub on the page stores one.
 While that thread runs, later adds, removes and token changes apply within 30 s, with no restart. A hub added with
 `hub --add` while no push thread runs needs **Restart server** for the 30 s sending; **Sync now** uses a new hub at
@@ -1007,7 +1026,7 @@ the move is kept as `tracker-config.json.bak-<time>` and as `tracker-config.json
 - A token is 1 to 512 visible ASCII characters with no spaces. There is one token per machine per hub, so the hub
   can revoke one laptop at a time. It is shown as `****` plus its last 4 characters (only `****` when it is shorter
   than 8 characters), never whole.
-- An `http://` hub gets the token and your session list unencrypted: use `https://` or a network you trust. Neither
+- An `http://` hub gets the token and your session list unencrypted: use a network you trust, or `https://` through your own TLS proxy (the hub itself serves only `http://`). Neither
   is sent before the hub has proved itself (below).
 
 **The hub proves itself.** A hub's name or address can point somewhere else later (an old DNS record, an address a
@@ -1138,18 +1157,24 @@ The examples use a hub named `office-laptop` and a second machine, "home desktop
    the same way as **Restart server** (refused while a diff viewer is open), and the page reloads and opens Hub
    setup again.
 2. Hub setup now shows the name the other machine types, `office-laptop` (`http://office-laptop:47400` when this
-   page server runs on another `TRACKER_PORT`), and the check to run on the other machine, where
-   `TcpTestSucceeded : True` is a pass:
+   page server runs on another `TRACKER_PORT`), the check for the other machine
+   (`Test-NetConnection office-laptop -Port 47321`, step 4) and, on Windows, one firewall line. When that line says
+   `<product> runs the firewall here: no Windows rule is needed; run the check above`, skip step 3. Otherwise it says
+   `Firewall: run .\install-hub.ps1 in PowerShell as administrator (once)`. On Linux and WSL there is no firewall
+   line.
+3. On a Windows hub, open the firewall: in PowerShell as administrator, run this once from your clone (add
+   `-Port <port>` when the page server runs on another port; **Firewall** below):
+   ```powershell
+   cd C:\tools\claude-tracker
+   powershell -NoProfile -ExecutionPolicy Bypass -File .\install-hub.ps1
+   ```
+4. On the other machine, check that it reaches the hub; `TcpTestSucceeded : True` is a pass:
    ```powershell
    Test-NetConnection office-laptop -Port 47321
    ```
-   On Windows it also shows one firewall line (**Firewall** below). When another security product runs the firewall
-   it says `<product> runs the firewall here: no Windows rule is needed; run the check above`; otherwise it says
-   `Firewall: run .\install-hub.ps1 in PowerShell as administrator (once)`, the one administrator command. On Linux
-   and WSL it shows no firewall line.
-3. On the other machine, press **Join hub** with the name `office-laptop` ([Hubs (v2)](#hubs-v2)) and copy the pairing
+5. On the other machine, press **Join hub** with the name `office-laptop` ([Hubs (v2)](#hubs-v2)) and copy the pairing
    code its page shows.
-4. On the hub, paste the code into **Add a machine**. The machine is added with no restart:
+6. On the hub, paste the code into **Add a machine**. The machine is added with no restart:
    `Added "home desktop": its sessions show on /all within 30 seconds.`
 
 A code that cannot be used is refused with a plain message, and nothing changes. The hub says
@@ -1190,7 +1215,7 @@ The code works once, within 15 minutes on the hub's clock, and the hub keeps onl
 listed with their expiry and **Cancel**. Treat the line like a password until it is used, and **Cancel** a code you
 shared by mistake. A join code pasted into Add a machine is answered with
 `This is a join code made by this hub: use it in Join hub on the joining machine, not in Add a machine.`
-Pick the pairing code (steps 3 and 4) when the hub's owner pastes, and the join code when everything should be done
+Pick the pairing code (steps 5 and 6) when the hub's owner pastes, and the join code when everything should be done
 on the joining machine.
 
 ### From the command line
@@ -1209,7 +1234,13 @@ on the joining machine.
    and restart its page server once, as [Hubs (v2)](#hubs-v2) says.
 3. On the hub, choose **⚙ Settings > Server > Restart server**. Until then its page shows
    `Hub mode changes after Settings > Server > Restart server`.
-4. On the hub, set up the firewall rule with `install-hub.ps1` (**Firewall** below). Then, on the other machine, check that it reaches the hub by name; `TcpTestSucceeded : True` is a pass:
+4. On a Windows hub, open the firewall once: in PowerShell as administrator, from your clone (add `-Port <port>` for
+   another port; **Firewall** below):
+   ```powershell
+   cd C:\tools\claude-tracker
+   powershell -NoProfile -ExecutionPolicy Bypass -File .\install-hub.ps1
+   ```
+5. On the other machine, check that it reaches the hub by name; `TcpTestSucceeded : True` is a pass:
    ```powershell
    Test-NetConnection office-laptop -Port 47321
    ```
@@ -1223,7 +1254,7 @@ server change `tracker-hub.json` one at a time. When `hub-serve` cannot get its 
 (`another process is changing it`) and changes nothing: run it again.
 
 **Firewall.** A Windows hub needs one firewall rule, `claude-tracker-hub`, and `install-hub.ps1` in the clone sets
-it up. When Hub setup shows the `install-hub.ps1` line, or after step 1 of the command line, open PowerShell as
+it up. When Hub setup shows the `install-hub.ps1` line, or at step 4 of the command line, open PowerShell as
 administrator, go to the clone and run it:
 ```powershell
 cd C:\tools\claude-tracker
@@ -1426,7 +1457,8 @@ is not a store the tracker wrote, the hub does not take a listed machine for one
 of that machine is refused until you **Remove** it, for "home desktop" with
 `The joining machine is already on this hub as "home desktop": Remove it first, then make a new code.`
 
-**Unencrypted.** The hub speaks plain `http://`, so tokens, the viewer key and the session lists travel unencrypted. Use
+**Unencrypted.** The hub itself speaks only plain `http://`, so tokens, the viewer key and the session lists travel
+unencrypted. An `https://` hub address works only if you put your own TLS proxy in front of the hub. Without one, use
 hub mode only on a network you trust.
 
 **Turn hub mode off.** On Hub setup, **Remove** each machine, then press **Stop being a hub**; or, from the command
@@ -1587,6 +1619,9 @@ Then `python tracker.py list --all` shows your parked and done sessions again.
 
 ## Update
 
+With a hub, update the hub machine first, then each sending machine ([How sending works](#how-sending-works), "The hub
+proves itself").
+
 ```powershell
 cd C:\tools\claude-tracker      # your clone
 git pull
@@ -1644,14 +1679,18 @@ To use another port than 47321, set it for your user:
 
 ## Uninstall
 
-1. Choose **⚙ Settings > Server > Stop server** on the page.
-2. Run `python tracker.py uninstall`. It removes the `tracker.py hook` entries from `settings.json` (dated backup
+Run the commands from your clone (`cd C:\tools\claude-tracker`), and delete the clone only at the end.
+
+1. On a machine that sends to a hub, leave the hub first: **⚙ Settings > Hubs > Leave hub**, or
+   `python tracker.py hub --remove <hub address>`. Then, on the hub, **Remove** this machine.
+2. Choose **⚙ Settings > Server > Stop server** on the page.
+3. Run `python tracker.py uninstall`. It removes the `tracker.py hook` entries from `settings.json` (dated backup
    first) and the files `install` wrote, from `$env:USERPROFILE\.claude` or every profile folder, and keeps your
    other hooks, your own command files, `*.bak-*` backups, `session-cost` and the data files. When it names a
-   `settings.json` it cannot read, fix that file and run it again, or do step 3 by hand. On Windows, when the hub's
+   `settings.json` it cannot read, fix that file and run it again, or do step 4 by hand. On Windows, when the hub's
    firewall rule is still there, it ends with
-   `Firewall rule: run .\install-hub.ps1 -Remove in PowerShell as administrator` (see step 4).
-3. By hand instead of step 2: in `$env:USERPROFILE\.claude\settings.json`, under `"hooks"`, in `SessionStart` and
+   `Firewall rule: run .\install-hub.ps1 -Remove in PowerShell as administrator` (see step 7).
+4. By hand instead of step 3: in `$env:USERPROFILE\.claude\settings.json`, under `"hooks"`, in `SessionStart` and
    `SessionEnd`, delete each entry whose `command` ends with `tracker.py hook`, for example
    `{"hooks": [{"type": "command", "command": "<python.exe> -I -S <clone>/tracker.py hook", "timeout": 10}]}`.
    Check the file is still valid: `Get-Content $env:USERPROFILE\.claude\settings.json | ConvertFrom-Json`.
@@ -1659,36 +1698,44 @@ To use another port than 47321, set it for your user:
    `$env:USERPROFILE\.claude\commands\` (rename back any `<name>.bak-<time>` of yours), and the folder
    `$env:USERPROFILE\.claude\tracker\`. Delete `$env:USERPROFILE\.claude\session-cost\` too if you want (the
    status line stops saving costs once that folder is gone).
-4. If you use them, remove the shortcuts and the backup task:
+5. If you use them, remove the shortcuts and the backup task:
    ```powershell
    Remove-Item "$env:APPDATA\Microsoft\Windows\Start Menu\Programs\claude-session-tracker.lnk", "$env:APPDATA\Microsoft\Windows\Start Menu\Programs\Startup\claude-session-tracker.lnk"
    Unregister-ScheduledTask -TaskName claude-tracker-backup
    ```
-   Remove the notifications' app name and URL scheme, uninstall the taskbar app **Claude sessions** if you installed it (in its
-   window: the menu > Uninstall), and remove claude-session-tracker from Settings > System > Notifications > Set priority
-   notifications if you added it:
+6. Remove the notifications' app name and URL scheme:
    ```powershell
    Remove-Item -Recurse "HKCU:\Software\Classes\AppUserModelId\ClaudeTracker.Sessions" -ErrorAction SilentlyContinue
    Remove-Item -Recurse "HKCU:\Software\Classes\claude-tracker" -ErrorAction SilentlyContinue
    ```
-   If you added the firewall rule for [hub mode](#hub-mode), remove it before you delete the clone: in PowerShell as
-   administrator, from the clone:
+   If you installed the taskbar app **Claude sessions**, uninstall it (in its window: the menu > Uninstall). If you
+   added claude-session-tracker to Settings > System > Notifications > Set priority notifications, remove it there.
+7. If you added the firewall rule for [hub mode](#hub-mode), remove it in PowerShell as administrator, from the clone:
    ```powershell
+   cd C:\tools\claude-tracker
    powershell -NoProfile -ExecutionPolicy Bypass -File .\install-hub.ps1 -Remove
    ```
    Without the script, use the by-hand undo under [Hub mode](#hub-mode), **Firewall**.
-   If you registered the [agent server](#ask-an-agent-mcp), remove it too, in each profile you added it to:
-   `claude mcp remove --scope user claude-tracker`.
-5. WSL, if set up: run `python tracker.py wsl-setup off`. Inside WSL, delete the `tracker.py hook` entries from
-   `~/.claude/settings.json` as in step 3, then (bash):
-   ```bash
-   rm ~/.claude/commands/{park,close,done,can-close,handoff}.md; rm -r ~/.claude/tracker ~/.claude/session-cost
-   ```
-6. Delete the clone. If you want no trace, also delete these from `$env:USERPROFILE\.claude`:
+8. If you registered the [agent server](#ask-an-agent-mcp), remove it: `claude mcp remove --scope user claude-tracker`.
+   For a registration in a profile, set `CLAUDE_CONFIG_DIR` to that profile's folder first
+   ([Ask an agent](#ask-an-agent-mcp)).
+9. If you set another port ([Update](#update)), remove the variable:
+   `[Environment]::SetEnvironmentVariable('TRACKER_PORT', $null, 'User')`.
+10. WSL, if set up: run `python tracker.py wsl-setup off`. Inside WSL, delete the `tracker.py hook` entries from
+    `~/.claude/settings.json` as in step 4, then (bash):
+    ```bash
+    rm ~/.claude/commands/{park,close,done,can-close,handoff}.md; rm -r ~/.claude/tracker ~/.claude/session-cost
+    ```
+11. Delete the clone. If you want no trace, also delete these from `$env:USERPROFILE\.claude`:
    `session-events.jsonl`, `session-intent.jsonl`, `tracker-legacy.json`, `tracker.log`, `tracker-config.json`,
    `tracker-config.json.last`, `tracker-config.json.bak-*`, `tracker-comments.json`, `tracker-wsl.json`, `tracker-machine.json`, `tracker-hub.json`, `tracker-hub.lock`, `tracker-hub-exclude.txt`, `tracker-hub-snapshots.json`, `diff-warnings.json`, `toast-icon.png`, `restart.log`, `notify-sent.json`, `tracker-index.db` (also `tracker-index.db.damaged-*`; it holds the artifact links of conversations Claude Code has deleted), `tracker-links.json`, `tracker-backup\` and `settings.json.bak-*`. With profiles, the same data
    files (`session-events.jsonl`, `session-intent.jsonl`, `session-cost\`) also exist in each profile folder.
    Do **not** delete `sessions\` or `projects\`: they are Claude Code's own (your session history).
+
+These are left too, if you want them gone: in each profile folder `tracker.log` and `settings.json.bak-*`; any
+`<name>.bak-<time>` command files; in WSL `session-events.jsonl`, `session-intent.jsonl`, `tracker.log` and
+`settings.json.bak-*` in `~/.claude`; the `HANDOFF*.md` and `LEARN.md` files in your projects (and the `@LEARN.md`
+line in a `CLAUDE.md`); and your private backup repo on its server.
 
 Check: `tracker.py hook` no longer appears in `settings.json`, and a new session says `/park` is unknown.
 
@@ -1696,7 +1743,8 @@ Check: `tracker.py hook` no longer appears in `settings.json`, and a new session
 
 `~/.claude` means `$env:USERPROFILE\.claude` on Windows and `/home/<linux-user>/.claude` in WSL. Paths without
 `~/.claude` are in the clone. With [profiles](#profiles-optional), each profile folder holds its own
-`session-events.jsonl`, `session-intent.jsonl`, `session-cost/`, `settings.json` and `commands/`, while
+`session-events.jsonl`, `session-intent.jsonl`, `session-cost/`, `tracker.log` (its hook errors), `settings.json` and
+`commands/`, while
 `tracker-config.json` and `tracker-machine.json` stay in `~/.claude`.
 
 | Path | What |
@@ -1744,7 +1792,7 @@ Check: `tracker.py hook` no longer appears in `settings.json`, and a new session
 | `HKCU\Software\Classes\claude-tracker` | Windows registry: the URL scheme a notification click launches (runs `pythonw tracker.py open-app`), written by the page server when a notification is due and the key is missing or different |
 
 Environment variables: `TRACKER_PORT` the page's port, in [hub mode](#hub-mode) also the port other machines use. The tracker reads Claude Code's folder from
-`CLAUDE_CONFIG_DIR` like Claude Code does. (`TRACKER_HOME` and `TRACKER_BACKUP` exist for the tests.) `python tracker.py serve --no-browser` starts the server without
+`CLAUDE_CONFIG_DIR` like Claude Code does. (`TRACKER_HOME`, `TRACKER_BACKUP` and `TRACKER_WSL_ROOT` exist for the tests.) `python tracker.py serve --no-browser` starts the server without
 opening a browser.
 
 ## Troubleshooting
@@ -1851,10 +1899,10 @@ opening a browser.
   - the hook writes one line and starts no process (on laptops with endpoint security every process launch can
     take a second, and PowerShell several);
   - the page server binds `127.0.0.1` unless hub mode is on; then only `/api/push` and the read-only `/all` are
-    reachable from the network (`/all` with its data, `/api/all`, behind the viewer key), and every other path answers a
+    reachable from the network, plus `POST /api/prove` (a sender asks the hub to prove their pairing) (`/all` with its data, `/api/all`, behind the viewer key), and every other path answers a
     network request with 403 before any routing;
   - for a request from `127.0.0.1` the page server checks the Host header, and a per-run token on every POST except
-    `/api/push` (which needs a machine's token), and takes only a row's ID from the page (the server looks up the folder itself; for diff also a repo name, checked
+    `/api/push` (which needs a machine's token) and `/api/prove` (which answers only for a token the hub knows), and takes only a row's ID from the page (the server looks up the folder itself; for diff also a repo name, checked
     against the repos it finds in that folder; for a comment also its text, and for an edit or delete the comment's ID; the text is stored as text and
     never run);
   - child processes start with `CREATE_NO_WINDOW`, never detached; a notification starts one Windows
@@ -1896,8 +1944,12 @@ Versions follow semantic versioning, `vMAJOR.MINOR.PATCH`:
 The version lives in the git tag and in [CHANGELOG.md](CHANGELOG.md) only (no version file). To release
 (needs push rights, `git config --global user.name` / `user.email`, and the [GitHub CLI](https://cli.github.com) `gh`
 after `gh auth login`):
-0. Run the tests ([Develop](#develop)) and `python tracker.py selftest`.
-1. In CHANGELOG.md rename `## Unreleased` to `## vX.Y.Z (YYYY-MM-DD)`, commit it on `main`, push `main`.
+0. Start from an up-to-date `main` with nothing uncommitted (`git switch main`, `git pull`, `git status`), then run
+   the tests ([Develop](#develop)) and `python tracker.py selftest`.
+1. On a new branch, rename `## Unreleased` in CHANGELOG.md to `## vX.Y.Z (YYYY-MM-DD)` and commit. Keep that heading
+   format: the version shown on the page is read from it when git has no release tag. Changes reach `main` through pull
+   requests: open one, merge it, then `git switch main` and `git pull`. The next change after the release adds a new
+   `## Unreleased` heading above it.
 2. Tag and push only that tag (PowerShell):
    ```powershell
    git tag -a vX.Y.Z -m "vX.Y.Z"
