@@ -408,7 +408,7 @@ class ReviewFindings(Fleet):
         for env in ("windows", "wsl"):
             areas = [{"name": "P", "env": env, "folders": ["~/private"]}]
             for cwd in ("/home/u/private/x", "/Users/u/private", "/root/private"):
-                self.assertEqual(m._judge({"host": "", "cwd": cwd}, (), areas, {"p"}), "drop", (env, cwd))
+                self.assertEqual(m._judge({"host": "", "cwd": cwd}, (), areas, {"p"}), "excluded", (env, cwd))
             self.assertEqual(m._judge({"host": "", "cwd": "/home/u/privately"}, (), areas, {"p"}), "keep")
 
     def test_4_machine_info_answers_for_a_machine_whose_rows_are_refused(self):
@@ -496,23 +496,49 @@ class SecondReview(ReviewFindings.__base__):
 
         self.edit_json(os.path.join(self.hub_home, "tracker-hub.json"), add)
 
-    def test_1_the_first_matching_area_decides_for_a_linux_folder(self):
+    def test_1_any_excluded_folder_hides_a_row(self):
         areas = [{"name": "open", "env": "wsl", "folders": ["~/work/shared"]},
                  {"name": "P", "env": "windows", "folders": ["~/work"]}]
-        for cwd in ("/home/u/work/shared/x", "/Users/u/work/shared"):
-            self.assertEqual(m._judge({"host": "", "cwd": cwd}, (), areas, {"p"}), "keep", cwd)
-        self.assertEqual(m._judge({"host": "", "cwd": "/home/u/work/other"}, (), areas, {"p"}), "drop")
+        for host, cwd in (("", "/home/u/work/shared/x"), ("", "/Users/u/work/shared"), ("wsl", "/home/u/work/shared"),
+                          ("", "C:/Users/u/work/shared")):
+            self.assertEqual(m._judge({"host": host, "cwd": cwd}, (), areas, {"p"}), "excluded", cwd)
+
+    def test_1_an_excluded_row_is_counted(self):
+        # home laptop and old box each sent one row in the excluded folder
+        got = self.call("list_sessions")
+        self.assertEqual(got["left_out_excluded"], 2)
+        entry = self.call("machine_info", machine="old box")
+        self.assertEqual(entry["left_out_excluded"], 1)
+        self.assertIn("exclude_areas", self.call("get_session", id="excluded-there"))
+
+    def test_2b_machine_info_takes_the_entry_already_picked(self):
+        self.listed("m-box")
+        got = self.call("machine_info", machine="old box")
+        self.assertNotIn("sessions_problem", got)
+        self.assertEqual(got["sessions"]["parked"], 1)
+
+    def test_3a_a_never_sent_machine_keeps_the_hub_problem(self):
+        self.listed("new one")
+        self.restore(th.store_path())
+        text(th.store_path(), "{ broken")
+        self.assertEqual(self.call("machine_info", machine="new one")["hub_problem"], m.STORE_PROBLEM)
+
+    def test_3b_not_found_because_of_blank_labels_has_its_own_text(self):
+        got = self.call("get_session", id=OLD, profile="job")
+        self.assertTrue(got.startswith("1 session of that id on another machine has no profile label and was left "
+                                       "out."), got)
+        self.assertNotIn(m.NOT_FOUND, got)
+
+    def test_3c_a_blank_profile_is_no_filter(self):
+        every = self.ids("list_sessions")
+        self.assertEqual(self.ids("list_sessions", profile=" "), every)
+        self.assertEqual(self.call("get_session", id=OLD, profile="")["id"], OLD)
 
     def test_2_a_wsl_home_folder_also_hides_a_windows_one(self):
         areas = [{"name": "P", "env": "wsl", "folders": ["~/private"]}]
         for cwd in (r"C:\Users\u\private\x", "d:/users/u/private"):
-            self.assertEqual(m._judge({"host": "", "cwd": cwd}, (), areas, {"p"}), "drop", cwd)
+            self.assertEqual(m._judge({"host": "", "cwd": cwd}, (), areas, {"p"}), "excluded", cwd)
         self.assertEqual(m._judge({"host": "", "cwd": "C:/work/private"}, (), areas, {"p"}), "keep")
-        first = [{"name": "open", "env": "windows", "folders": ["~/private/shared"]}] + areas
-        self.assertEqual(m._judge({"host": "", "cwd": "C:/Users/u/private/shared"}, (), first, {"p"}), "keep")
-
-    def test_3_get_session_says_that_rows_with_no_label_were_left_out(self):
-        self.assertIn("no profile label", self.call("get_session", id=OLD, profile="job"))
 
     def test_5_only_artifact_links(self):
         def link(machines):
@@ -522,7 +548,8 @@ class SecondReview(ReviewFindings.__base__):
                     "https://claude.ai/new?q=SECRETFIELD", "https://claude.ai/artifact/" + "a" * 300)]
 
         self.store(link)
-        self.assertEqual([a["url"][-4:] for a in self.call("get_session", id=OLD)["artifacts"]], ["ab-1", "ab-2"])
+        got = self.call("get_session", id=OLD)
+        self.assertEqual(([a["url"][-4:] for a in got["artifacts"]], got["artifacts_left_out"]), (["ab-1", "ab-2"], 2))
 
     def test_6_one_machines_id_that_is_anothers_name_is_refused(self):
         self.listed("m-box")

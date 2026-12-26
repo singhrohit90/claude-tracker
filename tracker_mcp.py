@@ -303,6 +303,10 @@ def _remote_row(r):
     asks = r.get("asks") is True and state == "running"
     prev = r.get("prev") if isinstance(r.get("prev"), list) else []
     arts = r.get("artifacts") if isinstance(r.get("artifacts"), list) else []
+    links = [{"url": a["url"], "title": _str(a.get("title")), "version": _shaped(a.get("version"), _VERSION),
+              "at": _time(a.get("at")) or ""}
+             for a in arts if isinstance(a, dict) and len(_str(a.get("url"))) <= LINK_MAX
+             and _shaped(a.get("url"), t._ARTIFACT_URL)]
     return {"id": clip(r["id"], 128), "state": state, "group": r["group"], "name": _str(r.get("name")),
             "cwd": _str(r.get("cwd")), "host": "wsl" if r.get("host") == "wsl" else "",
             "profile": _str(r.get("profile")).strip(), "next": _str(r.get("next")),
@@ -313,17 +317,15 @@ def _remote_row(r):
             "marked": _time(r.get("marked")), "pending": _count(r.get("pending")),
             "comments": _count(r.get("comments")) or 0, "cost": ts._cost(r.get("cost")),
             "prev": [clip(x, 128) for x in prev[:ARTIFACTS_MAX] if isinstance(x, str)],
-            "artifacts": [{"url": a["url"], "title": _str(a.get("title")),
-                           "version": _shaped(a.get("version"), _VERSION), "at": _time(a.get("at")) or ""}
-                          for a in arts if isinstance(a, dict) and len(_str(a.get("url"))) <= LINK_MAX
-                          and _shaped(a.get("url"), t._ARTIFACT_URL)],
+            "artifacts": links, "artifacts_rejected": len(arts) - len(links),
             "resume": _str(r.get("resume")), "resume_refused": r.get("resume_refused") is True,
             "asks": asks, "status": None, "since": None, "waiting": "question" if asks else None, "remote": True}
 
 
 def _judge(raw, labels, areas, keys):
-    """"keep", "drop" or "unknown" for a pushed row under this registration's limits. "unknown": its profile,
-    environment or folder cannot be told and a limit needs it, so the caller leaves it out and counts it."""
+    """"keep", "drop", "excluded" or "unknown" for a pushed row under this registration's limits. The caller counts
+    "excluded" (in an excluded area) and "unknown" (its profile, environment or folder cannot be told and a limit needs
+    it)."""
     host = raw.get("host")
     profile = _str(raw.get("profile")).strip().casefold()
     if labels:   # what a limit drops for certain goes first: it is not counted
@@ -338,36 +340,26 @@ def _judge(raw, labels, areas, keys):
         cwd = _str(raw.get("cwd"))
         if not cwd.strip():
             return "unknown"
-        if _excluded(raw, areas, keys):
-            return "drop"
+        if _excluded(cwd, areas, keys):
+            return "excluded"
     if labels and host != "wsl" and not profile:
         return "unknown"
     return "keep"
 
 
-def _excluded(raw, areas, keys):
-    """True when another machine's row is in an excluded area. A WSL row follows area_of. Any other row is walked
-    through the areas of both environments in list order and the first match decides: a "~" folder means any user's
-    home (Windows: <drive>:/Users/<user>; else /home/<user>, /Users/<user> and /root), since such a row does not say
-    which system sent it. A Windows row that area_of puts in an excluded area is excluded too."""
-    posix = raw["cwd"].replace("\\", "/").startswith("/")
-    if raw.get("host") == "wsl" or not posix:
-        name = ts.area_of(raw, areas)
-        if name is not None and ts.area_key(name) in keys:
-            return True
-        if raw.get("host") == "wsl":
-            return False
-    p = raw["cwd"].replace("\\", "/").lower()
-    homes = r"(/home/[^/]+|/users/[^/]+|/root)" if posix else "[a-z]:/users/[^/]+"
+def _excluded(cwd, areas, keys):
+    """True when another machine's folder is in any folder of any excluded area, Windows or WSL: its row does not say
+    which system sent it. "~" means any user's home (<drive>:/Users/<user>, /home/<user>, /Users/<user>, /root)."""
+    p = cwd.replace("\\", "/").lower()
+    homes = r"(/home/[^/]+|/users/[^/]+|/root)" if p.startswith("/") else "[a-z]:/users/[^/]+"
     for a in areas:
+        if ts.area_key(a["name"]) not in keys:
+            continue
         for folder in a["folders"]:
             s = folder.replace("\\", "/").rstrip("/").lower()
-            home = s == "~" or s.startswith("~/")
-            if not home and not posix and a["env"] != "windows":
-                continue
-            start, rest = (homes, s[1:]) if home else ("", s)
+            start, rest = (homes, s[1:]) if s == "~" or s.startswith("~/") else ("", s)
             if re.match("^" + start + re.escape(rest) + r"(/|\Z)", p):
-                return ts.area_key(a["name"]) in keys
+                return True
     return False
 
 
@@ -406,6 +398,7 @@ class Seen:
 
     def __init__(self, rows, problem="", hub=False):
         self.rows, self.problem, self.hub, self.machines, self.unknown = rows, problem, hub, [], 0
+        self.excluded = 0
 
 
 def collect(labels, machine=None):
@@ -419,21 +412,22 @@ def collect(labels, machine=None):
         return Seen(rows, HUB_PROBLEM if state == "broken" else "")
     blocks, problem = _remote_blocks()
     seen = Seen([], problem, hub=True)
-    found = [(_own_entry(), rows, 0)]
+    found = [(_own_entry(), rows, 0, 0)]
     for block in blocks:
-        theirs, unknown = [], 0
+        theirs, unknown, excluded = [], 0, 0
         for raw in block["rows"]:
             row = _remote_row(raw)
             if row is None:
                 continue
             verdict = _judge(raw, labels, areas, keys)
             unknown += verdict == "unknown"
+            excluded += verdict == "excluded"
             if verdict == "keep":
                 row["project"] = ts.area_of(row, areas) or "Others"
                 theirs.append(row)
-        found.append((_machine_entry(block, False), theirs, unknown))
+        found.append((_machine_entry(block, False), theirs, unknown, excluded))
     picked = _pick([x[0] for x in found], machine, problem)
-    for entry, theirs, unknown in [x for x in found if any(x[0] is e for e in picked)]:
+    for entry, theirs, unknown, excluded in [x for x in found if any(x[0] is e for e in picked)]:
         for row in theirs:
             row.update(machine=entry["name"], machine_id=entry["id"], machine_stale=entry["stale"])
         states = [r["state"] for r in theirs]
@@ -442,9 +436,12 @@ def collect(labels, machine=None):
             entry["waiting_for_me"] = sum(bool(r["waiting"]) for r in theirs)
         if unknown:
             entry["left_out_unknown"] = unknown
+        if excluded:
+            entry["left_out_excluded"] = excluded
         seen.machines.append(entry)
         seen.rows += theirs
         seen.unknown += unknown
+        seen.excluded += excluded
     seen.rows.sort(key=_order, reverse=True)
     return seen
 
@@ -459,6 +456,8 @@ def _hub_fields(out, seen):
                            for m in seen.machines]
         if seen.unknown:
             out["left_out_unknown"] = seen.unknown
+        if seen.excluded:
+            out["left_out_excluded"] = seen.excluded
     return out
 
 
@@ -506,7 +505,7 @@ def full(r):
                earlier_ids=r["prev"],
                artifacts=[{k: clip(v) if isinstance(v, str) else v for k, v in a.items()}
                           for a in arts[:ARTIFACTS_MAX] if isinstance(a, dict)],   # newest first
-               artifacts_left_out=max(0, len(arts) - ARTIFACTS_MAX))
+               artifacts_left_out=max(0, len(arts) - ARTIFACTS_MAX) + r.get("artifacts_rejected", 0))
     return out
 
 
@@ -567,11 +566,14 @@ def get_session(args, labels):
     rows.sort(key=lambda r: (r["id"] != args["id"], bool(r.get("remote"))))
     if not rows:   # another machine that could not be read, or a row left out, may hold it
         why = seen.problem or NOT_FOUND
-        if blank:
-            why += f" {blank} of that id on other machines have no profile label and were left out."
+        if blank and not seen.problem:
+            why = ("1 session of that id on another machine has no profile label and was left out." if blank == 1 else
+                   f"{blank} sessions of that id on other machines have no profile label and were left out.")
         if seen.unknown:
             why += (f" {seen.unknown} rows of other machines were left out: their profile or folder cannot be told "
                     "under this registration's limits.")
+        if seen.excluded:
+            why += f" Rows of other machines left out by exclude_areas: {seen.excluded}."
         raise Refused(why)
     out = full(rows[0])
     if blank:
@@ -658,12 +660,12 @@ def machine_info(args, labels):
         blocks, problem = _remote_blocks()
         entry = _pick([_own_entry()] + [_machine_entry(b, False) for b in blocks], want, problem)[0]
         if not entry["this_computer"]:
-            if not entry["id"]:   # never sent: no id to ask for, and nothing to count
-                return dict(entry, note=CONTACT_NOTE)
-            try:
-                found = collect(labels, entry["id"]).machines[0]
-            except Refused as e:   # no session rows: the machine itself is still known
-                found = dict(entry, sessions_problem=str(e))
+            found = entry
+            if entry["id"]:   # one that never sent has no id, and nothing to count
+                try:   # by the id of the entry picked, never matched by name again
+                    found = next(e for e in collect(labels).machines if e["id"] == entry["id"])
+                except Refused as e:   # no session rows: the machine itself is still known
+                    found = dict(entry, sessions_problem=str(e))
             if problem:
                 found["hub_problem"] = problem
             return dict(found, note=CONTACT_NOTE)
@@ -721,8 +723,8 @@ def _bad_argument(tool, args):
 
 def call_tool(name, args, labels):
     """A CallToolResult (without the modern fields)."""
-    args = {k: v for k, v in args.items()   # a blank "machine" is no filter
-            if v is not None and not (k == "machine" and isinstance(v, str) and not v.strip())}
+    args = {k: v for k, v in args.items()   # a blank "machine" or "profile" is no filter
+            if v is not None and not (k in ("machine", "profile") and isinstance(v, str) and not v.strip())}
     why = _bad_argument(next(x for x in TOOLS if x["name"] == name), args)
     if not why:
         try:

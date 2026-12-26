@@ -851,9 +851,9 @@ nothing on them. On a machine that is not a hub, `machines`, `waiting_everywhere
 - A machine whose list the hub has not saved, or that never sent one, is listed as stale with no last contact. When
   the saved lists cannot be read, `stale` is empty (not known). When two machines have one name, give the `machine`
   filter the id that `machines` lists.
-- This computer's `exclude_areas` is applied to every machine's rows, by the folder. A folder written `~/...` matches
-  in any user's home, on Windows, Linux or macOS; another path matches only the same path. What a machine leaves out
-  itself never arrives.
+- Another machine's row is left out when its folder is in any excluded area, Windows or WSL, and the answer counts it
+  as `left_out_excluded`. A folder written `~/...` matches in any user's home, on Windows, Linux or macOS; another path
+  matches only the same path. What a machine leaves out itself never arrives.
 - `--profile` matches the profile label each row carries. A machine with one Claude folder sends no label, so its rows
   are left out of a `--profile` registration. So is a row whose folder is missing while `exclude_areas` is set. The
   answer counts both as `left_out_unknown`. WSL rows of other machines need `--wsl`, as here.
