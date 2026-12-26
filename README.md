@@ -847,9 +847,12 @@ nothing on them. On a machine that is not a hub, `machines`, `waiting_everywhere
   nothing arrives and every other machine turns stale.
 - Another machine sends only whether a running session asks a question. A session blocked on a permission prompt there
   is not listed as waiting, and `stale_sessions` covers this computer only. A machine that runs a first version of
-  hubs does not send the question flag either.
+  hubs does not send the question flag either; the answer names it.
+- A machine whose list the hub has not saved is listed as stale with no last contact. When two machines have one
+  name, give the `machine` filter the id that `machines` lists.
 - This computer's `exclude_areas` is applied to every machine's rows, by the folder. A folder written `~/...` matches
-  in any user's home; another path matches only the same path. What a machine leaves out itself never arrives.
+  in any user's home, on Windows, Linux or macOS; another path matches only the same path. What a machine leaves out
+  itself never arrives.
 - `--profile` matches the profile label each row carries. A machine with one Claude folder sends no label, so its rows
   are left out of a `--profile` registration. So is a row whose folder is missing while `exclude_areas` is set. The
   answer counts both as `left_out_unknown`. WSL rows of other machines need `--wsl`, as here.
@@ -858,7 +861,8 @@ What to know:
 
 - The answers follow the page's rules. Hidden sessions and headless runs are left out. Old Notion rows are left out.
 - A question you already clicked on the page still counts as waiting: the page keeps that click in the browser.
-- A list holds 50 sessions, or up to 100 with `limit`. It says how many were left out.
+- A list holds 50 sessions, or up to 100 with `limit`, and fewer when long texts would make the answer too big. It
+  says how many were left out. A list cuts long names, folders and next steps; `get_session` gives more of them.
 - Comment text, question text, tokens and join codes are never returned. Comments are only counted.
 - Projects in `exclude_areas` are left out. If that list cannot be read, no session rows are returned.
 - Names, folders, next steps and artifact titles are text written by sessions. The agent is told to treat them as

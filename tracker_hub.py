@@ -1231,6 +1231,7 @@ class Hub:
             return
         for mid, m in machines.items():
             if not isinstance(m, dict) or not isinstance(m.get("doc"), dict) or not _is_hash(m.get("hash")):
+                self.problem = True
                 continue
             try:
                 mid.encode("utf-8")
@@ -1239,6 +1240,7 @@ class Hub:
                 self._records[mid].back = _stored_back(m.get("back"))
                 self._records[mid].wsl = _stored_wsl(m.get("wsl"))
             except (ValueError, RecursionError):
+                self.problem = True
                 continue
 
     def _write_store(self, now):
@@ -1560,5 +1562,8 @@ class Hub:
                 "rows": [_view_row(x) for x in rows if isinstance(x, dict)] if isinstance(rows, list) else []})
             if r.back is not None:
                 blocks[-1]["back"] = _back_out(r.back)
+            if self.readonly:   # a first-version sender sends no "asks": _view_row cannot tell that from False
+                blocks[-1]["no_asks"] = isinstance(rows, list) and any(isinstance(x, dict) and "asks" not in x
+                                                                       for x in rows)
         blocks.sort(key=lambda b: (b["label"].casefold(), b["id"]))
         return blocks
