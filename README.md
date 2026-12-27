@@ -1035,7 +1035,8 @@ pairing: it sends a fresh random number, and the hub answers with a signature (H
 the token, which only the two of them can make. The token and the list follow only after a correct answer, on the same
 connection. There is no new code to type, and the proof does not depend on the address, so the same hub reached over
 VPN, the office network or an IP address still proves itself.
-- Anything else answering there gets neither the token nor the list: the hub's status line says `not your hub`. The
+- Anything else answering there gets neither the token nor the list: the hub's status line says `not your hub`, or
+  `HTTP <code>` for an error status (400 or higher); nothing is sent in either case. The
   one exception is a token made before this version that your hub has not proved yet (below).
 - A join code made by an updated hub is accepted only by a hub that proves itself.
 - **Update the hub first, then each sending laptop.** With only one of the two updated, sending works as before and is

@@ -1713,13 +1713,13 @@ class _NetReader(io.RawIOBase):
 
     def __init__(self, sock):
         self._sock = sock
+        self._start = time.monotonic()
         self.head()
 
     def head(self):
-        """The limits of a request line and headers, counted from now: a new connection, or the next request on one
-        that was kept open."""
-        self._start = time.monotonic()
-        self._until = self._start + _HEAD_TIME
+        """The limits of a request line and headers, for each request of the connection. The time of the whole
+        connection still counts from its start: a kept connection gets no new one."""
+        self._until = min(time.monotonic() + _HEAD_TIME, self._start + _READ_TIME)
         self._room = _HEAD_MAX   # bytes that may still arrive; None: no limit (the caller knows how much it reads)
 
     def body(self):
@@ -1752,6 +1752,12 @@ class Handler(BaseHTTPRequestHandler):
     hub mode is on: _push, _viewer. parse_request refuses the methods that have no do_ function, do_GET and do_POST
     the rest."""
     server_version = "tracker"
+    _proved = False   # this connection has had its one proof
+
+    def handle_one_request(self):
+        if self._net_reader is not None:
+            self._net_reader.head()
+        super().handle_one_request()
 
     def setup(self):
         if HUB_ON:
@@ -1892,7 +1898,10 @@ class Handler(BaseHTTPRequestHandler):
 
     def _prove(self, network):
         """POST /api/prove: a sender asks this hub to prove it holds their pairing before it sends its token. After a
-        proof the connection stays open for that one push."""
+        proof the connection stays open for that one push. A second proof on a connection closes it unanswered."""
+        if self._proved:
+            self.close_connection = True
+            return
         try:
             n = max(int(self.headers.get("Content-Length") or 0), 0)
         except ValueError:
@@ -1919,8 +1928,7 @@ class Handler(BaseHTTPRequestHandler):
         if status == 200 and self.request_version == "HTTP/1.1":
             self.protocol_version = "HTTP/1.1"
             self.close_connection = False
-            if self._net_reader is not None:
-                self._net_reader.head()
+            self._proved = True
         self._send(status, json.dumps(answer))
 
     def do_GET(self):

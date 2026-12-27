@@ -169,8 +169,8 @@ def _reopen(url, timeout, peer, cert):
 
 def _challenge(conn, prefix, key):
     """Ask for a proof: "proven", "unknown" (a hub that does proofs but not this pairing's), "old" (answers as a hub
-    from before proofs), "busy" (a closing hub), "HTTP <code>" (any other answer that is not 200) or "wrong" (a 200
-    without a valid proof)."""
+    from before proofs), "busy" (a closing hub), "HTTP <code>" (another error status, 400 or higher) or "wrong" (anything
+    else, such as a 200 without a valid proof)."""
     nonce = secrets.token_hex(32)
     data = json.dumps({"nonce": nonce, "tag": sender_tag(key, nonce)}).encode("ascii")
     conn.request("POST", prefix + PROOF_PATH, data, {"Content-Type": "application/json", "User-Agent": "claude-tracker"})
@@ -186,9 +186,9 @@ def _challenge(conn, prefix, key):
         obj = None
     if answer.status == 403 and obj == {"error": "forbidden"}:
         return "old"
-    if answer.status != 200:
+    if answer.status >= 400:
         return f"HTTP {answer.status}"
-    if not isinstance(obj, dict):
+    if answer.status != 200 or not isinstance(obj, dict):
         return "wrong"
     proof = obj.get("proof")
     if (isinstance(proof, str)

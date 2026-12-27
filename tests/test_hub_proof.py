@@ -239,6 +239,10 @@ class WrongHub(ProofCase):
         for status, body in answers:
             self.refused(lambda _, a=(status, body): a, OLD_TOKEN, f"HTTP {status}")
 
+    def test_2_an_odd_status_that_is_no_error_is_not_your_hub(self):
+        for status in (204, 302):
+            self.refused(lambda _, s=status: (s, {}), OLD_TOKEN, tp.NOT_HUB)
+
     def test_2_the_page_server_says_it_on_the_hub_line(self):
         fake = self.fake(lambda body: (200, {"proof": "0" * 64}))
         state = tp.PushState()

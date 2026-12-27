@@ -943,18 +943,75 @@ class NetworkLimits(HubCase):
         self.token = self.add()
         self.net_patch = self.net()
 
-    def proved(self):
-        """A network connection on which the hub has just proved itself, kept open for the push."""
+    def proof(self):
         nonce = "1" * 64
         data = json.dumps({"nonce": nonce, "tag": tp.sender_tag(tp.proof_key(self.token), nonce)}).encode()
-        c = self.connect(f"POST /api/prove HTTP/1.1\r\nContent-Length: {len(data)}\r\n\r\n".encode() + data)
+        return f"POST /api/prove HTTP/1.1\r\nContent-Length: {len(data)}\r\n\r\n".encode() + data
+
+    def answer(self, c):
+        """One whole answer read off a kept connection; b"" when the hub closed it instead."""
         got = b""
-        while not got.endswith(b'"}'):
-            part = c.recv(1000)
-            self.assertTrue(part, got)
+        while True:
+            head, sep, body = got.partition(b"\r\n\r\n")
+            if sep:
+                n = [int(x.split(b":")[1]) for x in head.split(b"\r\n") if x.startswith(b"Content-Length:")]
+                if len(body) >= (n[0] if n else 0):
+                    return got
+            try:
+                part = c.recv(1000)
+            except ConnectionError:
+                part = b""
+            if not part:
+                return got
             got += part
+
+    def proved(self, c=None):
+        """A network connection on which the hub has just proved itself, kept open for the push."""
+        if c is None:
+            c = self.connect()
+        c.sendall(self.proof())
+        got = self.answer(c)
         self.assertIn(b" 200 ", got.split(b"\r\n")[0])
         return c
+
+    def test_a_proof_does_not_restart_the_time_of_the_whole_connection(self):
+        self.limit("_READ_TIME", 2)
+        t0 = time.monotonic()
+        c = self.connect()
+        time.sleep(1.2)
+        self.proved(c)
+        c.sendall(self.head(self.token, 1000))
+        self.assertIsNotNone(self.drip(c, 5), "the connection outlived the time of a whole request")
+        self.assertLess(time.monotonic() - t0, 2.8)
+
+    def test_only_one_proof_per_connection(self):
+        c = self.proved()
+        c.sendall(self.proof())
+        self.assertEqual(self.answer(c), b"")
+
+    def kept_after_a_push(self):
+        """A proof, then a push that does not ask to close: the connection is still open."""
+        c = self.proved()
+        c.sendall(self.head(self.token, 2) + b"{}")
+        self.assertTrue(self.answer(c).startswith(b"HTTP/1.1 "))
+        return c
+
+    def test_the_header_time_limit_holds_for_every_request_on_a_kept_connection(self):
+        self.limit("_HEAD_TIME", 1)
+        c = self.kept_after_a_push()
+        c.sendall(b"POST /api/push HTTP/1.1\r\nX-A: ")
+        took = self.drip(c, 4)
+        self.assertIsNotNone(took, "the slow headers of a later request were not dropped")
+        self.assertLess(took, 3)
+
+    def test_the_header_size_limit_holds_for_every_request_on_a_kept_connection(self):
+        self.limit("_HEAD_MAX", 2000)
+        c = self.kept_after_a_push()
+        try:
+            c.sendall(b"POST /api/push HTTP/1.1\r\nContent-Length: 0\r\nX-A: " + b"a" * 12000 + b"\r\n\r\n")
+        except ConnectionError:
+            pass
+        self.assertEqual(self.answer(c), b"")
 
     def test_a_push_follows_a_proof_on_the_same_connection(self):
         c = self.proved()
