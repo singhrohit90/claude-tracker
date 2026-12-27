@@ -984,10 +984,10 @@ class NetworkLimits(HubCase):
         self.assertIsNotNone(self.drip(c, 5), "the connection outlived the time of a whole request")
         self.assertLess(time.monotonic() - t0, 2.8)
 
-    def test_only_one_proof_per_connection(self):
+    def test_a_reused_connection_takes_a_second_proof(self):   # a proxy pools its connections to the hub
         c = self.proved()
         c.sendall(self.proof())
-        self.assertEqual(self.answer(c), b"")
+        self.assertTrue(self.answer(c).startswith(b"HTTP/1.1 200 "))
 
     def kept_after_a_push(self):
         """A proof, then a push that does not ask to close: the connection is still open."""

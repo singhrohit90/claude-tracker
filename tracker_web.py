@@ -1752,7 +1752,6 @@ class Handler(BaseHTTPRequestHandler):
     hub mode is on: _push, _viewer. parse_request refuses the methods that have no do_ function, do_GET and do_POST
     the rest."""
     server_version = "tracker"
-    _proved = False   # this connection has had its one proof
 
     def handle_one_request(self):
         if self._net_reader is not None:
@@ -1898,10 +1897,8 @@ class Handler(BaseHTTPRequestHandler):
 
     def _prove(self, network):
         """POST /api/prove: a sender asks this hub to prove it holds their pairing before it sends its token. After a
-        proof the connection stays open for that one push. A second proof on a connection closes it unanswered."""
-        if self._proved:
-            self.close_connection = True
-            return
+        proof the connection stays open for the push. A proxy may reuse it for later proofs and pushes; the time limit
+        of the connection (_NetReader) still counts from its start."""
         try:
             n = max(int(self.headers.get("Content-Length") or 0), 0)
         except ValueError:
@@ -1928,7 +1925,6 @@ class Handler(BaseHTTPRequestHandler):
         if status == 200 and self.request_version == "HTTP/1.1":
             self.protocol_version = "HTTP/1.1"
             self.close_connection = False
-            self._proved = True
         self._send(status, json.dumps(answer))
 
     def do_GET(self):

@@ -1087,7 +1087,8 @@ what waits, against the last list it accepted:
 token, or the full list to a hub that has not accepted one since the page server started, or that answers 409. Like
 Sync now it answers within 12 s. For 10 s it shows one line per hub, with that hub's last contact when there is one:
 - `reachable, token ok`;
-- `not your hub: it could not prove it, so nothing was sent`: something else answers at the hub's address;
+- `not your hub: it could not prove it, so nothing was sent`: something else answers at the hub's address, or redirects (save the hub's address as it is served, for
+  example `https://`);
 - `not your hub (it gave no proof), so nothing was sent; ...`: the answerer is an older tracker or poses as one
   (see "The hub proves itself");
 - `not your hub, or the hub no longer lists this machine (HTTP 401): nothing was sent`: an updated tracker answers and
@@ -1332,7 +1333,7 @@ button's action. On the hub itself the pages at `http://127.0.0.1:47321` work as
 request and needs the viewer key.
 
 Limits for requests from the network, so that a machine without a token cannot tie up the hub: 64 KB of headers, which
-must arrive within 15 s; 60 s for the whole request, body included (2 MB at 35 KB/s); 8 requests at once from one
+must arrive within 15 s; 60 s for a whole connection, the proof and the push with its body included (2 MB at 35 KB/s); 8 requests at once from one
 address and 32 in all. A connection above a limit is closed without an answer; a sender then shows `not reachable` and
 tries again within 30 s. `tracker.log` gets `web: too many network requests at once ...` the first time after a start. The body
 of a push with an unknown token is never kept. Requests from the hub itself have no such limit and are not counted.
