@@ -364,6 +364,19 @@ class SidebarTracer(unittest.TestCase):
           return out""")
         self.assertEqual(r, [[True, False], [True, True]])
 
+    def test_keyboard_focus_stays_on_the_copy_it_was_on(self):
+        r = run2("""const art = { artifacts: [{ url: "https://claude.ai/x" }] };
+          give([block("m2", "office laptop", [row("t1", Object.assign({ profile: "a" }, art)),
+            row("t1", Object.assign({ profile: "b" }, art))])]); await load();
+          const part = cls => [...lines()[0].walk()].find(e => e.classList.contains(cls)), out = [];
+          for (const [name, find] of [["pin", () => part("pin")], ["hide", () => part("hidebtn")],
+              ["copy", () => buttons(cell(lines()[0], "copy"))[0]], ["details", () => buttons(rowEls()[0]).pop()],
+              ["artifact", () => [...rowEls()[0].walk()].find(e => e.tagName === "A")]]) {
+            const was = find(); if (!was) { out.push(name + " missing"); continue; }
+            was.focus(); await load(); out.push([name, find() !== was, document.activeElement === find()]); }
+          return out""")
+        self.assertEqual(r, [[n, True, True] for n in ("pin", "hide", "copy", "details", "artifact")])
+
 
 @unittest.skipUnless(NODE, "node not installed")
 class MachinesFilter(unittest.TestCase):

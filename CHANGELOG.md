@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Fix: a hub address that answers with an error, such as 500 or 502, is now reported as `HTTP <code>` instead of
+  `not your hub`; nothing is sent either way.
+- Fix: joining with a code no longer passes over a slow hub for a faster other tracker listed in the same join line.
+- Fix: **All machines** keeps keyboard focus on the same copy of a session that is listed twice.
 - New: a sending machine's hub line, in the sidebar and in Settings > Hubs, says how many sessions the hub accepted
   and when, and after a failed send how many are up to date and how many wait (new, changed, removed). The counts
   survive a restart (README "How sending works"). A list over 2 MB now says `list too large to send`.

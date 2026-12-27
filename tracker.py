@@ -4515,6 +4515,7 @@ def _load_saved(states, store=None, refresh=False):
     for file in _export_files():   # the one that counts first
         for sid, e in (tracker_index.read_export(file, _url_ok) or {}).items():
             copies[sid] = tracker_index.merge(e, copies[sid]) if sid in copies else e
+    loaded = {}
     for sid, e in copies.items():
         if sid in real:
             continue
@@ -4526,8 +4527,9 @@ def _load_saved(states, store=None, refresh=False):
                 continue
         s = tracker_index.backup_states({sid: e}, RULES_VERSION)[key]
         _artifacts[key] = dict(s, saved=True)
-        if store is not None:
-            store.save(key, s)
+        loaded[key] = s
+    if store is not None:
+        store.save_many(loaded)
 
 
 def index_open():

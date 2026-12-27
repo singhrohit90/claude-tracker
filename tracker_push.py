@@ -169,7 +169,8 @@ def _reopen(url, timeout, peer, cert):
 
 def _challenge(conn, prefix, key):
     """Ask for a proof: "proven", "unknown" (a hub that does proofs but not this pairing's), "old" (answers as a hub
-    from before proofs), "busy" (a closing hub) or "wrong" (anything else)."""
+    from before proofs), "busy" (a closing hub), "HTTP <code>" (any other answer that is not 200) or "wrong" (a 200
+    without a valid proof)."""
     nonce = secrets.token_hex(32)
     data = json.dumps({"nonce": nonce, "tag": sender_tag(key, nonce)}).encode("ascii")
     conn.request("POST", prefix + PROOF_PATH, data, {"Content-Type": "application/json", "User-Agent": "claude-tracker"})
@@ -183,12 +184,14 @@ def _challenge(conn, prefix, key):
         obj = json.loads(raw.decode("utf-8")) if len(raw) <= PROOF_MAX else None
     except (ValueError, RecursionError):
         obj = None
-    if not isinstance(obj, dict):
-        return "wrong"
     if answer.status == 403 and obj == {"error": "forbidden"}:
         return "old"
+    if answer.status != 200:
+        return f"HTTP {answer.status}"
+    if not isinstance(obj, dict):
+        return "wrong"
     proof = obj.get("proof")
-    if (answer.status == 200 and isinstance(proof, str)
+    if (isinstance(proof, str)
             and hmac.compare_digest(proof.encode("utf-8", "replace"), hub_proof(key, nonce).encode("ascii"))):
         return "proven"
     return "wrong"
@@ -304,8 +307,8 @@ def post(url, token, body, timeout=None, prove=True):
             return 401, UNKNOWN_HUB, ""
         if who == "busy":
             return 503, "HTTP 503", ""
-        if who != "old":
-            return None, NOT_HUB, ""
+        if who != "old":   # no status: nothing was sent
+            return None, who if who.startswith("HTTP ") else NOT_HUB, ""
         seen = True if token.startswith(PROOF_TOKEN) else _has_proven(key)
         if seen is None:
             return None, NO_MARK, ""

@@ -943,6 +943,44 @@ class NetworkLimits(HubCase):
         self.token = self.add()
         self.net_patch = self.net()
 
+    def proved(self):
+        """A network connection on which the hub has just proved itself, kept open for the push."""
+        nonce = "1" * 64
+        data = json.dumps({"nonce": nonce, "tag": tp.sender_tag(tp.proof_key(self.token), nonce)}).encode()
+        c = self.connect(f"POST /api/prove HTTP/1.1\r\nContent-Length: {len(data)}\r\n\r\n".encode() + data)
+        got = b""
+        while not got.endswith(b'"}'):
+            part = c.recv(1000)
+            self.assertTrue(part, got)
+            got += part
+        self.assertIn(b" 200 ", got.split(b"\r\n")[0])
+        return c
+
+    def test_a_push_follows_a_proof_on_the_same_connection(self):
+        c = self.proved()
+        c.sendall(self.head(self.token, 2) + b"{}")
+        got = c.recv(1000)
+        self.assertTrue(got.startswith(b"HTTP/1.1 "), got)
+        self.assertNotIn(b" 401 ", got.split(b"\r\n")[0])
+
+    def test_the_header_time_limit_holds_again_after_a_proof(self):
+        self.limit("_HEAD_TIME", 1)
+        c = self.proved()
+        c.sendall(b"POST /api/push HTTP/1.1\r\nX-A: ")
+        took = self.drip(c, 4)
+        self.assertIsNotNone(took, "the slow headers after a proof were not dropped")
+        self.assertLess(took, 3)
+
+    def test_the_header_size_limit_holds_again_after_a_proof(self):
+        self.limit("_HEAD_MAX", 2000)
+        c = self.proved()
+        try:
+            c.sendall(b"POST /api/push HTTP/1.1\r\nContent-Length: 0\r\n" + b"X-A: " + b"a" * 4000 + b"\r\n\r\n")
+            got = c.recv(1000)
+        except ConnectionError:
+            got = b""
+        self.assertEqual(got, b"")
+
     def limit(self, name, value):
         self.patch(tracker_web, name, value)
 

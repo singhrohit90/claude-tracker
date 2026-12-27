@@ -1713,6 +1713,11 @@ class _NetReader(io.RawIOBase):
 
     def __init__(self, sock):
         self._sock = sock
+        self.head()
+
+    def head(self):
+        """The limits of a request line and headers, counted from now: a new connection, or the next request on one
+        that was kept open."""
         self._start = time.monotonic()
         self._until = self._start + _HEAD_TIME
         self._room = _HEAD_MAX   # bytes that may still arrive; None: no limit (the caller knows how much it reads)
@@ -1914,6 +1919,8 @@ class Handler(BaseHTTPRequestHandler):
         if status == 200 and self.request_version == "HTTP/1.1":
             self.protocol_version = "HTTP/1.1"
             self.close_connection = False
+            if self._net_reader is not None:
+                self._net_reader.head()
         self._send(status, json.dumps(answer))
 
     def do_GET(self):
@@ -2169,7 +2176,8 @@ class Handler(BaseHTTPRequestHandler):
         """(url, "reachable") for the first url, in the line's order, that answers like a hub, else (None, the first
         url's probe line). When several answer, one that proves it made this token goes first. All are probed at the
         same time within one shared deadline of about one probe timeout, so a line of unreachable addresses cannot hold
-        the request for one timeout each. Never raises."""
+        the request for one timeout each. When none that answered has proved itself by then, the proofs still running
+        get one more such time, so a slow hub is not passed over for a fast other tracker. Never raises."""
         results = [None] * len(urls)
         proven = [False] * len(urls)
 
@@ -2187,6 +2195,11 @@ class Handler(BaseHTTPRequestHandler):
         deadline = time.monotonic() + tp.PROBE_TIMEOUT + 1
         for w in workers:
             w.join(max(0.0, deadline - time.monotonic()))
+        deadline = time.monotonic() + tp.PROBE_TIMEOUT + 1
+        for i, w in enumerate(workers):
+            while (w.is_alive() and results[i] is not None and results[i][0] and not any(proven)
+                   and time.monotonic() < deadline):
+                w.join(0.05)
         reachable = [u for u, r in zip(urls, list(results)) if r is not None and r[0]]
         if reachable:
             return next((u for u, ok in zip(urls, list(proven)) if ok), reachable[0]), "reachable"

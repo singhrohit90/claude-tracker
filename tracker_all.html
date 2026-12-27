@@ -337,17 +337,17 @@ function match(b,r){if(!inArea(b,r)||!inViews(b,r))return false;
  return!q||(str(r.name)+" "+str(r.cwd)).toLowerCase().includes(q)||
   [r.id,...(Array.isArray(r.prev)?r.prev:[])].some(x=>str(x).toLowerCase().startsWith(q))}
 function rowLine(b,r,zc){const l=el("div","line"+(b.stale===true?" stale":"")),cell=(cls,text,title)=>{const c=el("span",cls,text);if(title)c.title=title;l.append(c);return c};
- l.dataset.k=rowKey(b,r);
+ l.dataset.k=rowKey(b,r);const ok=openKey(b,r);
  const mach=[b.label,str(r.profile),env(r)==="wsl"?"WSL":""].filter(Boolean).join(" · "),name=str(r.name)||"(no name)",
   at=lastActive(r);
  cell("caret");cell("dot");const nm=el("span","name",name);nm.title=name;
  const pinned=listedIn(pins,b,r),pin=el("button","pin","📌");pin.type="button";
  pin.title=pinned?"Unpin: back to its place in the group":"Pin: show first in its group";
  pin.setAttribute("aria-label",pinned?"Unpin":"Pin");pin.setAttribute("aria-pressed",String(pinned));
- pin.onclick=e=>{e.stopPropagation();setPin(b,r,!pinned)};mark(pin,l.dataset.k+"|pin");
+ pin.onclick=e=>{e.stopPropagation();setPin(b,r,!pinned)};mark(pin,ok+"|pin");
  const hid=listedIn(hidden,b,r),hide=el("button","hidebtn",hid?"👁":"🙈");hide.type="button";
  hide.title=hid?"Show this row again":"Hide this row (only on this screen)";hide.setAttribute("aria-label",hid?"Unhide":"Hide");
- hide.onclick=e=>{e.stopPropagation();setHidden(b,r,!hid)};mark(hide,l.dataset.k+"|hide");
+ hide.onclick=e=>{e.stopPropagation();setHidden(b,r,!hid)};mark(hide,ok+"|hide");
  cell("namec").append(pin,nm,hide);
  const ver=versionOf(b),m=cell("mach",mach,ver?mach+"\n"+ver:mach),logo=el("span","logo");if(env(r)==="wsl")m.classList.add("wsl");
  logo.append($("#logo-"+env(r)).content.firstElementChild.cloneNode(true));m.prepend(logo);
@@ -368,7 +368,7 @@ function rowLine(b,r,zc){const l=el("div","line"+(b.stale===true?" stale":"")),c
  else if(resume){const x=el("button","btn cpb","⧉ "+b.label);x.type="button";
   x.setAttribute("aria-label","Copy resume ("+b.label+")");x.title="Copy resume ("+b.label+"): "+resume;
   x.onclick=e=>{e.stopPropagation();return copyResume(resume,b.label)};   // the row stays as it is
-  mark(x,l.dataset.k+"|copy");c.append(x)}
+  mark(x,ok+"|copy");c.append(x)}
  else if(r.resume_refused===true){const x=el("span","nocopy","not copyable");
   x.title="The resume command from "+b.label+" is not one as this tracker writes it, so it gets no copy button.";c.append(x)}
  else if(noConversation(r)){const x=el("span","nocon",NO_CONVERSATION);
@@ -392,14 +392,14 @@ function details(b,r,k){const kv=el("div","kv"),add=(k,v,mono)=>{if(v)kv.append(
  hide.onclick=()=>setHidden(b,r,!hid);mark(hide,k+"|detail-hide");actions.append(hide);
  const box=el("div","detail"),into=el("div","detin");into.append(kv,actions);box.append(into);return box}
 // A row: its line, then its details. A click on the line opens or shuts them without a redraw.
-function rowEl(b,r,zc){const k=rowKey(b,r),ok=openKey(b,r),state=["running","parked","done","exited"].includes(r.state)?r.state:"crashed";
+function rowEl(b,r,zc){const ok=openKey(b,r),state=["running","parked","done","exited"].includes(r.state)?r.state:"crashed";
  const marks=(open.has(ok)?" open":"")+(listedIn(pins,b,r)?" pinned":"")+(listedIn(hidden,b,r)?" hid":"");
  const row=el("div","row "+state+marks),l=rowLine(b,r,zc);let flipped=false;
  const flip=()=>{open.has(ok)?open.delete(ok):open.add(ok);row.classList.toggle("open",open.has(ok));expLabel()};
  l.title="Click to expand, drag to select text";
  // Drag selects text without opening; a double-click selects a word and undoes its first click.
  l.onclick=e=>{if(e.detail===2){if(flipped)flip();flipped=false}else if(e.detail<2){flipped=!selecting();if(flipped)flip()}};
- row.append(l,details(b,r,k));return row}
+ row.append(l,details(b,r,ok));return row}
 // A group's heading: a button that folds its list, with the total of the shown rows' costs.
 function groupHead(s,g,text,hits){const h=el("h2"),f=el("button");f.type="button";f.append(el("span","caret"),text);
  const sum=hits.reduce((n,x)=>n+(usd(x.r.cost)&&x.r.cost>0?x.r.cost:0),0);

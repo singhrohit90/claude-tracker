@@ -228,6 +228,17 @@ class WrongHub(ProofCase):
     def test_2_another_tracker_hub_gets_nothing(self):
         self.refused(lambda body: (401, {"error": "token"}), OLD_TOKEN, tp.UNKNOWN_HUB)
 
+    def test_2_an_error_status_is_named_and_nothing_is_sent(self):
+        unproved = tp.PROOF_TOKEN + "b" * 43
+        answers = ((500, {"error": "error, see tracker.log"}), (502, "Bad Gateway"), (404, {}),
+                   (403, {"error": "host"}))
+        for token in (OLD_TOKEN, unproved):
+            for status, body in answers:
+                self.refused(lambda _, a=(status, body): a, token, f"HTTP {status}")
+        self.paired()
+        for status, body in answers:
+            self.refused(lambda _, a=(status, body): a, OLD_TOKEN, f"HTTP {status}")
+
     def test_2_the_page_server_says_it_on_the_hub_line(self):
         fake = self.fake(lambda body: (200, {"proof": "0" * 64}))
         state = tp.PushState()
@@ -406,6 +417,22 @@ class Joining(ProofCase):
             got = tracker_web.Handler._probe_all(urls, OLD_TOKEN)
         self.assertLess(time.monotonic() - start, 1.8)
         self.assertEqual(got, (urls[1], "reachable"))
+
+    def test_a_slow_real_hub_is_not_passed_over_for_a_fast_other_tracker(self):
+        fast, slow = "http://127.0.0.1:1", "http://127.0.0.1:2"
+
+        def probe(url, timeout=None):
+            time.sleep(0.2 if url == slow else 0)
+            return True, "reachable"
+
+        def proves(url, token, timeout=None):
+            time.sleep(1.5 if url == slow else 0)
+            return url == slow
+        with unittest.mock.patch.object(tp, "PROBE_TIMEOUT", 0.3), \
+                unittest.mock.patch.object(tp, "probe_hub", probe), \
+                unittest.mock.patch.object(tp, "hub_proves", proves):
+            got = tracker_web.Handler._probe_all([fast, slow], OLD_TOKEN)
+        self.assertEqual(got, (slow, "reachable"))
 
     def test_join_hub_pairing_sends_nothing_until_the_hub_accepted(self):
         hub = self.hub()

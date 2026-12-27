@@ -606,6 +606,45 @@ class Review(Home):
         write(self.export, text)
         self.assertEqual(tracker.links_export(self.export)[0], text)   # and no new commit every time
 
+    def copies(self):
+        """A text copy of three sessions, and an opened writable index that records its transactions."""
+        sids = [SID[:-1] + c for c in "123"]
+        write(self.export, ti.export_text({s: {"title": "t" + s[-1], "links": [link(U1, "one")]} for s in sids}))
+        db = ti.Index(self.db)
+        db.open()
+        sql, connect = [], db._connect
+
+        def traced():
+            c = connect()
+            c.set_trace_callback(sql.append)
+            return c
+        db._connect = traced
+        return db, sql
+
+    def titles(self):
+        return sorted(s["title"] for s in ti.Index(self.db, False).open().values())
+
+    def test_the_loaded_copies_are_saved_in_one_transaction(self):
+        db, sql = self.copies()
+        tracker._load_saved({}, db)
+        self.assertEqual([s.split()[0] for s in sql if s.split()[0] in ("BEGIN", "COMMIT")], ["BEGIN", "COMMIT"])
+        self.assertEqual(self.titles(), ["t1", "t2", "t3"])
+
+    def test_a_failed_save_of_the_loaded_copies_keeps_all_of_them_for_later(self):
+        db, _ = self.copies()
+        write_one, calls = ti.Index._write, []
+
+        def fails_second(conn, path, s):
+            calls.append(path)
+            if len(calls) == 2:
+                raise sqlite3.OperationalError("database is locked")
+            write_one(conn, path, s)
+        with unittest.mock.patch.object(ti.Index, "_write", staticmethod(fails_second)):
+            tracker._load_saved({}, db)
+        self.assertEqual(self.titles(), [])
+        db.flush()
+        self.assertEqual(self.titles(), ["t1", "t2", "t3"])
+
     def test_the_clones_copy_counts_over_one_left_from_a_restore(self):
         write(self.hand, ti.export_text({SID2: {"title": "stale", "links": [link(U1, "one")]}}))
         tracker.index_open()   # before the clone was there: the hand-placed copy is saved

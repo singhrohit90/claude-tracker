@@ -174,12 +174,17 @@ class Index:
         return True
 
     def save(self, path, state):
-        """Save one transcript's state in one transaction: a crash leaves the last complete save. Busy or full: kept
-        and saved with a later one."""
+        """Save one transcript's state: save_many of one."""
+        self.save_many({path: state})
+
+    def save_many(self, states):
+        """Save {path: state} in one transaction: a crash leaves the last complete save. Busy or full: kept and saved
+        with a later one."""
         if not (self.usable and self.writable):
             return
         with self._lock:
-            self._states[path] = self._dirty[path] = state
+            self._states.update(states)
+            self._dirty.update(states)
             self._flush()
 
     def flush(self):
@@ -250,10 +255,10 @@ class Index:
             try:
                 db = self._connect()
                 try:
-                    for path in list(self._dirty):
-                        with db:
-                            self._write(db, path, self._dirty[path])
-                        del self._dirty[path]
+                    with db:
+                        for path, state in self._dirty.items():
+                            self._write(db, path, state)
+                    self._dirty.clear()
                 finally:
                     db.close()
                 return
