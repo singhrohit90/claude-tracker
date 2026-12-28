@@ -45,12 +45,23 @@ class Parsing(unittest.TestCase):
                 ("park", "waiting for the vendor", ("", "waiting for the vendor")),
                 ("park", "hide HANDOFF.md old experiment", ("hide", "old experiment")),
                 ("park", "HANDOFF-x.md", ("", "")),
+                ("park", "handoff-x.md later", ("", "later")),
                 ("park", "see HANDOFF.md", ("", "see HANDOFF.md")),
                 ("park", "please hide it", ("", "please hide it")),
                 ("close", "anyway pin PROJ-1", ("pin", "PROJ-1")),
                 ("close", "PROJ-1 anyway", ("", "PROJ-1 anyway")),
                 ("park", "anyway", ("", "anyway"))):
             self.assertEqual(tracker.parse_note(command, text), want, (command, text))
+
+
+class Templates(unittest.TestCase):
+    def test_the_heredoc_lines_start_at_the_left_margin(self):
+        """An indented end marker does not end the heredoc, and would be saved as part of the comment."""
+        for name in ("park.md", "close.md", "done.md"):
+            with open(os.path.join(ROOT, "commands", name), encoding="utf-8") as f:
+                lines = f.read().splitlines()
+            self.assertIn("TRACKER_NOTE_END", lines, name)
+            self.assertFalse([x for x in lines if x.startswith((" ", "\t")) and x.strip() == "TRACKER_NOTE_END"], name)
 
 
 class Note(Folder):

@@ -3654,7 +3654,7 @@ def parse_note(command, text):
         take(lambda w: w == "anyway")
     mark = take(lambda w: w.lower() in ("pin", "hide")).lower()
     if command == "park":
-        take(lambda w: re.fullmatch(r"HANDOFF[\w.-]*\.md", w) is not None)
+        take(lambda w: re.fullmatch(r"HANDOFF[\w.-]*\.md", w, re.IGNORECASE) is not None)
     return mark, rest.strip()
 
 
