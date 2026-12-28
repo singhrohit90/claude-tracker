@@ -247,7 +247,7 @@ def make_doc(snap, cfg=None, info=None):
     if not isinstance(cfg, dict):
         cfg = {}
     keys, why = exclude_set(cfg.get("exclude_areas"), areas)
-    problem = problem or why
+    problem = problem or why or snap.get("marks_problem") or ""
     machine = machine_block(info)
     if machine is None:
         return None, None, MACHINE_PROBLEM

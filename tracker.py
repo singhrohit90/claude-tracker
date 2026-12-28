@@ -340,7 +340,7 @@ def _create_machine_in_place(p, info):
 # (D-03). install's own writes (settings.json, commands/, tracker/, session-cost/), tracker-config.json (it may be
 # written before install, for "profiles"), Claude Code's files and tracker.log are not counted.
 TRACKER_DATA_FILES = ("session-events.jsonl", "session-intent.jsonl", "tracker-legacy.json", "tracker-comments.json",
-                      "tracker-wsl.json", "tracker-hub.json")
+                      "session-marks.jsonl", "tracker-wsl.json", "tracker-hub.json")
 
 
 def _has_tracker_data():
@@ -3579,6 +3579,114 @@ def cmd_mark(args):
     return 0
 
 
+# ---------------------------------------------------------------- pins, hides and comments from the commands
+
+MARKS_FILE = "session-marks.jsonl"   # one line per change: {"at", "key", "mark": "pin"|"hide", "on"} or a comment
+MAX_NOTE = 2000                      # characters of a comment, as on the page
+_wsl_marks = []                      # the WSL user's lines as last read, for a send that must not start WSL
+
+
+def _marks_lines(file):
+    """The lines of one marks file; none when there is no file. Any other failure to read it raises OSError: a
+    hide that cannot be read must not be taken for no hide."""
+    out = []
+    try:
+        with open(file, "rb") as f:
+            for line in f:
+                try:
+                    v = json.loads(line)
+                except (ValueError, RecursionError):
+                    continue
+                if isinstance(v, dict):
+                    out.append(v)
+    except FileNotFoundError:
+        pass
+    return out
+
+
+def read_marks(wsl=True):
+    """Every marks line of this machine (each profile folder and the WSL user), oldest first. wsl=False does not
+    touch WSL and uses the lines read last. Raises OSError when a file is there but cannot be read."""
+    folders = []
+    for d in [default_home(), home()] + [s["dir"] for s in profiles()[0]]:
+        if norm(d) not in [norm(x) for x in folders]:
+            folders.append(d)
+    lines = [v for d in folders for v in _marks_lines(os.path.join(d, MARKS_FILE))]
+    cfg = wsl_config()
+    if cfg:
+        if wsl and os.path.isdir(cfg["home"]):
+            _wsl_marks[:] = _marks_lines(os.path.join(cfg["home"], MARKS_FILE))
+        lines += _wsl_marks
+    oldest = dt.datetime.min.replace(tzinfo=dt.timezone.utc)
+    return sorted(lines, key=lambda v: parse_time(str(v.get("at") or "")) or oldest)
+
+
+def mark_state(lines):
+    """{"pin": [row keys], "hide": [row keys]} in force, the newest change last."""
+    on = {"pin": {}, "hide": {}}
+    for v in lines:
+        m, k = v.get("mark"), v.get("key")
+        if m in ("pin", "hide") and isinstance(k, str) and k:
+            on[m].pop(k, None)
+            if v.get("on") is True:
+                on[m][k] = True
+    return {m: list(d) for m, d in on.items()}
+
+
+def is_hidden_row(row, hidden):
+    """Whether a session row is hidden by you: under its id, or one it had before /clear."""
+    return any(f"session:{i}" in hidden for i in [row.get("id")] + list(row.get("prev") or row.get("owned") or []))
+
+
+def parse_note(command, text):
+    """(mark, comment) of the arguments of /park or /close: [anyway] (close only) [pin|hide]
+    [HANDOFF*.md] (park only) [comment]. mark is "pin", "hide" or ""."""
+    rest = text.strip()
+
+    def take(wanted):
+        nonlocal rest
+        words = rest.split(None, 1)
+        if words and wanted(words[0]):
+            rest = words[1] if len(words) > 1 else ""
+            return words[0]
+        return ""
+    if command == "close":
+        take(lambda w: w == "anyway")
+    mark = take(lambda w: w.lower() in ("pin", "hide")).lower()
+    if command == "park":
+        take(lambda w: re.fullmatch(r"HANDOFF[\w.-]*\.md", w) is not None)
+    return mark, rest.strip()
+
+
+def cmd_note(args):
+    """note park|close: record the pin, hide and comment given to /park or /close. The arguments come on standard
+    input, never on the command line. Exit code 0 always, as for mark."""
+    if len(args) != 1 or args[0] not in ("park", "close"):
+        print("usage: tracker.py note park|close   (the arguments of the command on standard input)")
+        return 0
+    sid = os.environ.get("CLAUDE_CODE_SESSION_ID") or ""
+    if not sid:
+        print("ERROR: CLAUDE_CODE_SESSION_ID is not set, so this session cannot be identified. Nothing noted.")
+        return 0
+    mark, comment = parse_note(args[0], sys.stdin.buffer.read().decode("utf-8-sig", "replace"))
+    base = {"at": stamp(), "key": f"session:{sid}"}
+    said = []
+    try:
+        if mark:
+            append_json(path(MARKS_FILE), dict(base, mark=mark, on=True))
+            said.append("pinned" if mark == "pin" else "hidden")
+        if len(comment) > MAX_NOTE:
+            said.append(f"comment NOT saved: longer than {MAX_NOTE} characters")
+        elif comment:
+            append_json(path(MARKS_FILE), dict(base, comment=comment, id=os.urandom(8).hex()))
+            said.append("comment saved")
+    except OSError as e:
+        print(f"ERROR: not noted: {e}")
+        return 0
+    print("Page: " + (", ".join(said) if said else "nothing to note"))
+    return 0
+
+
 def cmd_intents():
     latest = {}
     for i in read_jsonl(path("session-intent.jsonl"))[0]:
@@ -5732,7 +5840,14 @@ def write_phone_view(d, mid, remote_has):
     import tracker_backup
     own_rel = "machines/" + mid + "/README.md"
     own = os.path.join(d, "machines", mid, "README.md")
-    groups = phone_groups(collect(show_all=True)[0])
+    rows = collect(show_all=True)[0]
+    note_hidden = ""
+    try:
+        hidden = set(mark_state(read_marks())["hide"])
+        rows = [r for r in rows if not is_hidden_row(r, hidden)]
+    except OSError as e:
+        rows, note_hidden = [], f" (phone view shows no sessions: cannot read {MARKS_FILE}: {e})"
+    groups = phone_groups(rows)
     link = "/../" + tracker_backup.image_branch(mid) + "/" + tracker_backup.IMAGE_FILE
     lines, note = False, ""
     if PHONE_IMAGE and remote_has:   # never before the data branch exists: run_backup's second pass adds the image
@@ -5782,7 +5897,7 @@ def write_phone_view(d, mid, remote_has):
         files.append("README.md")
     else:
         note += " (index skipped: the backup repo's README.md was not written by claude-tracker)"
-    return files, note
+    return files, note + note_hidden
 
 
 # ---------------------------------------------------------------- backup (optional, README "Back up")
@@ -5861,7 +5976,7 @@ def backup_sources():
     session files as wsl/<name> when wsl_config() is set up, else []. Every candidate is listed whether it exists
     or not (the copier skips a missing one); nothing is created or opened here beyond what profiles() and
     wsl_config() read. The order is stable."""
-    names = ("session-events.jsonl", "session-intent.jsonl")
+    names = ("session-events.jsonl", "session-intent.jsonl", MARKS_FILE)
     sources, _ = profiles()
     root = next((s for s in sources if s["home"]), sources[0])
     files = [(os.path.join(root["dir"], n), n) for n in names]
@@ -6279,6 +6394,8 @@ def main(argv):
         return cmd_status()
     if cmd == "mark":
         return cmd_mark(args)
+    if cmd == "note":
+        return cmd_note(args)
     if cmd == "intents":
         return cmd_intents()
     if cmd == "exclude":

@@ -649,6 +649,10 @@ class NoHubsGolden(unittest.TestCase):
         old = old_page(base)
         if old is None:
             self.skipTest("the pre-v2 commit has no tracker_page.html")
+        # v3.1: the server keeps pins and hides, so these two tooltips dropped "in this browser only"
+        for title in ("Unpin every pinned row (pins are kept in this browser only)",
+                      "Show every hidden row again (the list of hidden rows is kept in this browser only)"):
+            old = old.replace(title, title.split(" (")[0])
         body = GOLDEN_FIXTURE.replace("__V2__", "true" if v2 else "false")
         new, was = run_page(body), run_page(body, old)
         new["#main"], removed = drop_zone_note(new["#main"])

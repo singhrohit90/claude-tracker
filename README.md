@@ -166,6 +166,23 @@ Claude Code may ask before the commands edit these files; that is normal. A perm
 | `/handoff` | Updates this session's HANDOFF file. |
 | `/sessions` | Opens the page. `/sessions text` prints the list in Claude instead. |
 
+**Pin, hide and comment from the session.** `/park`, `/close` and `/done` also take `pin` or `hide` and a comment,
+all optional:
+
+```
+/park pin need to wrap this by today
+/park hide HANDOFF.md old experiment
+/park waiting for the vendor
+/close PROJ-123
+/close anyway pin github #61, finished in a follow-up
+```
+
+`anyway` (close and done) and `pin` / `hide` count only as the first words, in that order; a HANDOFF file name
+(park) only right after them. Everything else is the comment (at most 2000 characters), which appears on the row
+like one you typed. A `/close` that stops at `NOT YET` records nothing. To find the session that closed a ticket,
+tick **Done** and search the page for the number (also tick **🙈 Hidden** if you hid it). A comment stays on this
+computer and in your backup; a hub gets only the number of comments. To unpin, unhide, edit or delete, use the page.
+
 | `/can-close` first line | Meaning | Type next |
 |---|---|---|
 | 🟢 `GOOD TO CLOSE` | nothing open | `/close` |
@@ -221,7 +238,8 @@ command, and a line with `` !`...` `` runs that program and puts its output in t
 - The built-in commands ask your `session-rules.md` for **section A** (which HANDOFF to write and how) and **section D**
   (the outstanding check, whose first line holds `GOOD` or `NOT YET`; `/close` and `/done` act on it). If you replace
   only the rules file, keep both.
-- Commands you can use: `status`, `mark`, `intents`, `exclude`. `status` prints `self` (`id`, `owner_line`,
+- Commands you can use: `status`, `mark`, `note`, `intents`, `exclude`. `note park` or `note close` takes the
+  command's arguments on standard input (never on the command line) and records `pin`, `hide` and the comment. `status` prints `self` (`id`, `owner_line`,
   `own_file`), `git`, `handoffs` (`file`, `modified`, `branch_line`, `next_steps`, `open_questions`, `owner`,
   `owner_name`, and `owner_last_mark` on another session's file), `learn` and `claude_md` (facts about `LEARN.md` and
   `CLAUDE.md`, for your own rules; the built-in ones do not use them). `exclude` takes file names. `mark` prints a line
@@ -330,10 +348,11 @@ python tracker.py uninstall            # remove the hook and the session command
 - **Pin (📌).** Point at a row and click the 📌 before its name to pin it: it then shows first in its own group
   (Parked, Ended without /park or /close, ...; in Running, before the rows waiting for you), with the 📌 always
   visible. Click it again to unpin. The **📌 Pinned** tick box shows only pinned rows, and **Unpin all** (in the **⋯** menu after VIEWS, shown while
-  anything is pinned; asks first) clears every pin. Pins are kept in this browser (the taskbar app shares them
-  with tabs of the browser it was installed from), not on the server, so the phone view and another browser do
-  not show them. A pin stays on its row after `/clear`, and when its row leaves the list (Done unticked, WSL off)
-  it shows again when the row comes back.
+  anything is pinned; asks first) clears every pin. Pins and hides are kept by the page server in
+  `~/.claude/session-marks.jsonl` ([Files](#files)), so every browser shows the same ones; the phone view does not
+  show pins. A pin stays on its row after `/clear`, and when its row leaves the list (Done unticked, WSL off)
+  it shows again when the row comes back. **After updating from 3.0, open the page once:** that browser's old pins
+  and hides are taken over then, and until then a session you had hidden is still sent to a hub.
 - **Columns.** Each group's rows sit under column names: Session, Where, State (the live status: working, ✋, ❓, new reply), Project, Last active, Tasks (the
   **N pending** count), Cost
   and Artifacts (in a narrower window some columns drop out with their names: between about 1253 and 1465 pixels Where and Tasks,
@@ -345,10 +364,12 @@ python tracker.py uninstall            # remove the hook and the session command
 - **Hide (🙈).** Point at a row and click the 🙈 after its name (or **🙈 Hide** in its details, shown when you click the row) to take it off the
   list: it leaves the counts, the cost totals and **Expand all** too. Tick **🙈 Hidden** in the sidebar to list only
   the hidden rows, greyed, with 👁 to unhide one; **Unhide all** (in the **⋯** menu; asks first) shows them all again. Hidden rows are kept
-  in this browser, like pins, and the tick is not saved, so a reload hides them again. It only hides them on this
-  screen: the page still receives them, the phone view and other browsers show them, and a hidden session that
-  waits for you still counts in ✋ Waiting for me, is listed when that is ticked, and still notifies (mute it with
-  🔕 to stop that).
+  like pins, and the tick is not saved, so a reload hides them again. **A hidden session never leaves this
+  computer as a session:** it is not sent to a hub, not shown on a hub's **All machines** page, left out of the
+  phone view, and left out of Claude's tracker answers (which say how many). Your backup still holds it. A hidden
+  session that waits for you still counts in ✋ Waiting for me on this page, is listed when that is ticked, and
+  still notifies you here (mute it with 🔕 to stop that). If the marks file cannot be read, nothing is sent. A
+  `/park hide` typed in WSL takes effect when WSL is next read (the page open with its **WSL** box ticked).
 - **Mute (🔕).** Point at a session row and click the 🔕 after its name (tooltip **No notifications for this
   session**) to stop its Windows notifications; click it again to unmute. See
   [Notifications](#notifications-and-the-taskbar-app-windows).
@@ -921,8 +942,7 @@ nothing on them. On a machine that is not a hub, `machines`, `waiting_everywhere
 What to know:
 
 - The answers leave out headless runs, old Notion rows and the old IDs a session left behind with `/clear`. Rows you
-  hid with 🙈 on the page **are returned**: the page keeps that choice in your browser only, so the agent gets those
-  rows and they go to the model.
+  hid with 🙈 are left out, and the answer says how many (`left_out_hidden`).
 - A question you already clicked on the page still counts as waiting: the page keeps that click in the browser.
 - A list holds 50 sessions, or up to 100 with `limit`, and fewer when long texts would make the answer too big. It
   says how many were left out. A list cuts long names, folders and next steps; `get_session` gives more of them.
@@ -1521,13 +1541,13 @@ A backup keeps a daily copy of the tracker's data in a **private** Git repo of y
 own folder `machines/<id>/` in that repo (`<id>` is this machine's id, see [This machine](#this-machine)), so several
 machines can back up into one repo. One backup copies into `machines/<id>/`:
 
-- the session files `session-events.jsonl` and `session-intent.jsonl` of every configured profile
+- the session files `session-events.jsonl`, `session-intent.jsonl` and `session-marks.jsonl` of every configured profile
   ([Profiles](#profiles-optional)): the default folder's at the top of `machines/<id>/` (with a profile list that
   leaves the default folder out, the first profile's), and each other profile's under
   `machines/<id>/profiles/<folder>/`, where `<folder>` is the profile's label made safe for a folder name, a dash and
   6 more characters;
 - with WSL set up, the WSL user's session files under `machines/<id>/wsl/` (`wsl/session-events.jsonl`,
-  `wsl/session-intent.jsonl`);
+  `wsl/session-intent.jsonl`, `wsl/session-marks.jsonl`);
 - `tracker-comments.json` (your row comments, so a comment deleted or lost after a backup can be got back from the
   repo's history), `tracker-legacy.json` (the old Notion rows) and `tracker-config.json` with the tracker's own
   settings only (never `hubs` or `profiles`, which an older file may still hold, with a hub login in an address; a
@@ -1785,13 +1805,13 @@ Run the commands from your clone (`cd C:\tools\claude-tracker`), and delete the 
     rm ~/.claude/commands/{park,close,done,can-close,handoff}.md; rm -r ~/.claude/tracker ~/.claude/session-cost
     ```
 11. Delete the clone. If you want no trace, also delete these from `$env:USERPROFILE\.claude`:
-   `session-events.jsonl`, `session-intent.jsonl`, `tracker-legacy.json`, `tracker.log`, `tracker-config.json`,
+   `session-events.jsonl`, `session-intent.jsonl`, `session-marks.jsonl`, `tracker-legacy.json`, `tracker.log`, `tracker-config.json`,
    `tracker-config.json.last`, `tracker-config.json.bak-*`, `tracker-comments.json`, `tracker-wsl.json`, `tracker-machine.json`, `tracker-hub.json`, `tracker-hub.lock`, `tracker-hub-exclude.txt`, `tracker-hub-snapshots.json`, `diff-warnings.json`, `toast-icon.png`, `restart.log`, `notify-sent.json`, `tracker-index.db` (also `tracker-index.db.damaged-*`; it holds the artifact links of conversations Claude Code has deleted), `tracker-links.json`, `tracker-backup\` and `settings.json.bak-*`. With profiles, the same data
-   files (`session-events.jsonl`, `session-intent.jsonl`, `session-cost\`) also exist in each profile folder.
+   files (`session-events.jsonl`, `session-intent.jsonl`, `session-marks.jsonl`, `session-cost\`) also exist in each profile folder.
    Do **not** delete `sessions\` or `projects\`: they are Claude Code's own (your session history).
 
 These are left too, if you want them gone: in each profile folder `tracker.log` and `settings.json.bak-*`; any
-`<name>.bak-<time>` command files; in WSL `session-events.jsonl`, `session-intent.jsonl`, `tracker.log` and
+`<name>.bak-<time>` command files; in WSL `session-events.jsonl`, `session-intent.jsonl`, `session-marks.jsonl`, `tracker.log` and
 `settings.json.bak-*` in `~/.claude`; the `HANDOFF*.md` and `LEARN.md` files in your projects (and the `@LEARN.md`
 line in a `CLAUDE.md`, both left from v2 or your own commands); and your private backup repo on its server.
 
@@ -1812,6 +1832,7 @@ Check: `tracker.py hook` no longer appears in `settings.json`, and a new session
 | `~/.claude/tracker-legacy.json` | Old rows with no session ID (from an earlier version; most installs have none) |
 | `~/.claude/tracker.log` | Hook errors, backup results, page actions (`web diff:`, `web dismiss:` ...), config problems |
 | `~/.claude/tracker-comments.json` | Windows only: your comments on session rows (💬 on the page, Windows and WSL rows), by session ID; written by the page server |
+| `~/.claude/session-marks.jsonl` | Pins, hides and the comments given to `/park`, `/close` and `/done`; one line per change, only added to |
 | `~/.claude/tracker-index.db` | [The saved index](#the-saved-index): what was read from the transcripts (paths, titles, artifact links; no conversation text), written by the page server |
 | `~/.claude/tracker-links.json` | Only when you copied it there during a restore: saved titles and links to load at the next start |
 | `~/.claude/diff-warnings.json` | Windows only: warnings from diff runs (the repo changed while the viewer was open), until dismissed on the page |
@@ -1877,7 +1898,7 @@ opening a browser.
 - **Nothing is tracked at all:** run `python tracker.py selftest` and read `tracker.log`. A hook whose Python or
   clone was moved fails before tracker.py runs, so the log stays empty; `selftest` reports it, and
   `python tracker.py install` fixes it.
-- **`/park` or `/can-close` is unknown, or asks to run `tracker.py status|mark|intents|exclude`:** run
+- **`/park` or `/can-close` is unknown, or asks to run `tracker.py status|mark|note|intents|exclude`:** run
   `python tracker.py install` again from the clone, then start a new session (open sessions keep the old
   command text). A prompt to edit a HANDOFF file is normal.
 - **`install` says the clone path has a space:** move the clone to a path without spaces and run it there.
