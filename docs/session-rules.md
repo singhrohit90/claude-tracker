@@ -17,7 +17,8 @@ call), so the commands' pre-approved permission matches. `{{TRACKER}} status` pr
    a. the file the command arguments name (if its owner is `other`, say "taken over from <owner_name>");
    b. this session's own file (owner `self`; the newest if several);
    c. `HANDOFF.md` if there is no HANDOFF file, else `self.own_file`.
-3. Never change or delete any other HANDOFF file.
+3. Never change or delete any other HANDOFF file. If writing is refused, or the file now has another session's
+   Owner line (two sessions parked at once), leave it and write `self.own_file`.
 4. Read the file first. Line 1 is `self.owner_line` exactly as `status` printed it, then the date and branch,
    then the structure in section E. Every next step and open question already there stays, or moves under
    `## Done` with how it was checked. Any other section of the file that section E has no heading for stays, unchanged,
@@ -30,7 +31,9 @@ An item is **saved** (the next session will find it) or **unsaved** (lost or bro
 
 1. next steps and open questions not yet completed in this session's HANDOFF (saved), and work, decisions or
    questions from this conversation that no HANDOFF holds (unsaved);
-2. uncommitted files and unpushed commits (saved only if the HANDOFF names them);
+2. uncommitted files and unpushed commits (saved only if the HANDOFF names them). `git.unpushed` is -1 when the
+   branch has no upstream: count what `git log --oneline HEAD --not --remotes` lists (a repo with no remote is only
+   mentioned, not counted);
 3. background tasks of this session still running (unsaved).
 
 The session counts as already parked when the latest line for `self.id` in `{{TRACKER}} intents` has
@@ -45,7 +48,11 @@ The first line of the reply is exactly one of these (`/close` keys on `GOOD` and
 🔴 **NOT YET: <N> items, <U> not saved.**
 ```
 
-Then one line per item, unsaved ones first. The last line is `Next: <exact command(s) to type>`.
+Then one line per item, unsaved ones first. The last line is `Next: <exact command(s) to type>`:
+- nothing to count: `GOOD TO CLOSE`, `Next: /close`;
+- all saved and already parked: "Safe to exit", `Next: /exit`;
+- all saved, not parked: "Park to save the session", `Next: /park, then /exit`;
+- something unsaved: the red line, `Next: /park, then /exit`.
 
 ## E. HANDOFF structure
 

@@ -122,6 +122,47 @@ class InstallFrom(Base):
         self.assertEqual(park.count("written by claude-tracker"), 1)
         self.assertIn(tracker.MARK, park)
 
+    def test_the_folders_the_commands_are_installed_in_cannot_be_the_source(self):
+        write(self.cmd("park.md"), "my own park")
+        for folder in (os.path.join(self.home, "commands"), os.path.join(self.home, "tracker")):
+            self.assertIn("is where the commands are installed", self.install("--from", folder, code=1))
+        self.assertEqual(read(self.cmd("park.md")), "my own park")
+        self.assertEqual(tracker.command_source(), ("", ""))
+
+    def test_a_mistyped_placeholder_stops_and_a_ci_expression_does_not(self):
+        for bad in ("{{ TRACKER }}", "{{RULES-READ}}", "{{TRACKER2}}"):
+            write(os.path.join(self.own, "park.md"), bad)
+            self.assertIn("does not know", self.install("--from", self.own, code=1), bad)
+        write(os.path.join(self.own, "park.md"), "{{TRACKER}} mark park ${{ github.ref }}")
+        self.assertNotIn("WARNING", self.install("--from", self.own))
+
+    def test_a_file_that_records_nothing_or_names_a_fixed_path_is_warned_about(self):
+        write(os.path.join(self.own, "Park.md"), "!`python C:/old/tracker.py status`")
+        out = self.install("--from", self.own)
+        self.assertIn("park.md: from ", out)   # the capital letter does not matter
+        self.assertIn("park.md has no {{TRACKER}} mark park", out)
+        self.assertIn("park.md has a fixed path to tracker.py", out)
+
+    def test_an_unreadable_machine_file_says_how_to_get_the_folder_back(self):
+        write(tracker.machine_path(), "not json")
+        self.assertIn("with --from <folder>", self.install(code=1))
+
+    def test_selftest_accepts_a_command_that_needs_no_tracker_path_and_finds_a_moved_clone(self):
+        write(os.path.join(self.own, "handoff.md"), "write the HANDOFF")
+        self.install("--from", self.own)
+        for gone in (True, False):
+            with self.subTest(saved_folder_gone=gone):
+                out = io.StringIO()
+                repo = "C:/tools/claude-tracker" if gone else "C:/elsewhere/claude-tracker"
+                with unittest.mock.patch.object(tracker, "_repo", return_value=repo), \
+                        unittest.mock.patch.object(tracker, "command_source", return_value=("", "")), \
+                        unittest.mock.patch("sys.stdout", out):
+                    tracker.cmd_selftest()
+                if gone:
+                    self.assertIn("OK    session commands installed", out.getvalue())
+                else:
+                    self.assertIn("FAIL  session commands missing or pointing elsewhere", out.getvalue())
+
     def test_rules_without_the_contract_words_are_warned_about(self):
         write(os.path.join(self.own, "session-rules.md"), "## Next steps\n")
         out = self.install("--from", self.own)

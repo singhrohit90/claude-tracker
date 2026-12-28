@@ -196,7 +196,9 @@ A file there named `park.md`, `close.md`, `done.md`, `can-close.md`, `handoff.md
 used. The folder is remembered (in `tracker-machine.json`) for every profile and for WSL; `install --from off` goes
 back to the built-in files. **Edit the files in your folder, never the installed copies**, then run `install` (and
 `wsl-setup`) again; `selftest` says when they differ. If the folder cannot be read, or a file in it is empty, not
-UTF-8 or has an unknown placeholder, `install` stops and changes nothing.
+UTF-8 or has an unknown placeholder, or if it is a folder `install` writes to (such as `.claude\commands`), `install`
+stops and changes nothing. It warns about a file with a fixed path to `tracker.py` (a copy of an installed file) and
+about a `park.md`, `close.md` or `done.md` without its `mark` call.
 
 These files become commands Claude Code runs with the permissions they list, so use only a folder you trust.
 
@@ -683,7 +685,8 @@ wide, as Where is today). Dismiss writes into the row's own folder; comments and
 ### This machine
 
 `~/.claude/tracker-machine.json` holds this machine's id, label and time zone, and also the hub list `hubs` and the
-work profiles `profiles` ([Hubs (v2)](#hubs-v2)). The page server, `install` or
+work profiles `profiles` ([Hubs (v2)](#hubs-v2)), and the folder of [your own commands](#your-own-commands)
+(`commands_from`; if you delete the file, run `install --from <folder>` again). The page server, `install` or
 `python tracker.py machine` create it; the id never changes. The label starts as the computer name, and the time
 zone as `"UTC"` on Windows (the system zone on Linux). `python tracker.py machine --label "office laptop"` and
 `--timezone Asia/Singapore` change them. A backup never copies this file itself: it writes only the id, label, time

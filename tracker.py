@@ -2657,14 +2657,14 @@ def load_templates(folder=""):
     texts, own = {}, []
     if folder:
         try:
-            present = set(os.listdir(folder))
+            present = {n.lower(): n for n in os.listdir(folder)}   # Park.md is park.md, on Windows and elsewhere
         except OSError as e:
             return {}, [], f"cannot read the source folder {folder}: {e}"
     for name in COMMANDS + (RULES_FILE,):
         if not folder or name not in present:
             texts[name] = _template("docs" if name == RULES_FILE else "commands", name)
             continue
-        file = os.path.join(folder, name)
+        file = os.path.join(folder, present[name])
         try:
             with open(file, encoding="utf-8-sig") as f:
                 text = f.read().replace("\r\n", "\n")
@@ -2672,7 +2672,8 @@ def load_templates(folder=""):
             return {}, [], f"cannot read {file}: {e} (save it as UTF-8)"
         if not text.strip() or "\0" in text:
             return {}, [], f"{file} is empty or not a text file"
-        unknown = sorted(set(re.findall(r"\{\{[A-Za-z_]+\}\}", text)) - set(PLACEHOLDERS))
+        # anything in double braces, except ${{ ... }} (a CI expression quoted in a command)
+        unknown = sorted(set(re.findall(r"(?<!\$)\{\{[^{}\n]*\}\}", text)) - set(PLACEHOLDERS))
         if unknown:
             return {}, [], f"{file} has a placeholder the tracker does not know: {', '.join(unknown)}"
         texts[name] = "\n".join(x for x in text.split("\n") if x not in (MARK, MARK_V2))
@@ -2683,13 +2684,41 @@ def load_templates(folder=""):
     return texts, own, ""
 
 
+FIXED_PATH = re.compile(r"[\\/]tracker\.py")   # a path to tracker.py (the MARK line has none)
+MARK_CALLS = {"park.md": "park", "close.md": "done", "done.md": "done"}
+
+
 def rules_warnings(texts, own):
-    """What a replacement session-rules.md does not mention (RULES_WORDS)."""
-    if RULES_FILE not in own:
-        return []
-    low = texts[RULES_FILE].lower()
-    return [f'WARNING: your {RULES_FILE} does not mention "{words[0]}"; the page may show no next step or count '
-            '(README, "Your own commands")' for words in RULES_WORDS if not any(w.lower() in low for w in words)]
+    """What in the replacement files would stop sessions being tracked: a rules file without the contract's words,
+    a park / close / done file that records nothing, a fixed path to tracker.py (a copy of an installed file)."""
+    out = []
+    if RULES_FILE in own:
+        low = texts[RULES_FILE].lower()
+        out += [f'WARNING: your {RULES_FILE} does not mention "{words[0]}"; the page may show no next step or count '
+                '(README, "Your own commands")' for words in RULES_WORDS if not any(w.lower() in low for w in words)]
+    for name in own:
+        if name in MARK_CALLS and "{{TRACKER}} mark " + MARK_CALLS[name] not in texts[name]:
+            out.append(f"WARNING: your {name} has no {{{{TRACKER}}}} mark {MARK_CALLS[name]}; the session is not "
+                       'recorded (README, "Your own commands")')
+        if FIXED_PATH.search(texts[name]):
+            out.append(f"WARNING: your {name} has a fixed path to tracker.py (a copy of an installed file?); write "
+                       "{{TRACKER}} instead, or it fails on other machines and in WSL")
+    return out
+
+
+def source_is_target(folder):
+    """A problem when folder is one of the folders install or wsl-setup write to: the files there would be
+    overwritten with the filled-in text, and uninstall would delete them."""
+    def norm(p):
+        return os.path.normcase(os.path.abspath(p))
+    homes = [s["dir"] for s in _setup_folders()[0]]
+    wsl = wsl_config()
+    if wsl:
+        homes.append(wsl["home"])
+    if norm(folder) in {norm(os.path.join(h, sub)) for h in homes for sub in ("commands", "tracker")}:
+        return (f"the source folder {folder} is where the commands are installed: your files there would be "
+                "overwritten. Move them to a folder of your own")
+    return ""
 
 
 def write_owned(files):
@@ -2745,8 +2774,12 @@ def has_v2_files(home_dir, names):
     return any(MARK_V2 in (_read_lines(f) or []) for f in files)
 
 
-V2_NOTE = ("These were the v2 commands. v3 ships basic ones; the old files are kept next to them as *.bak-*. To use "
-           'your own set, run install again with --from <folder> (README, "Your own commands").')
+V2_NOTE = ("These were the v2 commands. v3 ships basic ones; the old files are kept next to them as *.bak-* (they hold "
+           "this machine's paths: do not use them as your own set). To use your own set, run install again with "
+           '--from <folder> (README, "Your own commands").')
+# A machine file that cannot be read may hold the saved source folder: say how to get it back.
+SOURCE_CURE = ("Fix that file, or delete it and run python tracker.py install again, with --from <folder> if you use "
+               "your own commands")
 
 
 def wsl_render_args(home_w, distro, user):
@@ -2882,6 +2915,10 @@ def cmd_install(args):
         from_dir, why = command_source()
     else:
         from_dir, why = "" if given == "off" else os.path.abspath(given), ""
+    if why:   # only the machine file's own problem reaches here
+        why = f"{why}. {SOURCE_CURE}"
+    if not why and from_dir:
+        why = source_is_target(from_dir)
     if not why:
         texts, own, why = load_templates(from_dir)
     if not why and given is not None:
@@ -3132,7 +3169,9 @@ def cmd_wsl_setup(args):
     settings = os.path.join(home_w, "settings.json")
     _, run, rules, resume = wsl_render_args(home_w, distro, user)
     from_dir, why = command_source()
-    if not why:
+    if why:
+        why = f"{why}. {SOURCE_CURE}"
+    else:
         texts, own, why = load_templates(from_dir)
     if why:
         print(f"{why}\nNothing installed or changed.")
@@ -5336,8 +5375,13 @@ def cmd_selftest():
             check(not old, f"{prefix}session commands match {from_dir}",
                   f"{prefix}installed commands differ from {from_dir} ({', '.join(old)}): {hint}")
             return
-        stale = [n for n in names if os.path.normcase(mine)
-                 not in os.path.normcase("\n".join(_read_lines(os.path.join(folder, "commands", n)) or []))]
+        stale = []
+        for n in names:
+            # fine when it names this clone's tracker.py, or install wrote it and it names none (WSL, your own set)
+            body = "\n".join(_read_lines(os.path.join(folder, "commands", n)) or [])
+            ours = MARK in body or MARK_V2 in body
+            if os.path.normcase(mine) not in os.path.normcase(body) and (not ours or FIXED_PATH.search(body)):
+                stale.append(n)
         check(not stale and os.path.isfile(os.path.join(folder, "tracker", "session-rules.md")),
               f"{prefix}session commands installed for this clone",
               f"{prefix}session commands missing or pointing elsewhere ({', '.join(stale) or 'session-rules.md'}): "
@@ -5373,7 +5417,9 @@ def cmd_selftest():
             print(f"INFO  {pre}{d}, {len(ev_n)} event lines, {len(in_n)} intent lines, {bad_ev + bad_in} unreadable")
             setup_checks(d, pre, f'run python tracker.py install --profile "{s["label"]}"')
     wsl = wsl_config() if os.name == "nt" and from_dir else None
-    if wsl and os.path.isdir(wsl["home"]):   # WSL gets the folder's files only through wsl-setup, run on Windows
+    if wsl and not os.path.isdir(wsl["home"]):
+        print(f"INFO  WSL commands not checked: {wsl['home']} cannot be read")
+    elif wsl:   # WSL gets the folder's files only through wsl-setup, run on Windows
         old = differing(command_files(texts, *wsl_render_args(wsl["home"], wsl["distro"], wsl["user"]),
                                       WSL_COMMANDS))
         check(not old, f"WSL session commands match {from_dir}",
@@ -5394,7 +5440,8 @@ def cmd_selftest():
               "python tracker.py machine creates it")
     elif info is None:
         check(False, "", f"machine file {mp} is unreadable ({why}): fix it, or delete it and run "
-              "python tracker.py machine (this machine then gets a new id)")
+              "python tracker.py machine (this machine then gets a new id; if you use your own commands, run "
+              "install --from <folder> again)")
     else:
         label, zone = info.get("label"), info.get("timezone")
         check(valid_label(label) and valid_timezone(zone), f'machine "{label}", time zone {zone}',
