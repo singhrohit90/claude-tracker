@@ -163,6 +163,57 @@ class WslSource(Base):
         self.assertFalse(os.path.exists(os.path.join(wh, "tracker", "tracker.py")))
 
 
+class SavedFolderStays(Base):
+    def test_every_writer_of_the_machine_file_keeps_it_and_the_page_cannot_set_it(self):
+        tracker.ensure_machine()
+        self.assertEqual(tracker._save_command_source(self.own), "")
+        self.assertEqual(tracker.set_setup_choice(tracker.SETUP_CHOICES[0]), "")
+        self.assertEqual(tracker.set_timezone("Asia/Singapore")[1], "")
+        self.assertEqual(tracker.set_hub_proven("made-up-fingerprint"), "")
+        ok, msg = tracker.set_connection("hubs", [{"url": "http://hub-a:47399"}])
+        self.assertTrue(ok, msg)
+        self.assertEqual(tracker.command_source(), (self.own, ""))
+        self.assertFalse(tracker.set_connection(tracker.SOURCE_KEY, self.tmp.name)[0])
+        self.assertEqual(tracker.command_source(), (self.own, ""))
+
+
+@unittest.skipUnless(os.name == "nt", "install sets up Windows")
+class TwoProfilesAndWsl(Base):
+    def test_one_folder_serves_both_profiles_and_wsl_and_selftest_checks_each(self):
+        work = os.path.join(self.tmp.name, ".claude-work")
+        root = os.path.join(self.tmp.name, "root")
+        wsl = os.path.join(root, "home", "u", ".claude")
+        os.makedirs(work)
+        os.makedirs(wsl)
+        with open(os.path.join(self.home, "tracker-config.json"), "w", encoding="utf-8") as f:
+            json.dump({"profiles": [{"dir": self.home, "label": "personal"}, {"dir": work, "label": "work"}]}, f)
+        for s in tracker._setup_folders()[0]:
+            self.assertTrue(os.path.abspath(s["dir"]).startswith(os.path.abspath(self.tmp.name)), s["dir"])
+        write(os.path.join(self.own, "park.md"), "mine {{TRACKER}} {{RESUME}}")
+
+        def run(fn, *args):
+            out = io.StringIO()
+            with unittest.mock.patch.object(tracker, "_repo", return_value="C:/tools/claude-tracker"), \
+                    unittest.mock.patch("sys.stdout", out):
+                fn(*args)
+            return out.getvalue()
+
+        with unittest.mock.patch.dict(os.environ, {"TRACKER_WSL_ROOT": root}):
+            run(tracker.cmd_install, ["--from", self.own])
+            run(tracker.cmd_wsl_setup, ["D", "u"])
+            for folder in (self.home, work, wsl):
+                self.assertTrue(read(os.path.join(folder, "commands", "park.md")).startswith("mine "), folder)
+            out = run(tracker.cmd_selftest)
+            for line in ("OK    profile personal: session commands match", "OK    profile work: session commands match",
+                         "OK    WSL session commands match"):
+                self.assertIn(line, out)
+            write(os.path.join(self.own, "park.md"), "mine, edited")
+            out = run(tracker.cmd_selftest)
+            for line in ("FAIL  profile personal: installed commands differ",
+                         "FAIL  profile work: installed commands differ", "FAIL  WSL commands differ"):
+                self.assertIn(line, out)
+
+
 class Contract(Base):
     """What a replacement command set relies on (README, "Your own commands"). Change it only on purpose."""
 

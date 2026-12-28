@@ -209,7 +209,7 @@ These files become commands Claude Code runs with the permissions they list, so 
 - Placeholders filled in at install: `{{TRACKER}}`, `{{RULES}}`, `{{RULES_READ}}`, `{{RESUME}}`.
 - Commands you can use: `status`, `mark`, `intents`, `exclude`. `status` prints `self` (`id`, `owner_line`,
   `own_file`), `git`, `handoffs` (`file`, `modified`, `branch_line`, `next_steps`, `open_questions`, `owner`,
-  `owner_name`, `owner_last_mark`), `learn` and `claude_md`.
+  `owner_name`, and `owner_last_mark` on another session's file), `learn` and `claude_md`.
 
 In WSL, `tracker.py` itself is a copy that changes only when you run `wsl-setup`.
 
