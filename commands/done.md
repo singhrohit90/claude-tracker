@@ -15,12 +15,12 @@ Read `{{RULES}}`, then:
    Type /park to come back later, or /done anyway to close it for good."
 3. Run `{{TRACKER}} mark done` with the Bash tool. If it prints ERROR, quote it and stop.
 4. If there are arguments, run exactly this with the Bash tool, the arguments copied unchanged between the two
-   marker lines (leave out a line of theirs that equals the marker):
-   ```
-   {{TRACKER}} note close <<'TRACKER_NOTE_END'
-   $ARGUMENTS
-   TRACKER_NOTE_END
-   ```
+   marker lines (leave out a line of theirs that equals the marker). The marker lines start at the left margin:
+```
+{{TRACKER}} note close <<'TRACKER_NOTE_END'
+$ARGUMENTS
+TRACKER_NOTE_END
+```
    It records a `pin` or `hide` and the comment (for example a ticket number) for the sessions page. If it prints
    ERROR or is refused, say so and do not try another way.
 5. Show what it printed after "Page:", then end with "Closed. Safe to /exit." Never delete a HANDOFF file without a
