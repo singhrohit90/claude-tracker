@@ -1,6 +1,8 @@
 # Changelog
 
-## Unreleased (v3.0.0)
+## v3.0.0 (2026-12-28)
+
+Tested on Windows 11; test suite also run in WSL (Ubuntu 24.04).
 
 - **Breaking:** the built-in session commands are basic. `/park` records the session and keeps a short HANDOFF;
   `/close`, `/done`, `/can-close` and `/handoff` are short to match. No LEARN.md journal, CLAUDE.md rules or HANDOFF
