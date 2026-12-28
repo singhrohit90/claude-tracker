@@ -276,12 +276,12 @@ class Web(unittest.TestCase):
     def test_page_rows_can_be_pinned(self):
         page = self.get("/")
         self.assertIn('<div class="counts" id="pins"></div>', page)              # 📌 Pinned chip + Unpin all
-        self.assertIn('localStorage.setItem("pins",', page)                       # kept in this browser
+        self.assertIn('fetch("/api/mark",{method:"POST"', page)                   # kept by the server
         self.assertIn("p.onclick=e=>{e.stopPropagation();setPin(i,!isPinned(i))}", page)  # no expand on a pin
         self.assertIn("isPinned(b)-isPinned(a)||(g[0]===\"running\"?isWaiting(b)-isWaiting(a):0)", page)  # first in group
         self.assertIn("(onlyPinned&&!isPinned(i))", page)                         # the tick shows only pinned rows
         self.assertIn("pinned:onlyPinned", page)                                  # kept across a server restart
-        self.assertIn('if(e.key==="pins")', page)                                 # app window and tab in step
+        self.assertIn('e.key==="marksAt")load(true)', page)                       # app window and tab in step
         self.assertIn('(i.prev||[]).map(p=>"session:"+p)', page)                  # a pin survives /clear
 
     def test_rows_list_their_ids_before_clear(self):
@@ -464,7 +464,7 @@ class Web(unittest.TestCase):
         self.assertIn("if(sending.has(k))return;sending.add(k);ta.readOnly=true;", page)   # no double add
         self.assertIn("&&!e.repeat}", page)                                       # a held Enter sends once
         self.assertIn("x.comments=list;redrawRow(i)}", page)                      # only that row is rebuilt
-        self.assertIn('if(e.key==="pins"){readPins(e.newValue);if(data)rebuild()}', page)   # waits like any rebuild
+        self.assertIn('takeMarks(d,my);\n if(auto', page.replace("\r\n", "\n"))   # applied like any load
         self.assertIn("const was=onScreen();redraw();if(onScreen()!==was){movedAt=Date.now();needMove=true}", page)
         self.assertIn("function typing(){return!!document.querySelector(\"#main textarea.cmtin:focus\")&&Date.now()-lastMove<STILL}", page)
         self.assertIn("function holding(){return pressing()||selecting()||typing()||", page)
@@ -520,13 +520,13 @@ class Web(unittest.TestCase):
         self.assertIn('b.className="rcp"', page)
         self.assertIn('"↗ "+arts.length', page)
         # hidden rows: kept like pins, left out of every list (so counts, totals, Expand all) unless shown
-        self.assertIn('localStorage.setItem("hidden"', page)
+        self.assertIn('mark:"hide",on:true', page)
         self.assertIn("function notHiddenAway(i){return showHidden?isHidden(i):!isHidden(i)||onlyWaiting&&isWaiting(i)}", page)
         # review fixes: no ⧉ on a running session; batch Dismiss all not while a batch row is hidden;
         # the hidden list and the time format stay in step between the app window and a tab
         self.assertIn('if(i.resume&&i.state!=="running"){', page)
         self.assertIn("list.length===items.length&&!data.batch.some(isHidden)", page)
-        self.assertIn('if(e.key==="hidden"){readHidden(e.newValue);if(data)rebuild()}', page)
+        self.assertIn('e.key==="marksAt")load(true)', page)
         self.assertIn('if(e.key==="timefmt"){', page)
         self.assertIn('<div class="counts" id="hids"></div><div id="viewbtns"></div>', page)   # buttons after the boxes
         self.assertIn('<h2>Views<button class="more" id="viewmore"', page)                    # ... in the Views ⋯ menu

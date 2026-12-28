@@ -31,7 +31,7 @@ NO_ID = ("this machine has no id yet (tracker-machine.json); start the sessions 
          "python tracker.py machine")
 BAD_ID = "the machine id in tracker-machine.json cannot be a folder name"
 SHARED = ("tracker-comments.json", "tracker-legacy.json", "tracker-config.json")
-SESSION = ("session-events.jsonl", "session-intent.jsonl")
+SESSION = ("session-events.jsonl", "session-intent.jsonl", "session-marks.jsonl")
 
 
 def write_json(file, obj):
@@ -332,7 +332,8 @@ class EveryProfile(Base):
         self.assertEqual(files, self.top(self.personal) + self.under(dirs["wsl"], "wsl")
                          + self.under(dirs["profiles"], "profiles") + self.under(dirs["Work!"], "Work!")
                          + self.under(dirs["work?"], "work?") + self.shared())
-        self.assertEqual([r for _, r in wsl], ["wsl/session-events.jsonl", "wsl/session-intent.jsonl"])
+        self.assertEqual([r for _, r in wsl], ["wsl/session-events.jsonl", "wsl/session-intent.jsonl",
+                                                  "wsl/session-marks.jsonl"])
         self.assertNotEqual(self.under(dirs["Work!"], "Work!")[0][1], self.under(dirs["work?"], "work?")[0][1])
         rels = [r for _, r in files + wsl]
         self.assertEqual(len(rels), len(set(rels)))

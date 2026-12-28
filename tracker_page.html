@@ -319,32 +319,46 @@ function nameBox(i){const n=el("span","name",i.name||"(no name)");if(profList(da
  const w=el("span","nmw"),t=el("span","ptag",i.profile);t.title=i.profile;w.append(n,t);return w}
 let shut=new Set();try{shut=new Set(JSON.parse(localStorage.getItem("shut")||"[]"))}catch(e){}  // collapsed groups
 function saveShut(){try{localStorage.setItem("shut",JSON.stringify([...shut]))}catch(e){}}
-// Pinned rows (📌): kept in this browser (localStorage "pins", row keys, newest last), shown first in their own
-// group. A pin of a row that is not listed now (Done unticked, WSL off, dismissed) is kept until Unpin all.
+// Pinned rows (📌): row keys, newest last, shown first in their own group, kept by the server (session-marks.jsonl,
+// POST /api/mark; /park and /close write there too). A pin of a row that is not listed now (Done unticked, WSL off,
+// dismissed) is kept until Unpin all. localStorage "pins" and "hidden" are an older version's lists, imported once.
 let pins=[],onlyPinned=false;function readPins(v){try{const a=JSON.parse(v||"[]");pins=Array.isArray(a)?a.filter(k=>typeof k==="string"):[]}catch(e){pins=[]}}
 try{readPins(localStorage.getItem("pins"))}catch(e){}
-function savePins(){if(pins.length>300)pins=pins.slice(-300);try{localStorage.setItem("pins",JSON.stringify(pins))}catch(e){}}
+// markBusy: changes not answered yet; markAt: the loads requested up to then may carry the old lists.
+let markBusy=0,markAt=0,markQ=Promise.resolve(),imported=false;
+function sendMarks(body){markBusy++;const done=markQ.then(async()=>{let ok=false;try{const r=await fetch("/api/mark",{method:"POST",
+  headers:{"Content-Type":"application/json","X-Tracker-Token":TOKEN},body:JSON.stringify(body)});ok=r.ok}catch(e){}
+ markBusy--;markAt=loadSeq;if(!ok)toast("Pin or hide not saved: reload this page and try again");
+ else try{localStorage.setItem("marksAt",String(Date.now()))}catch(e){}return ok});markQ=done;return done}
+function setMarks(list){for(let n=0;n<list.length;n+=50)sendMarks({set:list.slice(n,n+50)})}   // the server reads 10,000 bytes
+async function importMarks(){imported=true;const all=[...pins.map(k=>["pins",k]),...hidden.map(k=>["hidden",k])];if(!all.length)return;
+ let ok=true;for(let n=0;n<all.length;n+=50){const part={pins:[],hidden:[]};for(const[name,k]of all.slice(n,n+50))part[name].push(k);
+  ok=await sendMarks({import:part,wsl:$("#wsl").checked})&&ok}
+ if(ok){try{localStorage.removeItem("pins");localStorage.removeItem("hidden")}catch(e){}load(true)}}
+function takeMarks(d,my){if(!d.marks)return;if(!imported)importMarks();if(markBusy||my<=markAt)return;
+ pins=d.marks.pins.slice();hidden=d.marks.hidden.slice()}
 // After /clear a row shows a new session ID; a pin made under an earlier one (i.prev) still counts.
 function pinKeys(i){return[key(i),...(i.kind==="session"?(i.prev||[]).map(p=>"session:"+p):[])]}
 function isPinned(i){return pinKeys(i).some(k=>pins.includes(k))}
-function setPin(i,on){const ks=pinKeys(i);pins=pins.filter(x=>!ks.includes(x));if(on)pins.push(key(i));savePins();
+function setPin(i,on){const ks=pinKeys(i),off=pins.filter(x=>ks.includes(x)&&!(on&&x===key(i)));pins=pins.filter(x=>!ks.includes(x));if(on)pins.push(key(i));
+ setMarks([...off.map(k=>({key:k,mark:"pin",on:false})),...(on?[{key:key(i),mark:"pin",on:true}]:[])]);
  const was=onScreen();redraw();if(onScreen()!==was){movedAt=Date.now();needMove=true}   // rows moved under the pointer
  toast((on?"Pinned ":"Unpinned ")+(i.name||"row"))}
-// Hidden rows (🙈, owner's request 2026-12-12): kept in this browser (localStorage "hidden", row keys like pins).
+// Hidden rows (🙈, owner's request 2026-12-12): row keys like pins, kept the same way. They are never sent to a hub.
 // A hidden row leaves the list, the counts, the totals and Expand all. Ticking "🙈 Hidden" lists only the hidden
-// rows (not saved: a reload unticks it). It only hides on this screen; the data is still served to the page.
+// rows (not saved: a reload unticks it). The data is still served to this page.
 let hidden=[],showHidden=false;function readHidden(v){try{const a=JSON.parse(v||"[]");hidden=Array.isArray(a)?a.filter(k=>typeof k==="string"):[]}catch(e){hidden=[]}}
 try{readHidden(localStorage.getItem("hidden"))}catch(e){}
-function saveHidden(){if(hidden.length>300)hidden=hidden.slice(-300);try{localStorage.setItem("hidden",JSON.stringify(hidden))}catch(e){}}
 function isHidden(i){return pinKeys(i).some(k=>hidden.includes(k))}
-function setHidden(i,on){const ks=pinKeys(i);hidden=hidden.filter(x=>!ks.includes(x));if(on)hidden.push(key(i));saveHidden();
+function setHidden(i,on){const ks=pinKeys(i),off=hidden.filter(x=>ks.includes(x)&&!(on&&x===key(i)));hidden=hidden.filter(x=>!ks.includes(x));if(on)hidden.push(key(i));
+ setMarks([...off.map(k=>({key:k,mark:"hide",on:false})),...(on?[{key:key(i),mark:"hide",on:true}]:[])]);
  const was=onScreen();redraw();if(onScreen()!==was){movedAt=Date.now();needMove=true}
  toast(on?"Hidden: "+(i.name||"row")+(showHidden?"":". Tick 🙈 Hidden to see it again"):"Shown again: "+(i.name||"row"))}
 function hidChip(n){const box=$("#hids");if(!box.firstChild){const ch=el("label","chip"),c=el("input");c.type="checkbox";
   ch.title="Show only the rows you hid (🙈). Hide a row with the 🙈 after its name, or Hide in its details";c.onchange=()=>{showHidden=c.checked;redraw()};
   ch.append(c,"🙈 Hidden",el("b",null,0));const u=el("button","btn","Unhide all");u.id="unhideall";
-  u.title="Show every hidden row again (the list of hidden rows is kept in this browser only)";
-  u.onclick=()=>{if(!confirm("Show all "+hidden.length+" hidden rows again?"))return;hidden=[];showHidden=false;saveHidden();redraw()};box.append(ch);$("#viewbtns").append(u)}
+  u.title="Show every hidden row again";
+  u.onclick=()=>{if(!confirm("Show all "+hidden.length+" hidden rows again?"))return;setMarks(hidden.map(k=>({key:k,mark:"hide",on:false})));hidden=[];showHidden=false;redraw()};box.append(ch);$("#viewbtns").append(u)}
  const ch=box.firstChild;ch.querySelector("b").textContent=n;ch.classList.toggle("on",showHidden);ch.classList.toggle("zero",!n&&!showHidden);
  ch.querySelector("input").checked=showHidden;$("#unhideall").hidden=!hidden.length}
 // Comments (💬): notes on a session row, kept by the server in ~/.claude/tracker-comments.json (POST /api/comment).
@@ -415,8 +429,8 @@ function cmtPanel(i){const k=key(i),w=el("div","cwrap"+(openCmt.has(rowKey(i))?"
 function pinChip(n){const box=$("#pins");if(!box.firstChild){const ch=el("label","chip"),c=el("input");c.type="checkbox";
   ch.title="Show only pinned rows (📌). Pin a row with the 📌 before its name";c.onchange=()=>{onlyPinned=c.checked;redraw()};
   ch.append(c,"📌 Pinned",el("b",null,0));const u=el("button","btn","Unpin all");u.id="unpinall";
-  u.title="Unpin every pinned row (pins are kept in this browser only)";
-  u.onclick=()=>{if(!confirm("Unpin all "+pins.length+" pinned rows?"))return;pins=[];onlyPinned=false;savePins();redraw()};box.append(ch);$("#viewbtns").append(u)}
+  u.title="Unpin every pinned row";
+  u.onclick=()=>{if(!confirm("Unpin all "+pins.length+" pinned rows?"))return;setMarks(pins.map(k=>({key:k,mark:"pin",on:false})));pins=[];onlyPinned=false;redraw()};box.append(ch);$("#viewbtns").append(u)}
  const ch=box.firstChild;ch.querySelector("b").textContent=n;ch.classList.toggle("on",onlyPinned);ch.classList.toggle("zero",!n&&!onlyPinned);
  ch.querySelector("input").checked=onlyPinned;$("#unpinall").hidden=!pins.length}
 const $=s=>document.querySelector(s);
@@ -666,9 +680,7 @@ async function poll(){clearTimeout(pollTimer);if(stopped||polling)return;polling
  polling=false;clearTimeout(pollTimer);if(!stopped)pollTimer=setTimeout(poll,2000)}
 window.addEventListener("storage",e=>{if(e.key==="seen"||e.key==="seenAsk"){try{const v=JSON.parse(e.newValue||"{}")||{};
  if(e.key==="seen")seen=v;else seenAsk=v}catch(x){}patch()}
- if(e.key==="pins"){readPins(e.newValue);if(data)rebuild()}   // the app window and a tab stay in step
- if(e.key==="hidden"){readHidden(e.newValue);if(data)rebuild()}
- if(e.key==="cmtAt")load(true);
+ if(e.key==="cmtAt"||e.key==="marksAt")load(true);   // the app window and a tab stay in step
  if(e.key==="timefmt"){timeFmt=TIMEFMTS.some(x=>x[0]===e.newValue)?e.newValue:"ago";if(data)rebuild()}});
 function selecting(){const x=getSelection();return!x.isCollapsed&&($("#main").contains(x.anchorNode)||$("#diffwarn").contains(x.anchorNode))}
 // New data re-sorts the rows, so a click landing during a rebuild can hit another row (issue #3). What a row says
@@ -979,6 +991,7 @@ async function load(auto){if(stopped)return;const my=++loadSeq;try{const r=await
  if(notifyFix&&my<=notifyFix[0]&&sObj(d))d.notify=JSON.parse(JSON.stringify(notifyFix[1]));loadFails=0;clearTimeout(retry);
  if(my<newestSeq){if(!auto&&pending)show();return}newestSeq=my;$("#banner").classList.remove("show");   // an older reply never replaces a newer one
  if(reloadFor(d.run))return;
+ takeMarks(d,my);
  if(auto&&data&&holding()){readingSoon(d);pending=d;later();for(const id in leaving)fresh.add(id);data.backup=d.backup;showBackup();data.hub=d.hub;data.hubs=d.hubs;footRedraw();takeDiff(d);takeStatus(d);patch();pill();return}
  readingSoon(d);pending=null;apply(d);render();pill();if(restoredY){scrollTo(0,restoredY);restoredY=0}}
  catch(e){if(my<newestSeq)return;clearTimeout(retry);if(++loadFails<2){retry=setTimeout(()=>load(true),1000);return}

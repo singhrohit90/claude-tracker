@@ -278,6 +278,12 @@ def _snapshot(show_all, wsl, local):
            "diff_warnings": warns, "machine": t.machine_label(),   # reads the machine file, never creates it
            # the profile labels in config order, only when two or more folders are read
            "profiles": [s["label"] for s in sources] if len(sources) > 1 else []}
+    if local:   # the page's pins and hides; never in a send, which takes only rows
+        try:
+            state = t.mark_state(t.read_marks(wsl=wsl))
+            out["marks"] = {"pins": state["pin"], "hidden": state["hide"]}
+        except OSError as e:
+            t.log(f"web marks: cannot read {t.MARKS_FILE}: {e!r}")
     hubs = t.hub_list()
     if hubs:   # D-24: host, last contact, error and a token flag per hub; never the URL or the token
         out["hubs"] = tp.hub_status(PUSH, hubs)
@@ -326,6 +332,17 @@ def _push_snap(cfg, keep=True, wsl=None):
     if pats:
         snap["groups"] = {g: [i for i in items if not t.ignored(i.get("cwd"), pats)]
                           for g, items in snap["groups"].items()}
+    # rows you hid never leave: the push, this hub's own block on /all and the MCP answers are all made from here
+    try:
+        hidden = set(t.mark_state(t.read_marks(wsl=fresh))["hide"])
+    except OSError as e:
+        t.log(f"push: cannot read {t.MARKS_FILE}: {e!r}")
+        snap["marks_problem"] = f"cannot read {t.MARKS_FILE}, so nothing is shown or sent (see tracker.log)"
+        snap["groups"] = {g: [] for g in snap["groups"]}
+        hidden = set()
+    before = sum(map(len, snap["groups"].values()))
+    snap["groups"] = {g: [i for i in items if not t.is_hidden_row(i, hidden)] for g, items in snap["groups"].items()}
+    snap["user_hidden"] = before - sum(map(len, snap["groups"].values()))
     snap["areas"] = areas(cfg)
     return snap
 
@@ -362,6 +379,8 @@ def push_reader():
     def hubs():
         pending_upkeep()   # first: a hub whose pairing code expired is gone before this tick reads (and sends to) it
         box[0], got, _ = t.push_config()
+        if got:   # a comment given to /park is counted on the hub without the page open
+            take_comments(wsl=False)
         return got
 
     def build():
@@ -801,15 +820,69 @@ def _change_comments(r, ids, text, gone, edited=None):
     else:
         c.setdefault(r["id"], []).append({"id": secrets.token_hex(4), "at": t.stamp(), "text": text.strip()})
         msg = "comment added"
+    if not _write_comments(c):
+        t.log(f"web comments: {COMMENTS_FILE} stayed busy; {msg.split()[1]} on {r['name']} not saved")
+        return False, f"{COMMENTS_FILE} is in use (a backup?): nothing changed, try again"
+    t.log(f"web comments: {msg} on {r['name']}")
+    return True, {"message": msg, "comments": comments_of(_clean(c), ids)}
+
+
+def _write_comments(c):
     with _comments_lock:
         tmp = t.shared_path(COMMENTS_FILE + ".tmp")
         with open(tmp, "w", encoding="utf-8") as f:
             json.dump(c, f, ensure_ascii=False, indent=1)
-        if not _replace(tmp, t.shared_path(COMMENTS_FILE)):
-            t.log(f"web comments: {COMMENTS_FILE} stayed busy; {msg.split()[1]} on {r['name']} not saved")
-            return False, f"{COMMENTS_FILE} is in use (a backup?): nothing changed, try again"
-    t.log(f"web comments: {msg} on {r['name']}")
-    return True, {"message": msg, "comments": comments_of(_clean(c), ids)}
+        return _replace(tmp, t.shared_path(COMMENTS_FILE))
+
+
+def take_comments(wsl=True):
+    """Copy the comments given to /park and /close (MARKS_FILE) into the comments file, each one once: a "taken"
+    line records it, so one you delete on the page does not come back. Never raises."""
+    try:
+        with _comments_change:
+            lines = t.read_marks(wsl=wsl)
+            taken = {v.get("taken") for v in lines}
+            new = [v for v in lines if isinstance(v.get("comment"), str) and isinstance(v.get("id"), str)
+                   and str(v.get("key")).startswith("session:") and v["id"] not in taken]
+            if not new:
+                return
+            c = read_comments(strict=True)
+            for v in new:
+                entry = c.setdefault(v["key"][len("session:"):], [])
+                if not isinstance(entry, list):
+                    continue
+                if not any(isinstance(x, dict) and x.get("id") == v["id"] for x in entry):
+                    entry.append({"id": v["id"], "at": v.get("at"), "text": v["comment"]})
+            if _write_comments(c):
+                for v in new:
+                    t.append_json(t.shared_path(t.MARKS_FILE), {"at": t.stamp(), "taken": v["id"]})
+    except (OSError, ValueError) as e:
+        t.log(f"web comments: cannot take the command comments: {e!r}")
+
+
+def set_marks(body):
+    """POST /api/mark {"set": [{"key", "mark": "pin"|"hide", "on"}]} records the page's pins and hides;
+    {"import": {"pins": [keys], "hidden": [keys]}} takes over a browser's old lists, only for keys with no line yet."""
+    entries, old = body.get("set"), body.get("import")
+    ok_key = lambda k: isinstance(k, str) and 0 < len(k) <= 600 and ":" in k
+    try:
+        if isinstance(old, dict):
+            have = {(v.get("mark"), v.get("key")) for v in t.read_marks(wsl=body.get("wsl") is not False)}
+            entries = [{"key": k, "mark": m, "on": True}
+                       for m, name in (("pin", "pins"), ("hide", "hidden"))
+                       for k in (old.get(name) if isinstance(old.get(name), list) else [])
+                       if ok_key(k) and (m, k) not in have]
+        if not isinstance(entries, list) or len(entries) > 700 or not all(
+                isinstance(e, dict) and ok_key(e.get("key")) and e.get("mark") in ("pin", "hide")
+                and isinstance(e.get("on"), bool) for e in entries):
+            return False, "bad request"
+        for e in entries:
+            t.append_json(t.shared_path(t.MARKS_FILE),
+                          {"at": t.stamp(), "key": e["key"], "mark": e["mark"], "on": e["on"]})
+    except OSError as e:
+        t.log(f"web mark: {e!r}")
+        return False, "not saved, see tracker.log"
+    return True, "saved"
 
 
 def row_of(body):
@@ -1954,6 +2027,7 @@ class Handler(BaseHTTPRequestHandler):
         if route == "/api/sessions":
             if HUB_ON:
                 own_config()   # only to remember that rows are hidden from /all
+            take_comments(wsl)
             snap = snapshot("all=1" in query.split("&"), wsl)
             if FIRST_RUN and t.setup_choice() is None:   # a new install's first run offers the setup choice once
                 snap["first_run"] = True
@@ -2470,7 +2544,8 @@ class Handler(BaseHTTPRequestHandler):
         if self.path in self.SETUP_POSTS:
             return self._setup_post(raw)
         actions = {"/api/dismiss": dismiss, "/api/open": open_folder, "/api/diff": show_diff,
-                   "/api/diff-dismiss": dismiss_warning, "/api/diff-stop": stop_diff, "/api/comment": comment}
+                   "/api/diff-dismiss": dismiss_warning, "/api/diff-stop": stop_diff, "/api/comment": comment,
+                   "/api/mark": set_marks}
         if self.path not in actions:
             return self._send(404, '{"error":"not found"}')
         action = actions[self.path]

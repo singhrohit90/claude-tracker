@@ -204,8 +204,8 @@ def rows_of(labels=()):
 
 
 def _local(labels):
-    """(rows_of's rows, areas, excluded keys): the areas and keys of the same read of the config, for other
-    machines' rows."""
+    """(rows_of's rows, areas, excluded keys, rows you hid): the areas and keys of the same read of the config, for
+    other machines' rows."""
     web = _web()
     cfg = _config()
     sources = t.profiles()[0]
@@ -220,7 +220,9 @@ def _local(labels):
         raise Refused(CONFIG_CHANGED)
     if t.profiles()[0] != sources:   # the rows may be another profile's: --profile could not be trusted
         raise Refused(PROFILES_CHANGED)
-    live = {(i["id"], i.get("profile")): i for items in snap["groups"].values() for i in items}
+    if snap.get("marks_problem"):
+        raise Refused("No session rows: " + snap["marks_problem"])
+    live ={(i["id"], i.get("profile")): i for items in snap["groups"].values() for i in items}
     rows = []
     for row in ts.push_rows(snap, areas, keys):
         e = live[(row["id"], row["profile"])]["live"] or {}
@@ -234,7 +236,7 @@ def _local(labels):
         row["waiting"] = "blocked" if row["status"] == "waiting" else "question" if row["asks"] else None
         rows.append(row)
     rows.sort(key=_order, reverse=True)
-    return rows, areas, keys
+    return rows, areas, keys, snap.get("user_hidden", 0)
 
 
 # ---------------------------------------------------------------- other machines, on a hub
@@ -399,6 +401,7 @@ class Seen:
     def __init__(self, rows, problem="", hub=False):
         self.rows, self.problem, self.hub, self.machines, self.unknown = rows, problem, hub, [], 0
         self.excluded = 0
+        self.hidden = 0   # this computer's sessions you hid
 
 
 def collect(labels, machine=None):
@@ -407,11 +410,14 @@ def collect(labels, machine=None):
     state = _hub_state()
     if machine is not None and state != "hub":
         raise Refused(NOT_HUB if state == "none" else HUB_PROBLEM)
-    rows, areas, keys = _local(labels)
+    rows, areas, keys, hidden = _local(labels)
     if state != "hub":
-        return Seen(rows, HUB_PROBLEM if state == "broken" else "")
+        seen = Seen(rows, HUB_PROBLEM if state == "broken" else "")
+        seen.hidden = hidden
+        return seen
     blocks, problem = _remote_blocks()
     seen = Seen([], problem, hub=True)
+    seen.hidden = hidden
     found = [(_own_entry(), rows, 0, 0)]
     for block in blocks:
         theirs, unknown, excluded = [], 0, 0
@@ -451,6 +457,8 @@ def _hub_fields(out, seen):
     is not read as "none"."""
     if seen.problem:
         out["hub_problem"] = seen.problem
+    if seen.hidden:
+        out["left_out_hidden"] = seen.hidden
     if seen.hub:
         out["machines"] = [{k: m[k] for k in ("name", "this_computer", "last_contact", "stale")}
                            for m in seen.machines]

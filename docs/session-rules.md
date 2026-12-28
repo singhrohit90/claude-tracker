@@ -15,7 +15,8 @@ call), so the commands' pre-approved permission matches. `{{TRACKER}} status` pr
    `self` (line 1 is this session's Owner line), `none` or `other`. `status` → `self` gives this session's
    `owner_line` and `own_file`.
 2. The file to write, first match wins, without asking:
-   a. the file the command arguments name (if its owner is `other`, say "taken over from <owner_name>");
+   a. the HANDOFF file the command arguments name as their first word, or as the word right after `pin` or `hide`
+      (if its owner is `other`, say "taken over from <owner_name>"); a file named later is part of a comment;
    b. this session's own file (owner `self`; the newest if several);
    c. `HANDOFF.md` if there is no HANDOFF file, else `self.own_file`.
 3. Never change or delete any other HANDOFF file. If writing is refused, or the file's Owner line changed since you
