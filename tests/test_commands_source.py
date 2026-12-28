@@ -122,6 +122,48 @@ class InstallFrom(Base):
         self.assertEqual(park.count("written by claude-tracker"), 1)
         self.assertIn(tracker.MARK, park)
 
+    def test_the_folders_the_commands_are_installed_in_cannot_be_the_source(self):
+        write(self.cmd("park.md"), "my own park")
+        for folder in (os.path.join(self.home, "commands"), os.path.join(self.home, "tracker")):
+            self.assertIn("is where the commands are installed", self.install("--from", folder, code=1))
+        self.assertEqual(read(self.cmd("park.md")), "my own park")
+        self.assertEqual(tracker.command_source(), ("", ""))
+
+    def test_a_mistyped_placeholder_stops_and_a_ci_expression_does_not(self):
+        for bad in ("{{ TRACKER }}", "{{RULES-READ}}", "{{TRACKER2}}"):
+            write(os.path.join(self.own, "park.md"), bad)
+            self.assertIn("does not know", self.install("--from", self.own, code=1), bad)
+        write(os.path.join(self.own, "park.md"),
+              "{{TRACKER}} mark park ${{ github.ref }} --format '{{.Names}}' {{ name }} see src/tracker.py")
+        self.assertNotIn("WARNING", self.install("--from", self.own))
+
+    def test_a_file_that_records_nothing_or_names_a_fixed_path_is_warned_about(self):
+        write(os.path.join(self.own, "Park.md"), "!`python C:/old/tracker.py status`")
+        out = self.install("--from", self.own)
+        self.assertIn("park.md: from ", out)   # the capital letter does not matter
+        self.assertIn("park.md has no {{TRACKER}} mark park", out)
+        self.assertIn("park.md has a fixed path to tracker.py", out)
+
+    def test_an_unreadable_machine_file_says_how_to_get_the_folder_back(self):
+        write(tracker.machine_path(), "not json")
+        self.assertIn("with --from <folder>", self.install(code=1))
+
+    def test_selftest_accepts_a_command_that_needs_no_tracker_path_and_finds_a_moved_clone(self):
+        write(os.path.join(self.own, "handoff.md"), "write the HANDOFF")
+        self.install("--from", self.own)
+        for gone in (True, False):
+            with self.subTest(saved_folder_gone=gone):
+                out = io.StringIO()
+                repo = "C:/tools/claude-tracker" if gone else "C:/elsewhere/claude-tracker"
+                with unittest.mock.patch.object(tracker, "_repo", return_value=repo), \
+                        unittest.mock.patch.object(tracker, "command_source", return_value=("", "")), \
+                        unittest.mock.patch("sys.stdout", out):
+                    tracker.cmd_selftest()
+                if gone:
+                    self.assertIn("OK    session commands installed", out.getvalue())
+                else:
+                    self.assertIn("FAIL  session commands missing or pointing elsewhere", out.getvalue())
+
     def test_rules_without_the_contract_words_are_warned_about(self):
         write(os.path.join(self.own, "session-rules.md"), "## Next steps\n")
         out = self.install("--from", self.own)
@@ -161,6 +203,39 @@ class WslSource(Base):
             write(os.path.join(self.own, "park.md"), "")
             self.assertEqual(tracker.cmd_wsl_setup(["D", "u"]), 1)
         self.assertFalse(os.path.exists(os.path.join(wh, "tracker", "tracker.py")))
+
+
+class WslSelftest(Base):
+    def test_a_replacement_without_a_tracker_path_passes_the_fallback_check(self):
+        """Inside WSL no folder is saved: selftest must accept what wsl-setup wrote from your own set."""
+        repo = os.path.dirname(os.path.abspath(tracker.__file__))
+        texts, _, _ = tracker.load_templates()
+        texts["can-close.md"] = "look around and report"
+        for path, text in tracker.command_files(texts, self.home, f"python3 {repo}/tracker.py", "/r.md", "c",
+                                                 tracker.COMMANDS).items():
+            write(path, text)
+        out = io.StringIO()
+        with unittest.mock.patch("sys.stdout", out):
+            tracker.cmd_selftest()
+        self.assertIn("OK    session commands installed", out.getvalue())
+
+    def test_a_path_that_cannot_be_resolved_does_not_stop_the_source_check(self):
+        with unittest.mock.patch.object(tracker.os.path, "realpath", side_effect=OSError("no")):
+            self.assertEqual(tracker.source_is_target(self.own), "")
+
+
+class WslTargetIsNoSource(Base):
+    def test_wsl_setup_refuses_its_own_commands_folder(self):
+        wh = os.path.join(self.tmp.name, "root", "home", "u", ".claude")
+        write(os.path.join(wh, "commands", "park.md"), "my own park")
+        tracker.ensure_machine()
+        self.assertEqual(tracker._save_command_source(os.path.join(wh, "commands")), "")
+        out = io.StringIO()
+        with unittest.mock.patch.dict(os.environ, {"TRACKER_WSL_ROOT": os.path.join(self.tmp.name, "root")}), \
+                unittest.mock.patch("sys.stdout", out):
+            self.assertEqual(tracker.cmd_wsl_setup(["D", "u"]), 1)
+        self.assertIn("is where the commands are installed", out.getvalue())
+        self.assertEqual(read(os.path.join(wh, "commands", "park.md")), "my own park")
 
 
 class SavedFolderStays(Base):
@@ -212,6 +287,24 @@ class TwoProfilesAndWsl(Base):
             for line in ("FAIL  profile personal: installed commands differ",
                          "FAIL  profile work: installed commands differ", "FAIL  WSL commands differ"):
                 self.assertIn(line, out)
+
+
+class Patterns(unittest.TestCase):
+    def test_mistyped_placeholders_and_the_commands_own_braces(self):
+        for bad in ("{{TRAKCER}}", "{{rules-read}}", "{{Rules-Read}}", "{{ tracker }}", "{{tracker2}}",
+                    "{{RULES READ}}", "{{ TRACKER }}"):
+            self.assertEqual(tracker.unknown_placeholders(f"a {bad} b"), [bad], bad)
+        for own in ("{{TRACKER}}", "{{.Names}}", "{{ name }}", "${{ github.ref }}", "{{ .Ports }}"):
+            self.assertEqual(tracker.unknown_placeholders(f"a {own} b"), [], own)
+
+    def test_a_fixed_path_is_seen_however_it_is_run(self):
+        for run in ("python C:/old/tracker.py", "py C:/old/tracker.py", "py -3 C:/old/tracker.py",
+                    "python -I C:/old/tracker.py", "python3 -u /home/u/tracker.py", "python \"C:/a b/tracker.py",
+                    "python C:/Users/O'Brien/claude-tracker/tracker.py", "/usr/bin/python3 -I -S /home/u/tracker.py",
+                    '"C:/Program Files/Python/python.exe" -I -S C:/x/tracker.py'):
+            self.assertTrue(tracker.FIXED_PATH.search(run), run)
+        for prose in ("see src/tracker.py", "copy old/tracker.py here", "python tracker.py install"):
+            self.assertFalse(tracker.FIXED_PATH.search(prose), prose)
 
 
 class Contract(Base):
