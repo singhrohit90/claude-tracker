@@ -865,6 +865,19 @@ class Wsl(unittest.TestCase):
         with open(os.path.join(self.wh, "tracker", "session-rules.md"), encoding="utf-8") as f:
             self.assertNotIn("cc-sessions", f.read())
 
+    @unittest.skipUnless(os.name == "nt", "the registry check is Windows only")
+    def test_setup_never_looks_for_a_distro_windows_does_not_have(self):
+        """Looking at the WSL share on a computer without WSL opens Windows' install window."""
+        looked = []
+        with unittest.mock.patch.dict(os.environ), \
+                unittest.mock.patch.object(tracker, "wsl_registered", return_value=False), \
+                unittest.mock.patch.object(tracker.os.path, "isdir", side_effect=lambda p: looked.append(p)), \
+                unittest.mock.patch("sys.stdout", io.StringIO()) as out:
+            os.environ.pop("TRACKER_WSL_ROOT", None)
+            self.assertEqual(tracker.cmd_wsl_setup(["D", "u"]), 1)
+        self.assertEqual(looked, [])
+        self.assertIn("no WSL distribution named D", out.getvalue())
+
     def test_setup_keeps_a_users_own_command_file(self):
         os.makedirs(os.path.join(self.wh, "commands"))
         with open(os.path.join(self.wh, "commands", "park.md"), "w") as f:

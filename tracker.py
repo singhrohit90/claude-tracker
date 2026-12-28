@@ -2550,6 +2550,24 @@ def claude_alive(pid, started):
 _WSL_NAME = re.compile(r"^[A-Za-z0-9._-]+$")
 
 
+def wsl_registered(distro):
+    """Whether this Windows user has a WSL distro of that name. Read from the registry: nothing is started."""
+    import winreg
+    try:
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, r"Software\Microsoft\Windows\CurrentVersion\Lxss") as key:
+            for i in range(winreg.QueryInfoKey(key)[0]):
+                with winreg.OpenKey(key, winreg.EnumKey(key, i)) as entry:
+                    try:
+                        name = winreg.QueryValueEx(entry, "DistributionName")[0]
+                    except OSError:
+                        continue
+                    if str(name).lower() == distro.lower():
+                        return True
+    except OSError:
+        pass
+    return False
+
+
 def wsl_config():
     """tracker-wsl.json (written by wsl-setup): {"distro": ..., "user": ...}, and "root" in tests only.
     None when there is none, so nothing reads WSL by default."""
@@ -3182,6 +3200,11 @@ def cmd_wsl_setup(args):
     if os.environ.get("TRACKER_WSL_ROOT"):  # tests
         cfg["root"] = os.environ["TRACKER_WSL_ROOT"]
     home_w = os.path.join(cfg.get("root") or "\\\\wsl.localhost\\" + distro, "home", user, ".claude")
+    # asked first: on a computer without WSL, only looking at \\wsl.localhost opens Windows' "install WSL" window
+    if os.name == "nt" and "root" not in cfg and not wsl_registered(distro):
+        print(f"This Windows user has no WSL distribution named {distro} (wsl -l -q lists them); nothing changed. "
+              "A computer without WSL does not need wsl-setup.")
+        return 1
     if not os.path.isdir(home_w):
         print(f"Not found: {home_w}. Start that WSL user once (wsl -d {distro} -u {user}) and run Claude Code there.")
         return 1

@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased (v3.0.1)
+
+- Fix: on a computer without WSL, `wsl-setup` no longer opens Windows' "install WSL" window; it says there is no
+  such distribution and changes nothing.
+
 ## v3.0.0 (2026-12-28)
 
 Tested on Windows 11; test suite also run in WSL (Ubuntu 24.04).

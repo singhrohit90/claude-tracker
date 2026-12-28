@@ -626,8 +626,9 @@ reads that user's `~/.claude` through `\\wsl.localhost\<distro>`; nothing is syn
    No line may say `FAIL`. Then start `claude -n wsl-test` in WSL: the page lists it under Running, tagged WSL.
 4. Restart other open WSL sessions so the hook runs for them.
 
-If step 2 says `Not found: \\wsl.localhost\...`, the user name or distro is wrong, or Claude Code was never run
-as that user. Run `wsl-setup` again after each [Update](#update). `python tracker.py wsl-setup off` stops
+If step 2 says there is no WSL distribution of that name, the name is wrong (`wsl -l -q` lists them) or WSL is not
+installed; skip this section on such a computer. If it says `Not found: \\wsl.localhost\...`, the user name is wrong,
+or Claude Code was never run as that user. Run `wsl-setup` again after each [Update](#update). `python tracker.py wsl-setup off` stops
 reading WSL; the hook inside WSL stays until you remove it ([Uninstall](#uninstall)).
 
 Notes:
@@ -1880,7 +1881,7 @@ opening a browser.
   `python tracker.py install` again from the clone, then start a new session (open sessions keep the old
   command text). A prompt to edit a HANDOFF file is normal.
 - **`install` says the clone path has a space:** move the clone to a path without spaces and run it there.
-- **`wsl-setup` says `Not found`:** see [Add WSL](#add-wsl-optional), step 2.
+- **`wsl-setup` says `Not found`, or that there is no such distribution:** see [Add WSL](#add-wsl-optional), step 2.
 - **`backup failed: ...` in `tracker.log` or red on the page:** the text after it says what to fix.
   `no clone at ...`: step 2 of [Back up](#back-up-optional) was not run. `commit failed: ...`: Git has no
   `user.name` / `user.email`. `fetch failed: ...` or `push failed: ...`: Git cannot reach the repo or log in to it
