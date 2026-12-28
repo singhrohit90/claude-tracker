@@ -1,6 +1,7 @@
-# Session rules for /park, /can-close, /close, /handoff
+# Session rules for /park, /can-close, /close, /done, /handoff
 
-These are the basic rules built into claude-tracker. To use your own, see the README, "Your own commands".
+These are the basic rules built into claude-tracker. To use your own, see the README, "Your own commands". The
+section letters are what the commands ask for.
 
 Read by those commands (`~/.claude/commands/*.md`, written by `tracker.py install` or `wsl-setup`). Run
 tracker.py with the Bash tool exactly as `{{TRACKER}} <args>` (no `cd` or other commands chained in the same
@@ -19,7 +20,8 @@ call), so the commands' pre-approved permission matches. `{{TRACKER}} status` pr
 3. Never change or delete any other HANDOFF file.
 4. Read the file first. Line 1 is `self.owner_line` exactly as `status` printed it, then the date and branch,
    then the structure in section E. Every next step and open question already there stays, or moves under
-   `## Done` with how it was checked. Nothing is dropped silently.
+   `## Done` with how it was checked. Any other section of the file that section E has no heading for stays, unchanged,
+   after `## Done`. Nothing is dropped silently.
 5. Keep the file out of git: `{{TRACKER}} exclude <file>`.
 
 ## D. Outstanding check (used by /can-close and /close)
@@ -32,7 +34,7 @@ An item is **saved** (the next session will find it) or **unsaved** (lost or bro
 3. background tasks of this session still running (unsaved).
 
 The session counts as already parked when the latest line for `self.id` in `{{TRACKER}} intents` has
-`"intent":"park"` and nothing changed since.
+`"intent":"park"` and no work was done and no file changed since its `at` time.
 
 The first line of the reply is exactly one of these (`/close` keys on `GOOD` and `NOT YET`):
 

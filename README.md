@@ -24,8 +24,7 @@ and the sessions' transcripts (for titles and artifact links). `/park` and `/clo
 same way `/rename` does. No database, no account, and no network unless you configure a hub
 ([Hubs (v2)](#hubs-v2)). The page server listens on the network only in hub mode ([Hub mode](#hub-mode)).
 Network use, all optional: the daily backup pushes to a private Git repo of yours; the
-**diff** button and `git pushdiff` fetch from your remotes; `/can-close` and `/close` run `gh pr list` when the
-GitHub CLI is installed; with a hub configured, the page server sends this machine's session list to that hub;
+**diff** button and `git pushdiff` fetch from your remotes; with a hub configured, the page server sends this machine's session list to that hub;
 in hub mode, other machines send their session lists to this machine's page server, and browsers with the viewer
 key read its `/all` page.
 
@@ -45,7 +44,7 @@ key read its `/all` page.
 - Optional: Chrome or Edge (for the taskbar app), WSL 2 (to track sessions you run in a Linux distro;
   `wsl --install` in an admin PowerShell, then restart), Windows Terminal (for diffs of WSL repos),
   [git-pushdiff](https://github.com/singhrohit90/git-pushdiff) with VS Code or IntelliJ (for the **diff** button),
-  the GitHub CLI `gh`.
+  the GitHub CLI `gh` (for [releases](#release)).
 
 Platforms: Windows, and WSL added from Windows ([Add WSL](#add-wsl-optional)). `install` and `uninstall` refuse to
 run anywhere else. Where this README says Linux, it means WSL or the tests; the one mention of macOS is a home-folder
@@ -88,7 +87,8 @@ About 10 minutes.
      from an earlier install (a clone you moved, an older Python) is pointed at this clone and Python.
    - writes `/park`, `/close`, `/done`, `/can-close`, `/handoff` and `/sessions` to `commands\`, and the rules
      they follow to `tracker\session-rules.md`. These files end with a `written by claude-tracker` line. A
-     command file of yours with the same name (no such line) is kept as `<name>.bak-<time>`.
+     command or rules file of yours with the same name (no such line), or one from v2, is kept as
+     `<name>.bak-<time>`.
 
    The hook only appends one line to `session-events.jsonl` and exits: no network, no other process.
    With `"profiles"` set ([Profiles](#profiles-optional)), install writes the same into every profile folder.
@@ -161,7 +161,7 @@ Claude Code may ask before the commands edit these files; that is normal. A perm
 | Command | What it does |
 |---|---|
 | `/park` | Marks the session parked, updates its HANDOFF (pending items are never dropped), and prints a card with the next step and the resume command. |
-| `/can-close` | Read-only check of what is still open: HANDOFF items, uncommitted or unpushed work, running background tasks. Each is saved (it survives `/exit`) or not. The first line is the verdict (below); the last line is `Next: <what to type>`. |
+| `/can-close` | Read-only check of what is still open: HANDOFF items, uncommitted or unpushed work, running background tasks, and work or questions from this conversation that no HANDOFF holds. Each is saved (it survives `/exit`) or not. The first line is the verdict (below); the last line is `Next: <what to type>`. |
 | `/close`, `/done` | The same check. If anything is open it stops. Otherwise it renames the session `Done - <name>` and marks it done. `/close anyway` closes regardless. |
 | `/handoff` | Updates this session's HANDOFF file. |
 | `/sessions` | Opens the page. `/sessions text` prints the list in Claude instead. |
@@ -175,7 +175,8 @@ Claude Code may ask before the commands edit these files; that is normal. A perm
 
 **Which HANDOFF a session writes.** `/park` updates the file this session owns and never touches another
 session's file unless you name it: `/park HANDOFF.md` takes that file over. With no file of its own it writes
-`HANDOFF.md`, or `HANDOFF-<name>-<id8>.md` when other HANDOFF files already exist.
+`HANDOFF.md`, or `HANDOFF-<name>-<id8>.md` (`<id8>`: the first 8 characters of the session id) when other HANDOFF
+files already exist.
 
 **Resume a parked session** with the command on its card or on the page, for example
 `cd "C:\work\app"; claude --resume "<session id>"`.
@@ -199,6 +200,11 @@ UTF-8 or has an unknown placeholder, `install` stops and changes nothing.
 
 These files become commands Claude Code runs with the permissions they list, so use only a folder you trust.
 
+**Start from the built-in files:** copy [commands/](commands) and [docs/session-rules.md](docs/session-rules.md) from
+the clone into your folder and edit the copies. A command file is an ordinary Claude Code custom command: a header
+with `description` and `allowed-tools` (the permissions), then the text. `$ARGUMENTS` is what you typed after the
+command, and a line with `` !`...` `` runs that program and puts its output in the text.
+
 **What your files must keep** so that sessions stay tracked:
 
 - `/park`, `/close` and `/done` record with `{{TRACKER}} mark park` or `{{TRACKER}} mark done`: a command in the
@@ -206,10 +212,19 @@ These files become commands Claude Code runs with the permissions they list, so 
 - Line 1 of a HANDOFF is `self.owner_line` exactly as `status` prints it.
 - Next steps and open questions are list items under markdown headings (`##`) that contain `Next steps` and
   `Open questions`. `install` warns when your `session-rules.md` does not mention these.
-- Placeholders filled in at install: `{{TRACKER}}`, `{{RULES}}`, `{{RULES_READ}}`, `{{RESUME}}`.
+- Placeholders filled in at install: `{{TRACKER}}` (how to run `tracker.py`), `{{RULES}}` (path of the installed rules
+  file), `{{RULES_READ}}` (the same path as written in a `Read(...)` permission) and `{{RESUME}}` (the command that
+  resumes this session).
+- Run `tracker.py` as `{{TRACKER}} <args>` with nothing chained before or after, or the permission does not match.
+- The built-in commands ask your `session-rules.md` for **section A** (which HANDOFF to write and how) and **section D**
+  (the outstanding check, whose first line holds `GOOD` or `NOT YET`; `/close` and `/done` act on it). If you replace
+  only the rules file, keep both.
 - Commands you can use: `status`, `mark`, `intents`, `exclude`. `status` prints `self` (`id`, `owner_line`,
   `own_file`), `git`, `handoffs` (`file`, `modified`, `branch_line`, `next_steps`, `open_questions`, `owner`,
-  `owner_name`, and `owner_last_mark` on another session's file), `learn` and `claude_md`.
+  `owner_name`, and `owner_last_mark` on another session's file), `learn` and `claude_md` (facts about `LEARN.md` and
+  `CLAUDE.md`, for your own rules; the built-in ones do not use them). `exclude` takes file names. `mark` prints a line
+  starting with `ERROR` when it fails. `intents` prints one JSON line per session (`session_id`, `intent`, `at`,
+  `name`, `cwd`), or `NO_INTENTS`.
 
 In WSL, `tracker.py` itself is a copy that changes only when you run `wsl-setup`.
 
@@ -268,8 +283,7 @@ python tracker.py uninstall            # remove the hook and the session command
   `**Done**` at the start (not "Done criteria ..." or "Done 2 of 5"), `[x]`, a check mark (✅ ✔ ✓ ☑) at the
   start or end, `(done)` at the end, an item struck out whole (`~~...~~`), the indented lines under such an
   item, and items under a subheading that is just `Done`, `Completed` or `Finished`; "None" and an empty `[ ]`
-  are not counted either. `/can-close` and `/handoff` use the same rule.
-- **Cost** (optional). Each row shows the session's cost and each group heading the total of its shown rows,
+  are not counted either.- **Cost** (optional). Each row shows the session's cost and each group heading the total of its shown rows,
   the same figure as the cost in your Claude Code status line: Claude Code's own estimate at list price (on a
   Pro or Max subscription it is not your bill). It adds up across `--resume`, and a session split by `/clear`
   shows the sum of its parts. It needs the [status-line](https://github.com/singhrohit90/status-line) script
@@ -1593,7 +1607,7 @@ or rename that file to get the list, or keep it there to keep the list out.
 `phone-view.png`). They are left as they are (the repo's history keeps them too) and are no longer updated; new
 backups go to `machines/<id>/`. The restore below covers both.
 
-HANDOFF and LEARN files are not backed up; they live in each project folder (only their next step appears in the
+HANDOFF files (and any `LEARN.md`) are not backed up; they live in each project folder (only their next step appears in the
 phone view).
 
 The restore below uses the default folder `$env:USERPROFILE\.claude`; with `CLAUDE_CONFIG_DIR` set, restore the data
@@ -1651,10 +1665,13 @@ Then `python tracker.py list --all` shows your parked and done sessions again.
 
 ## Update
 
-**From v2 to v3 the built-in commands became basic.** `install` and `wsl-setup` replace the v2 commands with them;
-the old files are kept next to them as `*.bak-*`. If you have your own set, get it ready **first**, then run
-`install --from <folder>` ([Your own commands](#your-own-commands)) and `wsl-setup`. To keep the v2 behaviour, stay
-on v2.1.0.
+**From v2 to v3 the built-in commands became basic.** `install` and `wsl-setup` replace the v2 commands and rules
+file with them; each old file is kept next to the new one as `<name>.bak-<time>`. Your `LEARN.md`, `CLAUDE.md` and
+HANDOFF files are not touched by the install; the basic `/park` keeps a HANDOFF's other sections. If you have your
+own set of commands, get it ready first: after `git pull`, run `python tracker.py install --from <folder>` instead of
+plain `install` below ([Your own commands](#your-own-commands)). Restart open Claude Code sessions, because their old
+command text would read the new rules. To keep the v2 behaviour, stay on v2.1.0 (`git checkout v2.1.0`, then the same
+install steps; it ignores a saved `--from` folder).
 
 With a hub, update the hub machine first, then each sending machine ([How sending works](#how-sending-works), "The hub
 proves itself").
@@ -1772,7 +1789,7 @@ Run the commands from your clone (`cd C:\tools\claude-tracker`), and delete the 
 These are left too, if you want them gone: in each profile folder `tracker.log` and `settings.json.bak-*`; any
 `<name>.bak-<time>` command files; in WSL `session-events.jsonl`, `session-intent.jsonl`, `tracker.log` and
 `settings.json.bak-*` in `~/.claude`; the `HANDOFF*.md` and `LEARN.md` files in your projects (and the `@LEARN.md`
-line in a `CLAUDE.md`); and your private backup repo on its server.
+line in a `CLAUDE.md`, both left from v2 or your own commands); and your private backup repo on its server.
 
 Check: `tracker.py hook` no longer appears in `settings.json`, and a new session says `/park` is unknown.
 
@@ -1819,7 +1836,7 @@ Check: `tracker.py hook` no longer appears in `settings.json`, and a new session
 | `tracker_push.py` | Sends the snapshot to each hub with a token: the only code that connects to a hub, with Join hub's one reachability check |
 | `tracker_hub.py` | The hub side ([Hub mode](#hub-mode)): the hub flag, the pairing code (made and read there), tokens, the stored lists, the answer to each push; opens no connection |
 | `tracker_backup.py` | The backup's git steps for `python tracker.py backup`: the lock, the sync before writing, the commit of only the files it wrote, the push with one rebase and retry (never forced) and the screenshot branch `phone-view-<id>`; talks only to the backup clone's `origin` |
-| `commands/*.md`, `docs/session-rules.md` | Templates for the session commands and their rules (`install` and `wsl-setup` fill in `{{TRACKER}}`, `{{RULES}}`, `{{RESUME}}`) |
+| `commands/*.md`, `docs/session-rules.md` | Templates for the session commands and their rules (`install` and `wsl-setup` fill in `{{TRACKER}}`, `{{RULES}}`, `{{RULES_READ}}`, `{{RESUME}}`) |
 | `docs/diff-provider.md` | What the **diff** button runs and reads: the contract any diff program must meet |
 | `sessions.cmd`, `install-shortcuts.ps1` | Start the server; create the sign-in and Start-menu shortcuts |
 | `install-backup-task.ps1` | Create the daily backup task |
@@ -1858,7 +1875,7 @@ opening a browser.
   `python tracker.py install` fixes it.
 - **`/park` or `/can-close` is unknown, or asks to run `tracker.py status|mark|intents|exclude`:** run
   `python tracker.py install` again from the clone, then start a new session (open sessions keep the old
-  command text). A prompt to edit HANDOFF.md, LEARN.md or CLAUDE.md is normal.
+  command text). A prompt to edit a HANDOFF file is normal.
 - **`install` says the clone path has a space:** move the clone to a path without spaces and run it there.
 - **`wsl-setup` says `Not found`:** see [Add WSL](#add-wsl-optional), step 2.
 - **`backup failed: ...` in `tracker.log` or red on the page:** the text after it says what to fix.
@@ -1966,7 +1983,7 @@ opening a browser.
     is never forced (only this machine's `phone-view-<id>` is force-pushed); it stages only the files it wrote and
     never writes a token, a join code or `tracker-hub.json`; its tests use local bare repos in temp folders only;
   - the session commands pre-approve only `tracker.py status`, `mark`, `intents`, `exclude` (`list`, `open`
-    for `/sessions`), plus `git status`, `git log` and `gh pr list` for the check, and reading
+    for `/sessions`), plus `git status` and `git log` for the check, and reading
     `session-rules.md`; `install`, `backup` and the
     rest of tracker.py still ask.
 
