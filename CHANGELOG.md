@@ -10,6 +10,8 @@ Tested on Windows 11; test suite also run in WSL (Ubuntu 24.04).
 - New: `install --from <folder>` replaces the built-in commands and rules with your own, file by file, for every
   profile and WSL (README "Your own commands"). `selftest` says when the installed files differ from that folder.
 - New: a v2 command file is kept as `*.bak-*` when v3 replaces it.
+- New: `install` refuses a source folder it writes to or one with a mistyped placeholder, and warns about a command
+  file that records nothing or names a fixed `tracker.py` path.
 
 ## v2.1.0 (2026-12-27)
 

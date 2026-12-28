@@ -2606,9 +2606,20 @@ PLACEHOLDERS = ("{{TRACKER}}", "{{RULES}}", "{{RULES_READ}}", "{{RESUME}}")
 # What a replacement session-rules.md must mention so the page and the counts keep working (README, "Your own
 # commands"): the Owner line finds a session's HANDOFF, the two words find its sections.
 RULES_WORDS = (("owner_line", "Owner:"), ("next step",), ("open question",))
-# What is taken for a (mistyped) placeholder: {{word}}, or an upper-case name with spaces, hyphens or digits. Other
-# double braces are the command's own text ({{.Names}}, {{ name }}, ${{ github.ref }}).
-LIKE_PLACEHOLDER = re.compile(r"(?<!\$)\{\{(?:[A-Za-z_]+|\s*[A-Z][A-Z0-9_-]*\s*)\}\}")
+BRACES = re.compile(r"(?<!\$)\{\{([^{}\n]*)\}\}")   # not ${{ ... }}, a CI expression
+
+
+def unknown_placeholders(text):
+    """The double-brace texts in a command file that are taken for a mistyped placeholder: any {{word}}, and a known
+    name written differently ({{ tracker }}, {{Rules-Read}}, {{TRACKER2}}). Others are the command's own text."""
+    names = {p.strip("{}") for p in PLACEHOLDERS}
+    out = set()
+    for m in BRACES.finditer(text):
+        inner = m.group(1)
+        near = re.sub(r"[\s-]+", "_", inner.strip().upper()).rstrip("0123456789")
+        if m.group(0) not in PLACEHOLDERS and (re.fullmatch(r"[A-Za-z_]+", inner) or near in names):
+            out.add(m.group(0))
+    return sorted(out)
 
 
 def read_rule(p):
@@ -2676,7 +2687,7 @@ def load_templates(folder=""):
             return {}, [], f"cannot read {file}: {e} (save it as UTF-8)"
         if not text.strip() or "\0" in text:
             return {}, [], f"{file} is empty or not a text file"
-        unknown = sorted(set(LIKE_PLACEHOLDER.findall(text)) - set(PLACEHOLDERS))
+        unknown = unknown_placeholders(text)
         if unknown:
             return {}, [], f"{file} has a placeholder the tracker does not know: {', '.join(unknown)}"
         texts[name] = "\n".join(x for x in text.split("\n") if x not in (MARK, MARK_V2))
@@ -2687,8 +2698,8 @@ def load_templates(folder=""):
     return texts, own, ""
 
 
-# python (or its -I -S) running a tracker.py by path: not prose that only names a file
-FIXED_PATH = re.compile(r"(?:python[\w.]*|\s-S)[\"']?\s+[\"']?[^\s\"']*[\\/]tracker\.py")
+# python or py (with any flags) running a tracker.py by path, quoted or not: not prose that only names a file
+FIXED_PATH = re.compile(r"\bpy(?:thon[\w.]*)?(?:\.exe)?[\"']?(?:\s+-[\w.]+)*\s+(?:\"[^\"\n]*|'[^'\n]*|\S*)[\\/]tracker\.py")
 MARK_CALLS = {"park.md": "park", "close.md": "done", "done.md": "done"}
 
 
@@ -2714,7 +2725,11 @@ def source_is_target(folder, more_homes=()):
     """A problem when folder is one of the folders install or wsl-setup write to: the files there would be
     overwritten with the filled-in text, and uninstall would delete them."""
     def norm(p):   # through junctions and links; \\wsl$ is the same share as \\wsl.localhost
-        return os.path.normcase(os.path.realpath(p)).replace("\\\\wsl$\\", "\\\\wsl.localhost\\")
+        try:
+            p = os.path.realpath(p)
+        except OSError:
+            p = os.path.abspath(p)
+        return os.path.normcase(p).replace("\\\\wsl$\\", "\\\\wsl.localhost\\")
     homes = [s["dir"] for s in _setup_folders()[0]] + list(more_homes)
     wsl = wsl_config()
     if wsl:
@@ -5446,8 +5461,8 @@ def cmd_selftest():
               "python tracker.py machine creates it")
     elif info is None:
         check(False, "", f"machine file {mp} is unreadable ({why}): fix it, or delete it and run "
-              "python tracker.py machine (this machine then gets a new id; if you use your own commands, run "
-              "install --from <folder> again)")
+              "python tracker.py machine (this machine then gets a new id and loses its label, hubs and profiles; if "
+              "you use your own commands, run install --from <folder> again)")
     else:
         label, zone = info.get("label"), info.get("timezone")
         check(valid_label(label) and valid_timezone(zone), f'machine "{label}", time zone {zone}',

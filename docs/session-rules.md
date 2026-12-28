@@ -6,7 +6,8 @@ section letters are what the commands ask for.
 Read by those commands (`~/.claude/commands/*.md`, written by `tracker.py install` or `wsl-setup`). Run
 tracker.py with the Bash tool exactly as `{{TRACKER}} <args>` (no `cd` or other commands chained in the same
 call), so the commands' pre-approved permission matches. `{{TRACKER}} status` prints the facts used below
-(git and the HANDOFF files with their pending counts) for the current folder's repo root.
+(git and the HANDOFF files with their pending counts) for the current folder's repo root. Run `git status` and
+`git log` the same plain way (no `-C`), and read files with the Read tool, so nothing asks for permission.
 
 ## A. Handoff (used by /park and /handoff)
 
@@ -53,7 +54,7 @@ Then one line per item, unsaved ones first. The last line is `Next: <exact comma
 - all saved and already parked: "Safe to exit", `Next: /exit`;
 - all saved, not parked: "Park to save the session", `Next: /park, then /exit`;
 - something unsaved: the red line, `Next: /park, then /exit`. `/park` cannot save a running background task: with
-  one running, say to wait for it or stop it first.
+  one running, the line is `Next: wait for the task or stop it, then /park and /exit`.
 
 ## E. HANDOFF structure
 

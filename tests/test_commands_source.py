@@ -205,6 +205,25 @@ class WslSource(Base):
         self.assertFalse(os.path.exists(os.path.join(wh, "tracker", "tracker.py")))
 
 
+class WslSelftest(Base):
+    def test_a_replacement_without_a_tracker_path_passes_the_fallback_check(self):
+        """Inside WSL no folder is saved: selftest must accept what wsl-setup wrote from your own set."""
+        repo = os.path.dirname(os.path.abspath(tracker.__file__))
+        texts, _, _ = tracker.load_templates()
+        texts["can-close.md"] = "look around and report"
+        for path, text in tracker.command_files(texts, self.home, f"python3 {repo}/tracker.py", "/r.md", "c",
+                                                 tracker.COMMANDS).items():
+            write(path, text)
+        out = io.StringIO()
+        with unittest.mock.patch("sys.stdout", out):
+            tracker.cmd_selftest()
+        self.assertIn("OK    session commands installed", out.getvalue())
+
+    def test_a_path_that_cannot_be_resolved_does_not_stop_the_source_check(self):
+        with unittest.mock.patch.object(tracker.os.path, "realpath", side_effect=OSError("no")):
+            self.assertEqual(tracker.source_is_target(self.own), "")
+
+
 class WslTargetIsNoSource(Base):
     def test_wsl_setup_refuses_its_own_commands_folder(self):
         wh = os.path.join(self.tmp.name, "root", "home", "u", ".claude")
@@ -268,6 +287,24 @@ class TwoProfilesAndWsl(Base):
             for line in ("FAIL  profile personal: installed commands differ",
                          "FAIL  profile work: installed commands differ", "FAIL  WSL commands differ"):
                 self.assertIn(line, out)
+
+
+class Patterns(unittest.TestCase):
+    def test_mistyped_placeholders_and_the_commands_own_braces(self):
+        for bad in ("{{TRAKCER}}", "{{rules-read}}", "{{Rules-Read}}", "{{ tracker }}", "{{tracker2}}",
+                    "{{RULES READ}}", "{{ TRACKER }}"):
+            self.assertEqual(tracker.unknown_placeholders(f"a {bad} b"), [bad], bad)
+        for own in ("{{TRACKER}}", "{{.Names}}", "{{ name }}", "${{ github.ref }}", "{{ .Ports }}"):
+            self.assertEqual(tracker.unknown_placeholders(f"a {own} b"), [], own)
+
+    def test_a_fixed_path_is_seen_however_it_is_run(self):
+        for run in ("python C:/old/tracker.py", "py C:/old/tracker.py", "py -3 C:/old/tracker.py",
+                    "python -I C:/old/tracker.py", "python3 -u /home/u/tracker.py", "python \"C:/a b/tracker.py",
+                    "python C:/Users/O'Brien/claude-tracker/tracker.py", "/usr/bin/python3 -I -S /home/u/tracker.py",
+                    '"C:/Program Files/Python/python.exe" -I -S C:/x/tracker.py'):
+            self.assertTrue(tracker.FIXED_PATH.search(run), run)
+        for prose in ("see src/tracker.py", "copy old/tracker.py here", "python tracker.py install"):
+            self.assertFalse(tracker.FIXED_PATH.search(prose), prose)
 
 
 class Contract(Base):
