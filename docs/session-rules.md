@@ -17,8 +17,8 @@ call), so the commands' pre-approved permission matches. `{{TRACKER}} status` pr
    a. the file the command arguments name (if its owner is `other`, say "taken over from <owner_name>");
    b. this session's own file (owner `self`; the newest if several);
    c. `HANDOFF.md` if there is no HANDOFF file, else `self.own_file`.
-3. Never change or delete any other HANDOFF file. If writing is refused, or the file now has another session's
-   Owner line (two sessions parked at once), leave it and write `self.own_file`.
+3. Never change or delete any other HANDOFF file. If writing is refused, or the file's Owner line changed since you
+   ran `status` (two sessions parked at once), leave it and write `self.own_file`.
 4. Read the file first. Line 1 is `self.owner_line` exactly as `status` printed it, then the date and branch,
    then the structure in section E. Every next step and open question already there stays, or moves under
    `## Done` with how it was checked. Any other section of the file that section E has no heading for stays, unchanged,
@@ -52,7 +52,8 @@ Then one line per item, unsaved ones first. The last line is `Next: <exact comma
 - nothing to count: `GOOD TO CLOSE`, `Next: /close`;
 - all saved and already parked: "Safe to exit", `Next: /exit`;
 - all saved, not parked: "Park to save the session", `Next: /park, then /exit`;
-- something unsaved: the red line, `Next: /park, then /exit`.
+- something unsaved: the red line, `Next: /park, then /exit`. `/park` cannot save a running background task: with
+  one running, say to wait for it or stop it first.
 
 ## E. HANDOFF structure
 

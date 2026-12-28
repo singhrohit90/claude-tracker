@@ -2606,6 +2606,9 @@ PLACEHOLDERS = ("{{TRACKER}}", "{{RULES}}", "{{RULES_READ}}", "{{RESUME}}")
 # What a replacement session-rules.md must mention so the page and the counts keep working (README, "Your own
 # commands"): the Owner line finds a session's HANDOFF, the two words find its sections.
 RULES_WORDS = (("owner_line", "Owner:"), ("next step",), ("open question",))
+# What is taken for a (mistyped) placeholder: {{word}}, or an upper-case name with spaces, hyphens or digits. Other
+# double braces are the command's own text ({{.Names}}, {{ name }}, ${{ github.ref }}).
+LIKE_PLACEHOLDER = re.compile(r"(?<!\$)\{\{(?:[A-Za-z_]+|\s*[A-Z][A-Z0-9_-]*\s*)\}\}")
 
 
 def read_rule(p):
@@ -2657,7 +2660,8 @@ def load_templates(folder=""):
     texts, own = {}, []
     if folder:
         try:
-            present = {n.lower(): n for n in os.listdir(folder)}   # Park.md is park.md, on Windows and elsewhere
+            # Park.md is park.md; with both, the lower-case one wins (sorted last)
+            present = {n.lower(): n for n in sorted(os.listdir(folder), key=lambda n: n == n.lower())}
         except OSError as e:
             return {}, [], f"cannot read the source folder {folder}: {e}"
     for name in COMMANDS + (RULES_FILE,):
@@ -2672,8 +2676,7 @@ def load_templates(folder=""):
             return {}, [], f"cannot read {file}: {e} (save it as UTF-8)"
         if not text.strip() or "\0" in text:
             return {}, [], f"{file} is empty or not a text file"
-        # anything in double braces, except ${{ ... }} (a CI expression quoted in a command)
-        unknown = sorted(set(re.findall(r"(?<!\$)\{\{[^{}\n]*\}\}", text)) - set(PLACEHOLDERS))
+        unknown = sorted(set(LIKE_PLACEHOLDER.findall(text)) - set(PLACEHOLDERS))
         if unknown:
             return {}, [], f"{file} has a placeholder the tracker does not know: {', '.join(unknown)}"
         texts[name] = "\n".join(x for x in text.split("\n") if x not in (MARK, MARK_V2))
@@ -2684,7 +2687,8 @@ def load_templates(folder=""):
     return texts, own, ""
 
 
-FIXED_PATH = re.compile(r"[\\/]tracker\.py")   # a path to tracker.py (the MARK line has none)
+# python (or its -I -S) running a tracker.py by path: not prose that only names a file
+FIXED_PATH = re.compile(r"(?:python[\w.]*|\s-S)[\"']?\s+[\"']?[^\s\"']*[\\/]tracker\.py")
 MARK_CALLS = {"park.md": "park", "close.md": "done", "done.md": "done"}
 
 
@@ -2706,12 +2710,12 @@ def rules_warnings(texts, own):
     return out
 
 
-def source_is_target(folder):
+def source_is_target(folder, more_homes=()):
     """A problem when folder is one of the folders install or wsl-setup write to: the files there would be
     overwritten with the filled-in text, and uninstall would delete them."""
-    def norm(p):
-        return os.path.normcase(os.path.abspath(p))
-    homes = [s["dir"] for s in _setup_folders()[0]]
+    def norm(p):   # through junctions and links; \\wsl$ is the same share as \\wsl.localhost
+        return os.path.normcase(os.path.realpath(p)).replace("\\\\wsl$\\", "\\\\wsl.localhost\\")
+    homes = [s["dir"] for s in _setup_folders()[0]] + list(more_homes)
     wsl = wsl_config()
     if wsl:
         homes.append(wsl["home"])
@@ -2778,8 +2782,8 @@ V2_NOTE = ("These were the v2 commands. v3 ships basic ones; the old files are k
            "this machine's paths: do not use them as your own set). To use your own set, run install again with "
            '--from <folder> (README, "Your own commands").')
 # A machine file that cannot be read may hold the saved source folder: say how to get it back.
-SOURCE_CURE = ("Fix that file, or delete it and run python tracker.py install again, with --from <folder> if you use "
-               "your own commands")
+SOURCE_CURE = ("Fix that file (deleting it loses this machine's id, label, hubs and profiles), then run this again; if "
+               "you use your own commands, run python tracker.py install again with --from <folder>")
 
 
 def wsl_render_args(home_w, distro, user):
@@ -3172,7 +3176,9 @@ def cmd_wsl_setup(args):
     if why:
         why = f"{why}. {SOURCE_CURE}"
     else:
-        texts, own, why = load_templates(from_dir)
+        why = source_is_target(from_dir, [home_w]) if from_dir else ""
+        if not why:
+            texts, own, why = load_templates(from_dir)
     if why:
         print(f"{why}\nNothing installed or changed.")
         return 1

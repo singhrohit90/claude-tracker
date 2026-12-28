@@ -133,7 +133,8 @@ class InstallFrom(Base):
         for bad in ("{{ TRACKER }}", "{{RULES-READ}}", "{{TRACKER2}}"):
             write(os.path.join(self.own, "park.md"), bad)
             self.assertIn("does not know", self.install("--from", self.own, code=1), bad)
-        write(os.path.join(self.own, "park.md"), "{{TRACKER}} mark park ${{ github.ref }}")
+        write(os.path.join(self.own, "park.md"),
+              "{{TRACKER}} mark park ${{ github.ref }} --format '{{.Names}}' {{ name }} see src/tracker.py")
         self.assertNotIn("WARNING", self.install("--from", self.own))
 
     def test_a_file_that_records_nothing_or_names_a_fixed_path_is_warned_about(self):
@@ -202,6 +203,20 @@ class WslSource(Base):
             write(os.path.join(self.own, "park.md"), "")
             self.assertEqual(tracker.cmd_wsl_setup(["D", "u"]), 1)
         self.assertFalse(os.path.exists(os.path.join(wh, "tracker", "tracker.py")))
+
+
+class WslTargetIsNoSource(Base):
+    def test_wsl_setup_refuses_its_own_commands_folder(self):
+        wh = os.path.join(self.tmp.name, "root", "home", "u", ".claude")
+        write(os.path.join(wh, "commands", "park.md"), "my own park")
+        tracker.ensure_machine()
+        self.assertEqual(tracker._save_command_source(os.path.join(wh, "commands")), "")
+        out = io.StringIO()
+        with unittest.mock.patch.dict(os.environ, {"TRACKER_WSL_ROOT": os.path.join(self.tmp.name, "root")}), \
+                unittest.mock.patch("sys.stdout", out):
+            self.assertEqual(tracker.cmd_wsl_setup(["D", "u"]), 1)
+        self.assertIn("is where the commands are installed", out.getvalue())
+        self.assertEqual(read(os.path.join(wh, "commands", "park.md")), "my own park")
 
 
 class SavedFolderStays(Base):
