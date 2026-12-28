@@ -1,7 +1,7 @@
 """Local Claude Code session tracker (README.md).
 
 Commands:
-  python tracker.py install [--profile <label>]   set this Windows machine up: hooks and the session commands
+  python tracker.py install [--profile <label>] [--from <folder>|off]   set this Windows machine up: hooks and the session commands
                                     (also into every profile folder in "profiles", or only the one named)
   python tracker.py uninstall       remove the hook and the session commands again
   python tracker.py                 list running, parked and not-parked sessions
@@ -2597,7 +2597,15 @@ def _repo():
     return os.path.dirname(os.path.abspath(__file__))
 
 
-MARK = "<!-- written by claude-tracker (tracker.py install / wsl-setup); edit the template in its repo -->"
+MARK = "<!-- written by claude-tracker 3 (tracker.py install / wsl-setup); edit the template, not this file -->"
+# What v2 wrote. A file that ends with it is kept as a .bak before v3 replaces it; uninstall removes it too.
+MARK_V2 = "<!-- written by claude-tracker (tracker.py install / wsl-setup); edit the template in its repo -->"
+RULES_FILE = "session-rules.md"
+SOURCE_KEY = "commands_from"   # tracker-machine.json: a folder whose files replace the built-in commands and rules
+PLACEHOLDERS = ("{{TRACKER}}", "{{RULES}}", "{{RULES_READ}}", "{{RESUME}}")
+# What a replacement session-rules.md must mention so the page and the counts keep working (README, "Your own
+# commands"): the Owner line finds a session's HANDOFF, the two words find its sections.
+RULES_WORDS = (("owner_line", "Owner:"), ("next step",), ("open question",))
 
 
 def read_rule(p):
@@ -2628,9 +2636,65 @@ def _template(*parts):
         return f.read().replace("\r\n", "\n")
 
 
+def command_source():
+    """(folder, problem): the replacement folder saved in tracker-machine.json, "" when none is set. A machine
+    file that cannot be read is a problem: falling back to the built-in files would replace the user's own."""
+    info, why = read_machine()
+    if why:
+        return "", why
+    value = info.get(SOURCE_KEY) if info else None
+    if value is None or value == "":
+        return "", ""
+    if not isinstance(value, str):
+        return "", f'"{SOURCE_KEY}" in {MACHINE_FILE} is not a folder path'
+    return value, ""
+
+
+def load_templates(folder=""):
+    """({name: text}, names taken from folder, problem) for every command and the rules. A file of that name in
+    folder replaces the built-in one; the rest stay built in. A folder that cannot be used is a problem, never a
+    silent fall back to the built-in files."""
+    texts, own = {}, []
+    if folder:
+        try:
+            present = set(os.listdir(folder))
+        except OSError as e:
+            return {}, [], f"cannot read the source folder {folder}: {e}"
+    for name in COMMANDS + (RULES_FILE,):
+        if not folder or name not in present:
+            texts[name] = _template("docs" if name == RULES_FILE else "commands", name)
+            continue
+        file = os.path.join(folder, name)
+        try:
+            with open(file, encoding="utf-8-sig") as f:
+                text = f.read().replace("\r\n", "\n")
+        except (OSError, UnicodeError) as e:
+            return {}, [], f"cannot read {file}: {e} (save it as UTF-8)"
+        if not text.strip() or "\0" in text:
+            return {}, [], f"{file} is empty or not a text file"
+        unknown = sorted(set(re.findall(r"\{\{[A-Za-z_]+\}\}", text)) - set(PLACEHOLDERS))
+        if unknown:
+            return {}, [], f"{file} has a placeholder the tracker does not know: {', '.join(unknown)}"
+        texts[name] = "\n".join(x for x in text.split("\n") if x not in (MARK, MARK_V2))
+        own.append(name)
+    if folder and not own:
+        return {}, [], (f"the source folder {folder} has none of: {', '.join(COMMANDS + (RULES_FILE,))}. "
+                        "Is it the right folder?")
+    return texts, own, ""
+
+
+def rules_warnings(texts, own):
+    """What a replacement session-rules.md does not mention (RULES_WORDS)."""
+    if RULES_FILE not in own:
+        return []
+    low = texts[RULES_FILE].lower()
+    return [f'WARNING: your {RULES_FILE} does not mention "{words[0]}"; the page may show no next step or count '
+            '(README, "Your own commands")' for words in RULES_WORDS if not any(w.lower() in low for w in words)]
+
+
 def write_owned(files):
-    """Write {path: text}. A file that differs and was not written by an install before (no MARK line) is
-    kept as <name>.bak-<time> first. Returns the file names written."""
+    """Write {path: text}. A file that differs and was not written by this major version's install (no MARK
+    line: the user's own, or a v2 one) is kept as <name>.bak-<time> first. Returns the file names written."""
     written = []
     for dst, text in files.items():
         old = _read_lines(dst)
@@ -2646,13 +2710,50 @@ def write_owned(files):
     return written
 
 
-def install_commands(home_dir, run, rules_path, resume, names):
-    """The session commands and the rules they read, filled in for one machine (Windows or a WSL user)."""
-    files = {os.path.join(home_dir, "tracker", "session-rules.md"):
-             render(_template("docs", "session-rules.md"), run, rules_path, resume)}
+def command_files(texts, home_dir, run, rules_path, resume, names):
+    """{path: text} of the session commands and the rules, filled in for one Claude folder."""
+    files = {os.path.join(home_dir, "tracker", RULES_FILE): render(texts[RULES_FILE], run, rules_path, resume)}
     for n in names:
-        files[os.path.join(home_dir, "commands", n)] = render(_template("commands", n), run, rules_path, resume)
-    return write_owned(files)
+        files[os.path.join(home_dir, "commands", n)] = render(texts[n], run, rules_path, resume)
+    return files
+
+
+def install_commands(texts, home_dir, run, rules_path, resume, names):
+    """The session commands and the rules they read, filled in for one machine (Windows or a WSL user)."""
+    return write_owned(command_files(texts, home_dir, run, rules_path, resume, names))
+
+
+def differing(files):
+    """The names of the files that are not installed as given."""
+    out = []
+    for dst, text in files.items():
+        old = _read_lines(dst)
+        if old is None or "\n".join(old) != text.rstrip("\n"):
+            out.append(os.path.basename(dst))
+    return out
+
+
+def source_lines(folder, own, names):
+    """What install says about where each file came from."""
+    if not folder:
+        return []
+    return [f"  {n}: {'from ' + folder if n in own else 'built in'}" for n in names + (RULES_FILE,)]
+
+
+def has_v2_files(home_dir, names):
+    files = [os.path.join(home_dir, "commands", n) for n in names] + [os.path.join(home_dir, "tracker", RULES_FILE)]
+    return any(MARK_V2 in (_read_lines(f) or []) for f in files)
+
+
+V2_NOTE = ("These were the v2 commands. v3 ships basic ones; the old files are kept next to them as *.bak-*. To use "
+           'your own set, run install again with --from <folder> (README, "Your own commands").')
+
+
+def wsl_render_args(home_w, distro, user):
+    """(home, run, rules path, resume) of the commands inside WSL."""
+    return (home_w, f"/usr/bin/python3 -I -S /home/{user}/.claude/tracker/tracker.py",
+            f"/home/{user}/.claude/tracker/{RULES_FILE}",
+            f'wsl -d {distro} -u {user} --cd "<folder>" -- bash -lic "claude --resume <session id>"   (PowerShell)')
 
 
 def add_hooks(settings, cmd):
@@ -2732,15 +2833,38 @@ def _hook_command(repo):
     return f"{q(py)} -I -S {repo}/tracker.py hook"
 
 
+def _save_command_source(folder):
+    """Save (or with "" forget) the replacement folder in tracker-machine.json. Returns "" or the problem."""
+    info = ensure_machine()
+    if info is None:
+        return f"Cannot read or create {machine_path()}: run python tracker.py selftest"
+    new = dict(info)
+    if folder:
+        new[SOURCE_KEY] = folder
+    else:
+        new.pop(SOURCE_KEY, None)
+    if new == info:
+        return ""
+    err = _write_machine(new)
+    return f"Cannot write {machine_path()}: {err}" if err else ""
+
+
 def cmd_install(args):
-    """install [--profile <label>]: set this Windows machine up: the start/end hook in settings.json and the session
-    commands (/park, /close, /done, /can-close, /handoff, /sessions) in commands/, filled in with this clone's path,
-    in ~/.claude, or in every profile folder of "profiles" (or the one named). Also creates tracker-machine.json and
-    moves "hubs" and "profiles" from tracker-config.json into it once (migrate_connections; a move problem is printed
-    and keeps the exit code). Run it again after moving the clone or pulling a new version."""
-    if not (args == [] or (len(args) == 2 and args[0] == "--profile" and args[1].strip())):
-        print("usage: python tracker.py install [--profile <label>]")
-        return 2
+    """install [--profile <label>] [--from <folder>|off]: set this Windows machine up: the start/end hook in
+    settings.json and the session commands (/park, /close, /done, /can-close, /handoff, /sessions) in commands/,
+    filled in with this clone's path, in ~/.claude, or in every profile folder of "profiles" (or the one named). Also
+    creates tracker-machine.json and moves "hubs" and "profiles" from tracker-config.json into it once
+    (migrate_connections; a move problem is printed and keeps the exit code). --from saves a folder whose files
+    replace the built-in commands and rules, for this and later runs and wsl-setup; --from off forgets it. Run it
+    again after moving the clone, pulling a new version or changing that folder."""
+    opts, i = {}, 0
+    while i < len(args):
+        flag = args[i]
+        if flag not in ("--profile", "--from") or flag in opts or i + 1 >= len(args) or not args[i + 1].strip():
+            print("usage: python tracker.py install [--profile <label>] [--from <folder>|off]")
+            return 2
+        opts[flag] = args[i + 1]
+        i += 2
     if os.name != "nt":
         print("install sets up Windows. For WSL run, in Windows PowerShell: python tracker.py wsl-setup <distro> <user>")
         return 1
@@ -2749,10 +2873,22 @@ def cmd_install(args):
         print(f"The clone is in a folder with a space ({repo}). Clone it to a path without spaces, "
               "for example C:/tools/claude-tracker, and run install from there.")
         return 1
-    folders, problems, refusal = _setup_folders(args[1] if args else None)
+    folders, problems, refusal = _setup_folders(opts.get("--profile"))
     if refusal:
         print(refusal)
         return 2
+    given = opts.get("--from")
+    if given is None:
+        from_dir, why = command_source()
+    else:
+        from_dir, why = "" if given == "off" else os.path.abspath(given), ""
+    if not why:
+        texts, own, why = load_templates(from_dir)
+    if not why and given is not None:
+        why = _save_command_source(from_dir)
+    if why:
+        print(f"{why}\nNothing installed or changed.")
+        return 1
     failed = bool(problems)
     source = _profiles_source()
     for p in problems:
@@ -2775,13 +2911,18 @@ def cmd_install(args):
         os.makedirs(os.path.join(cd, COST_DIR), exist_ok=True)  # the status line saves session costs here if it exists
         rules = os.path.join(cd, "tracker", "session-rules.md").replace("\\", "/")
         resume = profile_prefix(cd) + RESUME_WIN if with_profiles else RESUME_WIN
-        written = install_commands(cd, f"python {repo}/tracker.py", rules, resume, COMMANDS)
+        was_v2 = not from_dir and has_v2_files(cd, COMMANDS)
+        written = install_commands(texts, cd, f"python {repo}/tracker.py", rules, resume, COMMANDS)
+        if was_v2:
+            print(pre + V2_NOTE)
         print(pre + (f"Wrote {', '.join(written)} to {os.path.join(cd, 'commands')} and {os.path.join(cd, 'tracker')}. "
                      if written else "Session commands already up to date. ")
               + (f"Set the hook for {', '.join(added)} in {settings} (backup next to it). " if added
                  else "The hook was already there. ")
               + ("" if with_profiles else
                  "New Claude Code sessions are tracked from now on; restart open ones to include them."))
+    for line in source_lines(from_dir, own, COMMANDS) + rules_warnings(texts, own):
+        print(line)
     info = ensure_machine()
     if info is None:
         print(f"Cannot read {machine_path()}: run python tracker.py selftest")
@@ -2894,7 +3035,7 @@ def cmd_uninstall(args):
         cmds = [os.path.join(cd, "commands", n) for n in COMMANDS]
         for f in cmds + [os.path.join(cd, "tracker", "session-rules.md")]:
             lines = _read_lines(f)
-            if lines is not None and MARK in lines:
+            if lines is not None and (MARK in lines or MARK_V2 in lines):
                 os.remove(f)
                 gone += f in cmds
         try:
@@ -2989,7 +3130,13 @@ def cmd_wsl_setup(args):
         print(f"Not found: {home_w}. Start that WSL user once (wsl -d {distro} -u {user}) and run Claude Code there.")
         return 1
     settings = os.path.join(home_w, "settings.json")
-    run = f"/usr/bin/python3 -I -S /home/{user}/.claude/tracker/tracker.py"
+    _, run, rules, resume = wsl_render_args(home_w, distro, user)
+    from_dir, why = command_source()
+    if not why:
+        texts, own, why = load_templates(from_dir)
+    if why:
+        print(f"{why}\nNothing installed or changed.")
+        return 1
     try:  # copy first, so the hook never points at a file that is not there
         os.makedirs(os.path.join(home_w, "tracker"), exist_ok=True)
         shutil.copyfile(os.path.abspath(__file__), os.path.join(home_w, "tracker", "tracker.py"))
@@ -3003,8 +3150,10 @@ def cmd_wsl_setup(args):
     with open(shared_path("tracker-wsl.json"), "w", encoding="utf-8") as f:
         json.dump(cfg, f)
     cost_note = wsl_cost_dir(distro, user, home_w)
-    resume = f'wsl -d {distro} -u {user} --cd "<folder>" -- bash -lic "claude --resume <session id>"   (PowerShell)'
-    commands = install_commands(home_w, run, f"/home/{user}/.claude/tracker/session-rules.md", resume, WSL_COMMANDS)
+    was_v2 = not from_dir and has_v2_files(home_w, WSL_COMMANDS)
+    commands = install_commands(texts, home_w, run, rules, resume, WSL_COMMANDS)
+    for line in ([V2_NOTE] if was_v2 else []) + source_lines(from_dir, own, WSL_COMMANDS) + rules_warnings(texts, own):
+        print(line)
     print(f"Copied tracker.py to {home_w}\\tracker\\. "
           + (f"Wrote {', '.join(commands)} (/park, /close, /done, /can-close, /handoff for WSL). " if commands
              else "WSL session commands already up to date. ")
@@ -5179,6 +5328,14 @@ def cmd_selftest():
             check(has, f"{prefix}{ev} hook installed for this clone",
                   f"{prefix}{ev} hook missing, pointing elsewhere, or its python is gone: {hint}")
         names = COMMANDS if os.name == "nt" else WSL_COMMANDS
+        if from_dir:   # a replacement need not mention tracker.py: compare with what install would write now
+            rules = os.path.join(folder, "tracker", RULES_FILE).replace("\\", "/")
+            resume = profile_prefix(folder) + RESUME_WIN if prefix else RESUME_WIN
+            old = differing(command_files(texts, folder, f"python {_repo()}/tracker.py".replace("\\", "/"),
+                                          rules, resume, names))
+            check(not old, f"{prefix}session commands match {from_dir}",
+                  f"{prefix}installed commands differ from {from_dir} ({', '.join(old)}): {hint}")
+            return
         stale = [n for n in names if os.path.normcase(mine)
                  not in os.path.normcase("\n".join(_read_lines(os.path.join(folder, "commands", n)) or []))]
         check(not stale and os.path.isfile(os.path.join(folder, "tracker", "session-rules.md")),
@@ -5186,6 +5343,17 @@ def cmd_selftest():
               f"{prefix}session commands missing or pointing elsewhere ({', '.join(stale) or 'session-rules.md'}): "
               + hint)
 
+    from_dir, why = command_source()
+    texts = {}
+    if from_dir and not why:
+        texts, own, why = load_templates(from_dir)
+    if why:   # the machine file's own problem is reported below; here only the source folder's
+        if from_dir:
+            check(False, "", why)
+        from_dir = ""
+    elif from_dir:
+        for line in rules_warnings(texts, own):
+            print(line)
     folders, problems, _ = _setup_folders()
     source = _profiles_source() if problems else ""
     for p in problems:
@@ -5204,6 +5372,13 @@ def cmd_selftest():
             in_n, bad_in = read_jsonl(os.path.join(d, "session-intent.jsonl"))
             print(f"INFO  {pre}{d}, {len(ev_n)} event lines, {len(in_n)} intent lines, {bad_ev + bad_in} unreadable")
             setup_checks(d, pre, f'run python tracker.py install --profile "{s["label"]}"')
+    wsl = wsl_config() if os.name == "nt" and from_dir else None
+    if wsl and os.path.isdir(wsl["home"]):   # WSL gets the folder's files only through wsl-setup, run on Windows
+        old = differing(command_files(texts, *wsl_render_args(wsl["home"], wsl["distro"], wsl["user"]),
+                                      WSL_COMMANDS))
+        check(not old, f"WSL session commands match {from_dir}",
+              f"WSL commands differ from {from_dir} ({', '.join(old)}): run python tracker.py wsl-setup "
+              f"{wsl['distro']} {wsl['user']}")
     for v in ("CLAUDE_CODE_SESSION_ID", "CLAUDE_PID"):
         if v in os.environ:
             print(f"OK    {v} is set")

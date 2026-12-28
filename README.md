@@ -145,27 +145,25 @@ finished:         /close -> /exit        (/close anyway closes with items still 
 see sessions:     /sessions  (opens the page; /sessions text prints the list here)
 ```
 
+The built-in commands are basic: they record the session and keep a short HANDOFF. For a richer set, or your own
+way of working, replace them ([Your own commands](#your-own-commands)).
+
 Files these commands write in your project's folder (the git repo root, or the current folder outside git):
 
-- **HANDOFF.md**: what a new session needs to continue the work: goal, current state, decisions, dead ends,
-  next steps, open questions. Line 1 says which session owns it: `Owner: <session id> (<session name>)`.
-  The next session (or you, days later) reads it first.
-- **LEARN.md**: a journal of problems met and lessons learned, one entry per real issue.
-- **CLAUDE.md**: `/park` adds the line `@LEARN.md` (so Claude reads your lessons) only when CLAUDE.md is not
-  committed in that repo, and proposes repo rules for it, written only with your yes.
+- **HANDOFF.md**: what a new session needs to continue the work, under the headings Goal, Current state, Next steps,
+  Open questions and Done. Line 1 says which session owns it: `Owner: <session id> (<session name>)`.
 
-HANDOFF.md and LEARN.md are added to the repo's `.git/info/exclude`, so they are not committed by accident,
-and so is a CLAUDE.md that `/park` created. A CLAUDE.md you wrote is never excluded.
+HANDOFF files are added to the repo's `.git/info/exclude`, so they are not committed by accident.
 
 Claude Code may ask before the commands edit these files; that is normal. A permission prompt to run
 `tracker.py status`, `mark`, `intents` or `exclude` is not (see [Troubleshooting](#troubleshooting)).
 
 | Command | What it does |
 |---|---|
-| `/park` | Marks the session parked, updates its HANDOFF (old pending items are carried over or marked done), adds a LEARN.md entry, and prints a card with the next step and the resume command. |
-| `/can-close` | Read-only check of what is still open: HANDOFF items, uncommitted or unpushed work, an open pull request, running background tasks, unanswered questions. Each is marked saved (it survives `/exit`) or not saved. The first line is the verdict (below); the last line is `Next: <what to type>`. |
-| `/close`, `/done` | The same check. If anything is open it stops and tells you whether to `/park` first. Otherwise it renames the session `Done - <name>`, marks it done, and adds a final LEARN entry. `/close anyway` closes regardless. It offers to delete a HANDOFF with nothing pending, and never deletes one without your yes. |
-| `/handoff` | Lists every HANDOFF*.md in the folder with pending counts, flags a file as STALE when it is for another branch or older than 7 days, updates this session's own, and proposes how to merge extra ones. Changes nothing else without your yes. |
+| `/park` | Marks the session parked, updates its HANDOFF (pending items are never dropped), and prints a card with the next step and the resume command. |
+| `/can-close` | Read-only check of what is still open: HANDOFF items, uncommitted or unpushed work, running background tasks. Each is saved (it survives `/exit`) or not. The first line is the verdict (below); the last line is `Next: <what to type>`. |
+| `/close`, `/done` | The same check. If anything is open it stops. Otherwise it renames the session `Done - <name>` and marks it done. `/close anyway` closes regardless. |
+| `/handoff` | Updates this session's HANDOFF file. |
 | `/sessions` | Opens the page. `/sessions text` prints the list in Claude instead. |
 
 | `/can-close` first line | Meaning | Type next |
@@ -176,12 +174,44 @@ Claude Code may ask before the commands edit these files; that is normal. A perm
 | 🔴 `NOT YET: N items, U not saved.` | something would be lost | save it (usually `/park`), then `/exit` |
 
 **Which HANDOFF a session writes.** `/park` updates the file this session owns and never touches another
-session's file unless you name it: `/park HANDOFF.md` takes that file over. With no file of its own, it takes
-over the one HANDOFF that has no owner and the same goal, if there is one; else it writes `HANDOFF.md`, or
-`HANDOFF-<name>-<id8>.md` when other HANDOFF files already exist.
+session's file unless you name it: `/park HANDOFF.md` takes that file over. With no file of its own it writes
+`HANDOFF.md`, or `HANDOFF-<name>-<id8>.md` when other HANDOFF files already exist.
 
 **Resume a parked session** with the command on its card or on the page, for example
 `cd "C:\work\app"; claude --resume "<session id>"`.
+
+### Your own commands
+
+Put your files in one folder and point the installer at it once:
+
+```powershell
+cd C:\tools\claude-tracker
+python tracker.py install --from C:\path\to\my-commands
+python tracker.py wsl-setup <distro> <linux-user>    # only if you use WSL
+```
+
+A file there named `park.md`, `close.md`, `done.md`, `can-close.md`, `handoff.md`, `sessions.md` or
+`session-rules.md` replaces the built-in one of that name. The others stay built in, and `install` says which it
+used. The folder is remembered (in `tracker-machine.json`) for every profile and for WSL; `install --from off` goes
+back to the built-in files. **Edit the files in your folder, never the installed copies**, then run `install` (and
+`wsl-setup`) again; `selftest` says when they differ. If the folder cannot be read, or a file in it is empty, not
+UTF-8 or has an unknown placeholder, `install` stops and changes nothing.
+
+These files become commands Claude Code runs with the permissions they list, so use only a folder you trust.
+
+**What your files must keep** so that sessions stay tracked:
+
+- `/park`, `/close` and `/done` record with `{{TRACKER}} mark park` or `{{TRACKER}} mark done`: a command in the
+  file, not a hook.
+- Line 1 of a HANDOFF is `self.owner_line` exactly as `status` prints it.
+- Next steps and open questions are list items under markdown headings (`##`) that contain `Next steps` and
+  `Open questions`. `install` warns when your `session-rules.md` does not mention these.
+- Placeholders filled in at install: `{{TRACKER}}`, `{{RULES}}`, `{{RULES_READ}}`, `{{RESUME}}`.
+- Commands you can use: `status`, `mark`, `intents`, `exclude`. `status` prints `self` (`id`, `owner_line`,
+  `own_file`), `git`, `handoffs` (`file`, `modified`, `branch_line`, `next_steps`, `open_questions`, `owner`,
+  `owner_name`, and `owner_last_mark` on another session's file), `learn` and `claude_md`.
+
+In WSL, `tracker.py` itself is a copy that changes only when you run `wsl-setup`.
 
 ### From the command line
 
@@ -1620,6 +1650,11 @@ Copy-Item "$env:USERPROFILE\.claude\tracker-backup\wsl\*.json*" "\\wsl.localhost
 Then `python tracker.py list --all` shows your parked and done sessions again.
 
 ## Update
+
+**From v2 to v3 the built-in commands became basic.** `install` and `wsl-setup` replace the v2 commands with them;
+the old files are kept next to them as `*.bak-*`. If you have your own set, get it ready **first**, then run
+`install --from <folder>` ([Your own commands](#your-own-commands)) and `wsl-setup`. To keep the v2 behaviour, stay
+on v2.1.0.
 
 With a hub, update the hub machine first, then each sending machine ([How sending works](#how-sending-works), "The hub
 proves itself").
