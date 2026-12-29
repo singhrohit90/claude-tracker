@@ -330,9 +330,12 @@ function sendMarks(body){markBusy++;const done=markQ.then(async()=>{let ok=false
   headers:{"Content-Type":"application/json","X-Tracker-Token":TOKEN},body:JSON.stringify(body)});ok=r.ok}catch(e){}
  markBusy--;markAt=loadSeq;if(!ok)toast("Pin or hide not saved: reload this page and try again");
  else try{localStorage.setItem("marksAt",String(Date.now()))}catch(e){}return ok});markQ=done;return done}
-function setMarks(list){for(let n=0;n<list.length;n+=50)sendMarks({set:list.slice(n,n+50)})}   // the server reads 10,000 bytes
+function markParts(list){const out=[];let part=[],size=0;for(const x of list){const n=new TextEncoder().encode(JSON.stringify(x)).length+1;   // the server reads 10,000 bytes
+  if(part.length&&(part.length>=50||size+n>9000)){out.push(part);part=[];size=0}part.push(x);size+=n}
+ if(part.length)out.push(part);return out}
+function setMarks(list){for(const part of markParts(list))sendMarks({set:part,wsl:$("#wsl").checked})}
 async function importMarks(){imported=true;const all=[...pins.map(k=>["pins",k]),...hidden.map(k=>["hidden",k])];if(!all.length)return;
- let ok=true;for(let n=0;n<all.length;n+=50){const part={pins:[],hidden:[]};for(const[name,k]of all.slice(n,n+50))part[name].push(k);
+ let ok=true;for(const some of markParts(all)){const part={pins:[],hidden:[]};for(const[name,k]of some)part[name].push(k);
   ok=await sendMarks({import:part,wsl:$("#wsl").checked})&&ok}
  if(ok){try{localStorage.removeItem("pins");localStorage.removeItem("hidden")}catch(e){}load(true)}}
 function takeMarks(d,my){if(!d.marks)return;if(!imported)importMarks();if(markBusy||my<=markAt)return;
@@ -349,8 +352,14 @@ function setPin(i,on){const ks=pinKeys(i),off=pins.filter(x=>ks.includes(x)&&!(o
 // rows (not saved: a reload unticks it). The data is still served to this page.
 let hidden=[],showHidden=false;function readHidden(v){try{const a=JSON.parse(v||"[]");hidden=Array.isArray(a)?a.filter(k=>typeof k==="string"):[]}catch(e){hidden=[]}}
 try{readHidden(localStorage.getItem("hidden"))}catch(e){}
-function isHidden(i){return pinKeys(i).some(k=>hidden.includes(k))}
-function setHidden(i,on){const ks=pinKeys(i),off=hidden.filter(x=>ks.includes(x)&&!(on&&x===key(i)));hidden=hidden.filter(x=>!ks.includes(x));if(on)hidden.push(key(i));
+// i.earlier: every ID it had before /clear, also one resumed as a row of its own (as tracker.is_hidden_row)
+function hideKeys(i){return[...pinKeys(i),...(i.kind==="session"?(i.earlier||[]).map(p=>"session:"+p):[])]}
+function isHidden(i){return hideKeys(i).some(k=>hidden.includes(k))}
+function setHidden(i,on){const ks=hideKeys(i),off=on?[]:hidden.filter(x=>ks.includes(x));
+ // a hide on an earlier ID can hide another row too: that one must not come back, and be sent, unseen
+ const more=[...new Set(rowsOf(data).filter(x=>key(x)!==key(i)&&isHidden(x)&&!hideKeys(x).some(k=>hidden.includes(k)&&!off.includes(k))).map(x=>x.name||"row"))];
+ if(!on&&more.length&&!confirm("This also shows "+more.join(", ")+" again: the same hide covers both."))return;
+ hidden=hidden.filter(x=>!off.includes(x)&&x!==key(i));if(on)hidden.push(key(i));
  setMarks([...off.map(k=>({key:k,mark:"hide",on:false})),...(on?[{key:key(i),mark:"hide",on:true}]:[])]);
  const was=onScreen();redraw();if(onScreen()!==was){movedAt=Date.now();needMove=true}
  toast(on?"Hidden: "+(i.name||"row")+(showHidden?"":". Tick 🙈 Hidden to see it again"):"Shown again: "+(i.name||"row"))}
@@ -588,6 +597,8 @@ async function showDiff(i,repo){const k=key(i)+"|"+repo;if(diffing.has(k))return
 // Warnings from a diff run (the repo changed while its viewer was open): shown at the top whatever the filters,
 // until dismissed, because they can mean lost work.
 function diffWarnings(){const box=$("#diffwarn");box.replaceChildren();
+ if(data.marks_problem){const d=el("div","dw");d.append(el("h3",null,"⚠ Sessions are held back: some pins or hides cannot be read"),
+  el("div","small","Until it is fixed nothing is sent (a WSL file: no WSL session), and hidden rows may show here."),el("pre",null,data.marks_problem));box.append(d)}
  for(const w of data.diff_warnings||[]){const d=el("div","dw");
   d.append(el("h3",null,"⚠ "+(w.name||"repo")+": the repo changed while its diff was open"),
    el("div","small",(w.folder||"")+" · "+full(w.at)),el("pre",null,(w.lines||[]).join("\n")));

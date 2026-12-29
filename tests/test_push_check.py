@@ -257,6 +257,13 @@ class PushCase(unittest.TestCase):
         tm.start()
         return tm
 
+    def release_after(self, held, first):
+        """Let held answer once first has answered: a fixed delay is too short on a busy computer."""
+        deadline = time.monotonic() + 2.5
+        while not first.recorded() and time.monotonic() < deadline:
+            time.sleep(0.01)
+        held.gate.set()
+
     def wait_arrived(self, hub, n, timeout=3):
         deadline = time.monotonic() + timeout
         with hub.cond:
@@ -490,7 +497,7 @@ class CheckNowLines(PushCase):
     def test_order_when_second_answers_first(self):
         a, b = self.hub(TOKEN1, gated=True), self.hub(TOKEN2)
         state = self.new_state()
-        self.later(0.3, a.gate.set)
+        self.later(0, lambda: self.release_after(a, b))
         res = self.run_check(state, build_ok, [dict(hub_dict(a, TOKEN1), host="hub-a"),
                                                dict(hub_dict(b, TOKEN2), host="hub-b")], wait=3, clock=Clock(T0))
         self.assertEqual([(r["host"], r["ok"]) for r in res], [("hub-a", True), ("hub-b", True)])

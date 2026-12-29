@@ -49,6 +49,7 @@ class Parsing(unittest.TestCase):
                 ("park", "see HANDOFF.md", ("", "see HANDOFF.md")),
                 ("park", "please hide it", ("", "please hide it")),
                 ("close", "anyway pin PROJ-1", ("pin", "PROJ-1")),
+                ("close", "Anyway hide PROJ-1", ("hide", "PROJ-1")),
                 ("close", "PROJ-1 anyway", ("", "PROJ-1 anyway")),
                 ("park", "anyway", ("", "anyway"))):
             self.assertEqual(tracker.parse_note(command, text), want, (command, text))
@@ -103,6 +104,41 @@ class Page(Folder):
         web.set_marks({"import": {"pins": ["session:s1", "session:s2"], "hidden": ["legacy:old"]}})
         self.assertEqual(self.state(), {"pin": ["session:s2"], "hide": ["legacy:old"]})
 
+    def line(self, name="", **v):
+        tracker.append_json(os.path.join(self.tmp, name, tracker.MARKS_FILE), dict({"key": "session:s1"}, **v))
+
+    def test_a_hide_in_wsl_counts_whatever_its_clock_says(self):
+        cfg = {"home": os.path.join(self.tmp, "wsl"), "distro": "d", "user": "u", "root": self.tmp}
+        os.mkdir(cfg["home"])
+        hidden = lambda: tracker.mark_state(tracker.read_marks())["hide"]
+        off = lambda: web.set_marks({"set": [{"key": "session:s1", "mark": "hide", "on": False}]})
+        with unittest.mock.patch.object(tracker, "wsl_config", return_value=cfg):
+            self.line("wsl", at="2099-01-01T00:00:00Z", id="ahead", mark="hide", on=True)
+            self.assertEqual(hidden(), ["session:s1"])
+            off()
+            self.assertEqual(hidden(), [], "unhidden although the hide is stamped later")
+            self.line("wsl", at="2001-01-01T00:00:00Z", id="behind", mark="hide", on=True)
+            self.assertEqual(hidden(), ["session:s1"], "hidden again although the hide is stamped earlier")
+
+    def test_lines_from_before_the_release_go_by_time(self):
+        self.line(at="2026-12-28T10:00:00Z", mark="pin", on=True)
+        self.line(at="2026-12-28T11:00:00Z", mark="pin", on=False)
+        self.line(at="2026-12-28T10:00:00Z", mark="hide", on=False)
+        self.line(at="2026-12-28T11:00:00Z", mark="hide", on=True)
+        self.assertEqual(self.state(), {"pin": [], "hide": ["session:s1"]})
+        web.set_marks({"set": [{"key": "session:s1", "mark": "hide", "on": False}]})
+        self.assertEqual(self.state()["hide"], [])
+
+    def test_odd_values_in_a_line_stop_nothing(self):
+        for v in ({"taken": []}, {"mark": [], "on": True}, {"mark": "pin", "on": True, "key": {}}, {"mark": "hide"},
+                  {"comment": "c", "id": "x", "at": "9999-12-31T23:59:59-23:00"},
+                  {"mark": "hide", "on": False, "undoes": [[], 1]}):
+            self.line(**v)
+        web.take_comments(wsl=False)
+        self.assertEqual([x["text"] for x in web.read_comments()["s1"]], ["c"])
+        self.assertTrue(web.set_marks({"import": {"pins": ["session:s2"], "hidden": []}})[0])
+        self.assertEqual(tracker.mark_state(tracker.read_marks(wsl=False, bad=[]))["pin"], ["session:s2"])
+
     def test_bad_requests_write_nothing(self):
         for body in ({}, {"set": "x"}, {"set": [{"key": "s1", "mark": "pin", "on": True}]},
                      {"set": [{"key": "session:s1", "mark": "star", "on": True}]}):
@@ -127,7 +163,7 @@ class Hidden(Folder):
         web.set_marks({"set": [{"key": "session:old", "mark": "hide", "on": True}]})
         snap = self.snap()
         self.assertEqual([r["id"] for r in ts.push_rows(snap, [], set())], ["s2"])
-        self.assertEqual(snap["user_hidden"], 2)
+        self.assertEqual([i["id"] for i in snap["user_hidden"]["parked"]], ["s1", "s3"])
 
     def test_marks_that_cannot_be_read_send_nothing(self):
         os.mkdir(os.path.join(self.tmp, tracker.MARKS_FILE))   # a folder where the file should be
@@ -137,6 +173,17 @@ class Hidden(Folder):
             doc, _, problem = ts.make_doc(snap, {})
         self.assertIsNone(doc)
         self.assertIn(tracker.MARKS_FILE, problem)
+
+    def test_a_damaged_line_sends_nothing(self):
+        self.note("park", "hide")
+        file = os.path.join(self.tmp, tracker.MARKS_FILE)
+        with open(file, encoding="utf-8") as f:
+            text = f.read()
+        with open(file, "w", encoding="utf-16") as f:   # as PowerShell 5 saves it
+            f.write(text)
+        snap = self.snap()
+        self.assertEqual(ts.push_rows(snap, [], set()), [])
+        self.assertIn(tracker.MARKS_FILE, snap["marks_problem"])
 
     def test_the_marks_file_is_backed_up(self):
         files, _ = tracker.backup_sources()
@@ -177,9 +224,24 @@ class AgentAnswers(test_mcp.Home):
         self.assertNotIn(test_mcp.PARKED, [s["id"] for s in got["sessions"]])
         self.assertEqual(got["left_out_hidden"], 1)
 
+    def test_a_hidden_session_of_an_excluded_area_is_not_counted(self):
+        self.hide(test_mcp.EXCLUDED)
+        self.assertNotIn("left_out_hidden", self.call("list_sessions"))
+
     def test_no_rows_when_the_marks_cannot_be_read(self):
         os.mkdir(os.path.join(self.tmp, tracker.MARKS_FILE))
         self.assertIn(tracker.MARKS_FILE, self.call("list_sessions"))
+
+    def test_no_rows_when_the_wsl_marks_cannot_be_read(self):
+        """Never "nothing waits for you" with WSL's rows silently left out."""
+        home = os.path.join(self.tmp, "root", "home", "u", ".claude")
+        os.makedirs(home)
+        with open(os.path.join(home, tracker.MARKS_FILE), "w", encoding="utf-8") as f:
+            f.write("broken\n")
+        with open(os.path.join(self.tmp, "tracker-wsl.json"), "w", encoding="utf-8") as f:
+            json.dump({"distro": "D", "user": "u", "root": os.path.join(self.tmp, "root")}, f)
+        self.addCleanup(tracker._wsl_bad.clear)
+        self.assertIn("cannot read the WSL user's", self.call("waiting_for_me"))
 
     def test_a_hidden_waiting_session_still_notifies_and_its_click_finds_it(self):
         self.live("waiting", waiting_for="a permission prompt")
