@@ -222,6 +222,12 @@ def _local(labels):
         raise Refused(PROFILES_CHANGED)
     if snap.get("marks_problem"):
         raise Refused("No session rows: " + snap["marks_problem"])
+    if reads_wsl(labels) and t._wsl_bad and t.wsl_config():   # else "nothing waits" would be said without WSL's rows
+        raise Refused(f"No session rows: cannot read the WSL user's {t.MARKS_FILE} (the sessions page names the line)")
+    hidden = 0   # counted like the rows: not those of another profile or an excluded area
+    for row in ts.push_rows(dict(snap, groups=snap.get("user_hidden") or {}), areas, keys):
+        row["profile"] = _profile_of(row, sources)
+        hidden += bool(wanted(row))
     live ={(i["id"], i.get("profile")): i for items in snap["groups"].values() for i in items}
     rows = []
     for row in ts.push_rows(snap, areas, keys):
@@ -236,7 +242,7 @@ def _local(labels):
         row["waiting"] = "blocked" if row["status"] == "waiting" else "question" if row["asks"] else None
         rows.append(row)
     rows.sort(key=_order, reverse=True)
-    return rows, areas, keys, snap.get("user_hidden", 0)
+    return rows, areas, keys, hidden
 
 
 # ---------------------------------------------------------------- other machines, on a hub
@@ -417,7 +423,6 @@ def collect(labels, machine=None):
         return seen
     blocks, problem = _remote_blocks()
     seen = Seen([], problem, hub=True)
-    seen.hidden = hidden
     found = [(_own_entry(), rows, 0, 0)]
     for block in blocks:
         theirs, unknown, excluded = [], 0, 0
@@ -433,6 +438,7 @@ def collect(labels, machine=None):
                 theirs.append(row)
         found.append((_machine_entry(block, False), theirs, unknown, excluded))
     picked = _pick([x[0] for x in found], machine, problem)
+    seen.hidden = hidden if any(found[0][0] is e for e in picked) else 0
     for entry, theirs, unknown, excluded in [x for x in found if any(x[0] is e for e in picked)]:
         for row in theirs:
             row.update(machine=entry["name"], machine_id=entry["id"], machine_stale=entry["stale"])

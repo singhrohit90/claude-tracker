@@ -257,6 +257,7 @@ def _snapshot(show_all, wsl, local):
                 "comments": comments_of(notes, [r["id"]] + list(r["owned"])),
                 "repos": repos(r["cwd"], r["host"]),
                 "diff": runs(r["cwd"] if r["host"] != "wsl" else None, repos(r["cwd"], r["host"])),
+                "earlier": t.earlier_ids(r),   # every ID it had before /clear, for the hides (tracker.is_hidden_row)
                 # this machine's label and the row's profile label ("" with one source and for WSL rows); the
                 # row's folder (source_dir) never leaves the server
                 "machine": r.get("machine", ""), "profile": r.get("profile", "")}
@@ -280,10 +281,14 @@ def _snapshot(show_all, wsl, local):
            "profiles": [s["label"] for s in sources] if len(sources) > 1 else []}
     if local:   # the page's pins and hides; never in a send, which takes only rows
         try:
-            state = t.mark_state(t.read_marks(wsl=wsl))
+            bad = []
+            state = t.mark_state(t.read_marks(wsl=wsl, bad=bad))
             out["marks"] = {"pins": state["pin"], "hidden": state["hide"]}
         except OSError as e:
-            t.log(f"web marks: cannot read {t.MARKS_FILE}: {e!r}")
+            bad = [str(e)]
+        if bad:
+            out["marks_problem"] = "\n".join(bad[:5])
+            t.log(f"web marks: cannot read {t.MARKS_FILE}: {bad[0]}")
     hubs = t.hub_list()
     if hubs:   # D-24: host, last contact, error and a token flag per hub; never the URL or the token
         out["hubs"] = tp.hub_status(PUSH, hubs)
@@ -333,16 +338,13 @@ def _push_snap(cfg, keep=True, wsl=None):
         snap["groups"] = {g: [i for i in items if not t.ignored(i.get("cwd"), pats)]
                           for g, items in snap["groups"].items()}
     # rows you hid never leave: the push, this hub's own block on /all and the MCP answers are all made from here
-    try:
-        hidden = set(t.mark_state(t.read_marks(wsl=fresh))["hide"])
-    except OSError as e:
-        t.log(f"push: cannot read {t.MARKS_FILE}: {e!r}")
+    snap["groups"], snap["user_hidden"], unread, unsure = t.may_leave(snap["groups"], wsl=fresh)
+    if keep and (unread and fresh or unsure == "wsl"):   # the rows kept above were read, their hides were not
+        with _push_wsl_lock:
+            _push_wsl["groups"] = {}
+    if unread:
+        t.log(f"push: cannot read {t.MARKS_FILE}: {unread}")
         snap["marks_problem"] = f"cannot read {t.MARKS_FILE}, so nothing is shown or sent (see tracker.log)"
-        snap["groups"] = {g: [] for g in snap["groups"]}
-        hidden = set()
-    before = sum(map(len, snap["groups"].values()))
-    snap["groups"] = {g: [i for i in items if not t.is_hidden_row(i, hidden)] for g, items in snap["groups"].items()}
-    snap["user_hidden"] = before - sum(map(len, snap["groups"].values()))
     snap["areas"] = areas(cfg)
     return snap
 
@@ -840,8 +842,8 @@ def take_comments(wsl=True):
     line records it, so one you delete on the page does not come back. Never raises."""
     try:
         with _comments_change:
-            lines = t.read_marks(wsl=wsl)
-            taken = {v.get("taken") for v in lines}
+            lines = t.read_marks(wsl=wsl, bad=[])
+            taken = {v["taken"] for v in lines if isinstance(v.get("taken"), str)}
             new = [v for v in lines if isinstance(v.get("comment"), str) and isinstance(v.get("id"), str)
                    and str(v.get("key")).startswith("session:") and v["id"] not in taken]
             if not new:
@@ -856,7 +858,7 @@ def take_comments(wsl=True):
             if _write_comments(c):
                 for v in new:
                     t.append_json(t.shared_path(t.MARKS_FILE), {"at": t.stamp(), "taken": v["id"]})
-    except (OSError, ValueError) as e:
+    except Exception as e:   # the page and every send call this: one odd line must not stop them
         t.log(f"web comments: cannot take the command comments: {e!r}")
 
 
@@ -866,8 +868,13 @@ def set_marks(body):
     entries, old = body.get("set"), body.get("import")
     ok_key = lambda k: isinstance(k, str) and 0 < len(k) <= 600 and ":" in k
     try:
+        lines = []
+        if isinstance(old, dict) or isinstance(entries, list) and any(
+                isinstance(e, dict) and e.get("on") is False for e in entries):
+            lines = t.read_marks(wsl=body.get("wsl") is not False, bad=[])
         if isinstance(old, dict):
-            have = {(v.get("mark"), v.get("key")) for v in t.read_marks(wsl=body.get("wsl") is not False)}
+            have = {(v["mark"], v["key"]) for v in lines
+                    if isinstance(v.get("mark"), str) and isinstance(v.get("key"), str)}
             entries = [{"key": k, "mark": m, "on": True}
                        for m, name in (("pin", "pins"), ("hide", "hidden"))
                        for k in (old.get(name) if isinstance(old.get(name), list) else [])
@@ -877,8 +884,7 @@ def set_marks(body):
                 and isinstance(e.get("on"), bool) for e in entries):
             return False, "bad request"
         for e in entries:
-            t.append_json(t.shared_path(t.MARKS_FILE),
-                          {"at": t.stamp(), "key": e["key"], "mark": e["mark"], "on": e["on"]})
+            t.append_json(t.shared_path(t.MARKS_FILE), t.mark_line(e["mark"], e["key"], e["on"], lines))
     except OSError as e:
         t.log(f"web mark: {e!r}")
         return False, "not saved, see tracker.log"

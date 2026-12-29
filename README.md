@@ -368,7 +368,9 @@ python tracker.py uninstall            # remove the hook and the session command
   computer as a session:** it is not sent to a hub, not shown on a hub's **All machines** page, left out of the
   phone view, and left out of Claude's tracker answers (which say how many). Your backup still holds it. A hidden
   session that waits for you still counts in ✋ Waiting for me on this page, is listed when that is ticked, and
-  still notifies you here (mute it with 🔕 to stop that). If the marks file cannot be read, nothing is sent. A
+  still notifies you here (mute it with 🔕 to stop that). If the marks file cannot be read, or a line in it is
+  damaged, nothing is sent (for the WSL user's file: no WSL session), and the page names the line. Hiding a session also hides the ones it went on
+  as after `/clear`. A
   `/park hide` typed in WSL takes effect when WSL is next read (the page open with its **WSL** box ticked).
 - **Mute (🔕).** Point at a session row and click the 🔕 after its name (tooltip **No notifications for this
   session**) to stop its Windows notifications; click it again to unmute. See
@@ -1749,8 +1751,8 @@ python tracker.py selftest
 Then restart the server from the page you have open now (it is still the later version): **Restart server** in
 its menu (**⚙ Settings ▾** in 1.10.0). Close any open diff viewer first: Restart server is refused while one is
 open. If you cannot find it, press **Stop server** and double-click `sessions.cmd`. The page reloads in the old
-look. Your pins, hidden rows, comments and settings are kept: they live in the browser and in `~/.claude`, not in
-the clone. A setting added after that release is ignored by it until you return to the latest.
+look. Your comments and settings are kept: they live in the browser and in `~/.claude`, not in the clone. Pins and
+hidden rows: a release before v3.1.0 shows none of them, and they are back when you return to the latest. A setting added after that release is ignored by it until you return to the latest.
 
 To use another port than 47321, set it for your user:
 `[Environment]::SetEnvironmentVariable('TRACKER_PORT', '47400', 'User')`. Sign out and in again.
