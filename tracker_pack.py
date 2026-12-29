@@ -580,6 +580,16 @@ def _earlier_ids(claude, sid):
     return [i for i in reversed(r["prev"] if r else []) if tracker_move._SESSION.fullmatch(i)]
 
 
+def _marks(ids):
+    """The marks ("hide", "pin") on this session, also under an ID it had before /clear. Refuses when they cannot be
+    read: a session you hid must not arrive visible, and be sent to a hub from there."""
+    try:
+        state = t.mark_state(t.read_marks(wsl=False))
+    except OSError as e:
+        raise Refused(f"it is not known whether you hid this session: {e}") from None
+    return [m for m in ("hide", "pin") if any("session:" + i in state[m] for i in ids)]
+
+
 def _build(zip_path, items, manifest):
     """Write the pack; the manifest, last, holds the hash of every file as it was packed."""
     manifest["files"], total = {}, 0
@@ -655,6 +665,7 @@ def move_out(sid, folder=""):
     if top:
         facts, more, ignored = repo_to_leave(top)
         problems += more
+    marks = _marks(ids)
     if problems:
         raise Refused("fix these first, then run the same command again:\n  - " + "\n  - ".join(problems))
 
@@ -675,7 +686,7 @@ def move_out(sid, folder=""):
     kind = "personal" if source["label"].casefold() in s["personal"] else "work"
     manifest = {"format": FORMAT, "packed": _pack_time(), "id": sid, "name": name, "kind": kind,
                 "label": source["label"],
-                "claude": claude_version(), "path": top, "rel": rel, "sub": sub, "git": facts,
+                "claude": claude_version(), "path": top, "rel": rel, "sub": sub, "git": facts, "marks": marks,
                 "left": _left_behind(top, ignored, notes, claude)}
 
     left_over = _clean_up(sid, sources, packs, "")
@@ -903,7 +914,8 @@ def _open_pack(path, sid):
     strings = all(isinstance(m.get(k), str) for k in ("name", "kind", "label", "claude", "path", "rel", "sub"))
     if not strings or type(m.get("packed")) is not int or m.get("id") != sid \
             or not isinstance(m.get("files"), dict) or set(m["files"]) != set(infos) \
-            or f"session/{sid}.jsonl" not in infos or not isinstance(m.get("left"), list):
+            or f"session/{sid}.jsonl" not in infos or not isinstance(m.get("left"), list) \
+            or not isinstance(m.get("marks"), list) or any(x not in ("hide", "pin") for x in m["marks"]):
         raise Refused("the pack does not hold what its list says")
     _check_names(list(infos), sid)
     if sum(i.file_size for i in infos.values()) > MAX_BYTES:
@@ -1095,6 +1107,8 @@ def _pull(s, store, packs, record, sid, sources, work, profile, folder, force):
             if os.path.lexists(final + ".jsonl"):
                 _patiently(os.remove, final + ".jsonl")
             landed.clear()
+        for mark in m["marks"]:   # before the session is in the list here, so it never shows, or is sent, unhidden
+            t.append_json(t.shared_path(t.MARKS_FILE), t.mark_line(mark, "session:" + sid, True))
         landed.append(final + ".jsonl")
         undo.append(take_back)
         _place(transcript, final + ".jsonl")
@@ -1127,6 +1141,8 @@ def _pull(s, store, packs, record, sid, sources, work, profile, folder, force):
         if m["git"]:
             _exclude(top, {n.split("/")[1] for n in staged if n.startswith("repo/")})
     out += [x for x in [_remove_pack(packs, record["pack"])] if x]
+    if "hide" in m["marks"]:
+        out.append("You hid this session on the other computer, so it is hidden here too (tick Hidden on the page).")
     if replaced:
         out.append(f"Newer from the other computer (the old ones are in {keep}):")
         out += [f"  {x}" for x in replaced]

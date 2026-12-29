@@ -205,6 +205,43 @@ class RoundTrip(Laptops):
         pack.pull()
         self.assertEqual((self.resumable(), read(self.transcript("B")).count("\n")), (["B"], 3))
 
+    def marks(self, lap):
+        self.on(lap)
+        return tracker.mark_state(tracker.read_marks(wsl=False))
+
+    def test_a_hidden_session_arrives_hidden(self):
+        for mark in ("hide", "pin"):
+            tracker.append_json(tracker.path(tracker.MARKS_FILE), tracker.mark_line(mark, "session:" + SID, True))
+        self.there()
+        seen = []
+        place = pack._place
+
+        def then_look(src, dest):
+            seen.append((os.path.basename(dest), self.marks("B")["hide"]))
+            place(src, dest)
+        with unittest.mock.patch.object(pack, "_place", then_look):
+            self.assertIn("so it is hidden here too", "\n".join(pack.pull()))
+        self.assertIn((SID + ".jsonl", ["session:" + SID]), seen, "hidden before it is in the list")
+        self.assertEqual(self.marks("B"), {"pin": ["session:" + SID], "hide": ["session:" + SID]})
+
+    def test_a_hide_on_the_id_before_clear_moves_too(self):
+        tracker.append_json(tracker.path(tracker.MARKS_FILE), tracker.mark_line("hide", "session:" + OTHER, True))
+        with unittest.mock.patch.object(pack, "_earlier_ids", return_value=[OTHER]):
+            self.there()
+        pack.pull()
+        self.assertEqual(self.marks("B")["hide"], ["session:" + SID])
+
+    def test_an_ordinary_session_brings_no_marks(self):
+        self.there()
+        self.assertNotIn("hidden", "\n".join(pack.pull()))
+        self.assertEqual(self.marks("B"), {"pin": [], "hide": []})
+
+    def test_no_move_while_the_hides_cannot_be_read(self):
+        self.say("one")
+        write(os.path.join(self.home("A"), tracker.MARKS_FILE), "broken\n")
+        self.refused("not known whether you hid this session", pack.move_out, SID)
+        self.assertEqual((self.resumable(), self.state()[0], self.packs()), (["A"], "none", []))
+
     def test_repo_is_brought_to_the_branch(self):
         self.git("switch", "-q", "-c", "feature/x")
         self.commit("src/new.py", "2\n")

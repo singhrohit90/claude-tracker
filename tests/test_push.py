@@ -236,6 +236,13 @@ class PushCase(unittest.TestCase):
         tm.start()
         return tm
 
+    def release_after(self, held, first):
+        """Let held answer once first has answered: a fixed delay is too short on a busy computer."""
+        deadline = time.monotonic() + 2.5
+        while not first.recorded() and time.monotonic() < deadline:
+            time.sleep(0.01)
+        held.gate.set()
+
     def wait_arrived(self, hub, n, timeout=3):
         deadline = time.monotonic() + timeout
         with hub.cond:
@@ -848,7 +855,7 @@ class SyncNow(PushCase):
     def test_order_when_second_answers_first(self):
         a, b = self.hub(TOKEN1, gated=True), self.hub(TOKEN1)
         state = self.new_state()
-        self.later(0.3, a.gate.set)
+        self.later(0, lambda: self.release_after(a, b))
         build, _ = self.build_counter()
         res = tp.sync_now(state, build, [hub_dict(a, TOKEN1), hub_dict(b, TOKEN1)], wait=3, clock=Clock(T0))
         self.assertEqual([r["ok"] for r in res], [True, True])
@@ -860,9 +867,9 @@ class SyncNow(PushCase):
         build, _ = self.build_counter()
         hubs = [hub_dict(a, TOKEN1), hub_dict(b, TOKEN1)]
         t0 = time.monotonic()
-        res = tp.sync_now(state, build, hubs, wait=0.5, clock=Clock(T0))
-        self.assertLess(time.monotonic() - t0, 1.5)
-        self.assertEqual(res[0], {"host": "127.0.0.1", "ok": False, "error": "no answer within 0.5 s",
+        res = tp.sync_now(state, build, hubs, wait=1.5, clock=Clock(T0))
+        self.assertLess(time.monotonic() - t0, 2.5)
+        self.assertEqual(res[0], {"host": "127.0.0.1", "ok": False, "error": "no answer within 1.5 s",
                                   "at": T0_ISO})
         self.assertTrue(res[1]["ok"])
         a.gate.set()

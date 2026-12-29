@@ -394,6 +394,20 @@ def image_digest(d, mid):
     return subject[len(_IMAGE_SUBJECT):]
 
 
+def delete_image(d, mid):
+    """Delete this machine's image branch on the remote, whichever clone pushed it. None when there was none, "" when it
+    is gone, else a short reason; never raises."""
+    try:
+        r = git(d, "ls-remote", "origin", "refs/heads/" + image_branch(mid))
+        if r.returncode == 0 and not _out(r).strip():
+            return None
+        if r.returncode == 0:
+            r = git(d, "push", "--no-verify", "-q", "origin", ":refs/heads/" + image_branch(mid))
+    except (OSError, subprocess.SubprocessError) as e:
+        return "image not deleted: %s" % e
+    return "" if r.returncode == 0 else "image not deleted: " + _err(r)
+
+
 def push_image(d, mid, png_path, digest):
     """Put the image at png_path on the remote branch image_branch(mid) as its only commit (no parent, one file
     IMAGE_FILE, subject "phone view <digest>") and force-push it: the image history never grows. "" on success, else

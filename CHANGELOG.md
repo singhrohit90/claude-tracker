@@ -1,6 +1,18 @@
 # Changelog
 
-## Unreleased (v3.1.0)
+## v3.2.0 (2026-12-29)
+
+Tested on Windows 11; test suite also run in WSL (Ubuntu 24.04). The move was tested between two simulated computers,
+not yet between two real ones.
+
+- New, Windows: move a session to another computer through a synced folder, with its history, memory and notes:
+  `move-setup`, `move-out <session id>` and `session-pull` (README "Move a session to another computer"). Off until you
+  run `move-setup`.
+- A moved session stays pinned or hidden.
+
+## v3.1.0 (2026-12-29)
+
+Tested on Windows 11; test suite also run in WSL (Ubuntu 24.04).
 
 - `/park`, `/close` and `/done` take `pin` or `hide` and a comment, for example `/close PROJ-123`.
 - A hidden session now stays on its computer: not sent to a hub, not on **All machines**, not in the phone view or
@@ -8,13 +20,12 @@
 - Pins and hides moved from the browser to `~/.claude/session-marks.jsonl`, which the backup includes. **After
   updating, open the sessions page once on each computer:** your old pins and hides are taken over then; until then
   hidden sessions are still sent.
+- When `session-marks.jsonl` cannot be read or a line in it is damaged, nothing is sent and the page says so.
+- The phone view's old screenshot is removed when a new one cannot be made and you have hidden sessions.
+- Going back to v3.0.0 shows no pins or hides; they are back when you return.
 - Run `python tracker.py install` (and `wsl-setup`) after updating, for the new commands.
-
 - Fix: on a computer without WSL, `wsl-setup` no longer opens Windows' "install WSL" window; it says there is no
   such distribution and changes nothing.
-- New, Windows: move a session to another computer through a synced folder, with its history, memory and notes:
-  `move-setup`, `move-out <session id>` and `session-pull` (README "Move a session to another computer"). Off until you
-  run `move-setup`.
 - Fix: **Next step** shows the whole step when it wraps onto more lines in the HANDOFF, not only its first line.
 
 ## v3.0.0 (2026-12-28)

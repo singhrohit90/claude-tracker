@@ -3586,61 +3586,166 @@ def cmd_mark(args):
 
 # ---------------------------------------------------------------- pins, hides and comments from the commands
 
-MARKS_FILE = "session-marks.jsonl"   # one line per change: {"at", "key", "mark": "pin"|"hide", "on"} or a comment
+# one line per change: {"at", "id", "key", "mark": "pin"|"hide", "on": true}, the same with "on": false and "undoes"
+# (the ids of the lines it takes back), a comment, or {"taken": comment id}
+MARKS_FILE = "session-marks.jsonl"
 MAX_NOTE = 2000                      # characters of a comment, as on the page
 _wsl_marks = []                      # the WSL user's lines as last read, for a send that must not start WSL
+_wsl_bad = []     # why WSL's marks file could not be read, the last time it was tried; empty when it could
 
 
-def _marks_lines(file):
-    """The lines of one marks file; none when there is no file. Any other failure to read it raises OSError: a
-    hide that cannot be read must not be taken for no hide."""
+def _marks_lines(file, bad=None):
+    """The lines of one marks file; none when there is no file. Any other failure to read it raises OSError, also
+    a line that is not one of ours: a hide that cannot be read must not be taken for no hide. bad: a list that gets
+    such lines as text instead."""
     out = []
     try:
         with open(file, "rb") as f:
-            for line in f:
+            for n, line in enumerate(f, 1):
+                if not line.strip():
+                    continue
                 try:
                     v = json.loads(line)
                 except (ValueError, RecursionError):
+                    v = None
+                if not isinstance(v, dict) or "key" in v and "comment" not in v and not (
+                        v.get("mark") in ("pin", "hide") and isinstance(v.get("on"), bool)
+                        and isinstance(v["key"], str) and v["key"]):   # also a cut line closed by hand
+                    e = (f"line {n} of {file} is damaged (or the file is not UTF-8): delete the line, then hide or pin "
+                         "that session again")
+                    if bad is None:
+                        raise OSError(e)
+                    bad.append(e)
                     continue
-                if isinstance(v, dict):
-                    out.append(v)
+                out.append(v)
     except FileNotFoundError:
         pass
     return out
 
 
-def read_marks(wsl=True):
+def _mark_time(v):
+    try:
+        at = parse_time(str(v.get("at") or ""))
+        return at.timestamp() if at else 0
+    except (ValueError, OverflowError, OSError):
+        return 0
+
+
+def read_marks(wsl=True, missed=None, bad=None, sources=None, cfg=None):
     """Every marks line of this machine (each profile folder and the WSL user), oldest first. wsl=False does not
-    touch WSL and uses the lines read last. Raises OSError when a file is there but cannot be read."""
+    touch WSL and uses the lines read last. Raises OSError when a Windows file is there but cannot be read, or has a
+    damaged line. bad: a list, for this computer's own page: it gets the damaged lines as text and the other lines are
+    used. missed: a list that gets "wsl" when WSL's hides are not known: it is off, or its file could not be read the
+    last time it was tried. sources, cfg: profiles()[0] and wsl_config() of the caller.
+    What leaves this computer goes through may_leave, never through this alone."""
+    sources = profiles()[0] if sources is None else sources
+    cfg = cfg or wsl_config()
     folders = []
-    for d in [default_home(), home()] + [s["dir"] for s in profiles()[0]]:
+    for d in [default_home(), home()] + [s["dir"] for s in sources]:
         if norm(d) not in [norm(x) for x in folders]:
             folders.append(d)
-    lines = [v for d in folders for v in _marks_lines(os.path.join(d, MARKS_FILE))]
-    cfg = wsl_config()
-    if cfg:
-        if wsl and os.path.isdir(cfg["home"]):
-            _wsl_marks[:] = _marks_lines(os.path.join(cfg["home"], MARKS_FILE))
-        lines += _wsl_marks
-    oldest = dt.datetime.min.replace(tzinfo=dt.timezone.utc)
-    return sorted(lines, key=lambda v: parse_time(str(v.get("at") or "")) or oldest)
+    lines = [v for d in folders for v in _marks_lines(os.path.join(d, MARKS_FILE), bad)]
+    got = None
+    if cfg and wsl:
+        file, here = os.path.join(cfg["home"], MARKS_FILE), []
+        try:   # with WSL off, opening the file says "not found", as if there were no hides; listing its folder fails
+            there = MARKS_FILE in os.listdir(cfg["home"])
+        except OSError:
+            if missed is not None:
+                missed.append("wsl")
+        else:
+            try:
+                got = _marks_lines(file, here) if there else []
+                if there and not got:
+                    os.stat(file)   # WSL went off after the listing
+            except OSError as e:
+                got, here = None, [str(e)]
+            _wsl_bad[:] = here
+            if not here:
+                _wsl_marks[:] = got
+    if cfg and _wsl_bad:
+        if bad is not None:
+            bad += _wsl_bad
+        if missed is not None:
+            missed.append("wsl")
+    return sorted(lines + (_wsl_marks if got is None else got), key=_mark_time)
+
+
+def may_leave(groups, wsl=True):
+    """The one check for everything that leaves this computer (a send, this hub's own block on /all, Claude's answers,
+    the phone view). Call it after the rows were read, so a hide made meanwhile counts. groups: {name: [rows]}.
+    Returns (groups that may leave, groups you hid, problem, unsure). problem: the marks cannot be read, so nothing
+    may leave. Rows whose hides are not known are left out: WSL's when it is off, no longer set up or its file cannot
+    be read, and those of a profile that is not in the settings now.
+    unsure: "wsl" (some hides are not known), "hidden" (you hid something) or "": when not "", what was kept or drawn
+    earlier may show a hidden session."""
+    missed, none = [], {g: [] for g in groups}
+    sources, cfg = profiles()[0], wsl_config()   # read once: the files can change between two reads
+    try:
+        hidden = set(mark_state(read_marks(wsl, missed, None, sources, cfg))["hide"])
+    except OSError as e:
+        return none, dict(none), str(e), "hidden"
+    # a profile folder on a drive that went away reads as "no hides"
+    labels = {""} | {s["label"] for s in sources if os.path.isdir(s["dir"])}
+    no_wsl = bool(missed) or not cfg
+    # a session copied from WSL to Windows has its id on both sides, and the hide may be in WSL's file only
+    both = {i for rows in groups.values() for r in rows if r.get("host") == "wsl"
+            for i in [r.get("id")] + earlier_ids(r)} if no_wsl else set()
+
+    def known(r):
+        return not (no_wsl and r.get("host") == "wsl") and (r.get("profile") or "") in labels \
+            and not both.intersection([r.get("id")] + earlier_ids(r))
+    count = sum(map(len, groups.values()))
+    groups = {g: [r for r in rows if known(r)] for g, rows in groups.items()}
+    if sum(map(len, groups.values())) < count:
+        missed.append("rows")
+    return ({g: [r for r in rows if not is_hidden_row(r, hidden)] for g, rows in groups.items()},
+            {g: [r for r in rows if is_hidden_row(r, hidden)] for g, rows in groups.items()}, "",
+            "wsl" if missed else "hidden" if hidden else "")
+
+
+def _mark_id(v):
+    return str(v.get("id") or v.get("at") or "")
 
 
 def mark_state(lines):
-    """{"pin": [row keys], "hide": [row keys]} in force, the newest change last."""
-    on = {"pin": {}, "hide": {}}
-    for v in lines:
-        m, k = v.get("mark"), v.get("key")
-        if m in ("pin", "hide") and isinstance(k, str) and k:
-            on[m].pop(k, None)
-            if v.get("on") is True:
-                on[m][k] = True
+    """{"pin": [row keys], "hide": [row keys]} in force, the newest change last. An "off" line takes back the lines it
+    names, not all older ones: WSL's clock can differ from Windows', so a time does not say what came first. Only a
+    line without "undoes" (written before v3.1.0) goes by time."""
+    on = {m: {k: True for k in d} for m, d in _marks_on(lines).items()}
     return {m: list(d) for m, d in on.items()}
 
 
+def _marks_on(lines):
+    """{"pin"|"hide": {row key: [ids of its lines in force]}}, the newest change last."""
+    rows = [v for v in lines if v.get("mark") in ("pin", "hide") and isinstance(v.get("key"), str) and v["key"]]
+    gone = {(v["mark"], v["key"], i) for v in rows if v.get("on") is not True and isinstance(v.get("undoes"), list)
+            for i in v["undoes"] if isinstance(i, str)}
+    on = {"pin": {}, "hide": {}}
+    for v in rows:
+        d, k = on[v["mark"]], v["key"]
+        if v.get("on") is True:
+            if (v["mark"], k, _mark_id(v)) not in gone:
+                d[k] = d.pop(k, []) + [_mark_id(v)]
+        elif not isinstance(v.get("undoes"), list):
+            d.pop(k, None)
+    return on
+
+
+def mark_line(mark, key, on, lines=()):
+    """A new line for the marks file. lines: what is there now, for on=False."""
+    v = {"at": stamp(), "id": os.urandom(8).hex(), "key": key, "mark": mark, "on": on}
+    return v if on else dict(v, undoes=_marks_on(lines)[mark].get(key, []))
+
+
 def is_hidden_row(row, hidden):
-    """Whether a session row is hidden by you: under its id, or one it had before /clear."""
-    return any(f"session:{i}" in hidden for i in [row.get("id")] + list(row.get("prev") or row.get("owned") or []))
+    """Whether a session row is hidden by you: under its id, or any id it had before /clear, also one that was resumed
+    as a row of its own. A page item has those as "earlier", a row of collect() as "prev" and "after"."""
+    return any(f"session:{i}" in hidden for i in [row.get("id")] + earlier_ids(row))
+
+
+def earlier_ids(row):
+    return list(row.get("earlier") or []) + list(row.get("prev") or []) + list(row.get("after") or [])
 
 
 def parse_note(command, text):
@@ -3656,7 +3761,7 @@ def parse_note(command, text):
             return words[0]
         return ""
     if command == "close":
-        take(lambda w: w == "anyway")
+        take(lambda w: w.lower() == "anyway")
     mark = take(lambda w: w.lower() in ("pin", "hide")).lower()
     if command == "park":
         take(lambda w: re.fullmatch(r"HANDOFF[\w.-]*\.md", w, re.IGNORECASE) is not None)
@@ -3678,7 +3783,7 @@ def cmd_note(args):
     said = []
     try:
         if mark:
-            append_json(path(MARKS_FILE), dict(base, mark=mark, on=True))
+            append_json(path(MARKS_FILE), mark_line(mark, base["key"], True))
             said.append("pinned" if mark == "pin" else "hidden")
         if len(comment) > MAX_NOTE:
             said.append(f"comment NOT saved: longer than {MAX_NOTE} characters")
@@ -4074,6 +4179,14 @@ def merge_live(s, live):
     _alias = _merge_live(s, live)
 
 
+def _may_go_on(o):
+    """Whether a new ID in o's process can be o after /clear: o has not ended since its last start (its end_reason may
+    be an earlier exit's), or /clear ended it just now."""
+    if not o["end"] or o["start"] and o["start"] > o["end"]:
+        return True
+    return o["end_reason"] == "clear" and (now_local() - o["end"]).total_seconds() <= CLEAR_GAP_SECONDS
+
+
 def _merge_live(s, live):
     """merge_live without setting _alias: returns the /clear aliases it found."""
     alias = {}
@@ -4091,6 +4204,10 @@ def _merge_live(s, live):
             r = s[sid] = blank_rec(sid)
             r.update(cwd=e["cwd"], name=e["name"] or os.path.basename(e["cwd"].rstrip("\\/")) or sid[:8],
                      first=e["started"], host=e.get("host", ""))
+            # just after /clear the status file can have the new ID before the hook wrote its start line: until then
+            # a hide on the session that ran in this process counts for it (only for hides: is_hidden_row)
+            r["after"] = [i for o in s.values() if o is not r and o["pid"] and o["pid"] == e["pid"]
+                          and o["host"] == r["host"] and _may_go_on(o) for i in o["prev"] + [o["id"]]]
         r["cwd"] = r["cwd"] or e["cwd"]
         if e["name"] and not e["derived"]:  # what the window's title bar shows now, /rename included
             r["names"].append(r["name"])
@@ -5813,7 +5930,7 @@ def phone_png(page, height, out):
     tmp = tempfile.mkdtemp(prefix="tracker-phone-")
     try:
         src, png = os.path.join(tmp, "phone-view.html"), os.path.join(tmp, "phone-view.png")
-        with open(src, "w", encoding="utf-8") as f:
+        with open(src, "w", encoding="utf-8", errors="replace") as f:   # a title cut inside an emoji
             f.write(page)
         url = "file:///" + urllib.parse.quote(src.replace("\\", "/"), safe="/:")
         p = subprocess.Popen([edge, "--headless", "--disable-gpu", "--hide-scrollbars", "--force-device-scale-factor=2",
@@ -5834,6 +5951,22 @@ def phone_png(page, height, out):
         shutil.rmtree(tmp, ignore_errors=True)
 
 
+def withdraw_phone_view(d, mid, remote_has):
+    """The phone view failed: when you have hidden sessions, an older one must not go on showing them. Empties this
+    machine's README and deletes the image. Returns (files changed, note)."""
+    import tracker_backup
+    own = os.path.join(d, "machines", mid, "README.md")
+    if not may_leave({})[3]:
+        return [], ""
+    gone = tracker_backup.delete_image(d, mid) if PHONE_IMAGE and remote_has else ""
+    note = f" (an old image may show a hidden session and is still there: {gone})" if gone else ""
+    if not os.path.isfile(own):
+        return [], note
+    with open(own, "w", encoding="utf-8", newline="\n") as f:
+        f.write(phone_markdown(phone_groups([]), ""))
+    return ["machines/" + mid + "/README.md"], note
+
+
 def write_phone_view(d, mid, remote_has):
     """The phone view of machine mid in the backup clone d. Returns (files, note): files are data-branch paths only
     (machines/<mid>/README.md, and README.md when the index was written); the image never enters the data branch.
@@ -5844,7 +5977,8 @@ def write_phone_view(d, mid, remote_has):
     clone, and pushed with tracker_backup.push_image to phone-view-<mid> (latest only), only when remote_has (the
     remote has the data branch; on an empty repo run_backup calls again after its first push). A failed screenshot,
     a refused image push or a remote that cannot be read keeps the old image (and its lines), adds
-    " (phone view image skipped: <reason>)" and still writes the tables; the next backup tries again.
+    " (phone view image skipped: <reason>)" and still writes the tables; the next backup tries again. With sessions you
+    hid, or with WSL off, it takes the old image away instead: that one may still show them.
 
     The top README.md is rewritten as the index of machine folders (backup_index_markdown) when it is missing or
     holds PHONE_MARK; a README.md the owner wrote (in any encoding) is left alone with the note
@@ -5853,19 +5987,16 @@ def write_phone_view(d, mid, remote_has):
     import tracker_backup
     own_rel = "machines/" + mid + "/README.md"
     own = os.path.join(d, "machines", mid, "README.md")
-    rows = collect(show_all=True)[0]
-    note_hidden = ""
-    try:
-        hidden = set(mark_state(read_marks())["hide"])
-        rows = [r for r in rows if not is_hidden_row(r, hidden)]
-    except OSError as e:
-        rows, note_hidden = [], f" (phone view shows no sessions: cannot read {MARKS_FILE}: {e})"
-    groups = phone_groups(rows)
+    left, _, problem, unsure = may_leave({"": collect(show_all=True)[0]})
+    note_hidden = f" (phone view shows no sessions: cannot read {MARKS_FILE}: {problem})" if problem else ""
+    if not problem and _wsl_bad and wsl_config():
+        note_hidden = f" (phone view shows no WSL sessions: {_wsl_bad[0]})"
+    groups = phone_groups(left[""])
     link = "/../" + tracker_backup.image_branch(mid) + "/" + tracker_backup.IMAGE_FILE
-    lines, note = False, ""
+    lines, note, why = False, "", ""
     if PHONE_IMAGE and remote_has:   # never before the data branch exists: run_backup's second pass adds the image
         page, height = phone_html(groups)
-        digest = hashlib.sha256(page.encode("utf-8")).hexdigest()
+        digest = hashlib.sha256(page.encode("utf-8", "replace")).hexdigest()
         try:
             have = tracker_backup.image_digest(d, mid)
         except (RuntimeError, OSError, subprocess.SubprocessError) as e:   # the remote cannot be read: no Edge
@@ -5894,8 +6025,13 @@ def write_phone_view(d, mid, remote_has):
                     note = f" (phone view image skipped: {why})"
                 else:
                     lines = True
+        if why and unsure:   # no new image, and an old one may show a hidden session: whoever pushed it
+            lines, gone = False, tracker_backup.delete_image(d, mid)
+            if gone is not None:
+                note += (f" (an old image may show a hidden session and is still there: {gone})" if gone else
+                         " (the old image was removed: it could show a hidden session)")
     os.makedirs(os.path.dirname(own), exist_ok=True)
-    with open(own, "w", encoding="utf-8", newline="\n") as f:
+    with open(own, "w", encoding="utf-8", errors="replace", newline="\n") as f:
         f.write(phone_markdown(groups, link if lines else ""))
     files = [own_rel]
     top = os.path.join(d, "README.md")
@@ -5904,9 +6040,15 @@ def write_phone_view(d, mid, remote_has):
             old = f.read()
     except FileNotFoundError:
         old = ""
+    except OSError as e:   # this machine's view is written: only the index waits for the next backup
+        return files, note + f" (index skipped: {e})" + note_hidden
     if not old or PHONE_MARK in old:
-        with open(top, "w", encoding="utf-8", newline="\n") as f:
-            f.write(backup_index_markdown(backup_index_entries(d)))
+        try:
+            text = backup_index_markdown(backup_index_entries(d))
+            with open(top, "w", encoding="utf-8", errors="replace", newline="\n") as f:
+                f.write(text)
+        except OSError as e:
+            return files, note + f" (index skipped: {e})" + note_hidden
         files.append("README.md")
     else:
         note += " (index skipped: the backup repo's README.md was not written by claude-tracker)"
@@ -6300,6 +6442,12 @@ def run_backup():
                 viewed = True
             except Exception as e:  # any failure of the phone view must leave the data backup to go on
                 view_note = f" (phone view skipped: {e})"
+                try:
+                    more, gone = withdraw_phone_view(d, mid, remote_has)
+                    files += more
+                    view_note += gone
+                except Exception as e2:
+                    view_note += f" (an older one may show a hidden session: {e2})"
             stamp = "backup " + now_local().isoformat(timespec="seconds")
             changed = tracker_backup.commit(d, files, stamp)
             pushed = tracker_backup.push(d, branch)
