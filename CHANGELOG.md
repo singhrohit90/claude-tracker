@@ -12,6 +12,9 @@
 
 - Fix: on a computer without WSL, `wsl-setup` no longer opens Windows' "install WSL" window; it says there is no
   such distribution and changes nothing.
+- New, Windows: move a session to another computer through a synced folder, with its history, memory and notes:
+  `move-setup`, `move-out <session id>` and `session-pull` (README "Move a session to another computer"). Off until you
+  run `move-setup`.
 - Fix: **Next step** shows the whole step when it wraps onto more lines in the HANDOFF, not only its first line.
 
 ## v3.0.0 (2026-12-28)

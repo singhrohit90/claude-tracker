@@ -196,7 +196,7 @@ class Stores(unittest.TestCase):
 
     def test_a_bad_record_is_not_written(self):
         for change in ({"route": "moon"}, {"profile": "x"}, {"sha256": "zz"}, {"size": -1}, {"name": "a\nb"},
-                       {"pack": "../../x.zip"}, {"from": "me"}):
+                       {"pack": "../../x.zip"}, {"from": "a b"}):
             with self.assertRaises(ValueError, msg=change):
                 self.one.offer(dict(offer_of(self.one), **change))
         self.assertFalse(os.path.exists(self.root))

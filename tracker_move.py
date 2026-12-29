@@ -1,7 +1,7 @@
-"""Session move, step 1: where a session's pack is kept and which computer holds the session.
+"""Session move: where a session's pack is kept and which computer holds the session.
 
-Nothing here is wired into the tracker yet. Two interfaces, so that a later backend (a private GitHub repo, a local
-folder for WSL) adds classes and the commands do not change:
+Used by tracker_pack.py (move-out, session-pull). Two interfaces, so that a later backend (a private GitHub repo,
+a local folder for WSL) adds classes and the commands do not change:
 
 - a PackStore keeps the pack (one zip);
 - a StateStore keeps the records that say who offered, claimed and received it.
@@ -16,6 +16,7 @@ synced folder cannot lock: two computers that act before it has synced are repor
 Everything read back is untrusted: it is checked, and a record that cannot be read makes the session "unknown",
 because it may still be syncing.
 """
+import glob
 import json
 import os
 import re
@@ -58,13 +59,14 @@ def _valid(r):
         return (isinstance(ids, list) and bool(ids) and all(_is(_SESSION, i) for i in ids)
                 and (r.get("parent") == "" or _is(_HEX32, r.get("parent")))
                 and _number(r.get("generation"), 1) and r.get("route") in ROUTES and r.get("profile") in PROFILES
-                and _is(_HEX32, r.get("from")) and (r.get("to") == "" or _is(_HEX32, r.get("to")))
+                and tracker.valid_machine_id(r.get("from"))
+                and (r.get("to") == "" or tracker.valid_machine_id(r.get("to")))
                 and _text(r.get("from_label"), _LABEL) and _text(r.get("to_label"), _LABEL)
                 and _text(r.get("name"), _NAME) and _is(_PACK_REF, r.get("pack"))
                 and _number(r.get("size"), 0) and _is(_SHA256, r.get("sha256")))
     if event not in ("claim", "release", "arrived", "cancel"):
         return False
-    if not (_is(_HEX32, r.get("offer")) and _is(_HEX32, r.get("machine"))):
+    if not (_is(_HEX32, r.get("offer")) and tracker.valid_machine_id(r.get("machine"))):
         return False
     return event != "release" or _is(_HEX32, r.get("claim"))
 
@@ -102,8 +104,12 @@ class FolderPackStore:
             raise ValueError(f"not a pack reference: {ref!r}")
         return os.path.join(self.root, m.group(1), "packs", m.group(2) + ".zip")
 
-    def save(self, key, pack_path):
-        ref = f"{key}/packs/{uuid.uuid4().hex}.zip"
+    def new_ref(self, key):
+        """The name a pack will get: the caller notes it down before save, so that a pack left by a crash is found."""
+        return f"{key}/packs/{uuid.uuid4().hex}.zip"
+
+    def save(self, key, pack_path, ref=""):
+        ref = ref or self.new_ref(key)
         _copy(pack_path, self._path(ref))
         return ref
 
@@ -111,10 +117,13 @@ class FolderPackStore:
         _copy(self._path(ref), dest_path)
 
     def remove(self, ref):
-        try:
-            os.remove(self._path(ref))
-        except FileNotFoundError:
-            pass
+        """Delete the pack, and what a save that was killed left of it."""
+        path = self._path(ref)
+        for p in [path, *glob.glob(glob.escape(path) + ".*.part")]:
+            try:
+                os.remove(p)
+            except FileNotFoundError:
+                pass
 
 
 class FolderStateStore:
