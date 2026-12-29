@@ -231,6 +231,55 @@ class RoundTrip(Laptops):
         pack.pull()
         self.assertEqual(self.marks("B")["hide"], ["session:" + SID])
 
+    def test_a_hide_made_in_wsl_moves_too(self):
+        root = os.path.join(self.root, "linux")
+        marks = os.path.join(root, "home", "u", ".claude", tracker.MARKS_FILE)
+        write(marks, json.dumps(tracker.mark_line("hide", "session:" + SID, True)) + "\n")
+        write(os.path.join(self.home("A"), "tracker-wsl.json"), json.dumps({"distro": "d", "user": "u", "root": root}))
+        self.addCleanup(tracker._wsl_marks.clear)
+        self.there()
+        tracker._wsl_marks.clear()   # the other laptop is another process
+        self.assertIn("so it is hidden here too", "\n".join(pack.pull()))
+
+    def test_move_out_says_when_wsl_could_not_be_read(self):
+        write(os.path.join(self.home("A"), "tracker-wsl.json"),
+              json.dumps({"distro": "d", "user": "u", "root": os.path.join(self.root, "off")}))
+        self.assertIn("made in WSL could not be read", "\n".join(self.there()))
+
+    def test_unhidden_there_and_moved_back(self):
+        tracker.append_json(tracker.path(tracker.MARKS_FILE), tracker.mark_line("hide", "session:" + SID, True))
+        self.there()
+        pack.pull()
+        lines = tracker.read_marks(wsl=False)
+        tracker.append_json(tracker.path(tracker.MARKS_FILE), tracker.mark_line("hide", "session:" + SID, False, lines))
+        self.say("two")
+        pack.move_out(SID)
+        self.on("A")
+        self.assertIn("hidden on this computer from before", "\n".join(pack.pull()))
+
+    def test_an_earlier_id_that_was_resumed_is_a_session_of_its_own(self):
+        at = lambda n: f"2026-12-29T10:{n:02}:00+08:00"
+        base = {"cwd": self.proj(), "pid": 5}
+        events = [dict(base, session_id=OTHER, at=at(0), event="start", source="startup"),
+                  dict(base, session_id=OTHER, at=at(5), event="end", reason="clear"),
+                  dict(base, session_id=SID, at=at(5), event="start", source="clear"),
+                  dict(base, session_id=SID, at=at(9), event="end", reason="prompt_input_exit")]
+        file = os.path.join(self.home("A"), "session-events.jsonl")
+        write(file, "".join(json.dumps(e) + "\n" for e in events))
+        self.assertEqual(pack._earlier_ids(self.home("A"), SID), [OTHER])
+        events.append(dict(base, session_id=OTHER, at=at(20), event="start", source="resume", pid=6))
+        write(file, "".join(json.dumps(e) + "\n" for e in events))
+        self.assertEqual(pack._earlier_ids(self.home("A"), SID), [])
+        self.assertEqual(pack._earlier_ids(self.home("A"), SID, resumed=True), [OTHER])
+
+    def test_a_pack_left_by_a_stopped_pull_is_removed_by_the_next(self):
+        self.there()
+        with unittest.mock.patch.object(pack, "_remove_pack", return_value=""):
+            pack.pull()
+        self.assertEqual(len(self.packs()), 1)
+        self.refused("already moved it in", pack.pull, SID)
+        self.assertEqual((self.packs(), self.resumable()), ([], ["B"]))
+
     def test_an_ordinary_session_brings_no_marks(self):
         self.there()
         self.assertNotIn("hidden", "\n".join(pack.pull()))
@@ -698,9 +747,50 @@ class PullFails(Laptops):
         record = store.holder([SID])["record"]
         self.assertEqual(store.claim(record, IDS["B"]), "ok")
         self.say("half")   # the crash came after the transcript landed
-        pack.release(SID)
+        said = pack.release(SID)
+        kept = said[1].removeprefix("The copy that was here is in ")
+        self.assertIn("half", read(os.path.join(kept, "replaced", "0.jsonl")))
         self.assertEqual((self.resumable(), self.state()), ([], ("offered", IDS["A"], "")))
         self.refused("not moving that session in", pack.release, SID)
+
+    def test_release_keeps_a_session_you_went_on_with(self):
+        self.there()
+        store = tracker_move.FolderStateStore(self.shared)
+        with unittest.mock.patch.object(tracker_move.FolderStateStore, "arrived", side_effect=KeyboardInterrupt), \
+                unittest.mock.patch.object(pack, "_undo", return_value=["stopped"]), self.assertRaises(pack.Refused):
+            pack.pull()
+        self.assertEqual((self.resumable(), store.holder([SID])["claimed_by"]), (["B"], IDS["B"]))
+        self.say("more")
+        self.assertIn("this computer keeps it", pack.release(SID)[0])
+        self.assertEqual((self.resumable(), self.state(), self.packs()), (["B"], ("held", IDS["B"], ""), []))
+        self.assertIn("more", read(self.transcript("B")))
+
+    def test_killed_between_the_two_renames(self):
+        self.say("one")
+        agent = os.path.join(self.project_dir(), SID, "subagents", "agent-1.jsonl")
+        write(agent, "{}\n")
+        real, moved = pack._move, []
+
+        def die(src, dst):
+            if moved:
+                raise SystemExit("killed")
+            moved.append(src)
+            real(src, dst)
+        away = os.path.join(self.home("A"), pack.KEEP, "out-20261229-100000-" + SID[:8])
+        os.makedirs(away)
+        pack._note_down(away, {"id": SID, "transcript": self.transcript("A"), "pack": "x"})
+        with unittest.mock.patch.object(pack, "_move", die), self.assertRaises(SystemExit):
+            pack._put_away(self.transcript("A"), away)
+        self.assertEqual(self.resumable(), [])
+        pack.cancel(SID)
+        self.assertEqual((self.resumable(), os.path.isfile(agent)), (["A"], True))
+
+    def test_a_personal_profile_that_was_renamed(self):
+        self.say("one")
+        bf.write_machine(self.home("A"), IDS["A"], profiles=[{"dir": self.home("A"), "label": "private"}], session_move={
+            "folder": self.shared, "projects": "", "personal": ["personal"]})
+        self.refused('labelled "personal" any more', pack.move_out, SID)
+        self.assertEqual(self.resumable(), ["A"])
 
 
 class Notes(Laptops):

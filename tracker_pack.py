@@ -77,6 +77,11 @@ def settings():
     if not os.path.isdir(s["folder"]):
         raise Refused(f"the synced folder {s['folder']} is not there")
     personal = s.get("personal") if isinstance(s.get("personal"), list) else []
+    labels = {p["label"].casefold() for p in t.profiles()[0]}
+    gone = [p for p in personal if isinstance(p, str) and p.casefold() not in labels]
+    if gone:   # else its sessions would count as work, and land in a work profile
+        raise Refused(f'no profile here is labelled "{gone[0]}" any more. Say which are personal: '
+                      "python tracker.py move-setup --personal <label>")
     return {"id": info["id"], "label": t.machine_label(), "folder": s["folder"],
             "projects": s.get("projects") if isinstance(s.get("projects"), str) else "",
             "personal": {p.casefold() for p in personal if isinstance(p, str)}}
@@ -573,21 +578,27 @@ def _session_folder(transcript):
     return ""
 
 
-def _earlier_ids(claude, sid):
-    """The IDs this session had before /clear, newest first."""
+def _earlier_ids(claude, sid, resumed=False):
+    """The IDs this session had before /clear, newest first. One that was resumed later is a session of its own, so it
+    is left out unless resumed."""
     events, _ = t.read_jsonl(os.path.join(claude, "session-events.jsonl"))
-    r = t.fold(events, [], alive=lambda p, s: None, titles=lambda f: "").get(sid)
-    return [i for i in reversed(r["prev"] if r else []) if tracker_move._SESSION.fullmatch(i)]
+    s = t.fold(events, [], alive=lambda p, s: None, titles=lambda f: "")
+    return [i for i in reversed(s[sid]["prev"] if sid in s else [])
+            if tracker_move._SESSION.fullmatch(i) and (resumed or i not in s or s[i]["hidden"])]
 
 
 def _marks(ids):
-    """The marks ("hide", "pin") on this session, also under an ID it had before /clear. Refuses when they cannot be
-    read: a session you hid must not arrive visible, and be sent to a hub from there."""
+    """(the marks "hide" and "pin" on this session, a line to print or ""), as tracker.may_leave sees them: also under
+    any ID it had before /clear, and in the WSL user's file. Refuses when they cannot be read: a session you hid must
+    not arrive visible, and be sent to a hub from there."""
+    missed = []
     try:
-        state = t.mark_state(t.read_marks(wsl=False))
+        state = t.mark_state(t.read_marks(missed=missed))
     except OSError as e:
         raise Refused(f"it is not known whether you hid this session: {e}") from None
-    return [m for m in ("hide", "pin") if any("session:" + i in state[m] for i in ids)]
+    marks = [m for m in ("hide", "pin") if any("session:" + i in state[m] for i in ids)]
+    return marks, ("The pins and hides made in WSL could not be read. If you hid this session there, hide it again on "
+                   "the other computer." if missed and "hide" not in marks else "")
 
 
 def _build(zip_path, items, manifest):
@@ -665,7 +676,7 @@ def move_out(sid, folder=""):
     if top:
         facts, more, ignored = repo_to_leave(top)
         problems += more
-    marks = _marks(ids)
+    marks, unread = _marks(ids + _earlier_ids(claude, sid, resumed=True))
     if problems:
         raise Refused("fix these first, then run the same command again:\n  - " + "\n  - ".join(problems))
 
@@ -732,6 +743,8 @@ def move_out(sid, folder=""):
            "Wait until your sync program says the folder is up to date before you shut this computer down.",
            f"On the other computer: python <clone>\\tracker.py session-pull {sid}",
            f"To take it back before that: python <clone>\\tracker.py move-out --cancel {sid}"]
+    if unread:
+        out.append(unread)
     if not facts:
         out.append(f"{top} is not a git repo: its files stay here, only the notes travel.")
     if manifest["left"]:
@@ -747,17 +760,17 @@ def _not_clear(state):
 
 
 def _put_away(transcript, away):
-    """Move the transcript and its session folder into away: both or neither."""
+    """Move the transcript and its session folder into away: both or neither. The transcript goes first: killed in
+    between, the session is not in the list, and --cancel finds both. The other way round it could be packed again
+    without its folder."""
     base = os.path.splitext(transcript)[0]
     target = os.path.join(away, os.path.basename(base))
-    moved = os.path.isdir(base)
-    if moved:
-        _move(base, target)
+    _move(transcript, target + ".jsonl")
     try:
-        _move(transcript, target + ".jsonl")
+        if os.path.isdir(base):
+            _move(base, target)
     except BaseException:
-        if moved:
-            _move(target, base)
+        _move(target + ".jsonl", transcript)
         raise
 
 
@@ -1004,6 +1017,9 @@ def pull(sid="", profile="", folder="", force=False):
     """Move a waiting session in. Returns the lines to print."""
     s = settings()
     store, packs = stores(s)
+    for h in store.list():   # a move in that was stopped after the session arrived left its pack
+        if h["state"] == "held" and h["machine"] == s["id"] and h["record"]:
+            _remove_pack(packs, h["record"]["pack"])
     found = waiting(store, s["id"])
     if sid:
         sid = _session_id(sid)
@@ -1134,15 +1150,20 @@ def _pull(s, store, packs, record, sid, sources, work, profile, folder, force):
                           f"What was replaced is in {keep}") from e
         raise
 
+    left_pack = _remove_pack(packs, record["pack"])   # first: it holds the whole conversation
     _save_landed(record["from"], hashes, m["packed"])
     out = [f"Moved in: {_clean(m['name'], 200) or sid} from {record['from_label']}"
            + (f", into profile {target['label']}" if target["label"] else "")]
     with contextlib.suppress(Refused, OSError):
         if m["git"]:
             _exclude(top, {n.split("/")[1] for n in staged if n.startswith("repo/")})
-    out += [x for x in [_remove_pack(packs, record["pack"])] if x]
+    out += [left_pack] if left_pack else []
     if "hide" in m["marks"]:
         out.append("You hid this session on the other computer, so it is hidden here too (tick Hidden on the page).")
+    else:
+        with contextlib.suppress(OSError):   # never unhidden by itself: you may have hidden it here for a reason
+            if any("session:" + i in t.mark_state(t.read_marks(wsl=False, bad=[]))["hide"] for i in record["ids"]):
+                out.append("It is hidden on this computer from before (tick Hidden on the page to see or unhide it).")
     if replaced:
         out.append(f"Newer from the other computer (the old ones are in {keep}):")
         out += [f"  {x}" for x in replaced]
@@ -1254,21 +1275,48 @@ def _exclude(top, names):
 def release(sid):
     """Give up a move in that stopped half way, so that the session can be moved in elsewhere."""
     s, sid = settings(), _session_id(sid)
-    store, _ = stores(s)
+    store, packs = stores(s)
     h = store.holder([sid])
     if h["state"] != "offered" or h["claimed_by"] != s["id"]:
         raise Refused("this computer is not moving that session in")
-    sources, undo = t.profiles()[0], []
+    sources, undo, out = t.profiles()[0], [], []
     if any(i in h["record"]["ids"] for i, _ in running(sources)):
         raise Refused("this session is open on this computer: /exit it first")
+    here = copies(h["record"]["ids"][0], sources)
+    if any(_worked_on(f, packs, h["record"]) for _, f in here):
+        if not store.arrived(h["record"], s["id"]):
+            raise Refused(f"you went on with this session here, and its records could not be updated: {here[0][1]}")
+        left = _remove_pack(packs, h["record"]["pack"])
+        return ["Not released: the session had arrived and you went on with it here, so this computer keeps it.",
+                *([left] if left else [])]
     try:
-        for source, f in copies(h["record"]["ids"][0], sources):   # it may have landed: it must not stay to be resumed
-            _set_aside(f, os.path.join(source["dir"], KEEP, f"in-{_stamp()}-{sid[:8]}"), undo)
+        for source, f in here:   # it may have landed: it must not stay to be resumed
+            keep = os.path.join(source["dir"], KEEP, f"in-{_stamp()}-{sid[:8]}")
+            _set_aside(f, keep, undo)
+            out.append(f"The copy that was here is in {keep}")
         store.release(h["record"], s["id"])
     except BaseException:
         _undo(undo)
         raise
-    return ["Released: the session is waiting to be moved in again."]
+    return ["Released: the session is waiting to be moved in again."] + out
+
+
+def _worked_on(transcript, packs, record):
+    """Whether this copy is the packed conversation with more after it."""
+    work = os.path.join(t.default_home(), KEEP, f"tmp-{_stamp()}-look")
+    os.makedirs(work)
+    try:
+        pack, packed = os.path.join(work, "pack.zip"), os.path.join(work, "packed.jsonl")
+        packs.fetch(record["pack"], pack)
+        if _sha(pack) != record["sha256"]:
+            return False
+        with zipfile.ZipFile(pack) as z, z.open(f"session/{record['ids'][0]}.jsonl") as f, open(packed, "wb") as out:
+            shutil.copyfileobj(f, out)
+        return relation(transcript, packed) == "ahead"
+    except (OSError, KeyError, zipfile.BadZipFile):
+        return False   # not known: the copy is set aside and named, never deleted
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
 
 
 def listing():

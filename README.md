@@ -1545,7 +1545,8 @@ Carry one Claude Code session to another Windows computer and resume it there wi
 program keeps on both. Windows only, from a terminal.
 
 **The pack holds the whole conversation**, with anything that was printed in it, keys included. Use only a folder you
-would trust with that. It is deleted when the session has arrived. A session you pinned or hid stays pinned or hidden.
+would trust with that. It is deleted when the session has arrived. A session you pinned or hid
+stays pinned or hidden; one you unhid on the other computer stays hidden here until you unhide it here too.
 
 **Set up once on each computer** (PowerShell, in the clone). `--folder` must exist; `--projects` is where your clones are;
 `--personal` names a [profile](#profiles-optional) that is personal, every other one counts as work:
@@ -1588,7 +1589,11 @@ python tracker.py move-setup --folder "C:\path\to\synced\claude-moves" --project
 - **Refused** as well: a newer copy here, another profile kind, an older Claude Code (`--force` moves it in anyway), a
   repo with uncommitted changes, and a session run from a git worktree.
 - The page does not show moves yet: the old row says there is no saved conversation, the new one appears at the first
-  resume. Marks, comments and cost stay on the old computer.
+  resume. Comments, cost and the parked or done mark stay on the old computer.
+- **Known limits.** After a split you settled by deleting one copy, the session cannot be moved again. A note you deleted
+  on one computer can come back with a later move. When a note differed on both computers and you did not merge it, the
+  next move back can replace yours; the replaced file is named and kept. The old computer's row can still offer an
+  earlier conversation from before `/clear`: that is not the moved one.
 
 ## Back up (optional)
 
