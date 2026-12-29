@@ -27,6 +27,9 @@ Commands:
   python tracker.py wsl-setup <distro> <user>   also track the Claude sessions of that WSL user (README)
   python tracker.py areas --suggest [--write]   propose project areas for the page from your past sessions
   python tracker.py asks [--test "<text>"]      sessions whose last reply asks you something; try a pattern
+  python tracker.py move-setup | move-out <session id> | session-pull [<session id>]
+                                    carry a session to another computer through a synced folder (README "Move a
+                                    session to another computer"; tracker_pack.py)
   python tracker.py status | mark park|done | intents | exclude <file>...
                                     used by the session commands /park, /close, /done, /can-close, /handoff
 
@@ -87,8 +90,10 @@ The page server listens on the network only in hub mode (README "Hub mode": Crea
 machine added, decided when the server starts). Then other machines reach only POST /api/push, and with the viewer key the read-only
 /all and /api/all.
 The hook touches no other process and starts no child.
-Only `backup` (a daily scheduled task, install-backup-task.ps1, or the page's Back up now button) runs git, which pushes to
-your own private backup repo; its clone is ~/.claude/tracker-backup (env TRACKER_BACKUP overrides it).
+Only `backup` (a daily scheduled task, install-backup-task.ps1, or the page's Back up now button) runs git that pushes, to
+your own private backup repo; its clone is ~/.claude/tracker-backup (env TRACKER_BACKUP overrides it). `move-out` and
+`session-pull` run git in the session's own repo: they fetch from its origin, and session-pull switches and
+fast-forwards the branch; neither commits or pushes.
 """
 import contextlib
 import datetime as dt
@@ -6589,6 +6594,14 @@ def main(argv):
             print(f"mcp: {e.name} is missing beside tracker.py; run it from the clone", file=sys.stderr)
             return 1
         return tracker_mcp.serve(args)
+    if cmd in ("move-setup", "move-out", "session-pull"):
+        sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+        try:   # the single-file WSL copy has no tracker_pack.py
+            import tracker_pack
+        except ImportError as e:
+            print(f"{cmd}: {e.name} is missing beside tracker.py; run it from the clone", file=sys.stderr)
+            return 1
+        return tracker_pack.main(cmd, args)
     if cmd == "serve":
         sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
         import tracker_web

@@ -1,5 +1,15 @@
 # Changelog
 
+## v3.2.0 (2026-12-29)
+
+Tested on Windows 11; test suite also run in WSL (Ubuntu 24.04). The move was tested between two simulated computers,
+not yet between two real ones.
+
+- New, Windows: move a session to another computer through a synced folder, with its history, memory and notes:
+  `move-setup`, `move-out <session id>` and `session-pull` (README "Move a session to another computer"). Off until you
+  run `move-setup`.
+- A moved session stays pinned or hidden.
+
 ## v3.1.0 (2026-12-29)
 
 Tested on Windows 11; test suite also run in WSL (Ubuntu 24.04).
