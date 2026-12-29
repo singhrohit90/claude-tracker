@@ -3805,6 +3805,19 @@ def section_items(lines, pat):
     return items
 
 
+def _whole_item(lines, item):
+    """The text of the list item `item` (one of `lines`) with the indented lines it wraps onto, as one line.
+    Ends at a blank line, a sub-item, a heading, a code fence or a line that is not indented."""
+    i = next(n for n, line in enumerate(lines) if line is item)
+    parts = [_TOP_ITEM.match(item).group(2).strip()]
+    for line in lines[i + 1:]:
+        text = line.strip()
+        if not text or not line[0].isspace() or _ITEM.match(line) or text.startswith(("```", "~~~")):
+            break
+        parts.append(text)
+    return _OPEN_BOX.sub("", " ".join(parts))
+
+
 def _handoff_files(cwd):
     """[(file, owner ID in lower case, lines)] of the HANDOFF*.md in cwd that have an Owner line, by file name."""
     out = []
@@ -3838,12 +3851,7 @@ def handoff_for(cwd, sids, memo=None):
             continue
         steps = section_items(lines, "next step")
         questions = section_items(lines, "open question")
-        first = ""
-        for s in steps:
-            t = _TOP_ITEM.match(s)
-            if t:
-                first = _OPEN_BOX.sub("", t.group(2).strip())
-                break
+        first = next((_whole_item(lines, s) for s in steps if _TOP_ITEM.match(s)), "")
         return {"file": f, "next": first, "pending": len(steps) + len(questions)}
     return None
 

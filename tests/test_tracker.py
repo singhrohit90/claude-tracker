@@ -1151,8 +1151,21 @@ class Handoff(unittest.TestCase):
             with open(os.path.join(d, "handoff-other.md"), "w") as f:
                 f.write("Owner: 11111111-1111-1111-1111-111111111111 (y)\n## Next steps\n1. x\n")
             h = tracker.handoff_for(d, ["0AE344DC-948c-4d83-b57e-e98ba41a88dd"])
-            self.assertEqual((h["next"], h["pending"]), ("Do the first thing", 3))
+            self.assertEqual((h["next"], h["pending"]), ("Do the first thing detail", 3))
             self.assertIsNone(tracker.handoff_for(d, ["22222222-2222-2222-2222-222222222222"]))
+
+    def test_next_step_keeps_its_wrapped_lines(self):
+        for body, want in (("1. List each call,\n   and which\n   to drop.\n2. Second\n", "List each call, and which to drop."),
+                           ("- [ ] open a\n  box\n\n  a later paragraph\n", "open a box"),
+                           ("1. Run it\n   - a sub-item\n     more of it\n", "Run it"),
+                           ("1. Run it\n   ```\n   cmd\n   ```\n", "Run it"),
+                           ("1. Run it\nplain text after the list\n", "Run it"),
+                           ("1. Run it\n## Open questions\n", "Run it")):
+            with tempfile.TemporaryDirectory() as d:
+                with open(os.path.join(d, "HANDOFF.md"), "w", encoding="utf-8") as f:
+                    f.write("Owner: 0ae344dc-948c-4d83-b57e-e98ba41a88dd (x)\n## Next steps\n" + body)
+                h = tracker.handoff_for(d, ["0ae344dc-948c-4d83-b57e-e98ba41a88dd"])
+                self.assertEqual(h["next"], want, body)
 
     def test_finished_items_are_not_pending_or_the_next_step(self):
         with tempfile.TemporaryDirectory() as d:
