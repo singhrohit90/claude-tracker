@@ -1,0 +1,314 @@
+"""Session move, step 1: where a session's pack is kept and which computer holds the session.
+
+Nothing here is wired into the tracker yet. Two interfaces, so that a later backend (a private GitHub repo, a local
+folder for WSL) adds classes and the commands do not change:
+
+- a PackStore keeps the pack (one zip);
+- a StateStore keeps the records that say who offered, claimed and received it.
+
+The classes below use a folder that a sync program copies between computers. Layout:
+
+    <root>/<key>/records/<event>-<32 hex>.json    one file per action, written once and never edited
+    <root>/<key>/packs/<32 hex>.zip
+
+<key> is the session's oldest ID. Order comes from each offer naming the offer before it, never from clocks. A
+synced folder cannot lock: two computers that act before it has synced are reported as "split", not prevented.
+Everything read back is untrusted: it is checked, and a record that cannot be read makes the session "unknown",
+because it may still be syncing.
+"""
+import json
+import os
+import re
+import shutil
+import uuid
+
+import tracker
+
+_HEX32 = re.compile(r"[0-9a-f]{32}")
+_SHA256 = re.compile(r"[0-9a-f]{64}")
+_SESSION = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
+_RECORD = re.compile(r"(offer|claim|release|arrived|cancel)-([0-9a-f]{32})\.json")
+_PACK_REF = re.compile(r"([0-9a-f-]{36})/packs/([0-9a-f]{32})\.zip")
+ROUTES = ("office", "home", "windows")
+PROFILES = ("personal", "work")
+MAX_RECORD = 64 * 1024  # bytes; a longer record file is not one of ours
+_LABEL = 100
+_NAME = 200
+
+
+def _is(pattern, value):
+    return isinstance(value, str) and bool(pattern.fullmatch(value))
+
+
+def _text(value, limit):
+    return isinstance(value, str) and len(value) <= limit and value.isprintable()
+
+
+def _number(value, low):
+    return type(value) is int and value >= low
+
+
+def _valid(r):
+    """True when r is a whole, well formed record of its event."""
+    if not isinstance(r, dict) or not _is(_HEX32, r.get("id")):
+        return False
+    event = r.get("event")
+    if event == "offer":
+        ids = r.get("ids")
+        return (isinstance(ids, list) and bool(ids) and all(_is(_SESSION, i) for i in ids)
+                and (r.get("parent") == "" or _is(_HEX32, r.get("parent")))
+                and _number(r.get("generation"), 1) and r.get("route") in ROUTES and r.get("profile") in PROFILES
+                and _is(_HEX32, r.get("from")) and (r.get("to") == "" or _is(_HEX32, r.get("to")))
+                and _text(r.get("from_label"), _LABEL) and _text(r.get("to_label"), _LABEL)
+                and _text(r.get("name"), _NAME) and _is(_PACK_REF, r.get("pack"))
+                and _number(r.get("size"), 0) and _is(_SHA256, r.get("sha256")))
+    if event not in ("claim", "release", "arrived", "cancel"):
+        return False
+    if not (_is(_HEX32, r.get("offer")) and _is(_HEX32, r.get("machine"))):
+        return False
+    return event != "release" or _is(_HEX32, r.get("claim"))
+
+
+def _session_ids(ids):
+    """The IDs in lower case. ValueError for anything that is not a session ID: looking for it would find nothing,
+    and "never offered" means free to give."""
+    out = [i.lower() if isinstance(i, str) else i for i in ids]
+    if not out or not all(_is(_SESSION, i) for i in out):
+        raise ValueError(f"not session IDs: {ids!r}")
+    return out
+
+
+def _copy(src, dst):
+    """Copy src to dst through a .part file, so a half written dst is never seen under its own name."""
+    os.makedirs(os.path.dirname(os.path.abspath(dst)), exist_ok=True)
+    tmp = f"{dst}.{uuid.uuid4().hex}.part"
+    try:
+        shutil.copyfile(src, tmp)
+        tracker._replace_retry(tmp, dst)
+    finally:
+        if os.path.exists(tmp):
+            os.remove(tmp)
+
+
+class FolderPackStore:
+    """The pack in a synced folder. The caller checks a fetched pack's size and sha256 against its record."""
+
+    def __init__(self, root):
+        self.root = root
+
+    def _path(self, ref):
+        m = _PACK_REF.fullmatch(ref) if isinstance(ref, str) else None
+        if not m or not _SESSION.fullmatch(m.group(1)):
+            raise ValueError(f"not a pack reference: {ref!r}")
+        return os.path.join(self.root, m.group(1), "packs", m.group(2) + ".zip")
+
+    def save(self, key, pack_path):
+        ref = f"{key}/packs/{uuid.uuid4().hex}.zip"
+        _copy(pack_path, self._path(ref))
+        return ref
+
+    def fetch(self, ref, dest_path):
+        _copy(self._path(ref), dest_path)
+
+    def remove(self, ref):
+        try:
+            os.remove(self._path(ref))
+        except FileNotFoundError:
+            pass
+
+
+class FolderStateStore:
+    """The records in a synced folder. holder() answers with a dict:
+
+    state       none (never offered, or every offer was cancelled), offered, held, split, unknown
+    record      the newest offer (offered, held), else None
+    machine     held: the computer that has the session. offered: the computer that sent it
+    claimed_by  offered: the computer that is moving it in, else ""
+    """
+
+    atomic_claim = False
+
+    def __init__(self, root):
+        self.root = root
+
+    # -------- reading
+
+    def _folders(self):
+        try:
+            names = os.listdir(self.root)
+        except FileNotFoundError:
+            return []
+        return sorted(n for n in names if _SESSION.fullmatch(n) and os.path.isdir(os.path.join(self.root, n)))
+
+    def _read(self, key):
+        """(records, False), or (records that could be read, True) when one of them could not."""
+        folder = os.path.join(self.root, key, "records")
+        records, bad = [], False
+        try:
+            names = os.listdir(folder)
+        except FileNotFoundError:
+            return records, bad
+        for name in sorted(names):
+            m = _RECORD.fullmatch(name)
+            if not m:
+                continue
+            try:
+                with open(os.path.join(folder, name), "rb") as f:
+                    data = f.read(MAX_RECORD + 1)
+                r = json.loads(data.decode("utf-8")) if len(data) <= MAX_RECORD else None
+            except (OSError, ValueError, RecursionError):
+                r = None
+            if _valid(r) and (r["event"], r["id"]) == m.groups():
+                records.append(r)
+            else:
+                bad = True
+        return records, bad
+
+    def _find(self, ids):
+        """[(key, records, bad)] of every folder that is about one of these session IDs."""
+        ids, out = set(_session_ids(ids)), []
+        for key in self._folders():
+            records, bad = self._read(key)
+            if key in ids or any(r["event"] == "offer" and ids & set(r["ids"]) for r in records):
+                out.append((key, records, bad))
+        return out
+
+    @staticmethod
+    def _state(records, bad):
+        def answer(state, record=None, machine="", claimed_by=""):
+            return {"state": state, "record": record, "machine": machine, "claimed_by": claimed_by,
+                    "generation": record["generation"] if record else 0, "route": record["route"] if record else ""}
+
+        by = {e: [r for r in records if r["event"] == e] for e in ("offer", "claim", "release", "arrived", "cancel")}
+        offers = {r["id"]: r for r in by["offer"]}
+        if bad or any(r["offer"] not in offers for e in ("claim", "arrived", "cancel") for r in by[e]) \
+                or any(o["parent"] and o["parent"] not in offers for o in offers.values()):
+            return answer("unknown")
+        cancelled = {r["offer"] for r in by["cancel"] if r["machine"] == offers[r["offer"]]["from"]}
+        released = {(r["claim"], r["machine"]) for r in by["release"]}
+        claims, arrivals = {}, {}
+        for r in by["claim"]:
+            if (r["id"], r["machine"]) not in released:
+                claims.setdefault(r["offer"], set()).add(r["machine"])
+        for r in by["arrived"]:
+            arrivals.setdefault(r["offer"], set()).add(r["machine"])
+        # taken back on one computer while another moved it in, or received twice: two copies may exist
+        if any(claims.get(i) or arrivals.get(i) for i in cancelled) or any(len(m) > 1 for m in arrivals.values()):
+            return answer("split")
+        active = {i: o for i, o in offers.items() if i not in cancelled}
+        if not active:
+            return answer("none")
+        parents = {o["parent"] for o in active.values()}
+        heads = [o for i, o in active.items() if i not in parents]
+        if len(heads) != 1:
+            return answer("split" if heads else "unknown")
+        head = heads[0]
+        if arrivals.get(head["id"]):
+            return answer("held", head, next(iter(arrivals[head["id"]])))
+        claiming = claims.get(head["id"], set())
+        if len(claiming) > 1:
+            return answer("split")
+        return answer("offered", head, head["from"], next(iter(claiming), ""))
+
+    def holder(self, ids):
+        found = self._find(ids)
+        return self._state([r for _, records, _ in found for r in records], any(bad for _, _, bad in found))
+
+    def list(self):
+        """The holder() answer of every session that has a newest offer, plus its split and unknown ones."""
+        out, seen = [], set()
+        for key in self._folders():
+            records, _ = self._read(key)
+            ids = {i for r in records if r["event"] == "offer" for i in r["ids"]} | {key}
+            h = self.holder(ids)
+            mark = h["record"]["id"] if h["record"] else key
+            if mark not in seen and h["state"] != "none":
+                seen.add(mark)
+                out.append(dict(h, key=key))
+        return out
+
+    # -------- writing
+
+    def key_for(self, ids):
+        """The folder these session IDs belong in: the one that already has them, else the oldest ID."""
+        found = self._find(ids)
+        return found[0][0] if found else _session_ids(ids)[-1]
+
+    def _write(self, key, record):
+        if not _valid(record) or not _SESSION.fullmatch(key):
+            raise ValueError("not a well formed record")
+        folder = os.path.join(self.root, key, "records")
+        os.makedirs(folder, exist_ok=True)
+        path = os.path.join(folder, f"{record['event']}-{record['id']}.json")
+        tmp = f"{path}.part"
+        with open(tmp, "x", encoding="utf-8", newline="\n") as f:
+            json.dump(record, f, ensure_ascii=False, indent=1)
+        tracker._replace_retry(tmp, path)
+
+    def offer(self, record):
+        """Offer a session. record holds ids (current first), parent ("" for a first move, else the id of the newest
+        offer), route, profile, from, from_label, to, to_label, name, pack, size and sha256. Returns the stored
+        offer, or None when parent is not the newest, or the session is not this sender's to give."""
+        h = self.holder(record["ids"])
+        newest = h["record"]["id"] if h["record"] else ""
+        if h["state"] not in ("none", "held") or record["parent"] != newest:
+            return None
+        if h["state"] == "held" and h["machine"] != record["from"]:
+            return None
+        stored = dict(record, event="offer", id=uuid.uuid4().hex, generation=h["generation"] + 1)
+        self._write(self.key_for(record["ids"]), stored)
+        return stored
+
+    def _act(self, event, record, machine, **more):
+        r = dict(more, event=event, id=uuid.uuid4().hex, offer=record["id"], machine=machine)
+        self._write(self.key_for(record["ids"]), r)
+
+    def _newest(self, record):
+        h = self.holder(record["ids"])
+        return h if h["record"] and h["record"]["id"] == record["id"] else None
+
+    def claim(self, record, machine):
+        """Reserve the offer so that no other computer takes it: "ok" or "taken"."""
+        h = self._newest(record)
+        if not h or h["state"] != "offered":
+            return "taken"
+        if h["claimed_by"]:
+            return "ok" if h["claimed_by"] == machine else "taken"
+        if h["record"]["to"] not in ("", machine):
+            return "taken"
+        self._act("claim", record, machine)
+        h = self._newest(record)
+        if h and h["claimed_by"] == machine:
+            return "ok"
+        self.release(record, machine)
+        return "taken"
+
+    def release(self, record, machine):
+        """Give up a claim that did not arrive. False when there is none, or it already arrived."""
+        records = [r for _, found, _ in self._find(record["ids"]) for r in found if r.get("offer") == record["id"]]
+        if any(r["event"] == "arrived" and r["machine"] == machine for r in records):
+            return False
+        gone = {r["claim"] for r in records if r["event"] == "release" and r["machine"] == machine}
+        mine = [r["id"] for r in records if r["event"] == "claim" and r["machine"] == machine and r["id"] not in gone]
+        for claim in mine:
+            self._act("release", record, machine, claim=claim)
+        return bool(mine)
+
+    def arrived(self, record, machine):
+        """Say the session landed. Call only after the unpacked transcript is verified. False without a claim, also
+        when another computer received it first: the caller must then take its unpacked copy away again."""
+        h = self._newest(record)
+        if h and h["state"] == "held":
+            return h["machine"] == machine
+        if not h or h["claimed_by"] != machine:
+            return False
+        self._act("arrived", record, machine)
+        return True
+
+    def cancel(self, record, machine):
+        """The sender takes back an offer nobody has claimed."""
+        h = self._newest(record)
+        if not h or h["state"] != "offered" or h["claimed_by"] or h["record"]["from"] != machine:
+            return False
+        self._act("cancel", record, machine)
+        return True
