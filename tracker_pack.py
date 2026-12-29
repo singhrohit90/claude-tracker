@@ -64,8 +64,9 @@ class Refused(Exception):
 
 # ---------------------------------------------------------------- settings
 
-def settings():
-    """This computer's id, label and session_move settings. Refused when they are missing or unusable."""
+def settings(moving=False):
+    """This computer's id, label and session_move settings. Refused when they are missing or unusable. moving: also
+    when a personal profile is gone; what only takes back or lists must go on working then."""
     info, why = t.read_machine()
     s = info.get(SETTING) if info else None
     if why:
@@ -79,9 +80,11 @@ def settings():
     personal = s.get("personal") if isinstance(s.get("personal"), list) else []
     labels = {p["label"].casefold() for p in t.profiles()[0]}
     gone = [p for p in personal if isinstance(p, str) and p.casefold() not in labels]
-    if gone:   # else its sessions would count as work, and land in a work profile
-        raise Refused(f'no profile here is labelled "{gone[0]}" any more. Say which are personal: '
-                      "python tracker.py move-setup --personal <label>")
+    if gone and moving:   # else its sessions would count as work, and land in a work profile
+        still = "".join(f' --personal "{p}"' for p in personal if isinstance(p, str) and p not in gone)
+        raise Refused(f'no profile here is labelled "{gone[0]}" any more. Name every personal profile (the list is '
+                      f"replaced): python tracker.py move-setup{still} --personal <new label>"
+                      + ("" if still else ", or --personal none"))
     return {"id": info["id"], "label": t.machine_label(), "folder": s["folder"],
             "projects": s.get("projects") if isinstance(s.get("projects"), str) else "",
             "personal": {p.casefold() for p in personal if isinstance(p, str)}}
@@ -92,6 +95,8 @@ def setup(folder=None, projects=None, personal=None):
     problem = next((f"{p} is not an existing folder with a full path" for p in (folder, projects)
                     if p and not (os.path.isabs(p) and os.path.isdir(p))), "")
     labels = {s["label"].casefold() for s in t.profiles()[0]}
+    if personal and [p.casefold() for p in personal] == ["none"] and "none" not in labels:
+        personal = []
     problem = problem or next((f'no profile is labelled "{p}" here' for p in personal or []
                                if p.casefold() not in labels), "")
     if problem:
@@ -630,7 +635,7 @@ def _build(zip_path, items, manifest):
 @_alone
 def move_out(sid, folder=""):
     """Pack the session, put the local copy away and offer it. Returns the lines to print."""
-    s, sid = settings(), _session_id(sid)
+    s, sid = settings(moving=True), _session_id(sid)
     store, packs = stores(s)
     sources = t.profiles()[0]
     found = copies(sid, sources)
@@ -660,15 +665,16 @@ def move_out(sid, folder=""):
     if h["state"] in ("split", "unknown"):
         raise Refused(_not_clear(h["state"]))
 
+    every = ids + _earlier_ids(claude, sid, resumed=True)   # its window, and a hide, may go by any of them
     before, problems = os.stat(transcript), []
 
     def used(f):
         """Whether the session was used since `before`. After /clear its open window may still go by an earlier ID."""
         now = os.stat(f)
         return (now.st_size, now.st_mtime_ns) != (before.st_size, before.st_mtime_ns) \
-            or any(i in ids for i, _ in running(sources))
+            or any(i in every for i, _ in running(sources))
 
-    if any(i in ids for i, _ in running(sources)):
+    if any(i in every for i, _ in running(sources)):
         problems.append("the session is open here: type /exit there")
     elif time.time() - before.st_mtime < QUIET_SECONDS:
         problems.append("its transcript changed in the last 2 minutes: /exit the session, wait, and run this again")
@@ -676,7 +682,7 @@ def move_out(sid, folder=""):
     if top:
         facts, more, ignored = repo_to_leave(top)
         problems += more
-    marks, unread = _marks(ids + _earlier_ids(claude, sid, resumed=True))
+    marks, unread = _marks(every)
     if problems:
         raise Refused("fix these first, then run the same command again:\n  - " + "\n  - ".join(problems))
 
@@ -769,8 +775,14 @@ def _put_away(transcript, away):
     try:
         if os.path.isdir(base):
             _move(base, target)
-    except BaseException:
-        _move(target + ".jsonl", transcript)
+    except BaseException as e:
+        try:
+            if os.path.isdir(target) and not os.path.lexists(base):   # stopped just after it moved
+                _move(target, base)
+            _move(target + ".jsonl", transcript)
+        except OSError as e2:
+            raise Refused(f"it failed ({e}), and the session could not be put back ({e2}). It is in {away}. Get it "
+                          f"back with: python <clone>\\tracker.py move-out --cancel {os.path.basename(base)}") from e
         raise
 
 
@@ -780,7 +792,7 @@ def _bring_back(kept, transcript):
     source, target = os.path.splitext(kept)[0], os.path.splitext(transcript)[0]
     if os.path.lexists(transcript):
         raise FileExistsError(f"{transcript} already exists")
-    if os.path.isdir(source):
+    if os.path.isdir(source) and not os.path.lexists(target):   # there: a move to another drive was killed at its end
         _move(source, target)
     _move(kept, transcript)
 
@@ -1015,10 +1027,11 @@ def _within(path, folder):
 @_alone
 def pull(sid="", profile="", folder="", force=False):
     """Move a waiting session in. Returns the lines to print."""
-    s = settings()
+    s = settings(moving=True)
     store, packs = stores(s)
     for h in store.list():   # a move in that was stopped after the session arrived left its pack
-        if h["state"] == "held" and h["machine"] == s["id"] and h["record"]:
+        if h["state"] == "held" and h["machine"] == s["id"] and h["record"] \
+                and copies(h["record"]["ids"][0], t.profiles()[0]):   # else the pack may be the only copy
             _remove_pack(packs, h["record"]["pack"])
     found = waiting(store, s["id"])
     if sid:
@@ -1283,12 +1296,11 @@ def release(sid):
     if any(i in h["record"]["ids"] for i, _ in running(sources)):
         raise Refused("this session is open on this computer: /exit it first")
     here = copies(h["record"]["ids"][0], sources)
-    if any(_worked_on(f, packs, h["record"]) for _, f in here):
-        if not store.arrived(h["record"], s["id"]):
-            raise Refused(f"you went on with this session here, and its records could not be updated: {here[0][1]}")
-        left = _remove_pack(packs, h["record"]["pack"])
-        return ["Not released: the session had arrived and you went on with it here, so this computer keeps it.",
-                *([left] if left else [])]
+    for _, f in here:
+        why = _worked_on(f, packs, h["record"])
+        if why:
+            raise Refused(f"{why}: {f}\nNothing was changed. To give that copy up, move the file out of its folder "
+                          "yourself and run this again")
     try:
         for source, f in here:   # it may have landed: it must not stay to be resumed
             keep = os.path.join(source["dir"], KEEP, f"in-{_stamp()}-{sid[:8]}")
@@ -1302,19 +1314,20 @@ def release(sid):
 
 
 def _worked_on(transcript, packs, record):
-    """Whether this copy is the packed conversation with more after it."""
+    """Why this copy must not be set aside: it is the packed conversation with more after it, or that is not known.
+    "" when it holds nothing newer."""
     work = os.path.join(t.default_home(), KEEP, f"tmp-{_stamp()}-look")
     os.makedirs(work)
     try:
         pack, packed = os.path.join(work, "pack.zip"), os.path.join(work, "packed.jsonl")
         packs.fetch(record["pack"], pack)
         if _sha(pack) != record["sha256"]:
-            return False
+            return "the pack is damaged or still syncing, so it is not known whether this copy is newer"
         with zipfile.ZipFile(pack) as z, z.open(f"session/{record['ids'][0]}.jsonl") as f, open(packed, "wb") as out:
             shutil.copyfileobj(f, out)
-        return relation(transcript, packed) == "ahead"
-    except (OSError, KeyError, zipfile.BadZipFile):
-        return False   # not known: the copy is set aside and named, never deleted
+        return "you went on with this session here" if relation(transcript, packed) == "ahead" else ""
+    except (OSError, KeyError, zipfile.BadZipFile) as e:
+        return f"the pack cannot be read ({type(e).__name__}), so it is not known whether this copy is newer"
     finally:
         shutil.rmtree(work, ignore_errors=True)
 
@@ -1341,7 +1354,7 @@ def listing():
 
 USAGE = {
     "move-setup": "usage: python tracker.py move-setup [--folder <synced folder>] [--projects <folder>] "
-                  "[--personal <profile label>]...",
+                  "[--personal <profile label>]... | --personal none",
     "move-out": "usage: python tracker.py move-out <session id> [--folder <project folder>] | --cancel <session id>",
     "session-pull": "usage: python tracker.py session-pull [<session id>] [--profile <label>] "
                     "[--folder <project folder>] [--force] | --list | --release <session id>",

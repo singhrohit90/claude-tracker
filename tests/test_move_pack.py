@@ -280,6 +280,20 @@ class RoundTrip(Laptops):
         self.refused("already moved it in", pack.pull, SID)
         self.assertEqual((self.packs(), self.resumable()), ([], ["B"]))
 
+    def test_the_only_copy_left_is_never_removed(self):
+        self.there()
+        with unittest.mock.patch.object(pack, "_remove_pack", return_value=""):
+            pack.pull()
+        os.remove(self.transcript("B"))   # stopped after the records said it arrived, and undone
+        self.refused("already moved it in", pack.pull, SID)
+        self.assertEqual(len(self.packs()), 1)
+
+    def test_a_window_that_goes_by_an_earlier_id(self):
+        self.say("one")
+        with unittest.mock.patch.object(pack, "_earlier_ids", lambda c, s, resumed=False: [OTHER] if resumed else []), \
+                unittest.mock.patch.object(pack, "running", return_value=[(OTHER, "w")]):
+            self.refused("the session is open here", pack.move_out, SID)
+
     def test_an_ordinary_session_brings_no_marks(self):
         self.there()
         self.assertNotIn("hidden", "\n".join(pack.pull()))
@@ -761,9 +775,14 @@ class PullFails(Laptops):
             pack.pull()
         self.assertEqual((self.resumable(), store.holder([SID])["claimed_by"]), (["B"], IDS["B"]))
         self.say("more")
-        self.assertIn("this computer keeps it", pack.release(SID)[0])
-        self.assertEqual((self.resumable(), self.state(), self.packs()), (["B"], ("held", IDS["B"], ""), []))
+        self.refused("you went on with this session here", pack.release, SID)
+        with unittest.mock.patch.object(tracker_move.FolderPackStore, "fetch", side_effect=PermissionError("locked")):
+            self.refused("not known whether this copy is newer", pack.release, SID)
+        self.assertEqual((self.resumable(), store.holder([SID])["claimed_by"], len(self.packs())), (["B"], IDS["B"], 1))
         self.assertIn("more", read(self.transcript("B")))
+        os.remove(self.transcript("B"))   # given up by hand
+        self.assertIn("Released", pack.release(SID)[0])
+        self.assertEqual(self.state(), ("offered", IDS["A"], ""))
 
     def test_killed_between_the_two_renames(self):
         self.say("one")
@@ -782,6 +801,33 @@ class PullFails(Laptops):
         with unittest.mock.patch.object(pack, "_move", die), self.assertRaises(SystemExit):
             pack._put_away(self.transcript("A"), away)
         self.assertEqual(self.resumable(), [])
+        shutil.copytree(os.path.join(self.project_dir(), SID), os.path.join(away, SID))   # or killed a little later
+        pack.cancel(SID)
+        self.assertEqual((self.resumable(), os.path.isfile(agent)), (["A"], True))
+
+    def test_the_folder_cannot_be_put_away(self):
+        self.say("one")
+        agent = os.path.join(self.project_dir(), SID, "subagents", "agent-1.jsonl")
+        write(agent, "{}\n")
+        real = pack._move
+        away = os.path.join(self.home("A"), pack.KEEP, "out-20261229-100000-" + SID[:8])
+        os.makedirs(away)
+        pack._note_down(away, {"id": SID, "transcript": self.transcript("A"), "pack": "x"})
+
+        def then_stop(src, dst):
+            real(src, dst)
+            if dst == os.path.join(away, SID):
+                raise KeyboardInterrupt
+
+        def stuck(src, dst):
+            if src != self.transcript("A"):
+                raise PermissionError("in use")
+            real(src, dst)
+        with unittest.mock.patch.object(pack, "_move", then_stop), self.assertRaises(KeyboardInterrupt):
+            pack._put_away(self.transcript("A"), away)
+        self.assertEqual((self.resumable(), os.path.isfile(agent)), (["A"], True))
+        with unittest.mock.patch.object(pack, "_move", stuck):
+            self.refused("move-out --cancel " + SID, pack._put_away, self.transcript("A"), away)
         pack.cancel(SID)
         self.assertEqual((self.resumable(), os.path.isfile(agent)), (["A"], True))
 
@@ -791,6 +837,12 @@ class PullFails(Laptops):
             "folder": self.shared, "projects": "", "personal": ["personal"]})
         self.refused('labelled "personal" any more', pack.move_out, SID)
         self.assertEqual(self.resumable(), ["A"])
+        self.assertTrue(pack.listing())   # what only lists or takes back goes on working
+        pack.setup(personal=["none"])
+        self.assertEqual(pack.settings(moving=True)["personal"], set())
+        bf.write_machine(self.home("A"), IDS["A"], profiles=[{"dir": self.home("A"), "label": "per"}], session_move={
+            "folder": self.shared, "projects": "", "personal": ["per", "side"]})
+        self.refused('move-setup --personal "per" --personal <new label>', pack.move_out, SID)
 
 
 class Notes(Laptops):

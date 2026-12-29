@@ -1549,7 +1549,7 @@ would trust with that. It is deleted when the session has arrived. A session you
 stays pinned or hidden; one you unhid on the other computer stays hidden here until you unhide it here too.
 
 **Set up once on each computer** (PowerShell, in the clone). `--folder` must exist; `--projects` is where your clones are;
-`--personal` names a [profile](#profiles-optional) that is personal, every other one counts as work:
+`--personal` names a [profile](#profiles-optional) that is personal, every other one counts as work (`--personal none`: all of them):
 
 ```powershell
 python tracker.py move-setup --folder "C:\path\to\synced\claude-moves" --projects "C:\path\to\projects" --personal personal
