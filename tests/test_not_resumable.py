@@ -1,11 +1,13 @@
 """RES-01: a session with no conversation is labelled "not resumable (no saved conversation)" and gets no resume
 command.
 
-A row that is not running and whose transcript transcript_of() cannot find (an id with only an end line, a session
-opened and closed before its first message, a conversation Claude Code deleted) cannot be resumed: `claude --resume
+A row that is not running and whose transcript transcript_of() cannot find (a session opened and closed before its
+first message, a conversation Claude Code deleted) cannot be resumed: `claude --resume
 <id>` says the session does not exist. Such a row stays in the list, labelled, with no resume command anywhere one is
 printed (list text, page, backup README). Not labelled: a running row (no transcript exists before the first
 message), a WSL row while WSL's projects folder cannot be read, and a row with a transcript but no start line.
+A window with neither a start line nor a transcript (such as the `claude -r` list) is not a session: no row.
+A running row with no transcript yet has no resume command either ("nothing to resume yet").
 
 Everything runs in a TemporaryDirectory through TRACKER_HOME; nothing reads ~/.claude. Run:
 python -m unittest discover -s tests
@@ -87,19 +89,12 @@ class Home(unittest.TestCase):
 
 
 class Labelled(Home):
-    def test_an_id_with_only_an_end_line_and_no_transcript_is_labelled_with_no_resume_command(self):
+    def test_an_id_with_only_an_end_line_and_no_transcript_is_not_a_session(self):
         a = sid(1)
-        self.events(ev("end", a, 5))                  # what `claude mcp list` inside a session writes
-        r = self.rows()[a]
-        self.assertNotEqual(r["state"], "running")
-        self.assertTrue(r.get("no_conversation"))
-        self.assertEqual(tracker.resume_cmd(r), "")
-        text = self.list_text()
-        self.assertIn(LABEL, text)
-        self.assertNotIn("--resume " + '"' + a, text)
-        self.assertIn(r"C:\demo\proj" if r["cwd"] else "(folder unknown)", text)   # the row is still listed
-        i = self.snap_items()[a]                     # never hidden: still in the page's data
-        self.assertEqual((i["resume"], i["no_conversation"]), ("", True))
+        self.events(ev("end", a, 5))                  # what `claude -r` or `claude mcp list` in a session writes
+        self.assertNotIn(a, self.rows())
+        self.assertNotIn(a, self.list_text())
+        self.assertNotIn(a, self.snap_items())
 
     def test_a_session_opened_and_closed_before_its_first_message_is_labelled(self):
         b = sid(2)
@@ -123,13 +118,16 @@ class Labelled(Home):
 
 
 class NotLabelled(Home):
-    def test_a_running_row_with_no_transcript_yet_keeps_its_resume_command(self):
+    def test_a_running_row_with_no_transcript_yet_has_nothing_to_resume_yet(self):
         a = sid(11)
         self.events(ev("start", a, 2))               # pid 0 and started minutes ago: running
         r = self.rows()[a]
         self.assertEqual(r["state"], "running")
         self.assertFalse(r.get("no_conversation"))
-        self.assertIn("claude --resume", tracker.resume_cmd(r))
+        self.assertEqual(tracker.resume_cmd(r), "")
+        self.assertTrue(self.snap_items()[a]["nothing_yet"])
+        self.transcript(a)                             # the first message is written
+        self.assertIn(f'claude --resume "{a}"', tracker.resume_cmd(self.rows()[a]))
 
     def test_a_row_with_a_transcript_but_no_start_line_is_unchanged(self):
         a = sid(12)

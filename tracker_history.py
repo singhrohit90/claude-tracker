@@ -209,7 +209,7 @@ def apply(snap, lines):
                 item["move_count"] = sum(bool(x["accepted_by"]) for x in found)
             if head:
                 at = tracker_move.stamped(head["accepted_at"] or head["at"])
-                item.update(state="moved", resume="", no_conversation=False,
+                item.update(state="moved", resume="", no_conversation=False, aborted=False, stale=False,
                             moved={"to": name(head["accepted_by"] or head["to"]),
                                    "at": at, "accepted": bool(head["accepted_by"])})
                 gone.append(item)

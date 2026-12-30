@@ -105,6 +105,7 @@ transform:rotate(45deg)}
 .row.open .caret{transform:rotate(90deg);color:var(--ink)}
 .dot{width:10px;height:10px;border-radius:50%;background:var(--gone)}
 .running .dot{background:var(--run)}.parked .dot{background:var(--park)}.crashed .dot{background:var(--warn)}
+.row.aborted .dot{background:var(--warn)}
 .colhead>.caret::before{content:none}.colhead>.dot{background:transparent}
 .caret,.dot{user-select:none}.row>.line .name,.row>.line .dir{cursor:text}
 .namec{display:flex;align-items:center;gap:4px;min-width:0}
@@ -266,7 +267,12 @@ async function copyResume(text,label){try{await navigator.clipboard.writeText(te
  document.body.append(a);a.select();document.execCommand("copy");a.remove()}toast("Copied - paste it in a terminal on "+label)}
 function lastActive(r){const s=str(r.start),e=str(r.end),m=str(r.marked);
  return r.state==="running"?s:r.state==="parked"||r.state==="done"?m:e||m||s}
-function stateText(r){return["running","parked","done","exited"].includes(r.state)?r.state:"no exit (crash/reboot)"}
+function stateText(r){if(r.stale===true&&(r.state==="parked"||r.state==="done"))return r.state==="parked"?"Park (stale)":"Done (stale)";
+ return["running","parked","done","exited"].includes(r.state)?r.state:"no exit (crash/reboot)"}
+// What the colour of a row's dot means. Red: aborted, in whatever group the row is.
+function dotTitle(r){if(r.aborted===true)return"Aborted: never exited (crash, restart or closed window)";
+ return{running:"Running",parked:"Parked with /park",done:"Closed with /close or dismissed",
+  exited:"Ended with /exit, without /park or /close"}[r.state]||"No exit recorded"}
 // A machine's key in the filter. This machine's own id can be "": a key like any other.
 function key(b,n){return typeof b.id==="string"?"id:"+b.id:"pos:"+n}
 // The version a machine says it runs (an older one sends only a release number); "" when it names none.
@@ -340,7 +346,7 @@ function rowLine(b,r,zc){const l=el("div","line"+(b.stale===true?" stale":"")),c
  l.dataset.k=rowKey(b,r);const ok=openKey(b,r);
  const mach=[b.label,str(r.profile),env(r)==="wsl"?"WSL":""].filter(Boolean).join(" · "),name=str(r.name)||"(no name)",
   at=lastActive(r);
- cell("caret");cell("dot");const nm=el("span","name",name);nm.title=name;
+ cell("caret");cell("dot","",dotTitle(r));const nm=el("span","name",name);nm.title=name;
  const pinned=listedIn(pins,b,r),pin=el("button","pin","📌");pin.type="button";
  pin.title=pinned?"Unpin: back to its place in the group":"Pin: show first in its group";
  pin.setAttribute("aria-label",pinned?"Unpin":"Pin");pin.setAttribute("aria-pressed",String(pinned));
@@ -393,7 +399,7 @@ function details(b,r,k){const kv=el("div","kv"),add=(k,v,mono)=>{if(v)kv.append(
  const box=el("div","detail"),into=el("div","detin");into.append(kv,actions);box.append(into);return box}
 // A row: its line, then its details. A click on the line opens or shuts them without a redraw.
 function rowEl(b,r,zc){const ok=openKey(b,r),state=["running","parked","done","exited"].includes(r.state)?r.state:"crashed";
- const marks=(open.has(ok)?" open":"")+(listedIn(pins,b,r)?" pinned":"")+(listedIn(hidden,b,r)?" hid":"");
+ const marks=(r.aborted===true?" aborted":"")+(open.has(ok)?" open":"")+(listedIn(pins,b,r)?" pinned":"")+(listedIn(hidden,b,r)?" hid":"");
  const row=el("div","row "+state+marks),l=rowLine(b,r,zc);let flipped=false;
  const flip=()=>{open.has(ok)?open.delete(ok):open.add(ok);row.classList.toggle("open",open.has(ok));expLabel()};
  l.title="Click to expand, drag to select text";
