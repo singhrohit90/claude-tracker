@@ -273,6 +273,14 @@ class Row(Cut):
         pack.pull()
         self.assertEqual(self.row()["name"], "my fix")
 
+    def test_a_name_that_is_not_in_the_conversation_comes_from_the_offer(self):
+        for path in files(self.shared, "offer-"):
+            offer = json.loads(mp.read(path))
+            with open(path, "w", encoding="utf-8") as f:
+                json.dump(dict(offer, name="Done - named elsewhere"), f)
+        pack.pull()
+        self.assertEqual(self.row()["name"], "named elsewhere")
+
     def test_it_had_a_row_and_moves_on_again(self):
         pack.pull()
         self.say("two")

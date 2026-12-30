@@ -1095,7 +1095,7 @@ def _list_here(claude, transcript, cwd, record, since):
         return
     line = {"at": t.stamp(), "session_id": sid, "cwd": cwd, "pid": 0, "offer": record["id"]}
     start = dict(line, event="start", source="moved", entrypoint="cli", transcript=transcript)
-    title = t.strip_done(t.transcript_facts(transcript)[0])   # none: the list reads the transcript itself
+    title = t.strip_done(t.transcript_facts(transcript)[0] or _clean(record["name"], 200))
     if title:
         start["name"] = title
     end = dict(line, event="end", reason="moved_in")

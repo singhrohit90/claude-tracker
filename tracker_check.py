@@ -182,7 +182,8 @@ def _about(here, h, records, ids, label):
                           [pull])
         more = "" if differs == "" else " Whether the copy here matches could not be checked."
         return answer("Waiting to be moved in here", sent + more,
-                      "Press Move in in the Incoming box at the top of the page, or run this in PowerShell:", [pull])
+                      "Press Move in (Try again, if it was refused) in the Incoming box at the top of the page, or run "
+                      "this in PowerShell:", [pull])
 
     if state == "held" and h["machine"] == me:
         arrival = next((r for r in records if r["event"] == "arrived" and r["offer"] == head["id"]
