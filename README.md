@@ -283,16 +283,29 @@ python tracker.py uninstall            # remove the hook and the session command
 | Moved out | Windows, with [session move](#move-a-session-to-another-computer) set up: the session is on another computer now. **Moved to <computer>, <time>**, or **Moved out, waiting for <computer>** while nobody has accepted it. Those waiting always show; the others once the **moved out** checkbox is ticked. No resume command: it cannot be resumed here |
 | Done | `/close` or `/done` was typed, or the row was dismissed. Not shown until the **done** checkbox is ticked |
 
+- **The dot** before a row says how the session stands; point at it to read it. Green: running. Yellow: parked. Grey:
+  done, or ended with `/exit` without `/park` or `/close`. **Red: aborted**: it never exited (crash, restart or closed
+  window), in whatever group it is: a parked or done session stays in its group and only its dot turns red. The
+  **🔴 Aborted** tick box under **Views** lists the aborted sessions of every group, Done too (also with **done** not
+  ticked, and in folded groups), newest activity first within each group, so that after a restart you can resume them
+  one by one; a resumed session leaves it. Its number leaves out rows with no saved conversation and hidden rows. A WSL
+  session is not marked while WSL's status files cannot be read.
+- **Park (stale)** / **Done (stale)**: you typed something after the newest `/park` or `/close` of the session, so its
+  HANDOFF is not the latest. Tool results, summaries, task notifications, other agents' messages, commands that get no
+  reply (such as `/exit`) and the tracker's own commands do not count. A session with no saved conversation is never
+  called stale, and one whose large conversation is still being read is called stale once it has been.
+- A window with no conversation, such as the list `claude -r` shows, is not a session: it gets no row. A new session
+  whose first message is not written yet is listed, with **nothing to resume yet** instead of a resume command.
+
 - **not resumable (no saved conversation)**: a session that is not running and has no conversation file (its
   transcript in Claude Code's `projects` folder) cannot be resumed; `claude --resume <id>` would say the session does
   not exist. Such a row stays in its group but shows this label instead of a resume command: no **Copy resume
   command** button and no copy icon (a ⊘ instead, with the label when you point at it); its session id still shows.
-  It happens when a session was opened and closed before its first message, for ids Claude Code ends without ever
-  starting them, such as `claude mcp list` run from inside a session or a failed `claude --resume <id>`, and when
+  It happens when a session was opened and closed before its first message, and when
   Claude Code deleted the conversation: it deletes conversations older than `cleanupPeriodDays` (a setting in its
   `settings.json`, 30 days unless you set it), so raise that setting to keep old sessions resumable. A row continued
   after `/clear` whose newest id has no file resumes the newest earlier id that has one, and is labelled only when
-  none has. A running session is never labelled (its file is written with the first message), nor a WSL session
+  none has. A running session is never labelled (see **nothing to resume yet** above), nor a WSL session
   while WSL's `projects` folder cannot be read. `python tracker.py` prints
   `resume: not resumable (no saved conversation)` for such a row, and `/all` and the phone view (the copy of this
   list that a [backup](#back-up-optional) makes readable on GitHub) show the label in place of the command.
@@ -313,7 +326,7 @@ python tracker.py uninstall            # remove the hook and the session command
   (v1.1.0 or newer) as your status line: it saves the cost to `~/.claude/session-cost/`, which `install` and
   `wsl-setup` create. Sessions with no status line (headless runs, sessions before this was set up) show none.
 - **Filters** in the sidebar on the left (above the list in a window narrower than about 1236 pixels): under
-  **Views** "✋ Waiting for me", "📌 Pinned" and "🙈 Hidden" (the **⋯** after VIEWS opens **❓ patterns**,
+  **Views** "✋ Waiting for me", "🔴 Aborted", "📌 Pinned" and "🙈 Hidden" (the **⋯** after VIEWS opens **❓ patterns**,
   **Unpin all** and **Unhide all**); under **State** the groups; under
   **Where** Windows / WSL (shown once WSL is set up or has sessions); under **Machines** and **Profiles** (each shown
   with more than one); under **Project** the project areas (see
@@ -764,7 +777,7 @@ Do this once with a real work session, after setting up `"profiles"`:
 
 ## Project areas (optional)
 
-The built-in sidebar filters are the same for everyone: Views (✋ Waiting for me, 📌 Pinned, 🙈 Hidden), State
+The built-in sidebar filters are the same for everyone: Views (✋ Waiting for me, 🔴 Aborted, 📌 Pinned, 🙈 Hidden), State
 and Where (Windows / WSL); the Project filters come from your config.
 Your own settings go in one file, `$env:USERPROFILE\.claude\tracker-config.json`, which is not in the repo:
 
