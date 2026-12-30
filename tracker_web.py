@@ -212,6 +212,8 @@ MOVES_JOIN = 2          # seconds a closing server waits for the reader of the s
 MOVES = tracker_history.History()   # the lines that reader keeps; start_moves replaces it
 MOVING = tracker_moving.Jobs()      # the Move out and Take back jobs; start_moves replaces it
 MOVE_BUSY = {"error": "a session is being moved: wait until that is done, then try again"}
+CHECK_WAIT = 15     # seconds "What happened?" waits for the synced folder
+CHECK_SLOW = "the synced folder is answering slowly: try again in a moment"
 MOVE_OFF = "session move is not set up here (Settings > Session move)"
 _hub_state = {"busy": 0, "closed": False}   # pushes inside HUB.receive; closed: no more are let in
 _hub_cv = threading.Condition()             # guards _hub_state
@@ -2139,7 +2141,9 @@ class Handler(BaseHTTPRequestHandler):
         if route == "/api/session-move":   # the Session move section's read: loopback only, also in hub mode
             try:
                 import tracker_pack   # here, not at the top: the single-file WSL copy has no tracker_pack.py
-                return self._send(200, json.dumps(tracker_pack.stored()))
+                import tracker_check
+                return self._send(200, json.dumps(dict(tracker_pack.stored(),
+                                                       check=tracker_check.command("session-check"))))
             except Exception as e:   # the type only
                 t.log(f"web /api/session-move error: {type(e).__name__}")
                 return self._send(500, '{"error":"error, see tracker.log"}')
@@ -2154,7 +2158,7 @@ class Handler(BaseHTTPRequestHandler):
                    "/api/config/reset": "_reset_config", "/api/connections": "_set_connection",
                    "/api/session-move": "_set_move", "/api/session-move-out": "_move_out",
                    "/api/session-move-stop": "_move_stop", "/api/session-move-back": "_move_back",
-                   "/api/session-move-in": "_move_in"}
+                   "/api/session-move-in": "_move_in", "/api/session-move-check": "_move_check"}
 
     def _restart(self, change=None, note=""):
         """(code, answer) of a restart request, shared by Restart server and the hub flag routes. An open diff run
@@ -2575,6 +2579,38 @@ class Handler(BaseHTTPRequestHandler):
             return 400, {"ok": False, "message": "no profile here has that label: reload the page"}
         ok, message = MOVING.press_in(offer, profile)
         return 200 if ok else 409, {"ok": ok, "message": message}
+
+    def _move_check(self, raw):
+        """"What happened?" (tracker_check) for a row, an incoming session or a job that the server knows. It only
+        reads, in a thread of its own: a synced folder that hangs must not hold the request for ever."""
+        body = self._body(raw)
+        sid = body.get("id") if body else None
+        if body is None or set(body) - {"id", "profile"} or not (isinstance(sid, str)
+                                                                 and tracker_move._SESSION.fullmatch(sid)):
+            return 400, {"ok": False, "message": MOVE_BAD_BODY}
+        if not start_moves():
+            return 400, {"ok": False, "message": MOVE_OFF}
+        import tracker_check   # here, not at the top, as tracker_pack
+        with t.deferring():
+            r = _find_row(t.collect(show_all=True, wsl=False)[0], body)
+        ids = [r["id"]] + [i for i in r["owned"] if tracker_move._SESSION.fullmatch(i)] if r else [sid]
+        known = [i for x in MOVES.lines() + MOVES.incoming for i in x["ids"]] + [j["id"] for j in MOVING.view()]
+        if not r and sid not in known:
+            return 400, {"ok": False, "message": "that session is not in the list: reload the page"}
+        found = []
+
+        def look():
+            try:
+                found.extend(tracker_check.report(ids)[:1])
+            except Exception as e:   # the type only
+                t.log(f"web /api/session-move-check error: {type(e).__name__}")
+        worker = threading.Thread(target=look, name="tracker-check", daemon=True)
+        worker.start()
+        worker.join(CHECK_WAIT)
+        if not found:
+            slow = worker.is_alive()
+            return 503 if slow else 500, {"ok": False, "message": CHECK_SLOW if slow else "error, see tracker.log"}
+        return 200, {"ok": True, "answer": found[0]}
 
     def _move_stop(self, raw):
         body = self._body(raw)

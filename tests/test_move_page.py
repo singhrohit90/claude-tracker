@@ -9,6 +9,8 @@ import unittest
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from test_page_settings import NODE, run_page  # noqa: E402
 
+ASK = "What happened?"
+
 SETUP = r"""
 const gone = (id, accepted, to, extra) => item(id, Object.assign({ state: "moved", resume: "", no_conversation: false,
   moved: { to, at: accepted ? T1 : "", accepted }, move_count: accepted ? 2 : 0,
@@ -123,7 +125,7 @@ const text = lineOf("here").textContent, items = [...lineOf("here").walk()].filt
 click("here", "Try again"); await settle(); click("here", "Close"); await settle();
 return [text, items, htmls(box("main")).join("").includes("<i>"), sent("/api/session-move-out"),
   sent("/api/session-move-stop")];})();""")
-        self.assertEqual(got, ["Not moved out to <b>two</b>:one <i>twoTry againClose", 2, False,
+        self.assertEqual(got, ["Not moved out to <b>two</b>:one <i>twoTry againCloseWhat happened?", 2, False,
                                [{"id": "here", "to": "b"}], [{"id": "here"}]])
 
     def test_a_row_after_clear_shows_the_job_and_take_back_sends_the_row(self):
@@ -149,6 +151,25 @@ showSnap(snap()); await show(movesOf([jobOf("refused", { problems: ["x"], take_b
 const a = buttonsOf("here").filter(x => ["Try again", "Take back", "Close"].includes(x));
 await show(movesOf([jobOf("lost")])); return [a, buttonsOf("here").filter(x => ["Stop", "Close"].includes(x))];})();""")
         self.assertEqual(got, [["Take back", "Close"], []])
+
+    def test_what_happened_shows_the_answer_as_text_with_copy(self):
+        got = self.run_page("""return (async () => {
+route("/api/session-move-check", () => Promise.resolve(answer(200, { ok: true, answer: { where: "<i>here</i>",
+  what: "w", now: "n", commands: ["python <x>", "second"] } })));
+showSnap(snap()); box("moved").checked = true; render(); await show(movesOf());
+const before = buttonsOf("acc").includes("What happened?"); click("acc", "What happened?"); await settle(); render();
+const what = () => [...rowOf("acc").walk()].find(e => e.className === "what");
+const shown = what().textContent, copies = buttonsOf("acc").filter(x => x.startsWith("Copy ") && x.includes("command")
+  && x !== "Copy resume command"), asHtml = htmls(box("main")).join("").includes("<i>here");
+await show(movesOf()); const kept = what().textContent === shown; click("acc", "Close answer"); render();
+return [before, shown, copies, asHtml, kept, what().textContent, sent("/api/session-move-check"),
+  buttonsOf("here").includes("What happened?")];})();""")
+        before, shown, copies, as_html, kept, closed, sent, never_moved = got
+        self.assertEqual((before, as_html, kept, closed, never_moved), (True, False, True, "What happened?", False))
+        for part in ("Where: <i>here</i>", "What happened: w", "What to do: n", "python <x>", "second"):
+            self.assertIn(part, shown)
+        self.assertEqual(copies, ["Copy command", "Copy second command"])
+        self.assertEqual(sent, [{"id": "acc"}])
 
 
 INCOMING = r"""
@@ -203,8 +224,8 @@ await press("two"); out.push(sent("/api/session-move-in"));
 await inc([offer()], [inJob("refused", { problems: ["gone"], again: false })]); out.push(incButtons());
 await inc([], [inJob("refused", { problems: ["gone"] })]); out.push([incButtons(), incText().includes("<b>it</b>")]);
 return out;})();""")
-        self.assertEqual(got, [[2, ["Try again", "Close"]], ["<b>w</b>", "two", "Close"],
-                               [{"id": "in1", "profile": "two"}], ["Close"], [["Close"], True]])
+        self.assertEqual(got, [[2, ["Try again", "Close", ASK]], ["<b>w</b>", "two", "Close", ASK],
+                               [{"id": "in1", "profile": "two"}], ["Close", ASK], [["Close", ASK], True]])
 
     def test_the_time_follows_the_region_that_comes_after_the_box(self):
         got = self.run_page("""return (async () => {

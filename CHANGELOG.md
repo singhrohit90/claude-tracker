@@ -17,6 +17,12 @@
   Update the tracker on the receiving computer and open its page once, so that it can be chosen.
 - New, Windows: an **Incoming** box at the top of the list shows the sessions moved out to this computer. **Move in**
   waits for the files to sync, moves the session in and gives the resume command, or lists every reason why not.
+- New, Windows: a session that arrived is in the list at once, with its resume command.
+- New, Windows: **What happened?** on a moved row or a refused move, and `python tracker.py session-check`, say where
+  the session is, what happened last and what to do, with the command to copy.
+- Fix: a move in that was stopped after the conversation was put in place is finished by the next `session-pull`,
+  **Move in** (or the page server, for one started on the page), also when you have resumed the session meanwhile
+  (before: "NEWER version").
 
 ## v3.2.0 (2026-12-29)
 

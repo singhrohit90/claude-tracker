@@ -283,7 +283,8 @@ class Page(unittest.TestCase):
           const cls = k => [rowEl(k).classList.contains("aborted"), dot(k)];
           return [status(data.groups.parked[1]), status(data.groups.parked[0]), status({ state: "done", stale: true }),
                   cls("session:p-new"), cls("session:p-ok"), cls("session:run"),
-                  dotTitle({ state: "exited" }), cls("session:crash")];""")
+                  dotTitle({ state: "exited" }), cls("session:crash"),
+                  dotTitle({ state: "exited", end_reason: "moved_in" })];""")
         self.assertTrue(out[0].startswith("Park (stale) "))
         self.assertTrue(out[1].startswith("parked "))
         self.assertTrue(out[2].startswith("Done (stale) "))
@@ -293,6 +294,7 @@ class Page(unittest.TestCase):
         self.assertEqual(out[5], [False, "Running"])
         self.assertEqual(out[6], "Ended with /exit, without /park or /close")
         self.assertEqual(out[7], red)
+        self.assertEqual(out[8], "Moved in from another computer, not resumed here yet")
 
     def test_the_hub_page(self):
         import test_page_all as pa

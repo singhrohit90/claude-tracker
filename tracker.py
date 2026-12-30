@@ -27,7 +27,7 @@ Commands:
   python tracker.py wsl-setup <distro> <user>   also track the Claude sessions of that WSL user (README)
   python tracker.py areas --suggest [--write]   propose project areas for the page from your past sessions
   python tracker.py asks [--test "<text>"]      sessions whose last reply asks you something; try a pattern
-  python tracker.py move-setup | move-out <session id> | session-pull [<session id>]
+  python tracker.py move-setup | move-out <session id> | session-pull [<session id>] | session-check [<session id>]
                                     carry a session to another computer through a synced folder (README "Move a
                                     session to another computer"; tracker_pack.py)
   python tracker.py status | mark park|done | intents | exclude <file>...
@@ -4006,7 +4006,7 @@ def fold(events, intents, alive=claude_alive, now=None, titles=transcript_title)
         # Only a real start names the session's folder; a `cd` inside the session shifts the
         # cwd that end, compact and clear events report.
         if e.get("cwd"):
-            if e.get("event") == "start" and e.get("source") in ("startup", "resume"):
+            if e.get("event") == "start" and e.get("source") in ("startup", "resume", "moved"):
                 r["cwd"] = e["cwd"]
             else:
                 drifted.setdefault(sid, e["cwd"])
@@ -4023,6 +4023,8 @@ def fold(events, intents, alive=claude_alive, now=None, titles=transcript_title)
                 r["names"].append(e["name"])
             if e.get("source") == "clear":
                 link_clear(s, r, t)
+            elif e.get("source") == "moved":   # session move's arrival line (tracker_pack._list_here)
+                r["moved_in"], r["hidden"] = True, False
             elif e.get("source") in ("startup", "resume"):
                 r["starts"].append(t)
                 r["hidden"] = False  # an ID left with /clear and resumed is a session of its own again
@@ -5307,6 +5309,7 @@ def collect(show_all=False, wsl=True):
                 r["with_profiles"] = True
         rows += got
     unread, _defer.unread = _defer.unread, unread_before
+    rows = _one_row_of_moved_in(rows)
     # a folder with a row still named by the folder because its transcript waits for the reader: which of its old rows
     # that row replaces is not known yet, so none of them is listed until it is read
     waiting = {norm(r["cwd"]) for s in folded for r in s.values() if r["transcript"] in unread
@@ -5322,6 +5325,17 @@ def collect(show_all=False, wsl=True):
               and not ignored(l.get("cwd"), ignore) and norm(l.get("cwd")) not in waiting
               and (norm(l.get("cwd")), base_name(l.get("name"))) not in marked]
     return rows, legacy, bad
+
+
+def _one_row_of_moved_in(rows):
+    """A session that moved in may have an older row in another profile folder: only the one started last stays."""
+    moved, best = {r["id"] for r in rows if r.get("moved_in") and r["host"] != "wsl"}, {}
+    for r in rows:
+        i = r["id"]
+        if i in moved and r["host"] != "wsl" and (i not in best or (r["start"] or r["first"] or now_local()) >
+                                                  (best[i]["start"] or best[i]["first"] or now_local())):
+            best[i] = r
+    return [r for r in rows if r["host"] == "wsl" or r["id"] not in moved or r is best[r["id"]]]
 
 
 def _collect_source(folder, cfg, live, old, show_all, ignore, find=None, handoffs=None):
@@ -6714,7 +6728,7 @@ def main(argv):
             print(f"mcp: {e.name} is missing beside tracker.py; run it from the clone", file=sys.stderr)
             return 1
         return tracker_mcp.serve(args)
-    if cmd in ("move-setup", "move-out", "session-pull"):
+    if cmd in ("move-setup", "move-out", "session-pull", "session-check"):
         sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
         try:   # the single-file WSL copy has no tracker_pack.py
             import tracker_pack

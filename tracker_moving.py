@@ -359,7 +359,8 @@ class Jobs:
         if not (tracker_pack.may_take(h, s["id"]) and r["id"] == job["offer"]):
             why, again = self._gone(store, job, h, s["id"])
             return self._refuse(job, [why], again=again)
-        if packs.size(r["pack"]) != r["size"]:
+        # claimed by this computer: a move in that was cut off may be finished without the pack
+        if h["claimed_by"] != s["id"] and packs.size(r["pack"]) != r["size"]:
             return self._not_yet(job)
         if not self._begin(job):
             return
@@ -403,9 +404,17 @@ class Jobs:
             return
         r = h["record"]
         if job["kind"] == "in":
+            try:
+                lines = tracker_pack.finish(job["ids"], planned=lambda resume: self._set(job, resume=resume))
+            except tracker_pack.Busy:
+                raise
+            except tracker_pack.Refused as e:
+                return self._refuse(job, e.problems)
+            if lines:
+                return self._end(job, lines[1:-1])
             if not (here and h["state"] == "held" and h["machine"] == s["id"]):
                 return self._refuse(job, ["the page server stopped during the move in"])
-            left = tracker_pack._remove_pack(packs, r["pack"])   # a server that ended here may not have
+            left = tracker_pack._remove_pack(packs, h["record"]["pack"])
             return self._end(job, ["The page server stopped as it finished, so what it had to say about your notes is "
                                    "lost.", *([left] if left else [])])
         if job["kind"] == "move":

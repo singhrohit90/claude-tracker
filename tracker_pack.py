@@ -4,6 +4,7 @@
     python tracker.py move-out <session id> [--folder <project folder>] | --cancel <session id>
     python tracker.py session-pull [<session id>] [--profile <label>] [--folder <project folder>] [--force]
                                    | --list | --release <session id>
+    python tracker.py session-check [<session id>]      what happened, and what to do now (tracker_check.py)
 
 The rule everything here keeps: whatever fails, the session can be resumed in at most one place. move-out therefore
 puts the transcript away BEFORE it offers the pack (a crash in between leaves no copy to resume, and --cancel brings
@@ -1046,6 +1047,174 @@ def may_take(h, me):
         and h["claimed_by"] in ("", me)
 
 
+# ---------------------------------------------------------------- a move in that was cut off
+
+def _starts_with(path, size, sha256):
+    """Whether the file begins with exactly these size bytes. Nothing after them is read."""
+    h, left = hashlib.sha256(), size
+    with open(path, "rb") as f:
+        while left:
+            block = f.read(min(left, 1 << 20))
+            if not block:
+                return False
+            h.update(block)
+            left -= len(block)
+    return h.hexdigest() == sha256
+
+
+def cut_off(store, record, me, sources):
+    """What the records and the conversation here say about this computer's unfinished move in of this offer. The one
+    answer for the finish, release() and tracker_check. Returns (word, copies here, landed record):
+    ""          nothing says that the conversation was about to be put in place
+    "missing"   it was, and there is no conversation here
+    "same"      what was sent is here, not a byte more
+    "continued" what was sent is here, with more after it
+    "different" what is here is not what was sent, or there are several copies"""
+    landed, here = store.landing(record, me), copies(record["ids"][0], sources)
+    if not landed:
+        return "", here, None
+    if not here:
+        return "missing", here, landed
+    if len(here) > 1 or not _starts_with(here[0][1], landed["size"], landed["sha256"]):
+        return "different", here, landed
+    return "same" if os.path.getsize(here[0][1]) == landed["size"] else "continued", here, landed
+
+
+def _list_here(claude, transcript, cwd, record, since):
+    """Put a session that arrived in this computer's list, before it is started here for the first time: a start and an
+    end in the profile's session-events.jsonl, written together. Nothing when that was done for this offer, or the
+    session is open or was started here since `since`: then the hook has made its row."""
+    file, sid = os.path.join(claude, "session-events.jsonl"), record["ids"][0]
+    since = t.parse_time(since)
+    for e in t.read_jsonl(file)[0]:
+        if isinstance(e, dict) and e.get("session_id") == sid and e.get("event") == "start":
+            at = t.parse_time(e.get("at"))
+            if e.get("offer") == record["id"] or e.get("source") != "moved" and since and at and at >= since:
+                return
+    if any(i == sid for i, _ in running(t.profiles()[0])):
+        return
+    line = {"at": t.stamp(), "session_id": sid, "cwd": cwd, "pid": 0, "offer": record["id"]}
+    start = dict(line, event="start", source="moved", entrypoint="cli", transcript=transcript)
+    title = t.strip_done(t.transcript_facts(transcript)[0] or _clean(record["name"], 200))
+    if title:
+        start["name"] = title
+    end = dict(line, event="end", reason="moved_in")
+    t.append_line(file, "".join(json.dumps(x, ensure_ascii=False, separators=(",", ":")) + "\n"
+                                for x in (start, end)).encode("utf-8"))
+
+
+def _manifest(packs, record):
+    """(manifest, names) of the offer's pack, (None, []) when it is not here whole."""
+    work = os.path.join(t.default_home(), KEEP, f"tmp-{_stamp()}-look")
+    os.makedirs(work)
+    try:
+        pack = os.path.join(work, "pack.zip")
+        packs.fetch(record["pack"], pack)
+        if _sha(pack) != record["sha256"]:
+            return None, []
+        m, infos = _open_pack(pack, record["ids"][0])
+        return m, list(infos)
+    except (OSError, ValueError, zipfile.BadZipFile, RecursionError, Refused):
+        return None, []
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
+
+
+def _folders_of(s, m, transcript, folder):
+    """(the project's top folder, the session's folder) of a transcript that is in place, "" for what cannot be known.
+    A folder counts only when the transcript's project folder is named after it."""
+    want = os.path.basename(os.path.dirname(transcript)).casefold()
+    seen = _session_folder(transcript)
+    if m:
+        sub = m["sub"].split("/") if m["sub"] else []
+        tops = [os.path.abspath(folder)] if folder else []
+        with contextlib.suppress(Refused):
+            tops.append(_target_folder(m, s, ""))
+        if seen:
+            tops.append(os.path.normpath(os.path.join(seen, *[".."] * len(sub))))
+        for top in tops:
+            cwd = os.path.join(top, *sub) if sub else top
+            with contextlib.suppress(Refused):
+                if folder_key(cwd).casefold() == want:
+                    return top, cwd
+    return "", seen
+
+
+def _finish(s, store, packs, h, folder="", planned=None):
+    """Finish this computer's move in of the holder() answer h, when the records say that only what comes after the
+    conversation is missing: pull()'s lines, or None when there is nothing to finish. Refused, with nothing changed,
+    when the conversation here is not the one that was sent."""
+    record, me = h["record"], s["id"]
+    if not record:
+        return None
+    sources, sid = t.profiles()[0], record["ids"][0]
+    if h["state"] == "offered" and h["claimed_by"] == me:
+        word, here, landed = cut_off(store, record, me, sources)
+        if word in ("", "missing"):
+            return None
+        if word == "different":
+            paths = ", ".join(f for _, f in here)
+            why = f"the conversation here is not the one that was sent, so the move in is not finished: {paths}"
+            raise Refused(f"{why}\nNothing was changed. Run: python tracker.py session-check {sid}",
+                          [f"{why}. Nothing was changed. Press What happened? for what to do"])
+        if not store.arrived(record, me, _clean(s["label"], 100)):
+            raise Refused("its records are still syncing, or another computer took it: wait and try again")
+    elif h["state"] == "held" and h["machine"] == me:
+        here, landed = copies(sid, sources), store.landing(record, me)
+        if not here or packs.size(record["pack"]) is None:   # no copy here: the pack may be the only one
+            return None
+    else:
+        return None
+    source, transcript = here[0]
+    m, names = _manifest(packs, record)
+    top, cwd = _folders_of(s, m, transcript, folder)
+    resume = t.resume_cmd({"id": sid, "cwd": cwd, "host": "", "source_dir": source["dir"],
+                           "with_profiles": bool(source["label"])})
+    if cwd and landed:   # none: arrived by a version that wrote none, and was in use since
+        if planned:
+            planned(resume)
+        try:
+            _list_here(source["dir"], transcript, cwd, record, landed["at"] if landed else "")
+        except OSError as e:
+            t.log(f"session move: not put in the list: {type(e).__name__}")
+    if m and top:
+        _after_notes(record["from"], m, names, top, source["dir"])
+    left = [x for x in [_remove_pack(packs, record["pack"])] if x]
+    if h["state"] == "held":   # it had arrived: only tidying was left
+        return None
+    name = _clean(m["name"] if m else record["name"], 200) or sid
+    out = [f"Moved in: {name} from {record['from_label']}",
+           "The move in was cut off and is finished now: it stopped as it finished, so what it had to say about your "
+           f"notes is lost. Anything it replaced is under {os.path.join(source['dir'], KEEP)}"]
+    out += left
+    if not cwd:
+        out.append("The folder to resume it in could not be worked out: run the command in the project's folder.")
+    return out + ["Resume it (PowerShell): " + resume]
+
+
+def _after_notes(sender, m, names, top, claude):
+    """Note which versions of the notes came, and keep them out of git status: for a finished move in."""
+    memory = os.path.join(claude, "projects", folder_key(top))
+    hashes = {}
+    for name in names:
+        place, _, rel = name.partition("/")
+        if place != "session":
+            root = os.path.join(memory, "memory") if place == "memory" else top
+            hashes[os.path.join(root, *rel.split("/"))] = m["files"][name]
+    _save_landed(sender, hashes, m["packed"])
+    with contextlib.suppress(Refused, OSError):
+        if m["git"]:
+            _exclude(top, {n.split("/")[1] for n in names if n.startswith("repo/")})
+
+
+@_alone
+def finish(ids, planned=None):
+    """_finish() for the page server's job that was at work when the server ended."""
+    s = settings()
+    store, packs = stores(s)
+    return _finish(s, store, packs, store.holder(ids), planned=planned)
+
+
 def _open_pack(path, sid):
     """(manifest, {name: ZipInfo}) of a pack whose hash is right, with every name checked."""
     with zipfile.ZipFile(path) as z:
@@ -1162,13 +1331,28 @@ def pull(sid="", profile="", folder="", force=False, planned=None):
     resume command. planned is told that command before anything here changes."""
     s = settings(moving=True)
     store, packs = stores(s)
-    for h in store.list():   # a move in that was stopped after the session arrived left its pack
-        if h["state"] == "held" and h["machine"] == s["id"] and h["record"] \
-                and copies(h["record"]["ids"][0], t.profiles()[0]):   # else the pack may be the only copy
-            _remove_pack(packs, h["record"]["pack"])
-    found = waiting(store, s["id"])
+    sid = _session_id(sid) if sid else ""
+    finished, stuck = [], {}   # cut off move ins of this computer: finished now, or why one cannot be
+    for h in store.list():
+        ids = h["record"]["ids"] if h["record"] else []
+        wanted = not sid or sid in ids
+        try:
+            lines = _finish(s, store, packs, h, folder if wanted else "", planned if wanted else None)
+        except Refused as e:
+            if sid in ids:
+                raise
+            stuck[h["record"]["id"]] = e
+            continue
+        if lines:
+            finished.append((ids, lines))
+    mine = [x for ids, lines in finished if not sid or sid in ids for x in lines]
+    if mine:
+        return mine
+    others = [f"Also finished a move in that was cut off: {lines[0]}" for _, lines in finished]
+    found = [w for w in waiting(store, s["id"]) if w["record"]["id"] not in stuck]
+    if not sid and not found and stuck:
+        raise next(iter(stuck.values()))
     if sid:
-        sid = _session_id(sid)
         h = store.holder([sid])
         if h["state"] in ("split", "unknown"):
             raise _unclear(h["state"])
@@ -1189,7 +1373,8 @@ def pull(sid="", profile="", folder="", force=False, planned=None):
     work = os.path.join(t.default_home(), KEEP, f"tmp-{_stamp()}-{sid[:8]}")
     os.makedirs(work)
     try:
-        return _pull(s, store, packs, record, sid, sources, work, profile, folder, force, planned)
+        out = _pull(s, store, packs, record, sid, sources, work, profile, folder, force, planned)
+        return out[:-1] + others + out[-1:]
     finally:
         shutil.rmtree(work, ignore_errors=True)
 
@@ -1282,6 +1467,9 @@ def _pull(s, store, packs, record, sid, sources, work, profile, folder, force, p
             t.append_json(t.shared_path(t.MARKS_FILE), t.mark_line(mark, "session:" + sid, True))
         landed.append(final + ".jsonl")
         undo.append(take_back)
+        undo.append(lambda: store.unland(record, s["id"]))   # undone first: it must not outlive a failed move in
+        if not store.landed(record, s["id"], os.path.getsize(transcript), m["files"][f"session/{sid}.jsonl"]):
+            raise Refused("its records are still syncing, or another computer took it: wait and try again")
         _place(transcript, final + ".jsonl")
         if _sha(final + ".jsonl") != m["files"][f"session/{sid}.jsonl"]:
             raise Refused("the transcript did not land whole")
@@ -1306,14 +1494,18 @@ def _pull(s, store, packs, record, sid, sources, work, profile, folder, force, p
                           f"What was replaced is in {keep}") from e
         raise
 
-    left_pack = _remove_pack(packs, record["pack"])   # first: it holds the whole conversation
+    try:
+        _list_here(target["dir"], final + ".jsonl", cwd, record, t.stamp())
+    except OSError as e:
+        t.log(f"session move: not put in the list: {type(e).__name__}")
     _save_landed(record["from"], hashes, m["packed"])
     out = [f"Moved in: {_clean(m['name'], 200) or sid} from {record['from_label']}"
            + (f", into profile {target['label']}" if target["label"] else "")]
     with contextlib.suppress(Refused, OSError):
         if m["git"]:
             _exclude(top, {n.split("/")[1] for n in staged if n.startswith("repo/")})
-    out += [left_pack] if left_pack else []
+    # last, so that a move in cut off before here is finished from it
+    out += [x for x in [_remove_pack(packs, record["pack"])] if x]
     if "hide" in m["marks"]:
         out.append("You hid this session on the other computer, so it is hidden here too (tick Hidden on the page).")
     else:
@@ -1435,11 +1627,17 @@ def release(sid):
     if h["state"] != "offered" or h["claimed_by"] != s["id"]:
         raise Refused("this computer is not moving that session in")
     sources, undo, out = t.profiles()[0], [], []
+    word, here, _ = cut_off(store, h["record"], s["id"], sources)
+    if word in ("continued", "different"):
+        why = "you went on with this session here" if word == "continued" \
+            else "the conversation here is not the one that was sent"
+        then = (f"Run: python tracker.py session-pull {sid}, which finishes the move in" if word == "continued" else
+                "To give that copy up, move the file out of its folder yourself and run this again")
+        raise Refused(f"{why}: {', '.join(f for _, f in here)}\nNothing was changed. {then}")
     if any(i in h["record"]["ids"] for i, _ in running(sources)):
         raise Refused("this session is open on this computer: /exit it first")
-    here = copies(h["record"]["ids"][0], sources)
     for _, f in here:
-        why = _worked_on(f, packs, h["record"])
+        why = "" if word == "same" else _worked_on(f, packs, h["record"])
         if why:
             raise Refused(f"{why}: {f}\nNothing was changed. To give that copy up, move the file out of its folder "
                           "yourself and run this again")
@@ -1500,6 +1698,7 @@ USAGE = {
     "move-out": "usage: python tracker.py move-out <session id> [--folder <project folder>] | --cancel <session id>",
     "session-pull": "usage: python tracker.py session-pull [<session id>] [--profile <label>] "
                     "[--folder <project folder>] [--force] | --list | --release <session id>",
+    "session-check": "usage: python tracker.py session-check [<session id>]",
 }
 
 
@@ -1537,6 +1736,11 @@ def _run(cmd, args):
             return cancel(p[0]["--cancel"])
         if p and "--cancel" not in p[0] and len(p[1]) == 1:
             return move_out(p[1][0], p[0].get("--folder", ""))
+    elif cmd == "session-check":
+        p = _parse(args, (), ())
+        if p and len(p[1]) <= 1:
+            import tracker_check   # here: it imports this module
+            return tracker_check.text(tracker_check.report([_session_id(x) for x in p[1]]))
     else:
         p = _parse(args, ("--profile", "--folder", "--release"), ("--force", "--list"))
         alone = p and len(p[0]) == 1 and not p[1]
