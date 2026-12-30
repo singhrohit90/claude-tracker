@@ -182,7 +182,8 @@ class TopRow(unittest.TestCase):
                 self.assertEqual(a, b)
 
     def test_the_controls_in_order(self):
-        for page, ids in ((MAIN, ["heading", "expand", "q", "done", "headless", "wslbox", "wsl", "settings"]),
+        for page, ids in ((MAIN, ["heading", "expand", "q", "done", "movedbox", "moved", "headless", "wslbox", "wsl",
+                                  "settings"]),
                           (ALL, ["heading", "expand", "q", "done", "theme", "settings"])):
             head = page[page.index("<header>"):page.index("</header>")]
             self.assertEqual(re.findall(r'\bid="([^"]+)"', head), ids)
