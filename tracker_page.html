@@ -133,6 +133,10 @@ button.mutebtn{all:unset;cursor:pointer;flex:none;width:18px;text-align:center;f
 .kv{display:grid;grid-template-columns:110px 1fr;gap:4px 12px;font-size:13px}
 .kv .k{color:var(--muted)}.kv .v{overflow-wrap:anywhere}.mono{font-family:var(--mono);font-size:12px}
 .actions{display:flex;gap:8px;flex-wrap:wrap;margin-top:4px}
+/* Move out: what a row's job says (always shown), and the choice of computers (in the details) */
+.mv,.mvpick{display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px;min-width:0;font-size:13px;overflow-wrap:anywhere}
+.mv{padding:0 16px 8px 62px}.mv.bad .mvtx{color:var(--warn);font-weight:600}.mv ul{flex-basis:100%;margin:0;padding-left:18px}
+.mv li{white-space:pre-wrap}.mv button.btn,.mvpick button.btn{max-width:100%;text-align:left;overflow-wrap:anywhere}
 .empty{color:var(--muted);font-size:13px;padding:8px 12px}
 .foot{color:var(--muted);font-size:12px;margin-top:24px}
 .zonenote{overflow-wrap:anywhere}
@@ -673,6 +677,7 @@ async function poll(){clearTimeout(pollTimer);if(stopped||polling)return;polling
   const d=await r.json();if(stopped){polling=false;return}
   for(const id in live)if(d.available&&!d.sessions[id]){leaving[id]=Date.now();fresh.delete(id);setTimeout(rebuild,HOLD+50)}
   live=d.sessions;for(const id in leaving)if(live[id]||Date.now()-leaving[id]>30000)delete leaving[id];
+  await takeMoves(d.moves);
   if(Array.isArray(d.hubs)&&data&&JSON.stringify(d.hubs)!==JSON.stringify(data.hubs)){data.hubs=d.hubs;if(pending)pending.hubs=d.hubs;
    if(setupOpen)renderSetup();else footRedraw()}
   const ids=Object.keys(live).sort();let dirty=false;
@@ -753,7 +758,54 @@ let waitDue=false;   // "Waiting for me" is ticked and the waiting set changed: 
 setInterval(()=>{if(!data)return;if(onlyWaiting&&waitDue&&!pressing()&&!selecting()&&!document.querySelector(".repomenu")&&!typing()){waitDue=false;show();return}
  if((pending||stale)&&!holding())show();else pill()},1000);
 function rebuild(){if(data&&holding())later();else show()}   // every automatic rebuild goes through here
-function row(i){const r=el("div","row "+(i.state||"legacy")+(open.has(rowKey(i))?" open":"")+(isPinned(i)?" pinned":"")+(isHidden(i)?" hid":""));r.dataset.k=key(i);r.rk=rowKey(i);r.dataset.state=i.state||"legacy";r.item=i;
+// ---- Move out and Take back: jobs of the page server. It waits and moves; the page only asks, and shows what the
+// 2 s poll says (mv: {computers:[{id,label}], jobs:[...]}, null while session move is not set up).
+let mv=null,mvSig="null";const moveOpen=new Set();   // rows whose choice of computers is shown
+function jobFor(i){return mv&&i.kind==="session"&&i.id&&env(i)!=="wsl"&&mv.jobs.find(j=>j.id===i.id||(i.prev||[]).includes(j.id))||null}
+function canMove(i){return!!mv&&i.kind==="session"&&!!i.id&&env(i)!=="wsl"&&!i.headless&&i.state!=="moved"&&!i.no_conversation&&!jobFor(i)}
+function moveText(j){if(j.kind==="back")return j.state==="lost"?"Taking back: the server restarted during it, looking at the synced folder…":"Taking back…";
+ const head="Moving out to "+(j.to||"another computer");switch(j.state){case"checking":return head+": checking…";
+ case"open":return head+": type /exit in its window";case"lost":return head+": the server restarted during it, looking at the synced folder…";
+ case"quiet":{const s=Math.ceil(j.until-Date.now()/1000);return s>0?head+" in "+Math.floor(s/60)+":"+String(s%60).padStart(2,"0"):head+" now"}
+ default:return head+" now"}}
+async function postMove(path,body){try{const r=await fetch(path,{method:"POST",headers:{"Content-Type":"application/json","X-Tracker-Token":TOKEN},body:JSON.stringify(body)});
+  if(r.status===403)return toast("Server was restarted: reload this page first");const j=await r.json();toast(j.message||"failed")}
+ catch(e){return toast("Page server not reachable")}await poll()}
+const moveOut=(i,to)=>{moveOpen.delete(rowKey(i));return postMove("/api/session-move-out",{id:i.id,profile:i.profile,to})};
+const takeBack=i=>postMove("/api/session-move-back",{id:i.id,profile:i.profile});
+function moveBtn(text,fn,title){const b=el("button","btn",text);b.type="button";if(title)b.title=title;b.onclick=e=>{e.stopPropagation();fn()};return b}
+// The line under a row that has a job: what it is waiting for, or every reason why it was refused.
+function moveLine(i){const j=jobFor(i);if(!j)return null;const done=j.state==="refused"||j.state==="note",back=j.kind==="back",
+  box=el("div","mv"+(j.state==="refused"?" bad":""));
+ const t=el("span","mvtx",!done?moveText(j):j.state==="note"?(back?"Taken back, but:":"Moved out to "+j.to+", but:"):back?"Not taken back:":"Not moved out to "+j.to+":");
+ t.job=done?null:j;box.append(t);
+ if(done){const u=el("ul");for(const p of j.problems)u.append(el("li",null,p));box.append(u);
+  if(j.state==="refused"){box.append(moveBtn("Try again",()=>back?takeBack(i):moveOut(i,j.to_id)));
+   if(j.take_back&&!back)box.append(moveBtn("Take back",()=>takeBack(i),"Bring the session back into this computer's list"))}}
+ if(j.state!=="work")box.append(moveBtn(done||j.state==="lost"?"Close":"Stop",()=>postMove("/api/session-move-stop",{id:j.id})));
+ return box}
+// In the details: Move out with the computers to choose from, or Take back.
+function moveActions(i,a,det){if(canMove(i)){const k=rowKey(i),on=moveOpen.has(k);
+  const b=moveBtn("Move out",()=>{moveOpen.has(k)?moveOpen.delete(k):moveOpen.add(k);redrawMoves()},"Move this session to another computer");
+  b.setAttribute("aria-expanded",String(on));a.append(b);
+  if(on){const c=el("div","mvpick");if(!mv.computers.length)c.append(el("span",null,"No other computer yet: update the tracker there and open its page once"));
+   else{c.append(el("span",null,"Move out to:"));for(const x of mv.computers)c.append(moveBtn(x.label,()=>moveOut(i,x.id)))}det.append(c)}}
+ else if(mv&&i.state==="moved"&&i.moved&&!i.moved.accepted&&env(i)!=="wsl"&&!jobFor(i))a.append(moveBtn("Take back",()=>takeBack(i),"No other computer has accepted it yet: bring it back here"))}
+function moveSig(i){return JSON.stringify([!!mv,jobFor(i),moveOpen.has(rowKey(i))&&mv&&mv.computers])}
+// Only the rows whose move part changed are built again, in place, so it shows also while the list is held.
+function redrawMoves(){const newest=new Map(data?rowsOf(pending||data).map(i=>[rowKey(i),i]):[]);
+ for(const old of document.querySelectorAll("#main .row[data-k]")){if(!old.item||old.mvSig===moveSig(old.item))continue;
+  const a=document.activeElement,had=old.contains(a),text=had&&a.tagName==="BUTTON"?a.textContent:null,cid=had&&a.tagName==="TEXTAREA"?a.dataset.cid||"":null;
+  const n=row(newest.get(old.rk)||old.item);old.replaceWith(n);
+  if(text!=null){const b=[...n.querySelectorAll("button")].find(x=>x.textContent===text);if(b)b.focus({preventScroll:true})}
+  if(cid!=null){const t=n.querySelector(cid?`textarea.cmtin[data-cid="${CSS.escape(cid)}"]`:".cmts>textarea");if(t)t.focus({preventScroll:true})}}}
+async function takeMoves(m){m=m&&Array.isArray(m.jobs)?m:null;const sig=JSON.stringify(m);if(sig===mvSig)return;
+ const was=mv?mv.jobs:[];mv=m;mvSig=sig;
+ // a job that is gone has moved the session or taken it back: read the rows before building its row again
+ if(was.some(j=>j.state!=="refused"&&j.state!=="note"&&!(m&&m.jobs.some(n=>n.id===j.id))))await load(true);
+ const before=onScreen(),wasOver=over();redrawMoves();if(onScreen()!==before){movedAt=Date.now();if(wasOver)needMove=true}}
+setInterval(()=>{for(const t of document.querySelectorAll("#main .mvtx"))if(t.job&&t.job.state==="quiet")t.textContent=moveText(t.job)},1000);
+function row(i){const r=el("div","row "+(i.state||"legacy")+(open.has(rowKey(i))?" open":"")+(isPinned(i)?" pinned":"")+(isHidden(i)?" hid":""));r.dataset.k=key(i);r.rk=rowKey(i);r.dataset.state=i.state||"legacy";r.item=i;r.mvSig=moveSig(i);
  const l=el("div","line");l.title="Click to expand, drag to select text";
  l.append(caret());l.append(el("span","dot"));
  {const nc=el("span","namec"),p=el("button","pin","📌"),on=isPinned(i);p.type="button";p.title=on?"Unpin: back to its place in the group":"Pin: show first in its group";
@@ -780,6 +832,7 @@ function row(i){const r=el("div","row "+(i.state||"legacy")+(open.has(rowKey(i))
  // Drag selects text without expanding; a double-click selects a word and undoes its first click.
  l.onclick=e=>{if(!selecting()&&i.id)look(i.id);if(e.detail===2){if(l.flipped)flip();l.flipped=false}
   else if(e.detail<2){l.flipped=!selecting();if(l.flipped)flip()}};r.append(l);
+ {const m=moveLine(i);if(m)r.append(m)}
  const det=el("div","detin");const box=el("div","kv");
  kv(box,"Next step",i.next);kv(box,"Folder",i.cwd,true);if(i.cwd){const v=box.lastChild;v.prepend(folderIcon(i,true))}kv(box,"Resume",i.no_conversation&&!i.resume?NO_CONVO:i.resume,!!i.resume);kv(box,"Session id",i.id,true);
  kv(box,"HANDOFF",i.handoff,true);kv(box,"Started",full(i.start));
@@ -811,7 +864,7 @@ function row(i){const r=el("div","row "+(i.state||"legacy")+(open.has(rowKey(i))
   b.title="Notes on this session, kept in ~/.claude/tracker-comments.json; the backup (if set up) also copies them to your private backup repo";
   b.onclick=()=>{openCmt.has(k)?openCmt.delete(k):openCmt.add(k);const on=openCmt.has(k);cp.classList.toggle("on",on);
    b.textContent=on?"Hide comments":"💬 "+(n?"Comments ("+n+")":"Add comment");if(on)cp.querySelector(".cmts>textarea").focus({preventScroll:true})};a.append(b)}
- det.append(a);if(cp)det.append(cp);{const w=el("div","detail");w.append(det);r.append(w)}if(i.kind==="session"){r.dataset.sid=i.id;paint(r)}return r}
+ det.append(a);moveActions(i,a,det);if(cp)det.append(cp);{const w=el("div","detail");w.append(det);r.append(w)}if(i.kind==="session"){r.dataset.sid=i.id;paint(r)}return r}
 // The sidebar's groups. skip names one that is left out, for that group's own counts: every count is of the rows that
 // pass all the OTHER groups' ticks ("state", "view", "env", "area", "prof", "mach"). The search text counts for none.
 function inArea(i,skip){return(skip==="env"||!onlyEnv.size||onlyEnv.has(env(i)))&&(skip==="area"||!onlyArea.size||onlyArea.has(area(i)))&&(skip==="prof"||!onlyProfile.size||onlyProfile.has(prof(i)))&&(skip==="mach"||!onlyMachine.size||onlyMachine.has(mach(i)))}

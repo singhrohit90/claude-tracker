@@ -60,5 +60,86 @@ restoreState(); return box("moved").checked;""")
         self.assertTrue(got)
 
 
+MOVES = r"""
+const jobOf = (state, extra) => Object.assign({ id: "here", kind: "move", to: "<b>two</b>", to_id: "b", state,
+  until: 0, problems: [], take_back: false }, extra || {});
+const movesOf = (jobs, computers) => ({ computers: computers || [{ id: "b", label: "<b>two</b>" }], jobs: jobs || [] });
+const lineOf = id => [...rowOf(id).walk()].find(e => e.className.split(" ").includes("mv"));
+const pick = id => [...rowOf(id).walk()].find(e => e.className === "mvpick");
+const click = (id, text) => [...rowOf(id).walk()].find(e => e.tagName === "BUTTON" && e.textContent === text).onclick(ev);
+const show = async m => { await takeMoves(m); render(); };
+route("/api/session-move-out", () => Promise.resolve(answer(200, { ok: true, message: "m" })));
+route("/api/session-move-stop", () => Promise.resolve(answer(200, { ok: true, message: "s" })));
+route("/api/session-move-back", () => Promise.resolve(answer(200, { ok: true, message: "t" })));
+const sent = path => posts(path).map(c => JSON.parse(c[1].body));
+"""
+
+
+@unittest.skipUnless(NODE, "node is not installed")
+class MoveOut(unittest.TestCase):
+    def run_page(self, body):
+        return run_page(SETUP + MOVES + body)
+
+    def test_no_buttons_without_session_move(self):
+        got = self.run_page("""return (async () => { showSnap(snap()); await show(null);
+return [buttonsOf("here").includes("Move out"), buttonsOf("wait").includes("Take back")];})();""")
+        self.assertEqual(got, [False, False])
+
+    def test_which_rows_have_the_buttons(self):
+        got = self.run_page("""return (async () => {
+const d = snap(); d.groups.notparked.push(item("wsl", { host: "wsl" }), item("auto", { headless: true }),
+  item("empty", { no_conversation: true, resume: "" })); d.wsl = true; showSnap(d); box("moved").checked = true;
+await show(movesOf());
+return [["here", "wsl", "auto", "empty", "acc"].map(id => buttonsOf(id).includes("Move out")),
+  ["wait", "acc", "here"].map(id => buttonsOf(id).includes("Take back"))];})();""")
+        self.assertEqual(got, [[True, False, False, False, False], [True, False, False]])
+
+    def test_the_choice_stays_over_a_rebuild_and_sends_the_computer(self):
+        got = self.run_page("""return (async () => {
+showSnap(snap()); await show(movesOf()); click("here", "Move out"); render(); render();
+const shown = pick("here").textContent, asHtml = htmls(box("main")).join("").includes("<b>two");
+click("here", "<b>two</b>"); await settle(); render();
+const none = (await show(movesOf([], [])), click("here", "Move out"), render(), pick("here").textContent);
+return [shown, asHtml, sent("/api/session-move-out"), none];})();""")
+        self.assertEqual(got[:3], ["Move out to:<b>two</b>", False, [{"id": "here", "to": "b"}]])
+        self.assertIn("No other computer yet", got[3])
+
+    def test_what_a_waiting_row_says(self):
+        got = self.run_page("""return (async () => {
+showSnap(snap()); const out = [];
+for (const j of [jobOf("open"), jobOf("quiet", { until: Date.now() / 1000 + 107 }), jobOf("quiet"), jobOf("work")]) {
+  await show(movesOf([j])); out.push([lineOf("here").textContent, buttonsOf("here").includes("Stop"),
+    buttonsOf("here").includes("Move out")]); }
+return out;})();""")
+        to = "Moving out to <b>two</b>"
+        self.assertEqual(got, [[to + ": type /exit in its windowStop", True, False], [to + " in 1:47Stop", True, False],
+                               [to + " nowStop", True, False], [to + " now", False, False]])
+
+    def test_a_refusal_lists_every_reason_with_try_again_and_close(self):
+        got = self.run_page("""return (async () => {
+showSnap(snap()); await show(movesOf([jobOf("refused", { problems: ["one <i>", "two"] })]));
+const text = lineOf("here").textContent, items = [...lineOf("here").walk()].filter(e => e.tagName === "LI").length;
+click("here", "Try again"); await settle(); click("here", "Close"); await settle();
+return [text, items, htmls(box("main")).join("").includes("<i>"), sent("/api/session-move-out"),
+  sent("/api/session-move-stop")];})();""")
+        self.assertEqual(got, ["Not moved out to <b>two</b>:one <i>twoTry againClose", 2, False,
+                               [{"id": "here", "to": "b"}], [{"id": "here"}]])
+
+    def test_a_row_after_clear_shows_the_job_and_take_back_sends_the_row(self):
+        got = self.run_page("""return (async () => {
+const d = snap(); d.groups.notparked[0].prev = ["before"]; showSnap(d);
+await show(movesOf([jobOf("open", { id: "before" })])); const line = lineOf("here").textContent;
+click("here", "Stop"); click("wait", "Take back"); await settle();
+return [line.includes("type /exit"), sent("/api/session-move-stop"), sent("/api/session-move-back")];})();""")
+        self.assertEqual(got, [True, [{"id": "before"}], [{"id": "wait"}]])
+
+    def test_the_rows_are_read_again_when_a_job_is_gone(self):
+        got = self.run_page("""return (async () => {
+showSnap(snap()); await show(movesOf([jobOf("work")])); const before = posts("/api/sessions").length;
+route("/api/sessions", () => Promise.resolve(answer(200, snap())));
+await takeMoves(movesOf([])); return posts("/api/sessions").length - before;})();""")
+        self.assertEqual(got, 1)
+
+
 if __name__ == "__main__":
     unittest.main()
