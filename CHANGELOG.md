@@ -4,6 +4,8 @@
 
 - New, Windows: the session move settings (synced folder, projects folder, personal profiles) can be read and saved
   in **⚙ Settings** > **Session move**.
+- New, Windows: a session moved to another computer is listed under **Moved out** (tick **moved out** for the accepted
+  ones) with where it went, and an opened row shows its moves. The history is kept in `session-moves.jsonl`.
 
 ## v3.2.0 (2026-12-29)
 
