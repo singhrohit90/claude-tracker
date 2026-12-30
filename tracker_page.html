@@ -789,7 +789,7 @@ function row(i){const r=el("div","row "+(i.state||"legacy")+(open.has(rowKey(i))
   for(const x of arts){const d=el("div"),n=el("a",null,x.title);n.href=x.url;n.target="_blank";n.rel="noopener noreferrer";
    d.append(n,copyLink(x.url),el("span",null," "+ago(x.at)));v.append(d)}box.append(v)}
  if(i.moves&&i.moves.length){const v=el("div","v"),n=i.move_count;box.append(el("div","k","Moved"));
-  v.append(el("div",null,n===1?"once":n+" times"));
+  if(n)v.append(el("div",null,n===1?"once":n+" times"));
   for(const m of i.moves)v.append(el("div",null,m.from+" → "+(m.to||"another computer")+(m.at?", "+full(m.at):"")+(m.back?" (taken back)":m.accepted?"":" (waiting)")));box.append(v)}
  det.append(box);
  const a=el("div","actions");

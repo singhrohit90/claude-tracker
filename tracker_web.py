@@ -406,15 +406,13 @@ def push_reader():
 def start_moves():
     """Start this run's reader of the session move records (tracker_history) unless it runs; nothing when session move
     is not set up here. Called at start, after a save on the page and by the page's refresh (move-setup in a terminal).
-    Never raises."""
+    Only in a server run, whose stop ends the thread. Never raises."""
     global MOVES
     try:
         if not tracker_history.configured():
             return False
         with _pusher_lock:
-            if _pusher.get("stop") is None:
-                _pusher["stop"] = threading.Event()
-            if _pusher["stop"].is_set():
+            if _pusher.get("stop") is None or _pusher["stop"].is_set():
                 return False
             running = _pusher.get("moves")
             if running is None or not running.is_alive():
@@ -2074,7 +2072,7 @@ class Handler(BaseHTTPRequestHandler):
             take_comments(wsl)
             snap = snapshot("all=1" in query.split("&"), wsl)
             if start_moves():   # only here: never in snapshot(), so never in the push, /all or the MCP tools
-                tracker_history.apply(snap, MOVES.lines())
+                tracker_history.show(snap, MOVES)
             if FIRST_RUN and t.setup_choice() is None:   # a new install's first run offers the setup choice once
                 snap["first_run"] = True
             snap.update(region())   # the Region as stored and whether it was chosen (D-06, D-23): not in snapshot()

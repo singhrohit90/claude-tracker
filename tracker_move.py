@@ -16,6 +16,7 @@ synced folder cannot lock: two computers that act before it has synced are repor
 Everything read back is untrusted: it is checked, and a record that cannot be read makes the session "unknown",
 because it may still be syncing.
 """
+import datetime
 import glob
 import json
 import os
@@ -76,20 +77,30 @@ def _valid(r):
     return event != "release" or _is(_HEX32, r.get("claim"))
 
 
+def stamped(text):
+    """A record's time in the tracker's own form (ISO with offset, seconds), "" for anything else: it is untrusted, and
+    a time without an offset or out of range can raise where it is converted."""
+    try:
+        at = datetime.datetime.fromisoformat(text)
+    except (TypeError, ValueError):
+        return ""
+    return at.isoformat(timespec="seconds") if at.tzinfo else ""
+
+
 def _lines(records):
     """One line per offer of these records: who sent it where, who received it, whether it was taken back."""
     out = {r["id"]: {"offer": r["id"], "parent": r["parent"], "generation": r["generation"], "ids": r["ids"],
                      "name": r["name"], "from": r["from"], "from_label": r["from_label"], "to": r["to"],
-                     "to_label": r["to_label"], "at": r.get("at", ""), "accepted_by": "", "accepted_label": "",
+                     "to_label": r["to_label"], "at": stamped(r.get("at")), "accepted_by": "", "accepted_label": "",
                      "accepted_at": "", "taken_back": False, "taken_back_at": ""}
            for r in records if r["event"] == "offer"}
     for r in sorted((r for r in records if r["event"] in ("arrived", "cancel") and r["offer"] in out),
                     key=lambda r: (r["machine"], r["id"])):   # received twice (a split): one of them is shown
         line = out[r["offer"]]
         if r["event"] == "arrived" and not line["accepted_by"]:
-            line.update(accepted_by=r["machine"], accepted_label=r.get("label", ""), accepted_at=r.get("at", ""))
+            line.update(accepted_by=r["machine"], accepted_label=r.get("label", ""), accepted_at=stamped(r.get("at")))
         elif r["event"] == "cancel" and r["machine"] == line["from"]:
-            line.update(taken_back=True, taken_back_at=r.get("at", ""))
+            line.update(taken_back=True, taken_back_at=stamped(r.get("at")))
     return list(out.values())
 
 

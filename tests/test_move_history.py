@@ -261,6 +261,46 @@ class Moved(mp.Laptops):
         group, item = self.row()
         self.assertEqual((group != "moved", item["move_count"], "moved" in item), (True, 3, False))
 
+    def test_a_later_move_elsewhere_leaves_the_row_on_what_this_computer_did(self):
+        self.say("one")
+        pack.move_out(SID)
+        self.on("B")
+        pack.pull()
+        self.say("two")
+        pack.move_out(SID)
+        self.on("A")
+        pack.pull(SID)
+        self.say("three")
+        pack.move_out(SID)   # nobody has accepted this one
+        self.on("B")
+        group, item = self.row()
+        self.assertEqual((group, item["moved"]["to"], item["moved"]["accepted"]), ("moved", "laptop A", True))
+
+    def test_a_time_that_is_not_the_trackers_own_is_not_used(self):
+        for bad in ("1960-01-01T00:00:00", "9999-12-31T23:59:59", "2026-W53-3", "soon", "", None, 5):
+            self.assertEqual(move.stamped(bad), "", bad)
+        self.assertEqual(move.stamped("2026-12-30T10:00:00+08:00"), "2026-12-30T10:00:00+08:00")
+        self.say("one")
+        pack.move_out(SID)
+        self.assertEqual(self.row()[1]["moves"][0]["at"][-6:-5] in "+-", True)
+        h = history.History()
+        h.add([line(ids=[SID], **{"from": IDS["A"], "at": "1960-01-01T00:00:00"})])
+        snap = web.snapshot()
+        history.apply(snap, h.lines())
+        self.assertEqual(snap["groups"]["moved"][0]["moved"]["at"], "")
+
+    def test_a_failure_leaves_the_plain_list(self):
+        self.say("one")
+        snap = web.snapshot()
+        groups = json.loads(json.dumps(snap["groups"]))
+        with unittest.mock.patch.object(history, "_moved_to", side_effect=ValueError("x")), \
+                unittest.mock.patch.object(history, "_failed", ""), unittest.mock.patch.object(t, "log") as log:
+            h = history.History()
+            h.add([line(ids=[SID])])
+            history.show(snap, h)
+            history.show(snap, h)
+        self.assertEqual((snap["groups"], "moves" in snap, log.call_count), (groups, False, 1))
+
     def test_taken_back(self):
         self.say("one")
         pack.move_out(SID)
@@ -354,6 +394,13 @@ class Moved(mp.Laptops):
             [item] = [i for i in s["groups"]["notparked"] if i["id"] == SID]
             self.assertNotIn("move_count", item)
 
+    def test_no_thread_outside_a_server_run(self):
+        bf.write_machine(self.home("A"), IDS["A"], session_move={"folder": self.shared})
+        with unittest.mock.patch.object(web, "_pusher", {"thread": None, "stop": None}), \
+                unittest.mock.patch.object(pack, "WINDOWS", True):
+            self.assertFalse(web.start_moves())
+            self.assertNotIn("moves", web._pusher)
+
     def test_the_thread_starts_only_when_set_up_and_stops(self):
         stop = threading.Event()
         with unittest.mock.patch.object(web, "_pusher", {"thread": None, "stop": stop}), \
@@ -405,11 +452,33 @@ class Server(unittest.TestCase):
                     time.sleep(0.1)
                 self.assertEqual([i["id"] for i in snap["groups"]["moved"]], [SID])
                 self.assertTrue(os.path.isfile(os.path.join(home, history.FILE)))
-                page = urllib.request.urlopen(base + "/", timeout=5).read().decode()
-                token = re.search(r'const TOKEN="([^"]+)"', page).group(1)
-                urllib.request.urlopen(urllib.request.Request(base + "/api/stop", data=b"", method="POST",
-                                                              headers={"X-Tracker-Token": token}), timeout=5).close()
-                self.assertEqual(proc.wait(10), 0)
+
+                def get(path):
+                    try:
+                        with urllib.request.urlopen(base + path, timeout=2) as r:
+                            return r.read().decode()
+                    except OSError:
+                        return ""
+
+                def post(path):
+                    token = re.search(r'const TOKEN="([^"]+)"', get("/")).group(1)
+                    urllib.request.urlopen(urllib.request.Request(base + path, data=b"", method="POST",
+                                           headers={"X-Tracker-Token": token}), timeout=5).close()
+                run = get("/ping")
+                post("/api/restart")
+                self.assertEqual(proc.wait(15), 0)
+                for _ in range(150):
+                    if get("/ping") not in ("", run):
+                        break
+                    time.sleep(0.1)
+                self.assertNotIn(get("/ping"), ("", run), "no new run")
+                self.assertEqual([i["id"] for i in json.loads(get("/api/sessions?wsl=0"))["groups"]["moved"]], [SID])
+                post("/api/stop")   # the server the restart started
+                for _ in range(100):
+                    if not get("/ping"):
+                        break
+                    time.sleep(0.1)
+                self.assertEqual(get("/ping"), "")
             finally:
                 if proc.poll() is None:
                     proc.kill()

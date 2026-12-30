@@ -10,7 +10,6 @@ import threading
 
 import tracker as t
 import tracker_move
-import tracker_pack
 
 FILE = "session-moves.jsonl"
 EVERY = 5   # seconds between two reads of the synced folder
@@ -21,6 +20,7 @@ _ACCEPTED = ("accepted_by", "accepted_label", "accepted_at")
 
 def configured():
     """The synced folder of session move, "" when it is not set up here. Reads this computer's own settings only."""
+    import tracker_pack   # here, not at the top, as in tracker_web
     info, _ = t.read_machine()
     s = info.get(tracker_pack.SETTING) if info else None
     folder = s.get("folder") if isinstance(s, dict) else None
@@ -99,7 +99,8 @@ def reader(stop, history, every=EVERY):
 
 def _when(text):
     """A record's time for sorting; the oldest time when there is none that can be read."""
-    return t.parse_time(text) or dt.datetime.min.replace(tzinfo=dt.timezone.utc)
+    at = tracker_move.stamped(text)
+    return dt.datetime.fromisoformat(at) if at else dt.datetime.min.replace(tzinfo=dt.timezone.utc)
 
 
 def _labels(lines, me, mine):
@@ -124,45 +125,64 @@ def _of_session(ids, lines):
 
 
 def _moved_to(item, found, me):
-    """The newest move of this row when it took the session away from this computer, else None."""
+    """This computer's own newest move of this row, when the session is not back here since; else None. A later move
+    between other computers is in the row's history only."""
     live = [x for x in found if x["accepted_by"] or not x["taken_back"]]
+    mine = [x for x in live if x["from"] == me]
+    if not mine or item["state"] == "running":
+        return None
     parents = {x["parent"] for x in live}
-    heads = [x for x in live if x["offer"] not in parents]
-    if not heads or item["state"] == "running" or not any(x["from"] == me for x in live):
-        return None
-    head = max(heads, key=lambda x: (x["generation"], x["accepted_by"] == me, x["offer"]))
+    head = max((x for x in live if x["offer"] not in parents), default=None,
+               key=lambda x: (x["generation"], x["accepted_by"] == me, x["offer"]))
+    own = max(mine, key=lambda x: (x["generation"], x["offer"]))
     # its transcript, not "no_conversation": after /clear an earlier conversation can still be here
-    if head["accepted_by"] == me or any(t.transcript_of(i, None) for i in (item["id"], head["ids"][0])):
+    if not head or head["accepted_by"] == me or any(t.transcript_of(i, None) for i in (item["id"], own["ids"][0])):
         return None
-    return head
+    return own
 
 
 def apply(snap, lines):
     """Put the moves on the page's snapshot: "moves" and "move_count" on each row that was moved, and the rows that are
     now elsewhere into the group "moved". Only GET /api/sessions calls this: a send to a hub, /all and the MCP tools
-    never see it, and a hub one version behind would drop a row of a group it does not know."""
+    never see it, and a hub one version behind would drop a row of a group it does not know. snap changes only when the
+    whole of it worked."""
     info, _ = t.read_machine()
     me = info["id"] if info else ""
     name = _labels(lines, me, t.machine_label())
-    snap["moves"] = True
-    gone = []
-    for group, items in list(snap["groups"].items()):
+    groups, gone = {}, []
+    for group, items in snap["groups"].items():
         stay = []
-        for item in items:
+        for item in map(dict, items):
             found = _of_session([item["id"], *item["prev"]], lines) if item["host"] != "wsl" else []
             head = _moved_to(item, found, me) if found else None
             if found:
                 item["moves"] = [{"from": name(x["from"]), "to": name(x["accepted_by"] or x["to"]),
-                                  "at": x["at"] if t.parse_time(x["at"]) else "", "accepted": bool(x["accepted_by"]),
+                                  "at": tracker_move.stamped(x["at"]), "accepted": bool(x["accepted_by"]),
                                   "back": x["taken_back"] and not x["accepted_by"]} for x in found]
                 item["move_count"] = sum(bool(x["accepted_by"]) for x in found)
             if head:
-                at = head["accepted_at"] or head["at"]
+                at = tracker_move.stamped(head["accepted_at"] or head["at"])
                 item.update(state="moved", resume="", no_conversation=False,
                             moved={"to": name(head["accepted_by"] or head["to"]),
-                                   "at": at if t.parse_time(at) else "", "accepted": bool(head["accepted_by"])})
+                                   "at": at, "accepted": bool(head["accepted_by"])})
                 gone.append(item)
             else:
                 stay.append(item)
-        snap["groups"][group] = stay
-    snap["groups"]["moved"] = sorted(gone, key=lambda i: _when(i["moved"]["at"] or i["end"]), reverse=True)
+        groups[group] = stay
+    groups["moved"] = sorted(gone, key=lambda i: _when(i["moved"]["at"] or i["end"]), reverse=True)
+    snap.update(groups=groups, moves=True)
+
+
+_failed = ""
+
+
+def show(snap, history):
+    """apply(), for a page request: a failure leaves the plain list, and is logged once."""
+    global _failed
+    try:
+        apply(snap, history.lines())
+        _failed = ""
+    except Exception as e:
+        if type(e).__name__ != _failed:
+            t.log(f"session moves: not shown: {type(e).__name__}")
+        _failed = type(e).__name__

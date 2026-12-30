@@ -1600,8 +1600,7 @@ python tracker.py move-setup --folder "C:\path\to\synced\claude-moves" --project
   done mark stay on the old computer.
 - **Known limits.** After a split you settled by deleting one copy, the session cannot be moved again. A note you deleted
   on one computer can come back with a later move. When a note differed on both computers and you did not merge it, the
-  next move back can replace yours; the replaced file is named and kept. The old computer's row can still offer an
-  earlier conversation from before `/clear`: that is not the moved one.
+  next move back can replace yours; the replaced file is named and kept.
 
 ## Back up (optional)
 
