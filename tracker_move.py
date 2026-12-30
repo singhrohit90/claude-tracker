@@ -12,7 +12,11 @@ The classes below use a folder that a sync program copies between computers. Lay
     <root>/<key>/packs/<32 hex>.zip
     <root>/machines/<machine id>.json          a computer that can receive: its id and name (the page's Move out)
 
-<key> is the session's oldest ID. Order comes from each offer naming the offer before it, never from clocks. A
+<key> is the session's oldest ID. A "landed" record (landed-<32 hex>.json) says that a move in has put every other file in place and is about to put the
+conversation there: its size and SHA-256. It never changes who holds a session, so it is read on its own (landing):
+a missing, damaged or unknown one is nothing, and the versions that do not know the name skip it.
+
+Order comes from each offer naming the offer before it, never from clocks. A
 synced folder cannot lock: two computers that act before it has synced are reported as "split", not prevented.
 Everything read back is untrusted: it is checked, and a record that cannot be read makes the session "unknown",
 because it may still be syncing.
@@ -32,6 +36,7 @@ _HEX32 = re.compile(r"[0-9a-f]{32}")
 _SHA256 = re.compile(r"[0-9a-f]{64}")
 _SESSION = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
 _RECORD = re.compile(r"(offer|claim|release|arrived|cancel)-([0-9a-f]{32})\.json")
+_LANDED = re.compile(r"landed-([0-9a-f]{32})\.json")   # not in _RECORD: see the module's first words
 _PACK_REF = re.compile(r"([0-9a-f-]{36})/packs/([0-9a-f]{32})\.zip")
 ROUTES = ("office", "home", "windows")
 PROFILES = ("personal", "work")
@@ -73,13 +78,25 @@ def _valid(r):
                 and _text(r.get("from_label"), _LABEL) and _text(r.get("to_label"), _LABEL)
                 and _text(r.get("name"), _NAME) and _is(_PACK_REF, r.get("pack"))
                 and _number(r.get("size"), 0) and _is(_SHA256, r.get("sha256")))
-    if event not in ("claim", "release", "arrived", "cancel"):
+    if event not in ("claim", "release", "arrived", "cancel", "landed"):
         return False
     if not (_is(_HEX32, r.get("offer")) and tracker.valid_machine_id(r.get("machine"))):
         return False
     if event == "arrived" and "label" in r and not _text(r["label"], _LABEL):
         return False
-    return event != "release" or _is(_HEX32, r.get("claim"))
+    if event == "landed" and not (_number(r.get("size"), 1) and _is(_SHA256, r.get("sha256"))):
+        return False
+    return event not in ("release", "landed") or _is(_HEX32, r.get("claim"))
+
+
+def _load(path):
+    """What a record file holds, None when it cannot be read or is too long to be one of ours."""
+    try:
+        with open(path, "rb") as f:
+            data = f.read(MAX_RECORD + 1)
+        return json.loads(data.decode("utf-8")) if len(data) <= MAX_RECORD else None
+    except (OSError, ValueError, RecursionError):
+        return None
 
 
 def stamped(text):
@@ -258,12 +275,7 @@ class FolderStateStore:
             path = os.path.join(folder, name)
             r = seen.get(path) if seen is not None else None
             if r is None:
-                try:
-                    with open(path, "rb") as f:
-                        data = f.read(MAX_RECORD + 1)
-                    r = json.loads(data.decode("utf-8")) if len(data) <= MAX_RECORD else None
-                except (OSError, ValueError, RecursionError):
-                    r = None
+                r = _load(path)
             if _valid(r) and (r["event"], r["id"]) == m.groups():
                 records.append(r)
                 if seen is not None:
@@ -414,14 +426,52 @@ class FolderStateStore:
 
     def release(self, record, machine):
         """Give up a claim that did not arrive. False when there is none, or it already arrived."""
-        records = [r for _, found, _ in self._find(record["ids"]) for r in found if r.get("offer") == record["id"]]
+        records = self._of(record)
         if any(r["event"] == "arrived" and r["machine"] == machine for r in records):
             return False
-        gone = {r["claim"] for r in records if r["event"] == "release" and r["machine"] == machine}
-        mine = [r["id"] for r in records if r["event"] == "claim" and r["machine"] == machine and r["id"] not in gone]
+        mine = self._claims(records, machine)
         for claim in mine:
             self._act("release", record, machine, claim=claim)
         return bool(mine)
+
+    def _of(self, record):
+        """The records that are about this offer."""
+        return [r for _, found, _ in self._find(record["ids"]) for r in found if r.get("offer") == record["id"]]
+
+    @staticmethod
+    def _claims(records, machine):
+        """The ids of this computer's claims among these records that are not released."""
+        gone = {r["claim"] for r in records if r["event"] == "release" and r["machine"] == machine}
+        return [r["id"] for r in records if r["event"] == "claim" and r["machine"] == machine and r["id"] not in gone]
+
+    def _landings(self, record, machine):
+        """(path, record) of this computer's well formed landed records of this offer."""
+        for key, _, _ in self._find(record["ids"]):
+            folder = os.path.join(self.root, key, "records")
+            for name in sorted(os.listdir(folder)):
+                m = _LANDED.fullmatch(name)
+                r = _load(os.path.join(folder, name)) if m else None
+                if _valid(r) and (r["event"], r["id"]) == ("landed", m.group(1)) \
+                        and (r["offer"], r["machine"]) == (record["id"], machine):
+                    yield os.path.join(folder, name), r
+
+    def landing(self, record, machine):
+        """The landed record of this computer's claim on this offer that still counts, else None. A released claim
+        makes it void."""
+        claims = set(self._claims(self._of(record), machine))
+        return next((r for _, r in self._landings(record, machine) if r["claim"] in claims), None)
+
+    def landed(self, record, machine, size, sha256):
+        """Say that only the conversation, these bytes, is still to be put in place. Nothing without a claim."""
+        claims = self._claims(self._of(record), machine)
+        if claims:
+            self._act("landed", record, machine, claim=claims[-1], size=size, sha256=sha256)
+        return bool(claims)
+
+    def unland(self, record, machine):
+        """Take back landed(): the move in failed and is being undone."""
+        for path, _ in list(self._landings(record, machine)):
+            os.remove(path)
 
     def arrived(self, record, machine, label=""):
         """Say the session landed. Call only after the unpacked transcript is verified. False without a claim, also
