@@ -38,7 +38,8 @@ tracker-config.json.last), Session move in Settings (GET /api/session-move reads
 /api/session-move saves them as `tracker.py move-setup` does; refused from the network also in hub mode), in hub mode
 through tracker_hub the latest snapshot of each machine (tracker-hub-snapshots.json: read at start, flushed on stop and
 restart), while session move is set up a thread that reads the synced folder every 5 s for the page's "Moved out" rows
-and keeps the history in session-moves.jsonl (tracker_history), the hub file tracker-hub.json (the hub flag, machines added or removed on the page, join codes, and the machine
+and keeps the history in session-moves.jsonl (tracker_history), where Move out and Take back are jobs of a worker
+thread (tracker_moving; POST /api/session-move-out, -stop and -back; GET /api/status carries them), the hub file tracker-hub.json (the hub flag, machines added or removed on the page, join codes, and the machine
 a token belongs to: machine_id, through tracker_hub under the lock file tracker-hub.lock) and the
 note that tracker-config.json hides rows from /all (tracker-hub-exclude.txt, own_config), and Back up now (POST
 /api/backup), which runs
@@ -95,6 +96,7 @@ page token. Runs until log-off or the page's Stop server button (POST /api/stop)
 running on the port, it just shows the page and exits.
 """
 import base64
+import contextlib
 import datetime as dt
 import io
 import ipaddress
@@ -117,6 +119,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import tracker as t
 import tracker_history
+import tracker_move
+import tracker_moving
 import tracker_push as tp
 import tracker_snapshot as ts
 import tracker_hub as th
@@ -204,6 +208,9 @@ _net_lock = threading.Lock()   # guards _net_open
 _HUB_JOIN = 5           # seconds a closing server waits for pushes still being received
 MOVES_JOIN = 2          # seconds a closing server waits for the reader of the session moves
 MOVES = tracker_history.History()   # the lines that reader keeps; start_moves replaces it
+MOVING = tracker_moving.Jobs()      # the Move out and Take back jobs; start_moves replaces it
+MOVE_BUSY = {"error": "a session is being moved: wait until its row is under Moved out, then try again"}
+MOVE_OFF = "session move is not set up here (Settings > Session move)"
 _hub_state = {"busy": 0, "closed": False}   # pushes inside HUB.receive; closed: no more are let in
 _hub_cv = threading.Condition()             # guards _hub_state
 
@@ -404,10 +411,10 @@ def push_reader():
 
 
 def start_moves():
-    """Start this run's reader of the session move records (tracker_history) unless it runs; nothing when session move
-    is not set up here. Called at start, after a save on the page and by the page's refresh (move-setup in a terminal).
+    """Start this run's reader of the session move records (tracker_history) and its worker of the Move out jobs
+    (tracker_moving), each unless it runs; nothing when session move is not set up here. Called at start, after a save on the page and by the page's refresh (move-setup in a terminal).
     Only in a server run, whose stop ends the thread. Never raises."""
-    global MOVES
+    global MOVES, MOVING
     try:
         if not tracker_history.configured():
             return False
@@ -422,6 +429,15 @@ def start_moves():
                                           name="tracker-moves", daemon=True)
                 thread.start()
                 _pusher["moves"] = thread
+            worker = _pusher.get("moving")
+            if worker is None or not worker.is_alive():
+                MOVING = tracker_moving.Jobs(MOVES)
+                MOVING.load()
+                thread = threading.Thread(target=MOVING.run, args=(_pusher["stop"],), name="tracker-moving",
+                                          daemon=True)
+                thread.start()
+                _pusher["moving"], _pusher["jobs"] = thread, MOVING
+            MOVING.history = MOVES
         return True
     except Exception as e:
         t.log(f"page server: session moves not read: {e!r}")
@@ -2092,6 +2108,8 @@ class Handler(BaseHTTPRequestHandler):
                     status = dict(status, hubs=tp.hub_status(PUSH, hubs))
             except Exception as e:
                 t.log(f"web /api/status error: {type(e).__name__}")
+            if start_moves():   # only on this route: never in the push, /all or the MCP tools
+                status = dict(status, moves={"computers": MOVES.computers, "jobs": MOVING.view()})
             return self._send(200, json.dumps(status))
         if self.path == "/ping":
             return self._send(200, json.dumps({"app": "claude-tracker", "run": RUN}))
@@ -2125,7 +2143,8 @@ class Handler(BaseHTTPRequestHandler):
                    "/api/setup-choice": "_setup_choice", "/api/timezone": "_set_timezone",
                    "/api/config": "_set_config", "/api/notify/mute": "_set_mute",
                    "/api/config/reset": "_reset_config", "/api/connections": "_set_connection",
-                   "/api/session-move": "_set_move"}
+                   "/api/session-move": "_set_move", "/api/session-move-out": "_move_out",
+                   "/api/session-move-stop": "_move_stop", "/api/session-move-back": "_move_back"}
 
     def _restart(self, change=None, note=""):
         """(code, answer) of a restart request, shared by Restart server and the hub flag routes. An open diff run
@@ -2134,9 +2153,17 @@ class Handler(BaseHTTPRequestHandler):
         down (before the reply is sent: a reply that fails to send must not leave the flag for a later Stop)."""
         if _runs:   # open diff runs live only in this process: a new one would lose their stop and warnings
             return 409, RESTART_BUSY
+        if not MOVING.hold():   # a pack being made must not be cut off
+            return 409, MOVE_BUSY
         if change is not None:
-            code, answer = change()
-            if not (code == 200 and answer.get("restart") is True):
+            restarting = False
+            try:
+                code, answer = change()
+                restarting = code == 200 and answer.get("restart") is True
+            finally:
+                if not restarting:
+                    MOVING.release()
+            if not restarting:
                 return code, answer
         t.log("page server restarting from the page" + note)
         self.server.restart = True
@@ -2481,6 +2508,59 @@ class Handler(BaseHTTPRequestHandler):
         start_moves()
         return 200, {"ok": True, "message": "Saved."}
 
+    # ---- Move out and Take back (tracker_moving): the request only asks, the worker does the work
+    def _move_row(self, body):
+        """(the Windows session row of body["id"], its IDs), or (None, the answer that says why not). The row and its
+        folder are the server's own; nothing else of the request is used."""
+        if not start_moves():
+            return None, (400, {"ok": False, "message": MOVE_OFF})
+        sid = body.get("id")
+        if not (isinstance(sid, str) and tracker_move._SESSION.fullmatch(sid)):
+            return None, (400, {"ok": False, "message": MOVE_BAD_BODY})
+        with t.deferring():
+            rows, _, _ = t.collect(show_all=True)
+        r = _find_row(rows, body)
+        if not r:
+            return None, (400, {"ok": False, "message": "that session is not in the list: reload the page"})
+        if r["host"] == "wsl" or r["entrypoint"] not in ("", "cli"):
+            return None, (400, {"ok": False, "message": "only a Windows session you worked in can be moved"})
+        return r, [r["id"]] + [i for i in r["owned"] if tracker_move._SESSION.fullmatch(i)]
+
+    def _move_out(self, raw):
+        body = self._body(raw)
+        if body is None or set(body) - {"id", "profile", "to"}:
+            return 400, {"ok": False, "message": MOVE_BAD_BODY}
+        r, ids = self._move_row(body)
+        if r is None:
+            return ids
+        if r.get("no_conversation"):
+            return 400, {"ok": False, "message": "this session has no saved conversation"}
+        to = next((c for c in MOVES.computers if c["id"] == body.get("to")), None)   # never this computer's own
+        if not to:
+            return 400, {"ok": False, "message": "that computer is not known here: reload the page"}
+        ok, message = MOVING.press("move", ids, to["id"], to["label"])
+        return 200 if ok else 409, {"ok": ok, "message": message}
+
+    def _move_back(self, raw):
+        body = self._body(raw)
+        if body is None or set(body) - {"id", "profile"}:
+            return 400, {"ok": False, "message": MOVE_BAD_BODY}
+        r, ids = self._move_row(body)
+        if r is None:
+            return ids
+        ok, message = MOVING.press("back", ids)
+        return 200 if ok else 409, {"ok": ok, "message": message}
+
+    def _move_stop(self, raw):
+        body = self._body(raw)
+        sid = body.get("id") if body else None
+        if body is None or set(body) - {"id"} or not (isinstance(sid, str) and tracker_move._SESSION.fullmatch(sid)):
+            return 400, {"ok": False, "message": MOVE_BAD_BODY}
+        if not start_moves():
+            return 400, {"ok": False, "message": MOVE_OFF}
+        ok, message = MOVING.stop(sid)
+        return 200 if ok else 409, {"ok": ok, "message": message}
+
     def _join_with_code(self, fields):
         """Direction A (D-20): the hub made the token. Candidates are the line's addresses; the check push runs BEFORE
         anything is stored. The line, the code and the token go into no log line and no answer."""
@@ -2567,6 +2647,8 @@ class Handler(BaseHTTPRequestHandler):
             code, answer = self._restart()
             return self._send(code, '{"ok":true,"message":"Restarting"}' if code == 200 else json.dumps(answer))
         if self.path == "/api/stop":
+            if not MOVING.hold():
+                return self._send(409, json.dumps(MOVE_BUSY))
             t.log("page server stopped from the page")
             self.server.restart = False
             self._send(200, '{"ok":true,"message":"Server stopped"}')
@@ -3571,6 +3653,10 @@ def _serve(args):
         server.server_close()
         if run.get("moves"):
             run["moves"].join(MOVES_JOIN)   # a read of a folder that hangs is left behind (a daemon thread)
+        if run.get("moving"):
+            packing = run["jobs"].close()   # a pack being made (Ctrl+C) is finished first; a second Ctrl+C ends it
+            with contextlib.suppress(KeyboardInterrupt):
+                run["moving"].join(None if packing else MOVES_JOIN)
         t.reader_stop()
         if HUB_ON:   # on every way out, and before restart_self: the new server reads the store at its start
             try:
