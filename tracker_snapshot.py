@@ -27,6 +27,7 @@ FORMAT = 1
 GROUPS = ("running", "parked", "notparked", "done")
 KEEP = ("kind", "id", "name", "cwd", "state", "start", "end", "marked", "end_reason", "mark", "next", "pending",
         "handoff", "resume", "artifacts", "headless", "host", "cost", "prev", "machine", "profile", "asks")
+FLAGS = ("aborted", "stale")   # beside "state", which hubs a version behind keep reading as before
 AREA_NAME_MAX = 40   # tracker_web.areas() cuts area names to this length
 MACHINE_PROBLEM = "tracker-machine.json missing or unreadable (python tracker.py selftest)"
 _CONFIG_PROBLEM = t.CONFIG_UNREADABLE
@@ -111,6 +112,7 @@ def push_rows(snap, areas, keys):
             row["comments"] = len(i["comments"]) if isinstance(i.get("comments"), list) else 0
             row["cost"] = _cost(row["cost"])
             row["asks"] = i.get("asks") is True   # D-25: a bool only; a question text becomes False and stays here
+            row.update({k: True for k in FLAGS if i.get(k) is True})   # sent only when true
             rows.append(row)
     return rows
 

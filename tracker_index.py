@@ -36,6 +36,7 @@ _TABLES = (
 )
 # What each hub last accepted (tracker_push, send counts). Made when first saved, not by a higher SCHEMA: an older
 # tracker goes on using the file and never looks at this table.
+_TYPED = "CREATE TABLE IF NOT EXISTS typed (path TEXT PRIMARY KEY, at TEXT, pending TEXT)"
 _SENT = "CREATE TABLE IF NOT EXISTS sent (hub TEXT PRIMARY KEY, at REAL, count INTEGER, sessions TEXT)"
 
 
@@ -151,6 +152,10 @@ class Index:
                 if slug:
                     a["slug"] = slug
                 states[path]["found"].append(a)
+            if db.execute("SELECT 1 FROM sqlite_master WHERE name = 'typed'").fetchone():
+                for path, at, pending in db.execute("SELECT path, at, pending FROM typed"):
+                    if path in states:
+                        states[path].update(typed=at or "", pending=pending or "")
         finally:
             db.close()
         self.usable, self.created, self._states = True, new, states
@@ -287,6 +292,9 @@ class Index:
         db.execute("INSERT OR REPLACE INTO transcript VALUES (?,?,?,?,?,?,?,?,?)",
                    (key, sid, s.get("size"), s.get("mtime"), s.get("pos"), s.get("tail_len"), s.get("tail"),
                     s.get("rules"), _text(s.get("title"))))
+        db.execute(_TYPED)
+        db.execute("INSERT OR REPLACE INTO typed VALUES (?,?,?)",
+                   (key, _text(s.get("typed")), _text(s.get("pending"))))
         db.execute("DELETE FROM artifact WHERE path = ?", (key,))
         db.executemany("INSERT INTO artifact VALUES (?,?,?,?,?,?,?,?,?)",
                        [(key, n, sid, _text(a.get("url")), _text(a.get("slug")), _text(a.get("title")),

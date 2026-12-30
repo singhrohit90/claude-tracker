@@ -327,7 +327,8 @@ def _remote_row(r):
             "prev": [clip(x, 128) for x in prev[:ARTIFACTS_MAX] if isinstance(x, str)],
             "artifacts": links, "artifacts_rejected": len(arts) - len(links),
             "resume": _str(r.get("resume")), "resume_refused": r.get("resume_refused") is True,
-            "asks": asks, "status": None, "since": None, "waiting": "question" if asks else None, "remote": True}
+            "asks": asks, "status": None, "since": None, "waiting": "question" if asks else None, "remote": True,
+            "aborted": r.get("aborted") is True, "stale": r.get("stale") is True}
 
 
 def _judge(raw, labels, areas, keys):
@@ -502,6 +503,7 @@ def brief(r):
            "handoff": bool(r["handoff"]), "open_tasks": r["pending"], "comments": r["comments"]}
     if r["status"]:
         out["status_since"] = r["since"]
+    out.update({k: True for k in ts.FLAGS if r.get(k)})   # never exited; typed after /park or /close
     if "machine_stale" in r:   # on a hub
         out.update(machine=r["machine"], machine_stale=r["machine_stale"])
     return out
@@ -510,7 +512,8 @@ def brief(r):
 def full(r):
     out = brief(r)
     arts = r["artifacts"] if isinstance(r["artifacts"], list) else []
-    resume = NOT_COPYABLE if r.get("resume_refused") else r["resume"] or t.NO_CONVERSATION
+    resume = NOT_COPYABLE if r.get("resume_refused") else r["resume"] or \
+        (t.NOTHING_YET if r["state"] == "running" else t.NO_CONVERSATION)
     out.update(name=clip(r["name"]), project=clip(r["project"]), folder=clip(r["cwd"]), profile=clip(r["profile"]),
                next_step=clip(r["next"]))   # whole, where a list cuts them
     out.update(started=r["start"], ended=r["end"], marked=r["marked"], end_reason=clip(r["end_reason"]),

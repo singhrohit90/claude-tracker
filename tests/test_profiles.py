@@ -465,6 +465,7 @@ class CollectProfiles(Base):
     def test_key_files_are_never_opened(self):
         self.two()
         for folder, pid in ((self.personal, 9), (self.work, 8)):
+            self.events(folder, start(f"prof-k{pid}", 0, pid=pid))
             self.status(folder, pid, f"prof-k{pid}", status="idle")
             with open(os.path.join(folder, "sessions", f"{pid}.abc.key"), "w") as f:
                 f.write("k")
