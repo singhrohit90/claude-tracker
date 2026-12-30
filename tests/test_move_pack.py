@@ -721,7 +721,7 @@ class PullFails(Laptops):
                 raise PermissionError("in use")
             real(p, **kw)
 
-        def arrived(store, record, machine):   # C's claim, made before the folder had synced, shows up now
+        def arrived(store, record, machine, label):   # C's claim, made before the folder had synced, shows up now
             store._act("claim", record, "c" * 32)
             return False
         with unittest.mock.patch.object(tracker_move.FolderStateStore, "arrived", arrived), \
