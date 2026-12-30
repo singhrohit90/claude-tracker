@@ -1564,7 +1564,8 @@ async function saveMove(){const m=moveState,d=cfgDrafts.get(MOVE)||{},body={};if
  const a=await cfgPost("/api/session-move",body,MOVE);
  if(a&&a.status===200&&a.j.ok===true)await loadMove()}
 function moveSection(p,reg){const m=moveState,d=cfgDrafts.get(MOVE)||{},busy=cfgBusy;
- p.append(el("h3","sg","Session move"),sl("The folders and profiles used to carry a session to another computer through a synced folder."));
+ p.append(el("h3","sg","Session move"),sl("The folders and profiles used to carry a session to another computer through a synced folder."),
+  sl("A new folder must be inside your home folder; for another one use move-setup in a terminal."));
  if(moveErr)p.append(sl(moveErr,true),sb(cbtn("Retry",()=>{moveErr="";renderSettings();return loadMove()})));
  if(!m){if(!moveErr)p.append(sl("Reading the session move settings…"));return}
  if(!m.windows){p.append(sl("Session move works on Windows only."));return}

@@ -148,6 +148,8 @@ CONN_BAD_BODY = ('The request must be {"key": "hubs" or "profiles", "value": <JS
 MOVE_BAD_BODY = ('The request must be {"folder": "<full path>", "projects": "<full path>", "personal": ["<label>"]}, '
                  'each one optional, at most 10,000 bytes; nothing saved.')
 MOVE_EMPTY = "The synced folder and the projects folder cannot be empty; nothing saved."
+MOVE_OUTSIDE = ("The page takes only a folder inside your home folder; nothing saved. For another one, run "
+                "python tracker.py move-setup {option} \"<folder>\" in a terminal.")
 MOVE_NOT_WINDOWS = "Session move works on Windows only; nothing saved."
 REGION_SET = "Region set to {zone}."
 REGION_SAME = "Region is already {zone}."
@@ -2435,6 +2437,12 @@ class Handler(BaseHTTPRequestHandler):
             return 400, {"ok": False, "message": MOVE_BAD_BODY}
         if not all(p.strip() for p in paths):
             return 400, {"ok": False, "message": MOVE_EMPTY}
+        # as for profile folders: another account on this computer can reach the page, and must not choose where whole
+        # conversations are written, or the folder a moved session is opened in
+        now = tracker_pack.stored()
+        for k in ("folder", "projects"):
+            if k in body and body[k] != now[k] and os.path.isabs(body[k]) and not t._in_home(body[k]):
+                return 400, {"ok": False, "message": MOVE_OUTSIDE.format(option="--" + k)}
         try:
             tracker_pack.setup(body.get("folder"), body.get("projects"), body.get("personal"))
         except tracker_pack.Refused as e:

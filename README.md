@@ -1552,7 +1552,8 @@ stays pinned or hidden; one you unhid on the other computer stays hidden here un
 
 **Set up once on each computer** (PowerShell, in the clone). `--folder` must exist; `--projects` is where your clones are;
 `--personal` names a [profile](#profiles-optional) that is personal, every other one counts as work (`--personal none`: all of them).
-The same three settings can also be read and saved on the page, in **⚙ Settings** > **Session move**. The command:
+The same three settings can also be read and saved on the page, in **⚙ Settings** > **Session move**; there a new
+folder must be inside your home folder. The command takes any folder:
 
 ```powershell
 python tracker.py move-setup --folder "C:\path\to\synced\claude-moves" --projects "C:\path\to\projects" --personal personal

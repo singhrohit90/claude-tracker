@@ -1206,6 +1206,20 @@ class MoveRoute(ConfigCase):
         self.assertEqual(self.post(S, body)[0], 400)
         self.assertEqual(read_bytes(self.mfile), b"{")
 
+    def test_a_new_folder_outside_the_home_folder_is_refused(self):
+        outside = os.path.realpath(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, outside, True)
+        self.two()
+        m0 = read_bytes(self.mfile)
+        for key in ("folder", "projects"):
+            for d in (outside, os.path.join(self.tmp, "..", os.path.basename(outside)), "//server.invalid/share"):
+                self.assertEqual(self.post(S, {key: d}), (400, {
+                    "ok": False, "message": tracker_web.MOVE_OUTSIDE.format(option="--" + key)}), (key, d))
+        self.assertEqual(read_bytes(self.mfile), m0)
+        tracker_pack.setup(outside, outside)   # the command is not limited, and what it stored stays
+        self.assertEqual(self.post(S, {"folder": outside, "projects": outside, "personal": ["work"]}), SAVED)
+        self.read(folder=outside, projects=outside, profiles=self.profile_list("work"))
+
     def test_bad_bodies_write_nothing(self):
         self.two()
         m0 = read_bytes(self.mfile)
