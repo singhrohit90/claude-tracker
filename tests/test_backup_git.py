@@ -123,7 +123,13 @@ class Base(unittest.TestCase):
         return path
 
     def move_away(self, remote):
-        os.rename(remote, remote + ".gone")
+        for wait in (0.2, 0.5, 1, 2, 4, 0):   # Windows: a scanner may hold a file in it for a moment
+            try:
+                return os.rename(remote, remote + ".gone")
+            except PermissionError:
+                if not wait:
+                    raise
+                time.sleep(wait)
 
 
 class Tracer(Base):

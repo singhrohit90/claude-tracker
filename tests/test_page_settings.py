@@ -713,7 +713,8 @@ return out;
         self.assertNotIn("Windows only", text)
         self.assertEqual(r["htmls"], [])
         self.assertIs(r["menu"], False)   # the screen opens at once: no menu first
-        self.assertEqual(r["items"], ["Display", "Notifications", "Projects", "Profiles", "Hubs", "Server", "Advanced"])
+        self.assertEqual(r["items"], ["Display", "Notifications", "Projects", "Profiles", "Hubs", "Session move", "Server",
+                                      "Advanced"])
         self.assertIs(r["closed"], True)
         self.assertEqual(r["gets2"], 1)
 
@@ -1518,7 +1519,7 @@ serveConfig(cfgOf({ notify_after: 5, areas: AREAS_FX }));
 box("settings").onclick(ev); await settle();
 const cur = () => navBtns().filter(b => b.getAttribute("aria-current") === "page").map(b => b.textContent);
 const out = { first: [shownSecs(), cur(), box("setraw").hidden, box("settings").getAttribute("aria-expanded")], steps: [] };
-for (const l of ["Notifications", "Projects", "Profiles", "Hubs", "Server", "Advanced"]) { navBtn(l).onclick(ev); await settle();
+for (const l of ["Notifications", "Projects", "Profiles", "Hubs", "Session move", "Server", "Advanced"]) { navBtn(l).onclick(ev); await settle();
   out.steps.push([shownSecs(), cur(), box("setraw").hidden]); }
 out.where = { exclude: inSec("advanced", keyBox("exclude_areas")), ignore: inSec("advanced", keyBox("ignore")),
   reset: inSec("advanced", sbtnIn("Reset to default")), stop: inSec("server", sbtnIn("Stop server")),
@@ -1528,8 +1529,10 @@ out.closed = [box("settingsp").hidden, box("settings").getAttribute("aria-expand
 return out;
 """)
         self.assertEqual(r["first"], [["display"], ["Display"], True, "true"])
-        for label, step in zip(("Notifications", "Projects", "Profiles", "Hubs", "Server", "Advanced"), r["steps"]):
-            self.assertEqual(step, [[label.lower()], [label], label != "Hubs"], label)
+        for label, step in zip(("Notifications", "Projects", "Profiles", "Hubs", "Session move", "Server", "Advanced"),
+                               r["steps"]):
+            self.assertEqual(step, [["move" if label == "Session move" else label.lower()], [label], label != "Hubs"],
+                             label)
         self.assertTrue(all(r["where"].values()), r["where"])
         self.assertEqual(r["closed"], [True, "false", 1])   # selecting a section reads nothing again
 
@@ -1957,6 +1960,104 @@ out.saved = unmute().map(b => !!b.disabled);
 return out;
 """)
         self.assertEqual(r, {"saving": [True], "saved": [False]})
+
+# ---------------------------------------------------------------- Session move
+MOVE_JS = r"""
+const M = { windows: true, problem: "", folder: "C:\\synced", projects: "C:\\projects", missing: false, gone: [],
+  profiles: [{ label: "personal", personal: true }, { label: "work", personal: false }] };
+let state = copyOf(M), reply = null;
+route("/api/session-move", opts => { if (opts && opts.method === "POST") return Promise.resolve(reply || answer(200,
+  { ok: true, message: "Saved." })); return Promise.resolve(answer(200, copyOf(state))); });
+serveRows(rowsSnap()); await load(); await settle();
+serveConfig(cfgOf({}));
+const openMove = async () => { await openSettings("move"); await settle(); };
+const F = () => field("Synced folder (full path)", sbox()) || under().find(e => e.id === "set-move-folder") || null;
+const P = () => under().find(e => e.id === "set-move-projects") || null;
+const type = (e, v) => { e.value = v; e.oninput(); };
+const save = async () => { await btn("Save", secBox("move")).onclick(ev); await settle(); };
+const sec = () => secBox("move").textContent;
+const sent = () => bodiesTo("/api/session-move");
+const boxes = () => [...secBox("move").walk()].filter(e => e.tagName === "INPUT" && e.type === "checkbox");
+"""
+
+
+@unittest.skipUnless(NODE, "node is not installed")
+class MoveSection(unittest.TestCase):
+    def test_set_up_read_on_the_visit_and_save_what_changed(self):
+        r = run_page(MOVE_JS + r"""
+box("settings").onclick(ev); await settle();
+const out = { before: getsOf("/api/session-move").length };
+navBtn("Session move").onclick(ev); await settle();
+out.gets = getsOf("/api/session-move").length; out.shown = shownSecs(); out.text = sec();
+out.values = [F().value, P().value, boxes().map(c => c.checked)];
+await save(); out.nothing = [sent().length, sec().includes("Nothing changed.")];
+type(F(), "  D:\\new  "); boxes()[1].checked = true; boxes()[1].onchange();
+state = Object.assign(copyOf(M), { folder: "D:\\stored",
+  profiles: [{ label: "personal", personal: true }, { label: "work", personal: true }] });
+await save();
+out.body = sent()[0]; out.tok = postsTo("/api/session-move")[0][1].headers["X-Tracker-Token"] === TOKEN;
+out.after = [F().value, P().value, boxes().map(c => c.checked), sec().includes("Saved."), unsaved()];
+return out;
+""")
+        self.assertEqual((r["before"], r["gets"], r["shown"]), (0, 1, ["move"]))
+        self.assertIn("Set up on this computer.", r["text"])
+        self.assertNotIn("Not set up", r["text"])
+        self.assertEqual(r["values"], ["C:\\synced", "C:\\projects", [True, False]])
+        self.assertEqual(r["nothing"], [0, True])
+        self.assertEqual(r["body"], {"folder": "D:\\new", "personal": ["personal", "work"]})
+        self.assertTrue(r["tok"])
+        self.assertEqual(r["after"], ["D:\\stored", "C:\\projects", [True, True], True, False])
+
+    def test_a_refusal_is_shown_and_the_typing_stays(self):
+        r = run_page(MOVE_JS + r"""
+await openMove();
+reply = answer(400, { ok: false, message: "X:\\no is not an existing folder with a full path" });
+type(F(), "X:\\no"); type(P(), "");
+await save();
+const out = { body: sent()[0], values: [F().value, P().value], msgs: msgs(), unsaved: unsaved() };
+type(F(), "x".repeat(20000)); await save();
+out.long = [sent().length, sec().includes("Too long to save from this screen. Nothing saved.")];
+return out;
+""")
+        self.assertEqual(r["body"], {"folder": "X:\\no", "projects": ""})
+        self.assertEqual(r["values"], ["X:\\no", ""])
+        self.assertIn(["X:\\no is not an existing folder with a full path", True], r["msgs"])
+        self.assertTrue(r["unsaved"])
+        self.assertEqual(r["long"], [1, True])
+
+    def test_the_states(self):
+        r = run_page(MOVE_JS + r"""
+const out = {};
+state = Object.assign(copyOf(M), { folder: "", projects: "", profiles: [] });
+await openMove(); out.fresh = [sec(), boxes().length]; await save(); out.freshBody = sent()[0];
+state = Object.assign(copyOf(M), { missing: true, gone: ["old"] });
+await loadMove(); await settle(); out.odd = [sec(), F().value, !!F().disabled];
+await save(); out.goneBody = sent()[1];
+state = Object.assign(copyOf(M), { windows: false });
+await loadMove(); await settle(); out.other = [sec(), F(), btn("Save", secBox("move"))];
+state = Object.assign(copyOf(M), { problem: "tracker-machine.json cannot be read" });
+await loadMove(); await settle(); out.bad = [sec(), btn("Save", secBox("move"))];
+route("/api/session-move", () => Promise.resolve(answer(404, { error: "not found" })));
+await loadMove(); await settle(); out.old = [sec(), !!btn("Retry", secBox("move"))];
+return out;
+""")
+        text, n = r["fresh"]
+        self.assertIn("Not set up on this computer yet.", text)
+        self.assertIn("one profile without a label", text)
+        self.assertEqual(n, 0)
+        self.assertEqual(r["freshBody"], {"folder": ""})
+        text, value, disabled = r["odd"]
+        self.assertIn("The synced folder is not there now: C:\\synced", text)
+        self.assertIn("No profile here is labelled “old” any more. Save replaces the list with the ticked profiles.",
+                      text)
+        self.assertEqual((value, disabled), ("C:\\synced", False))
+        self.assertEqual(r["goneBody"], {"personal": ["personal"]})
+        self.assertIn("Session move works on Windows only.", r["other"][0])
+        self.assertEqual(r["other"][1:], [None, None])
+        self.assertIn("tracker-machine.json cannot be read", r["bad"][0])
+        self.assertIsNone(r["bad"][1])
+        self.assertIn("Could not read the session move settings: not found", r["old"][0])
+        self.assertTrue(r["old"][1])
 
 
 if __name__ == "__main__":

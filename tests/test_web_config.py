@@ -34,6 +34,7 @@ import tracker  # noqa: E402
 
 tracker.PHONE_IMAGE = False  # backups in tests make no screenshot
 import tracker_web  # noqa: E402
+import tracker_pack  # noqa: E402
 import tracker_push as tp  # noqa: E402
 import tracker_snapshot as ts  # noqa: E402
 import tracker_hub as th  # noqa: E402
@@ -1118,12 +1119,164 @@ class PageProfileFolders(ConfigCase):
         self.assertIs(tracker.set_connection("profiles", [{"dir": self.outside, "label": "x"}])[0], True)
 
 
+# ---------------------------------------------------------------- Session move in Settings
+
+S = "/api/session-move"
+MOVE_BAD_BODY = ('The request must be {"folder": "<full path>", "projects": "<full path>", "personal": ["<label>"]}, '
+                 'each one optional, at most 10,000 bytes; nothing saved.')
+MOVE_EMPTY = "The synced folder and the projects folder cannot be empty; nothing saved."
+MOVE_NOT_WINDOWS = "Session move works on Windows only; nothing saved."
+SAVED = (200, {"ok": True, "message": "Saved."})
+
+
+class MoveRoute(ConfigCase):
+    def setUp(self):
+        super().setUp()
+        self.patch(tracker_pack, "WINDOWS", True)   # the same answers in WSL
+        self.synced, self.projects, self.work = (os.path.join(self.tmp, n) for n in ("synced", "projects", "work"))
+        for d in (self.synced, self.projects, self.work):
+            os.makedirs(d)
+        self.server()
+
+    def two(self, **over):
+        self.machine(profiles=[{"dir": self.personal, "label": "personal"}, {"dir": self.work, "label": "work"}],
+                     **over)
+
+    def read(self, **over):
+        want = {"windows": True, "problem": "", "folder": "", "projects": "", "missing": False, "gone": [],
+                "profiles": []}
+        self.assertEqual(self.get(S), (200, dict(want, **over)))
+
+    def profile_list(self, *personal):
+        return [{"label": x, "personal": x in personal} for x in ("personal", "work")]
+
+    def test_not_set_up_then_saved_and_read_back(self):
+        self.two()
+        self.read(profiles=self.profile_list())
+        body = {"folder": self.synced + os.sep, "projects": self.projects, "personal": ["Personal"]}
+        self.assertEqual(self.post(S, body), SAVED)
+        self.assertEqual(read_json(self.mfile)["session_move"],
+                         {"folder": os.path.normpath(self.synced), "projects": os.path.normpath(self.projects),
+                          "personal": ["Personal"]})
+        self.read(folder=os.path.normpath(self.synced), projects=os.path.normpath(self.projects),
+                  profiles=self.profile_list("personal"))
+        self.assertEqual(self.post(S, {"personal": []}), SAVED)   # what is not sent stays
+        self.read(folder=os.path.normpath(self.synced), projects=os.path.normpath(self.projects),
+                  profiles=self.profile_list())
+        for secret in (MID, FAKE_TOKEN, "hub_tokens"):
+            self.assertNotIn(secret, self.raw("GET", S)[3].decode("utf-8"))
+
+    def test_one_unlabelled_profile_a_missing_folder_and_a_label_that_is_gone(self):
+        gone = os.path.join(self.tmp, "not there")
+        self.machine(session_move={"folder": gone, "projects": 5, "personal": ["old", 7]})
+        self.read(folder=gone, missing=True, gone=["old"])
+        self.assertEqual(self.post(S, {"personal": []}), SAVED)   # the missing folder is not checked again
+        self.assertEqual(read_json(self.mfile)["session_move"]["folder"], gone)
+        self.machine(session_move="nonsense")
+        self.read()
+
+    def test_refusals_are_setups_own_text_and_change_nothing(self):
+        self.two()
+        m0 = read_bytes(self.mfile)
+        gone = os.path.join(self.tmp, "not there")
+        cases = [({"folder": gone}, f"{gone} is not an existing folder with a full path"),
+                 ({"folder": self.synced, "projects": "projects"},
+                  "projects is not an existing folder with a full path"),
+                 ({"folder": self.synced, "personal": ["home"]}, 'no profile is labelled "home" here'),
+                 ({"folder": ""}, MOVE_EMPTY), ({"folder": self.synced, "projects": "  "}, MOVE_EMPTY)]
+        for body, text in cases:
+            self.assertEqual(self.post(S, body), (400, {"ok": False, "message": text}), body)
+            self.assertEqual(read_bytes(self.mfile), m0, body)
+
+    def test_a_machine_file_that_cannot_be_used_or_written(self):
+        self.two()
+        m0 = read_bytes(self.mfile)
+        body = {"folder": self.synced}
+        with unittest.mock.patch.object(tracker, "_write_machine", return_value="disk full"):
+            self.assertEqual(self.post(S, body),
+                             (400, {"ok": False, "message": f"cannot write {self.mfile}: disk full"}))
+        with unittest.mock.patch.object(tracker, "ensure_machine", return_value=None):
+            self.assertEqual(self.post(S, body),
+                             (400, {"ok": False, "message": f"cannot read or create {self.mfile}"}))
+        self.assertEqual(read_bytes(self.mfile), m0)
+        write_bytes(self.mfile, b"{")
+        status, answer = self.get(S)
+        self.assertEqual(status, 200, answer)
+        self.assertTrue(answer["problem"])
+        self.assertEqual(self.post(S, body)[0], 400)
+        self.assertEqual(read_bytes(self.mfile), b"{")
+
+    def test_a_new_folder_outside_the_home_folder_is_refused(self):
+        outside = os.path.realpath(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, outside, True)
+        self.two()
+        m0 = read_bytes(self.mfile)
+        for key in ("folder", "projects"):
+            for d in (outside, os.path.join(self.tmp, "..", os.path.basename(outside)), "//server.invalid/share"):
+                self.assertEqual(self.post(S, {key: d}), (400, {
+                    "ok": False, "message": tracker_web.MOVE_OUTSIDE.format(option="--" + key)}), (key, d))
+        self.assertEqual(read_bytes(self.mfile), m0)
+        tracker_pack.setup(outside, outside)   # the command is not limited, and what it stored stays
+        self.assertEqual(self.post(S, {"folder": outside, "projects": outside, "personal": ["work"]}), SAVED)
+        self.read(folder=outside, projects=outside, profiles=self.profile_list("work"))
+
+    def test_bad_bodies_write_nothing(self):
+        self.two()
+        m0 = read_bytes(self.mfile)
+        spy = unittest.mock.Mock(side_effect=AssertionError("setup"))
+        self.patch(tracker_pack, "setup", spy)
+        bad = [b"", b"{", b"[]", b"null", b"5", b'"x"', b"[" * 5000, b'{"other": 1}', b'{"folder": 5}',
+               b'{"folder": null}', b'{"projects": ["a"]}', b'{"personal": "work"}', b'{"personal": null}',
+               b'{"personal": [1]}', b'{"personal": [""]}', b'{"folder": "a", "session_move": {}}']
+        for body in bad:
+            self.assertEqual(self.post(S, body), (400, {"ok": False, "message": MOVE_BAD_BODY}), body[:60])
+        big = b'{"personal": []}' + b" " * 20000
+        self.assertEqual(object.__new__(tracker_web.Handler)._set_move(big[:10000]),
+                         (400, {"ok": False, "message": MOVE_BAD_BODY}))
+        self.assertIn(self.post(S, big)[0], (400, None))
+        self.assertEqual(spy.call_count, 0)
+        self.assertEqual(read_bytes(self.mfile), m0)
+
+    def test_not_windows_reads_and_saves_nothing(self):
+        self.patch(tracker_pack, "WINDOWS", False)
+        m0 = read_bytes(self.mfile)
+        self.read(windows=False)
+        self.assertEqual(self.post(S, {"folder": self.synced}), (400, {"ok": False, "message": MOVE_NOT_WINDOWS}))
+        self.assertEqual(read_bytes(self.mfile), m0)
+
+    def test_network_foreign_host_and_no_token_are_refused(self):
+        self.patch(tracker_pack, "setup", unittest.mock.Mock(side_effect=AssertionError("setup")))
+        self.patch(tracker_pack, "stored", unittest.mock.Mock(side_effect=AssertionError("stored")))
+        body = {"folder": self.synced}
+        for hub_on in (False, True):
+            self.patch(tracker_web, "HUB_ON", hub_on)
+            p = self.net()
+            self.assertEqual(self.post(S, body), (403, FORBIDDEN), hub_on)
+            self.assertEqual(self.get(S), (403, FORBIDDEN), hub_on)
+            p.stop()
+            self.assertEqual(self.post(S, body, token=None), (403, FORBIDDEN))
+            self.assertEqual(self.post(S, body, token="not-the-page-token"), (403, FORBIDDEN))
+            self.assertEqual(self.post(S, body, host=f"evil.example:{self.port}"), (403, FORBIDDEN))
+            self.assertEqual(self.get(S, host=f"evil.example:{self.port}")[0], 403)
+        self.assertEqual((tracker_pack.setup.call_count, tracker_pack.stored.call_count), (0, 0))
+
+    def test_an_exception_is_logged_by_type_only(self):
+        boom = RuntimeError(MARK)
+        for name in ("setup", "stored"):
+            self.patch(tracker_pack, name, unittest.mock.Mock(side_effect=boom))
+        self.assertEqual(self.get(S), (500, {"error": ERROR}))
+        self.assertEqual(self.post(S, {}), (400, {"ok": False, "message": ERROR}))
+        self.assertIn("web /api/session-move error: RuntimeError", self.log())
+        self.assertNotIn(MARK.lower(), self.log().lower())
+
+
 class DocString(unittest.TestCase):
     def test_areas_example_is_generic_and_the_routes_are_named(self):
         doc = tracker_web.areas.__doc__
         self.assertTrue(EXAMPLE in doc, "the generic areas() example is missing")
         self.assertEqual(doc.count('"name":'), 1)
-        for phrase in ("/api/config", "/api/notify/mute", "/api/config/reset", "/api/connections", "notify_kinds",
+        for phrase in ("/api/config", "/api/notify/mute", "/api/config/reset", "/api/connections", "/api/session-move",
+                       "notify_kinds",
                        "notify_mute", "Reset to last", "Reset to default", "tracker-config.json.last",
                        '"hubs" and "profiles" are kept in tracker-machine.json'):
             self.assertTrue(phrase in tracker_web.__doc__, phrase)

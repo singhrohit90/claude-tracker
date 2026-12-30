@@ -90,6 +90,22 @@ def settings(moving=False):
             "personal": {p.casefold() for p in personal if isinstance(p, str)}}
 
 
+def stored():
+    """The session_move settings as they are in the file, for the Settings screen. Unlike settings() it never refuses:
+    a value of the wrong type (the file is edited by hand too) counts as not set."""
+    info, why = t.read_machine()
+    s = info.get(SETTING) if info else None
+    s = s if isinstance(s, dict) else {}
+    folder, projects = (s[k] if isinstance(s.get(k), str) else "" for k in ("folder", "projects"))
+    personal = [p for p in s["personal"] if isinstance(p, str)] if isinstance(s.get("personal"), list) else []
+    labels = [p["label"] for p in t.profiles()[0] if p["label"]]
+    mine, here = {p.casefold() for p in personal}, {x.casefold() for x in labels}
+    return {"windows": WINDOWS, "problem": why, "folder": folder, "projects": projects,
+            "missing": bool(folder) and not os.path.isdir(folder),
+            "profiles": [{"label": x, "personal": x.casefold() in mine} for x in labels],
+            "gone": [p for p in personal if p.casefold() not in here]}
+
+
 def setup(folder=None, projects=None, personal=None):
     """Save what is given (None: leave it) and return the stored settings."""
     problem = next((f"{p} is not an existing folder with a full path" for p in (folder, projects)

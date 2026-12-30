@@ -465,6 +465,8 @@ python tracker.py uninstall            # remove the hook and the session command
   `tracker-machine.json`.
 - **Hubs**: **⚙ Settings > Hubs** holds Hub setup and the hub list as text (**Connections**, below); the profile list as text is under
   **Advanced**.
+- **Session move** (Windows): the synced folder, the projects folder and the personal profiles of
+  [Move a session](#move-a-session-to-another-computer), with one **Save**. Moving a session stays a terminal command.
 - **Server**: **Restart server** and **Stop server** (which asks first).
 - **Advanced**: every other one, the project and profile settings as text (folded; open and in full when a
   hand-edited file has a shape the cards cannot show), and the two Resets.
@@ -1549,7 +1551,9 @@ would trust with that. It is deleted when the session has arrived. A session you
 stays pinned or hidden; one you unhid on the other computer stays hidden here until you unhide it here too.
 
 **Set up once on each computer** (PowerShell, in the clone). `--folder` must exist; `--projects` is where your clones are;
-`--personal` names a [profile](#profiles-optional) that is personal, every other one counts as work (`--personal none`: all of them):
+`--personal` names a [profile](#profiles-optional) that is personal, every other one counts as work (`--personal none`: all of them).
+The same three settings can also be read and saved on the page, in **⚙ Settings** > **Session move**; there a new
+folder must be inside your home folder. The command takes any folder:
 
 ```powershell
 python tracker.py move-setup --folder "C:\path\to\synced\claude-moves" --projects "C:\path\to\projects" --personal personal

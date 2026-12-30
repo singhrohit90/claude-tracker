@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- New, Windows: the session move settings (synced folder, projects folder, personal profiles) can be read and saved
+  in **⚙ Settings** > **Session move**.
+
 ## v3.2.0 (2026-12-29)
 
 Tested on Windows 11; test suite also run in WSL (Ubuntu 24.04). The move was tested between two simulated computers,
