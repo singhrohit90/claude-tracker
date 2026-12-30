@@ -137,6 +137,11 @@ button.mutebtn{all:unset;cursor:pointer;flex:none;width:18px;text-align:center;f
 .mv,.mvpick{display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px;min-width:0;font-size:13px;overflow-wrap:anywhere}
 .mv{padding:0 16px 8px 62px}.mv.bad .mvtx{color:var(--warn);font-weight:600}.mv ul{flex-basis:100%;margin:0;padding-left:18px}
 .mv li{white-space:pre-wrap}.mv button.btn,.mvpick button.btn{max-width:100%;text-align:left;overflow-wrap:anywhere}
+/* Incoming: names and labels come from another computer, so a long one breaks instead of widening the page */
+#incoming{padding:0 24px;max-width:1600px}.inc{display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px;min-width:0;padding:8px 12px;
+border-top:1px solid var(--line);font-size:13px;overflow-wrap:anywhere}.inc:first-child{border-top:0}.inc>*{min-width:0;max-width:100%}
+.inc .from,.inc .arr{color:var(--muted)}.inc.bad .mvtx{color:var(--warn);font-weight:600}.inc ul{flex-basis:100%;margin:0;padding-left:18px}
+.inc li{white-space:pre-wrap}.inc code{flex-basis:100%;font-family:var(--mono);font-size:12px}.inc button.btn{text-align:left;overflow-wrap:anywhere}
 .empty{color:var(--muted);font-size:13px;padding:8px 12px}
 .foot{color:var(--muted);font-size:12px;margin-top:24px}
 .zonenote{overflow-wrap:anywhere}
@@ -242,6 +247,7 @@ border-right:0;border-bottom:1px solid var(--line);flex-flow:row wrap;gap:8px 24
 </div></div></div>
 <div id="banner"></div>
 <div id="diffwarn"></div>
+<div id="incoming" hidden></div>
 <main id="main"></main>
 </div></div>
 <div id="toast"></div><button id="pill" class="btn" hidden title="Rows are kept in place while you point at the list; click to show the newer list now"></button>
@@ -720,7 +726,7 @@ for(const ev of["pointermove","wheel","keydown"])addEventListener(ev,e=>{if(move
 addEventListener("scroll",()=>{lastMove=Date.now()},{capture:true,passive:true});
 addEventListener("blur",()=>{pressAt=0;closeMenu()});
 function pressing(){return pressAt&&Date.now()-pressAt<10000}   // a press with no release (scrollbar) ends after 10 s
-function over(){return!!document.querySelector("#main :is(.row,h2,button):hover,#diffwarn:hover,header:hover,#side:hover")}
+function over(){return!!document.querySelector("#main :is(.row,h2,button):hover,#incoming:hover,#diffwarn:hover,header:hover,#side:hover")}
 function away(){return document.hidden}
 // typing(): a comment box has the cursor and a key, the pointer or the wheel moved in the last STILL ms; a box
 // merely left focused does not hold the list (a rebuild puts the cursor back, see render()).
@@ -730,10 +736,10 @@ function holding(){return pressing()||selecting()||typing()||!!document.querySel
 function later(){stale=true}
 // The running version, as the server worked it out at its start; nothing for an answer without one.
 function showVersion(v){const e=$("#ver");e.textContent=typeof v==="string"?v:"";e.hidden=!e.textContent}
-function apply(d){keepStarted(d);data=d;showVersion(d.version);const h=$("#heading");h.textContent=h.title=typeof d.machine==="string"?d.machine:"";if(setRegion(d.timezone)){if(setupOpen)renderSetup();if(regionOpen)renderRegion()}maybeSeed(d);setAreas(d.areas);$("#wslbox").hidden=!d.wsl;$("#movedbox").hidden=!d.moves;for(const id in leaving)fresh.add(id);
+function apply(d){keepStarted(d);data=d;showVersion(d.version);const h=$("#heading");h.textContent=h.title=typeof d.machine==="string"?d.machine:"";if(setRegion(d.timezone)){if(setupOpen)renderSetup();if(regionOpen)renderRegion();drawIncoming()}maybeSeed(d);setAreas(d.areas);$("#wslbox").hidden=!d.wsl;$("#movedbox").hidden=!d.moves;for(const id in leaving)fresh.add(id);
  if(settingsOpen&&settingsSigOf()!==settingsSig)renderSettings()}   // the Settings panel follows notify, areas and the zone
 // Rows on screen, as [key, top] pairs: compared before and after a rebuild to see whether anything moved.
-function onScreen(){const out=[];let n=0;for(const r of document.querySelectorAll("#main .row[data-k],#diffwarn .dw h3,header :is(label,button),#side :is(label,button)")){
+function onScreen(){const out=[];let n=0;for(const r of document.querySelectorAll("#main .row[data-k],#incoming .inc[data-k],#diffwarn .dw h3,header :is(label,button),#side :is(label,button)")){
  const b=r.getBoundingClientRect(),id=r.dataset.k||(r.tagName==="H3"?r.textContent:"h"+n++);   // header items by place: their counts change
  if(b.top>-40&&b.top<innerHeight)out.push(id+"@"+Math.round(b.left)+","+Math.round(b.top))}return out.join("|")}
 let needMove=false;   // rows moved under a pointer that was on them: its next click waits for a move
@@ -744,7 +750,7 @@ function show(){for(const r of document.querySelectorAll("#main .row.slide"))r.c
 // Redraw for the user's own action (search, filters, expand): newer held data shows first, so nothing in place goes back.
 function redraw(){if(pending){apply(pending);pending=null}render();pill()}
 // Clicks right after rows moved under the pointer may have been aimed at another row.
-document.addEventListener("click",e=>{const t=e.target;if(!($("#main").contains(t)||$("#diffwarn").contains(t)||$("header").contains(t)||$("#side").contains(t)))return;
+document.addEventListener("click",e=>{const t=e.target;if(!($("#main").contains(t)||$("#incoming").contains(t)||$("#diffwarn").contains(t)||$("header").contains(t)||$("#side").contains(t)))return;
  if(Date.now()-movedAt<GUARD||needMove){needMove=false;e.preventDefault();e.stopPropagation();
   toast("The list just changed under the pointer: nothing was clicked. Click again")}},true);
 // The pill: how many shown rows would move (to another group, in or out of the list) if the held data showed now.
@@ -758,10 +764,10 @@ let waitDue=false;   // "Waiting for me" is ticked and the waiting set changed: 
 setInterval(()=>{if(!data)return;if(onlyWaiting&&waitDue&&!pressing()&&!selecting()&&!document.querySelector(".repomenu")&&!typing()){waitDue=false;show();return}
  if((pending||stale)&&!holding())show();else pill()},1000);
 function rebuild(){if(data&&holding())later();else show()}   // every automatic rebuild goes through here
-// ---- Move out and Take back: jobs of the page server. It waits and moves; the page only asks, and shows what the
-// 2 s poll says (mv: {computers:[{id,label}], jobs:[...]}, null while session move is not set up).
+// ---- Move out, Take back and Move in: jobs of the page server. It waits and moves; the page only asks, and shows what
+// the 2 s poll says (mv: {computers:[{id,label}], jobs:[...], incoming:[...]}, null while session move is not set up).
 let mv=null,mvSig="null";const moveOpen=new Set();   // rows whose choice of computers is shown
-function jobFor(i){return mv&&i.kind==="session"&&i.id&&env(i)!=="wsl"&&mv.jobs.find(j=>j.id===i.id||(i.prev||[]).includes(j.id))||null}
+function jobFor(i){return mv&&i.kind==="session"&&i.id&&env(i)!=="wsl"&&mv.jobs.find(j=>j.kind!=="in"&&(j.id===i.id||(i.prev||[]).includes(j.id)))||null}
 function canMove(i){return!!mv&&i.kind==="session"&&!!i.id&&env(i)!=="wsl"&&!i.headless&&i.state!=="moved"&&!i.no_conversation&&!jobFor(i)}
 function moveText(j){if(j.kind==="back")return j.state==="lost"?"Taking back: the server restarted during it, looking at the synced folder…":"Taking back…";
  const head="Moving out to "+(j.to||"another computer");switch(j.state){case"checking":return head+": checking…";
@@ -800,11 +806,43 @@ function redrawMoves(){const newest=new Map(data?rowsOf(pending||data).map(i=>[r
   const n=row(newest.get(old.rk)||old.item);old.replaceWith(n);
   if(text!=null){const b=[...n.querySelectorAll("button")].find(x=>x.textContent===text);if(b)b.focus({preventScroll:true})}
   if(cid!=null){const t=n.querySelector(cid?`textarea.cmtin[data-cid="${CSS.escape(cid)}"]`:".cmts>textarea");if(t)t.focus({preventScroll:true})}}}
+// The Incoming box: what another computer moved out to this one, with Move in and its jobs (kind "in", never in a row).
+// It is above the list and outside #main, which render() empties, and is built again only when it changes.
+let incSig="";
+function incomingList(){if(!mv)return[];const m=new Map((mv.incoming||[]).map(e=>[e.id,{...e,listed:true}]));
+ for(const j of mv.jobs)if(j.kind==="in")m.set(j.id,{...(m.get(j.id)||{id:j.id,name:j.name,from:j.to,at:j.at}),job:j});
+ return[...m.values()].sort((a,b)=>String(a.at).localeCompare(String(b.at))||a.id.localeCompare(b.id))}
+const moveIn=(id,profile)=>postMove("/api/session-move-in",{id,profile});
+function incomingRow(x){const j=x.job,r=el("div","inc"+(j&&j.state==="refused"?" bad":"")),from=x.from||"another computer";
+ r.dataset.k="in:"+x.id;
+ r.append(el("b",null,x.name||x.id.slice(0,8)),el("span","from","from "+from+(x.at?", moved out "+full(x.at):"")));
+ const btn=(text,fn,primary)=>{const b=moveBtn(text,fn);b.dataset.f=x.id+"|"+text;if(primary)b.classList.add("primary");r.append(b)};
+ const say=t=>r.append(el("span","mvtx",t)),list=a=>{const u=el("ul");for(const p of a)u.append(el("li",null,p));r.append(u)};
+ const stop=text=>btn(text,()=>postMove("/api/session-move-stop",{id:x.id}));
+ if(!j){if(!x.here)r.append(el("span","arr","Arriving"));btn("Move in",()=>moveIn(x.id),true)}
+ else if(j.state==="wait"){say("Moving in: waiting for the files");stop("Stop")}
+ else if(j.state==="work")say("Moving in now");
+ else if(j.state==="lost")say("Moving in: the server restarted during it, looking at the synced folder…");
+ else if(j.state==="note"){say("Moved in from "+from);
+  if(j.resume){r.append(el("code",null,j.resume));btn("Copy resume command",()=>copy(j.resume),true)}
+  if(j.problems.length)list(j.problems);stop("Close")}
+ else{say("Not moved in:");list(j.problems);
+  if(x.listed&&j.again){if(!j.choices.length)btn("Try again",()=>moveIn(x.id));
+   else{r.append(el("span",null,"Move in to:"));for(const c of j.choices)btn(c,()=>moveIn(x.id,c))}}
+  stop("Close")}
+ return r}
+function drawIncoming(){const all=incomingList(),sig=JSON.stringify([ZONE,all]);if(sig===incSig)return;incSig=sig;
+ const box=$("#incoming"),a=document.activeElement,f=a&&box.contains(a)?a.dataset.f:null;
+ box.replaceChildren();box.hidden=!all.length;if(!all.length)return;
+ const s=el("section"),l=el("div","list");for(const x of all)l.append(incomingRow(x));
+ s.append(el("h2",null,"Incoming ("+all.length+")"),l);box.append(s);
+ if(f){const b=[...box.querySelectorAll("button")].find(b=>b.dataset.f===f);if(b)b.focus({preventScroll:true})}}
 async function takeMoves(m){m=m&&Array.isArray(m.jobs)?m:null;const sig=JSON.stringify(m);if(sig===mvSig)return;
  const was=mv?mv.jobs:[];mv=m;mvSig=sig;
  // a job that is gone, or has only a note left, has moved the session or taken it back: read the rows first
  if(was.some(j=>j.state!=="refused"&&j.state!=="note"&&!(m&&m.jobs.some(n=>n.id===j.id&&n.state!=="note"))))await load(true);
- const before=onScreen(),wasOver=over();redrawMoves();if(onScreen()!==before){movedAt=Date.now();if(wasOver)needMove=true}}
+ const before=onScreen(),wasOver=over();redrawMoves();drawIncoming();
+ if(onScreen()!==before){movedAt=Date.now();if(wasOver)needMove=true}}
 setInterval(()=>{for(const t of document.querySelectorAll("#main .mvtx"))if(t.job&&t.job.state==="quiet")t.textContent=moveText(t.job)},1000);
 function row(i){const r=el("div","row "+(i.state||"legacy")+(open.has(rowKey(i))?" open":"")+(isPinned(i)?" pinned":"")+(isHidden(i)?" hid":""));r.dataset.k=key(i);r.rk=rowKey(i);r.dataset.state=i.state||"legacy";r.item=i;r.mvSig=moveSig(i);
  const l=el("div","line");l.title="Click to expand, drag to select text";

@@ -201,6 +201,14 @@ class FolderPackStore:
     def fetch(self, ref, dest_path):
         _copy(self._path(ref), dest_path)
 
+    def size(self, ref):
+        """The size of the pack as it is here, None when it is not. Nothing is read: with a sync program that can start
+        a download."""
+        try:
+            return os.stat(self._path(ref)).st_size
+        except (OSError, ValueError):
+            return None
+
     def remove(self, ref):
         """Delete the pack, and what a save that was killed left of it."""
         path = self._path(ref)
@@ -266,12 +274,13 @@ class FolderStateStore:
 
     def _find(self, ids):
         """[(key, records, bad)] of every folder that is about one of these session IDs."""
-        ids, out = set(_session_ids(ids)), []
-        for key in self._folders():
-            records, bad = self._read(key)
-            if key in ids or any(r["event"] == "offer" and ids & set(r["ids"]) for r in records):
-                out.append((key, records, bad))
-        return out
+        ids = set(_session_ids(ids))
+        return self._about(((key, *self._read(key)) for key in self._folders()), ids)
+
+    @staticmethod
+    def _about(found, ids):
+        return [(key, records, bad) for key, records, bad in found
+                if key in ids or any(r["event"] == "offer" and ids & set(r["ids"]) for r in records)]
 
     @staticmethod
     def _state(records, bad):
@@ -311,16 +320,20 @@ class FolderStateStore:
         return answer("offered", head, head["from"], next(iter(claiming), ""))
 
     def holder(self, ids):
-        found = self._find(ids)
+        return self._merged(self._find(ids))
+
+    def _merged(self, found):
         return self._state([r for _, records, _ in found for r in records], any(bad for _, _, bad in found))
 
     def list(self):
         """The holder() answer of every session that has a newest offer, plus its split and unknown ones."""
+        return self._answers([(key, *self._read(key)) for key in self._folders()])
+
+    def _answers(self, found):
         out, seen = [], set()
-        for key in self._folders():
-            records, _ = self._read(key)
+        for key, records, _ in found:
             ids = {i for r in records if r["event"] == "offer" for i in r["ids"]} | {key}
-            h = self.holder(ids)
+            h = self._merged(self._about(found, ids))
             mark = h["record"]["id"] if h["record"] else key
             if mark not in seen and h["state"] != "none":
                 seen.add(mark)
@@ -328,16 +341,20 @@ class FolderStateStore:
         return out
 
     def table(self, seen=None):
-        """One line per offer (_lines), from the records that can be read now. OSError when the folder itself cannot be
-        listed, which is not the same as "no moves"."""
-        out = []
+        """One line per offer (_lines), from the records that can be read now."""
+        return self.read(seen)[0]
+
+    def read(self, seen=None):
+        """(table(), list()) from one pass over the records. OSError when the folder itself cannot be listed, which is
+        not the same as "no moves"."""
+        found = []
         for key in sorted(os.listdir(self.root)):
             if _SESSION.fullmatch(key):
                 try:
-                    out += _lines(self._read(key, seen)[0])
+                    found.append((key, *self._read(key, seen)))
                 except OSError:
                     pass
-        return out
+        return [x for _, records, _ in found for x in _lines(records)], self._answers(found)
 
     # -------- writing
 

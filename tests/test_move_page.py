@@ -1,4 +1,5 @@
-"""The "Moved out" section of the sessions page, with the node harness of test_page_settings.py (skipped without node).
+"""The "Moved out" section, Move out and the Incoming box of the sessions page, with the node harness of
+test_page_settings.py (skipped without node).
 Run: python -m unittest discover -s tests -p "test_move_page.py"
 """
 import os
@@ -148,6 +149,84 @@ showSnap(snap()); await show(movesOf([jobOf("refused", { problems: ["x"], take_b
 const a = buttonsOf("here").filter(x => ["Try again", "Take back", "Close"].includes(x));
 await show(movesOf([jobOf("lost")])); return [a, buttonsOf("here").filter(x => ["Stop", "Close"].includes(x))];})();""")
         self.assertEqual(got, [["Take back", "Close"], []])
+
+
+INCOMING = r"""
+const offer = (extra) => Object.assign({ id: "in1", name: "<b>it</b>", from: "<i>one</i>", at: T1, here: true },
+  extra || {});
+const inJob = (state, extra) => Object.assign({ id: "in1", kind: "in", to: "<i>one</i>", to_id: "", state, until: 0,
+  problems: [], take_back: false, name: "<b>it</b>", at: T1, resume: "", again: true, choices: [] }, extra || {});
+const inc = async (incoming, jobs) => { await takeMoves({ computers: [], jobs: jobs || [], incoming }); };
+const all = () => [...box("incoming").walk()];
+const incText = () => box("incoming").textContent;
+const incButtons = () => all().filter(e => e.tagName === "BUTTON").map(e => e.textContent);
+const press = async text => { all().find(e => e.tagName === "BUTTON" && e.textContent === text).onclick(ev);
+  await settle(); };
+route("/api/session-move-in", () => Promise.resolve(answer(200, { ok: true, message: "Moving in" })));
+route("/api/sessions", () => Promise.resolve(answer(200, snap())));   // a job that is done reads the rows again
+"""
+
+
+@unittest.skipUnless(NODE, "node is not installed")
+class Incoming(unittest.TestCase):
+    def run_page(self, body):
+        return run_page(SETUP + MOVES + INCOMING + body)
+
+    def test_the_box_is_there_only_with_something_in_it_and_holds_text_only(self):
+        got = self.run_page("""return (async () => {
+showSnap(snap()); await inc([]); const none = [box("incoming").hidden === true, incText()];
+await inc([offer()]); const one = [box("incoming").hidden, incText().includes("<b>it</b>"),
+  incText().includes("from <i>one</i>, moved out "), incText().includes("Arriving"), incButtons()];
+const asHtml = htmls(box("incoming")).join("").includes("<b>it");
+await inc([offer({ here: false })]); const arriving = [incText().includes("Arriving"), incButtons()];
+await inc([]); return [none[1], one, asHtml, arriving, box("incoming").hidden, incText()];})();""")
+        self.assertEqual(got, ["", [False, True, True, False, ["Move in"]], False, [True, ["Move in"]], True, ""])
+
+    def test_from_move_in_to_the_resume_command(self):
+        got = self.run_page("""return (async () => {
+showSnap(snap()); await inc([offer()]); await press("Move in"); const out = [sent("/api/session-move-in")];
+await inc([offer()], [inJob("wait")]); out.push([incText().includes("waiting for the files"), incButtons()]);
+await inc([offer()], [inJob("work")]); out.push([incText().includes("Moving in now"), incButtons()]);
+await inc([], [inJob("note", { resume: "claude <resume>", problems: ["<u>changed</u>", "left"] })]);
+out.push([incText().includes("Moved in from <i>one</i>"), incText().includes("claude <resume>"), incButtons(),
+  all().filter(e => e.tagName === "LI").length, htmls(box("incoming")).join("").includes("<u>")]);
+await press("Close"); out.push(sent("/api/session-move-stop")); return out;})();""")
+        self.assertEqual(got, [[{"id": "in1"}], [True, ["Stop"]], [True, []],
+                               [True, True, ["Copy resume command", "Close"], 2, False], [{"id": "in1"}]])
+
+    def test_a_refusal_the_choice_of_a_profile_and_an_offer_that_is_gone(self):
+        got = self.run_page("""return (async () => {
+showSnap(snap()); await inc([offer()], [inJob("refused", { problems: ["a", "b"] })]);
+const out = [[all().filter(e => e.tagName === "LI").length, incButtons()]];
+await inc([offer()], [inJob("refused", { problems: ["x"], choices: ["<b>w</b>", "two"] })]); out.push(incButtons());
+await press("two"); out.push(sent("/api/session-move-in"));
+await inc([offer()], [inJob("refused", { problems: ["gone"], again: false })]); out.push(incButtons());
+await inc([], [inJob("refused", { problems: ["gone"] })]); out.push([incButtons(), incText().includes("<b>it</b>")]);
+return out;})();""")
+        self.assertEqual(got, [[2, ["Try again", "Close"]], ["<b>w</b>", "two", "Close"],
+                               [{"id": "in1", "profile": "two"}], ["Close"], [["Close"], True]])
+
+    def test_the_time_follows_the_region_that_comes_after_the_box(self):
+        got = self.run_page("""return (async () => {
+setRegion(""); await inc([offer()]); const utc = incText().includes(full(T1));
+apply(Object.assign(snap(), { timezone: "Asia/Singapore" })); return [utc, ZONE, incText().includes(full(T1))];
+})();""")
+        self.assertEqual(got, [True, "Asia/Singapore", True])
+
+    def test_its_job_is_in_no_row_and_the_row_keeps_its_buttons(self):
+        got = self.run_page("""return (async () => {
+showSnap(snap()); await inc([offer({ id: "here" })], [inJob("wait", { id: "here" })]); render();
+return [!!lineOf("here"), buttonsOf("here").includes("Move out")];})();""")
+        self.assertEqual(got, [False, True])
+
+    def test_a_rebuild_keeps_the_focus(self):
+        got = self.run_page("""return (async () => {
+showSnap(snap()); await inc([offer()]); const old = all().find(e => e.tagName === "BUTTON"); let focused = "";
+box("incoming").contains = () => true; document.activeElement = old;
+box("incoming").querySelectorAll = () => all().filter(e => e.tagName === "BUTTON").map(b => {
+  b.focus = () => { focused = b === old ? "old" : b.textContent; }; return b; });
+await inc([offer({ here: false })]); return focused;})();""")
+        self.assertEqual(got, "Move in")
 
 
 if __name__ == "__main__":

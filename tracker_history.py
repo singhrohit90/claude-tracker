@@ -1,4 +1,5 @@
-"""The history of session moves, for the sessions page: one line per move, and which local rows have moved out.
+"""The history of session moves, for the sessions page: one line per move, which local rows have moved out, and what
+waits for this computer (the Incoming box).
 
 The lines are built from the records in the synced folder (tracker_move.py) by a thread of the page server, so that no
 page request waits for a folder that may be slow or gone. They are also kept in session-moves.jsonl, so that the
@@ -16,6 +17,7 @@ EVERY = 5   # seconds between two reads of the synced folder
 _TEXT = ("parent", "name", "from", "from_label", "to", "to_label", "at", "accepted_by", "accepted_label",
          "accepted_at", "taken_back_at")
 _ACCEPTED = ("accepted_by", "accepted_label", "accepted_at")
+MAX_INCOMING = 50
 
 
 def configured():
@@ -53,6 +55,7 @@ class History:
         self._adding = threading.Lock()   # add() is used by the reader and by a job that has just moved
         self._lines, self._unsaved = {}, set()
         self.computers = []   # the other computers' cards: where a session can be moved out to
+        self.incoming = []    # what this computer can move in, from the last read of the folder only, never the file
 
     def load(self):
         """Read the local file."""
@@ -91,6 +94,33 @@ def cards(folder, history):
         history.computers = tracker_move.read_cards(folder, info["id"])
 
 
+def waiting_here(folder, holders):
+    """The offers of these holder() answers that this computer may move in, oldest first."""
+    import tracker_pack
+    info, _ = t.read_machine()
+    if not info:
+        return []
+    packs, out = tracker_move.FolderPackStore(folder), []
+    for h in holders:
+        if tracker_pack.may_take(h, info["id"]):
+            r = h["record"]
+            out.append({"id": r["ids"][0], "ids": r["ids"][:200], "offer": r["id"], "name": r["name"],
+                        "from": r["from_label"], "at": tracker_move.stamped(r.get("at")),
+                        "here": packs.size(r["pack"]) == r["size"]})
+    return sorted(out, key=lambda x: (_when(x["at"]), x["offer"]))[:MAX_INCOMING]
+
+
+def read_moves(folder, history, seen=None):
+    """One pass over the synced folder: what can be moved in here, and the lines of the history."""
+    try:
+        lines, holders = tracker_move.FolderStateStore(folder).read(seen)
+    except OSError:
+        history.incoming = []   # no button for what cannot be seen
+        raise
+    history.incoming = waiting_here(folder, holders)
+    history.add(lines)
+
+
 def reader(stop, history, every=EVERY):
     """The page server's thread: reads the synced folder until stop is set. A folder that cannot be read keeps what was
     read before; an error is logged once (until another one comes) and never ends the thread."""
@@ -101,10 +131,10 @@ def reader(stop, history, every=EVERY):
             if now != folder:
                 folder, seen = now, {}
             if folder:
-                history.add(tracker_move.FolderStateStore(folder).table(seen))
+                read_moves(folder, history, seen)
                 cards(folder, history)
             else:
-                history.computers = []
+                history.computers, history.incoming = [], []
             last = ""
         except Exception as e:
             if type(e).__name__ != last:

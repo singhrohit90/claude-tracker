@@ -61,11 +61,13 @@ WINDOWS = os.name == "nt"
 
 class Refused(Exception):
     """A reason not to move the session. Nothing was changed, or it was all undone. problems: the reasons one by one
-    for the sessions page, without the words that only fit a command typed in a terminal."""
+    for the sessions page, without the words that only fit a command typed in a terminal. choices: the profile labels
+    one of which must be chosen."""
 
-    def __init__(self, text, problems=None):
+    def __init__(self, text, problems=None, choices=()):
         super().__init__(text)
         self.problems = problems or [text]
+        self.choices = list(choices)
 
 
 class Busy(Refused):
@@ -74,6 +76,14 @@ class Busy(Refused):
 
 class Used(Refused):
     """The only reason is that the session may still be running: the same call may work later."""
+
+
+class NotHere(Refused):
+    """The pack is not here, or not all of it yet."""
+
+
+class Damaged(Refused):
+    """The pack has the right size and the wrong content: it may still be syncing."""
 
 
 UNREAD_WSL = ("The pins and hides made in WSL could not be read. If you hid this session there, hide it again on "
@@ -1025,9 +1035,15 @@ def _union(ours, theirs):
 # ---------------------------------------------------------------- session-pull
 
 def waiting(store, me):
-    """The offers this computer may move in. Its own are left out: move-out --cancel brings those back."""
-    return [h for h in store.list() if h["state"] == "offered" and h["record"]["from"] != me
-            and h["record"]["to"] in ("", me) and h["claimed_by"] in ("", me)]
+    """The offers this computer may move in."""
+    return [h for h in store.list() if may_take(h, me)]
+
+
+def may_take(h, me):
+    """Whether this computer may move in what a holder() answer offers. Its own offers are left out: move-out --cancel
+    brings those back."""
+    return h["state"] == "offered" and h["record"]["from"] != me and h["record"]["to"] in ("", me) \
+        and h["claimed_by"] in ("", me)
 
 
 def _open_pack(path, sid):
@@ -1071,9 +1087,11 @@ def _target_profile(m, kind, s, sources, label):
     if len(fits) == 1:
         return fits[0]
     names = ", ".join(p["label"] or "(no label)" for p in sources)
-    raise Refused(f"this is a {kind} session and {'several profiles fit' if fits else 'no profile here fits'} "
-                  f"(profiles here: {names}). Choose one with --profile, or say which are personal with move-setup "
-                  "--personal <label>")
+    what = f"this is a {kind} session and {'several profiles fit' if fits else 'no profile here fits'}"
+    raise Refused(f"{what} (profiles here: {names}). Choose one with --profile, or say which are personal with "
+                  "move-setup --personal <label>",
+                  [what + (": choose one" if fits else ": set the personal profiles in Settings > Session move")],
+                  [p["label"] for p in fits if p["label"]])
 
 
 def _target_folder(m, s, folder):
@@ -1092,8 +1110,16 @@ def _target_folder(m, s, folder):
         if os.path.isdir(d):
             return d
     what = f"Clone {_clean(m['git']['remote'], 200)} first, or name" if m["git"] else "Name"
+    how = f"clone {_clean(m['git']['remote'], 200)}" if m["git"] else "make the folder"
+    if tries:
+        where = f"{how}{' to' if m['git'] else ''} {_clean(tries[0], 300)}"
+    else:
+        rel = f" as {_clean(m['rel'], 200)}" if m["rel"] else ""
+        where = f"set the projects folder in Settings > Session move and {how} in it{rel}"
     raise Refused(f"the project folder is not on this computer (it was {_clean(m['path'], 200)}). {what} its folder "
-                  "with --folder")
+                  "with --folder",
+                  [f"the project folder is not on this computer (it was {_clean(m['path'], 200)}): {where}, then try "
+                   "again"])
 
 
 def _repo_to_enter(top, g, open_sessions):
@@ -1131,8 +1157,9 @@ def _within(path, folder):
 
 
 @_alone
-def pull(sid="", profile="", folder="", force=False):
-    """Move a waiting session in. Returns the lines to print."""
+def pull(sid="", profile="", folder="", force=False, planned=None):
+    """Move a waiting session in. Returns the lines to print: what was done, what the owner should know, and last the
+    resume command. planned is told that command before anything here changes."""
     s = settings(moving=True)
     store, packs = stores(s)
     for h in store.list():   # a move in that was stopped after the session arrived left its pack
@@ -1144,7 +1171,7 @@ def pull(sid="", profile="", folder="", force=False):
         sid = _session_id(sid)
         h = store.holder([sid])
         if h["state"] in ("split", "unknown"):
-            raise Refused(_not_clear(h["state"]))
+            raise _unclear(h["state"])
         if h["state"] == "offered" and h["record"]["from"] == s["id"]:
             raise Refused("this computer offered it; move-out --cancel brings it back")
         if h["state"] == "held" and h["machine"] == s["id"]:
@@ -1152,7 +1179,8 @@ def pull(sid="", profile="", folder="", force=False):
         found = [w for w in found if sid in w["record"]["ids"]]
     if not found:
         raise Refused("no session is waiting here" + (" with that ID" if sid else "")
-                      + ". Has the folder finished syncing? session-pull --list shows what is known")
+                      + ". Has the folder finished syncing? session-pull --list shows what is known",
+                      ["it is not waiting here any more"])
     if len(found) > 1:
         raise Refused("several sessions are waiting; name one:\n" + "\n".join(
             f"  session-pull {w['record']['ids'][0]}   {w['record']['name']}" for w in found))
@@ -1161,26 +1189,30 @@ def pull(sid="", profile="", folder="", force=False):
     work = os.path.join(t.default_home(), KEEP, f"tmp-{_stamp()}-{sid[:8]}")
     os.makedirs(work)
     try:
-        return _pull(s, store, packs, record, sid, sources, work, profile, folder, force)
+        return _pull(s, store, packs, record, sid, sources, work, profile, folder, force, planned)
     finally:
         shutil.rmtree(work, ignore_errors=True)
 
 
-def _pull(s, store, packs, record, sid, sources, work, profile, folder, force):
+def _pull(s, store, packs, record, sid, sources, work, profile, folder, force, planned):
     pack = os.path.join(work, "pack.zip")
     try:
         packs.fetch(record["pack"], pack)
     except OSError as e:
-        raise Refused(f"the pack is not here yet ({type(e).__name__}): wait for the sync and run this again") from None
-    if os.path.getsize(pack) != record["size"] or _sha(pack) != record["sha256"]:
-        raise Refused("the pack is damaged or still syncing: wait and run this again")
+        raise NotHere(f"the pack is not here yet ({type(e).__name__}): wait for the sync and run this again",
+                      [f"the pack is not here yet ({type(e).__name__})"]) from None
+    wrong = NotHere if os.path.getsize(pack) != record["size"] else Damaged if _sha(pack) != record["sha256"] else None
+    if wrong:
+        raise wrong("the pack is damaged or still syncing: wait and run this again",
+                    ["the pack is damaged or still syncing"])
     m, infos = _open_pack(pack, sid)
 
     target = _target_profile(m, record["profile"], s, sources, profile)
     mine = claude_version()
     if _older(mine, m["claude"]) and not force:
-        raise Refused(f"Claude Code here is {mine}, older than {m['claude']} on the other computer. Run: claude update "
-                      "(--force moves it in anyway)")
+        older = f"Claude Code here is {mine}, older than {m['claude']} on the other computer"
+        raise Refused(f"{older}. Run: claude update (--force moves it in anyway)",
+                      [older + ": run claude update, then try again"])
     top = _target_folder(m, s, folder)
     open_now = running(sources)
     if any(i in record["ids"] for i, _ in open_now):
@@ -1210,6 +1242,10 @@ def _pull(s, store, packs, record, sid, sources, work, profile, folder, force):
     projects = os.path.join(target["dir"], "projects")
     project, memory = (os.path.join(projects, folder_key(d)) for d in (cwd, top))
 
+    resume = t.resume_cmd({"id": sid, "cwd": cwd, "host": "", "source_dir": target["dir"],
+                           "with_profiles": bool(target["label"])})
+    if planned:
+        planned(resume)
     if store.claim(record, s["id"]) != "ok":
         raise Refused("another computer has just taken this session")
     undo, kept, replaced, landed = [], [], [], []
@@ -1260,9 +1296,10 @@ def _pull(s, store, packs, record, sid, sources, work, profile, folder, force):
                           f"yourself and do not resume it: {landed[0]}\nCause: {e}; {'; '.join(broken)}. What "
                           f"was replaced is in {keep}") from e
         if landed:   # it can still be resumed here, so nobody else may take it
-            raise Refused(f"it failed ({e}), and the session could not be taken out of this computer's list again: "
-                          f"{'; '.join(broken)}. No other computer can take it until you run: session-pull --release "
-                          f"{sid}. What was replaced is in {keep}") from e
+            why = (f"it failed ({e}), and the session could not be taken out of this computer's list again: "
+                   f"{'; '.join(broken)}. No other computer can take it")
+            raise Refused(f"{why} until you run: session-pull --release {sid}. What was replaced is in {keep}",
+                          [f"{why}: try again here. What was replaced is in {keep}"]) from e
         store.release(record, s["id"])
         if broken:
             raise Refused(f"it failed ({e}), and not everything could be put back: {'; '.join(broken)}. "
@@ -1294,8 +1331,7 @@ def _pull(s, store, packs, record, sid, sources, work, profile, folder, force):
     if m["left"]:
         out.append("Left on the other computer:")
         out += [f"  {_clean(x, 200)}" for x in m["left"][:LEFT_MAX + 1]]
-    out.append("Resume it (PowerShell): " + t.resume_cmd(
-        {"id": sid, "cwd": cwd, "host": "", "source_dir": target["dir"], "with_profiles": bool(target["label"])}))
+    out.append("Resume it (PowerShell): " + resume)
     return out
 
 
