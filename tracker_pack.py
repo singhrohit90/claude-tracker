@@ -1179,7 +1179,8 @@ def pull(sid="", profile="", folder="", force=False, planned=None):
         found = [w for w in found if sid in w["record"]["ids"]]
     if not found:
         raise Refused("no session is waiting here" + (" with that ID" if sid else "")
-                      + ". Has the folder finished syncing? session-pull --list shows what is known")
+                      + ". Has the folder finished syncing? session-pull --list shows what is known",
+                      ["it is not waiting here any more"])
     if len(found) > 1:
         raise Refused("several sessions are waiting; name one:\n" + "\n".join(
             f"  session-pull {w['record']['ids'][0]}   {w['record']['name']}" for w in found))

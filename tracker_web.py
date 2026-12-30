@@ -38,8 +38,9 @@ tracker-config.json.last), Session move in Settings (GET /api/session-move reads
 /api/session-move saves them as `tracker.py move-setup` does; refused from the network also in hub mode), in hub mode
 through tracker_hub the latest snapshot of each machine (tracker-hub-snapshots.json: read at start, flushed on stop and
 restart), while session move is set up a thread that reads the synced folder every 5 s for the page's "Moved out" rows
-and keeps the history in session-moves.jsonl (tracker_history), where Move out and Take back are jobs of a worker
-thread (tracker_moving; POST /api/session-move-out, -stop, -back and -in; GET /api/status carries them and the Incoming list), the hub file
+and keeps the history in session-moves.jsonl (tracker_history), where Move out, Take back and Move in are jobs of a
+worker thread (tracker_moving; POST /api/session-move-out, -stop, -back and -in; GET /api/status carries them and
+the Incoming list), the hub file
 tracker-hub.json (the hub flag, machines added or removed on the page, join codes, and the machine
 a token belongs to: machine_id, through tracker_hub under the lock file tracker-hub.lock) and the
 note that tracker-config.json hides rows from /all (tracker-hub-exclude.txt, own_config), and Back up now (POST

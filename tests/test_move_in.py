@@ -516,7 +516,7 @@ class Routes(Base):
         self.assertEqual((code, answer["message"]), (200, "Moving in"))
         [job] = self.until(lambda: [j for j in self.moves()["jobs"] if j["state"] == "note"])
         self.assertIn(f'claude --resume "{SID}"', job["resume"])
-        self.assertEqual(self.moves()["incoming"], [])
+        self.until(lambda: not self.moves()["incoming"])   # a read that began before the arrival may still land
 
     def test_from_the_press_to_the_resume_command_and_back(self):
         self.serve("B")   # its card first, so that A can choose it

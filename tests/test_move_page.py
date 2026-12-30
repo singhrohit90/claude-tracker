@@ -1,4 +1,5 @@
-"""The "Moved out" section, the Move out button and the Incoming box of the sessions page, with the node harness of test_page_settings.py (skipped without node).
+"""The "Moved out" section, Move out and the Incoming box of the sessions page, with the node harness of
+test_page_settings.py (skipped without node).
 Run: python -m unittest discover -s tests -p "test_move_page.py"
 """
 import os

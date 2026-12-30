@@ -467,7 +467,7 @@ python tracker.py uninstall            # remove the hook and the session command
 - **Hubs**: **⚙ Settings > Hubs** holds Hub setup and the hub list as text (**Connections**, below); the profile list as text is under
   **Advanced**.
 - **Session move** (Windows): the synced folder, the projects folder and the personal profiles of
-  [Move a session](#move-a-session-to-another-computer), with one **Save**. Moving a session stays a terminal command.
+  [Move a session](#move-a-session-to-another-computer), with one **Save**. Moving a session is done on its row and in the **Incoming** box, or in a terminal.
 - **Server**: **Restart server** and **Stop server** (which asks first).
 - **Advanced**: every other one, the project and profile settings as text (folded; open and in full when a
   hand-edited file has a shape the cards cannot show), and the two Resets.
@@ -2120,7 +2120,7 @@ opening a browser.
     `tracker_backup.git` (no window, never a prompt) and talks only to the backup clone's `origin`; the data branch
     is never forced (only this machine's `phone-view-<id>` is force-pushed); it stages only the files it wrote and
     never writes a token, a join code or `tracker-hub.json`; its tests use local bare repos in temp folders only;
-  - `move-out` and `session-pull` run git in the session's own repo (fetch, and on arrival a switch and a fast-forward; no commit, no push, no clone); whatever fails, the session can be resumed in at most one place; a pack is untrusted: a fixed list of places, folders worked out here, nothing in it run; the tests use temp folders and local bare repos only;
+  - `move-out` and `session-pull`, and the page's **Move out** and **Move in** (`POST /api/session-move-...`, this computer only, with the page token; a move in takes only a session ID the server itself lists as incoming and a profile label it has, never a path), run git in the session's own repo (fetch, and on arrival a switch and a fast-forward; no commit, no push, no clone); whatever fails, the session can be resumed in at most one place; a pack is untrusted: a fixed list of places, folders worked out here, nothing in it run; the tests use temp folders and local bare repos only;
   - the session commands pre-approve only `tracker.py status`, `mark`, `intents`, `exclude` (`list`, `open`
     for `/sessions`), plus `git status` and `git log` for the check, and reading
     `session-rules.md`; `install`, `backup` and the
