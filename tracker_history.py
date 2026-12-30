@@ -50,7 +50,9 @@ class History:
 
     def __init__(self):
         self.lock = threading.Lock()
+        self._adding = threading.Lock()   # add() is used by the reader and by a job that has just moved
         self._lines, self._unsaved = {}, set()
+        self.computers = []   # the other computers' cards: where a session can be moved out to
 
     def load(self):
         """Read the local file."""
@@ -61,20 +63,32 @@ class History:
 
     def add(self, fresh):
         """Take in lines read from the synced folder, and append those that say something new to the file."""
-        for v in fresh:
-            with self.lock:
-                old = self._lines.get(v["offer"])
-                new = fold(old, v)
-                if new != old:
-                    self._lines[v["offer"]] = new
-                    self._unsaved.add(v["offer"])
-        for offer in sorted(self._unsaved):
-            t.append_json(t.shared_path(FILE), self._lines[offer])
-            self._unsaved.discard(offer)
+        with self._adding:
+            for v in fresh:
+                with self.lock:
+                    old = self._lines.get(v["offer"])
+                    new = fold(old, v)
+                    if new != old:
+                        self._lines[v["offer"]] = new
+                        self._unsaved.add(v["offer"])
+            for offer in sorted(self._unsaved):
+                t.append_json(t.shared_path(FILE), self._lines[offer])
+                self._unsaved.discard(offer)
 
     def lines(self):
         with self.lock:
             return list(self._lines.values())
+
+
+def cards(folder, history):
+    """Write this computer's card, when it is new or has another name, and read the others'."""
+    info, _ = t.read_machine()
+    if not info or not t.valid_machine_id(info["id"]):
+        return
+    try:
+        tracker_move.write_card(folder, info["id"], t.machine_label())
+    finally:   # a folder that cannot be written is still read
+        history.computers = tracker_move.read_cards(folder, info["id"])
 
 
 def reader(stop, history, every=EVERY):
@@ -88,6 +102,9 @@ def reader(stop, history, every=EVERY):
                 folder, seen = now, {}
             if folder:
                 history.add(tracker_move.FolderStateStore(folder).table(seen))
+                cards(folder, history)
+            else:
+                history.computers = []
             last = ""
         except Exception as e:
             if type(e).__name__ != last:

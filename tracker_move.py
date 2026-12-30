@@ -10,12 +10,14 @@ The classes below use a folder that a sync program copies between computers. Lay
 
     <root>/<key>/records/<event>-<32 hex>.json    one file per action, written once and never edited
     <root>/<key>/packs/<32 hex>.zip
+    <root>/machines/<machine id>.json          a computer that can receive: its id and name (the page's Move out)
 
 <key> is the session's oldest ID. Order comes from each offer naming the offer before it, never from clocks. A
 synced folder cannot lock: two computers that act before it has synced are reported as "split", not prevented.
 Everything read back is untrusted: it is checked, and a record that cannot be read makes the session "unknown",
 because it may still be syncing.
 """
+import contextlib
 import datetime
 import glob
 import json
@@ -37,6 +39,9 @@ MAX_RECORD = 64 * 1024  # bytes; a longer record file is not one of ours
 _LABEL = 100
 _NAME = 200
 _AT = 40
+CARDS = "machines"   # not a session ID, so no reader of the records (also v3.2.0) takes it for a session
+MAX_CARD = 4096
+MAX_CARDS = 50
 
 
 def _is(pattern, value):
@@ -111,6 +116,53 @@ def _session_ids(ids):
     if not out or not all(_is(_SESSION, i) for i in out):
         raise ValueError(f"not session IDs: {ids!r}")
     return out
+
+
+def _card(path, machine):
+    """{"id", "label"} of a computer's card, None when it is not a well formed card of that computer."""
+    try:
+        with open(path, "rb") as f:
+            data = f.read(MAX_CARD + 1)
+        c = json.loads(data.decode("utf-8")) if len(data) <= MAX_CARD else None
+    except (OSError, ValueError, RecursionError):
+        return None
+    if isinstance(c, dict) and c.get("id") == machine and _text(c.get("label"), _LABEL) and c["label"].strip():
+        return {"id": machine, "label": c["label"]}
+    return None
+
+
+def write_card(root, machine, label):
+    """Say that this computer is here, under this name. Nothing is written when the card already says so, or when the
+    synced folder is not there (it must not be made: it may be a drive that is away)."""
+    label = "".join(c for c in label if c.isprintable())[:_LABEL].strip()
+    if not tracker.valid_machine_id(machine) or not label or not os.path.isdir(root):
+        return
+    folder = os.path.join(root, CARDS)
+    path = os.path.join(folder, machine + ".json")
+    if _card(path, machine) == {"id": machine, "label": label}:
+        return
+    with contextlib.suppress(FileExistsError):
+        os.mkdir(folder)
+    tmp = f"{path}.{uuid.uuid4().hex}.part"
+    try:
+        with open(tmp, "x", encoding="utf-8", newline="\n") as f:
+            json.dump({"id": machine, "label": label, "at": tracker.stamp()}, f, ensure_ascii=False)
+        tracker._replace_retry(tmp, path)
+    finally:
+        if os.path.exists(tmp):
+            os.remove(tmp)
+
+
+def read_cards(root, me):
+    """The other computers with a card, by name. A bad card is left out."""
+    folder = os.path.join(root, CARDS)
+    try:
+        names = sorted(os.listdir(folder))
+    except OSError:
+        return []
+    found = [_card(os.path.join(folder, n), n[:-5]) for n in names
+             if n.endswith(".json") and n[:-5] != me and tracker.valid_machine_id(n[:-5])]
+    return sorted([c for c in found if c][:MAX_CARDS], key=lambda c: (c["label"].casefold(), c["id"]))
 
 
 def _copy(src, dst):

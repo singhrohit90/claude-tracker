@@ -26,6 +26,7 @@ import re
 import shutil
 import subprocess
 import time
+import types
 import uuid
 import zipfile
 
@@ -59,7 +60,24 @@ WINDOWS = os.name == "nt"
 
 
 class Refused(Exception):
-    """A reason not to move the session. Nothing was changed, or it was all undone."""
+    """A reason not to move the session. Nothing was changed, or it was all undone. problems: the reasons one by one
+    for the sessions page, without the words that only fit a command typed in a terminal."""
+
+    def __init__(self, text, problems=None):
+        super().__init__(text)
+        self.problems = problems or [text]
+
+
+class Busy(Refused):
+    """Another move command holds this computer's lock: the same call may work later."""
+
+
+class Used(Refused):
+    """The only reason is that the session may still be running: the same call may work later."""
+
+
+UNREAD_WSL = ("The pins and hides made in WSL could not be read. If you hid this session there, hide it again on "
+              "the other computer.")
 
 
 # ---------------------------------------------------------------- settings
@@ -72,7 +90,8 @@ def settings(moving=False):
     if why:
         raise Refused(why)
     if not isinstance(s, dict) or not isinstance(s.get("folder"), str) or not s["folder"]:
-        raise Refused('session move is not set up here. Run: python tracker.py move-setup --folder "<synced folder>"')
+        raise Refused('session move is not set up here. Run: python tracker.py move-setup --folder "<synced folder>"',
+                      ["session move is not set up here (Settings > Session move)"])
     if not t.valid_machine_id(info["id"]):
         raise Refused(t.BACKUP_BAD_ID)
     if not os.path.isdir(s["folder"]):
@@ -84,7 +103,9 @@ def settings(moving=False):
         still = "".join(f' --personal "{p}"' for p in personal if isinstance(p, str) and p not in gone)
         raise Refused(f'no profile here is labelled "{gone[0]}" any more. Name every personal profile (the list is '
                       f"replaced): python tracker.py move-setup{still} --personal <new label>"
-                      + ("" if still else ", or --personal none"))
+                      + ("" if still else ", or --personal none"),
+                      [f'no profile here is labelled "{gone[0]}" any more: choose the personal profiles again in '
+                       "Settings > Session move"])
     return {"id": info["id"], "label": t.machine_label(), "folder": s["folder"],
             "projects": s.get("projects") if isinstance(s.get("projects"), str) else "",
             "personal": {p.casefold() for p in personal if isinstance(p, str)}}
@@ -191,8 +212,8 @@ def _alone(fn):
                 else:
                     fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
             except OSError:
-                raise Refused("another move command is still running on this computer: wait until it is done (a large "
-                              "session can take minutes)") from None
+                raise Busy("another move command is still running on this computer: wait until it is done (a large "
+                           "session can take minutes)") from None
             try:
                 return fn(*args, **kw)
             finally:
@@ -618,8 +639,7 @@ def _marks(ids):
     except OSError as e:
         raise Refused(f"it is not known whether you hid this session: {e}") from None
     marks = [m for m in ("hide", "pin") if any("session:" + i in state[m] for i in ids)]
-    return marks, ("The pins and hides made in WSL could not be read. If you hid this session there, hide it again on "
-                   "the other computer." if missed and "hide" not in marks else "")
+    return marks, UNREAD_WSL if missed and "hide" not in marks else ""
 
 
 def _build(zip_path, items, manifest):
@@ -648,25 +668,54 @@ def _build(zip_path, items, manifest):
 
 # ---------------------------------------------------------------- move-out
 
-@_alone
-def move_out(sid, folder=""):
-    """Pack the session, put the local copy away and offer it. Returns the lines to print."""
-    s, sid = settings(moving=True), _session_id(sid)
+def _in_use(changed, every, sources):
+    """("open", 0), ("quiet", when it will have been quiet) or ("", 0): whether the session whose transcript changed
+    at `changed` may still be running here."""
+    if any(i in every for i, _ in running(sources)):
+        return "open", 0
+    return ("quiet", changed + QUIET_SECONDS) if time.time() - changed < QUIET_SECONDS else ("", 0)
+
+
+def in_use(sid, every):
+    """_in_use() for a job that waits to call move_out. ("", 0) when the session is not exactly once here: move_out
+    says why."""
+    sources = t.profiles()[0]
+    found = copies(sid, sources)
+    try:
+        changed = os.stat(found[0][1]).st_mtime if len(found) == 1 else None
+    except OSError:
+        changed = None
+    return ("", 0) if changed is None else _in_use(changed, every, sources)
+
+
+def continued_by(sid):
+    """The sessions that went on from this one with /clear, here."""
+    out = []
+    for source, _ in copies(sid, t.profiles()[0]):
+        events, _bad = t.read_jsonl(os.path.join(source["dir"], "session-events.jsonl"))
+        found = t.fold(events, [], alive=lambda p, s: None, titles=lambda f: "")
+        out += [i for i, r in found.items() if i != sid and sid in r["prev"]]
+    return sorted(set(out))
+
+
+def _look(s, sid, folder):
+    """The session as move_out sees it. Refused for what waiting cannot change, apart from the repo's state."""
     store, packs = stores(s)
     sources = t.profiles()[0]
     found = copies(sid, sources)
     if not found:
         raise Refused(f"session {sid} is not in this computer's list"
                       + ("; it was moved out before (move-out --cancel brings it back while no other computer has "
-                         "taken it)" if put_away_copies(sid, sources) else ""))
+                         "taken it)" if put_away_copies(sid, sources) else ""),
+                      ["it is not in this computer's list any more"])
     if len(found) > 1:
         raise Refused("there are several copies of this session: " + ", ".join(f for _, f in found))
     source, transcript = found[0]
     claude, project = source["dir"], os.path.dirname(transcript)
     cwd = os.path.abspath(folder) if folder else _session_folder(transcript)
     if not cwd or not os.path.isdir(cwd):
-        raise Refused(f"the session's folder {cwd or 'is not known'}{' is not there' if cwd else ''}; "
-                      "name it with --folder")
+        why = f"the session's folder {cwd or 'is not known'}{' is not there' if cwd else ''}"
+        raise Refused(why + "; name it with --folder", [why])
     if folder_key(cwd).casefold() != os.path.basename(project).casefold():
         raise Refused(f"the session does not belong to {cwd}")
 
@@ -679,10 +728,45 @@ def move_out(sid, folder=""):
     if h["state"] == "held" and h["machine"] != s["id"]:
         raise Refused("another computer has moved this session in; work in this copy would be a second version of it")
     if h["state"] in ("split", "unknown"):
-        raise Refused(_not_clear(h["state"]))
+        raise _unclear(h["state"])
 
     every = ids + _earlier_ids(claude, sid, resumed=True)   # its window, and a hide, may go by any of them
-    before, problems = os.stat(transcript), []
+    return types.SimpleNamespace(store=store, packs=packs, sources=sources, source=source, transcript=transcript,
+                                 claude=claude, project=project, cwd=cwd, ids=ids, holder=h, every=every)
+
+
+def _repo_and_marks(x):
+    """(top folder, git facts, ignored, problems of the repo, marks, a line to print or "") of a looked-at session."""
+    top, facts, problems, ignored = git_top(x.cwd), None, [], []
+    if top:
+        facts, problems, ignored = repo_to_leave(top)
+    return (top, facts, ignored, problems, *_marks(x.every))
+
+
+def _fix_first(kind, problems, shown=None):
+    return kind("fix these first, then run the same command again:\n  - " + "\n  - ".join(problems), shown or problems)
+
+
+def check(sid):
+    """What can be known before the session is closed: every ID it goes by. Refused with all that waiting cannot fix."""
+    x = _look(settings(moving=True), _session_id(sid), "")
+    problems = _repo_and_marks(x)[3]
+    if problems:
+        raise _fix_first(Refused, problems)
+    return x.every
+
+
+@_alone
+def move_out(sid, folder="", to="", to_label=""):
+    """Pack the session, put the local copy away and offer it, to one computer when `to` names it. Returns the lines
+    to print."""
+    s, sid = settings(moving=True), _session_id(sid)
+    if to and (not t.valid_machine_id(to) or to == s["id"]):
+        raise Refused("that is not another computer")
+    x = _look(s, sid, folder)
+    store, packs, sources, source, h = x.store, x.packs, x.sources, x.source, x.holder
+    transcript, claude, project, cwd, ids, every = x.transcript, x.claude, x.project, x.cwd, x.ids, x.every
+    before = os.stat(transcript)
 
     def used(f):
         """Whether the session was used since `before`. After /clear its open window may still go by an earlier ID."""
@@ -690,17 +774,15 @@ def move_out(sid, folder=""):
         return (now.st_size, now.st_mtime_ns) != (before.st_size, before.st_mtime_ns) \
             or any(i in every for i, _ in running(sources))
 
-    if any(i in every for i, _ in running(sources)):
-        problems.append("the session is open here: type /exit there")
-    elif time.time() - before.st_mtime < QUIET_SECONDS:
-        problems.append("its transcript changed in the last 2 minutes: /exit the session, wait, and run this again")
-    top, facts, ignored = git_top(cwd), None, []
-    if top:
-        facts, more, ignored = repo_to_leave(top)
-        problems += more
-    marks, unread = _marks(every)
-    if problems:
-        raise Refused("fix these first, then run the same command again:\n  - " + "\n  - ".join(problems))
+    busy = _in_use(before.st_mtime, every, sources)[0]
+    top, facts, ignored, repo, marks, unread = _repo_and_marks(x)
+    if busy:
+        first, shown = (("the session is open here: type /exit there",) * 2 if busy == "open" else
+                        ("its transcript changed in the last 2 minutes: /exit the session, wait, and run this again",
+                         "its transcript changed in the last 2 minutes"))
+        raise _fix_first(Refused if repo else Used, [first, *repo], [shown, *repo])
+    if repo:
+        raise _fix_first(Refused, repo)
 
     top = top or cwd
     sub = os.path.relpath(os.path.realpath(cwd), os.path.realpath(top)).replace(os.sep, "/")
@@ -731,7 +813,7 @@ def move_out(sid, folder=""):
     try:
         _build(pack, items, manifest)
         if used(transcript):
-            raise Refused(again)
+            raise Used(again, ["it was used while it was being packed"])
         size, sha = os.path.getsize(pack), _sha(pack)
         _note_down(away, {"id": sid, "transcript": transcript, "pack": ref,
                           "shared": {t.norm(p): manifest["files"][n] for n, p in shared}})
@@ -743,10 +825,11 @@ def move_out(sid, folder=""):
         _put_away(transcript, away)
         put = True
         if used(kept):   # the copy to the synced folder can take minutes
-            raise Refused(again)
+            raise Used(again, ["it was used while it was being packed"])
         record = store.offer({"ids": ids, "parent": h["record"]["id"] if h["record"] else "", "route": "office",
-                              "profile": kind, "from": s["id"], "from_label": _clean(s["label"], 100), "to": "",
-                              "to_label": "", "name": name, "pack": ref, "size": size, "sha256": sha})
+                              "profile": kind, "from": s["id"], "from_label": _clean(s["label"], 100), "to": to,
+                              "to_label": _clean(to_label, 100) if to else "", "name": name, "pack": ref, "size": size,
+                              "sha256": sha})
         if not record:
             raise Refused("another computer offered or took this session at the same moment")
     except BaseException as e:
@@ -759,7 +842,8 @@ def move_out(sid, folder=""):
         if not broken and not _holds_session(away, sid):
             _drop(away)
         if broken:
-            raise Refused("\n".join([f"it failed: {e}", *broken])) from e
+            why = e.problems if isinstance(e, Refused) else [str(e)]
+            raise Refused("\n".join([f"it failed: {e}", *broken]), ["it failed: " + "; ".join(why), *broken]) from e
         raise
     out = [f"Moved out: {name or sid} ({size // 1024} KB). It can no longer be resumed here; the old copy is in {away}",
            "Wait until your sync program says the folder is up to date before you shut this computer down.",
@@ -773,6 +857,11 @@ def move_out(sid, folder=""):
         out.append("Not in the pack (names only, nothing was opened):")
         out += [f"  {x}" for x in manifest["left"]]
     return out + left_over
+
+
+def _unclear(state):
+    return Refused(_not_clear(state), [_not_clear(state).replace("wait for the sync and run this again",
+                                                                 "wait for the sync, then try again")])
 
 
 def _not_clear(state):
@@ -797,8 +886,9 @@ def _put_away(transcript, away):
                 _move(target, base)
             _move(target + ".jsonl", transcript)
         except OSError as e2:
-            raise Refused(f"it failed ({e}), and the session could not be put back ({e2}). It is in {away}. Get it "
-                          f"back with: python <clone>\\tracker.py move-out --cancel {os.path.basename(base)}") from e
+            why = f"it failed ({e}), and the session could not be put back ({e2}). It is in {away}"
+            raise Refused(f"{why}. Get it back with: python <clone>\\tracker.py move-out --cancel "
+                          f"{os.path.basename(base)}", [why]) from e
         raise
 
 
@@ -826,7 +916,7 @@ def cancel(sid):
         if h["claimed_by"]:
             raise Refused("another computer is moving it in now")
     elif h["state"] in ("split", "unknown"):
-        raise Refused(_not_clear(h["state"]))
+        raise _unclear(h["state"])
     elif h["state"] == "held" and h["machine"] != s["id"]:
         raise Refused("another computer has already moved it in")
     if h["state"] == "offered":
