@@ -4527,7 +4527,7 @@ _NOT_TYPED = ("<task-notification", "<agent-message", "<teammate-message", "<bas
               "[Request interrupted")
 _COMMAND_NAME = re.compile(r"<command-name>/?([^<\s]+)</command-name>")
 _OWN_COMMANDS = {c[:-3] for c in COMMANDS}   # /park, /close and the tracker's other commands
-_USER_ENTRY = re.compile(rb'"type":\s*"user"')
+_USER_ENTRY = re.compile(rb'"type":\s*"(?:user|queued_command)"')
 
 
 def _typed_step(line, typed, pending):
@@ -4545,6 +4545,12 @@ def _typed_step(line, typed, pending):
         return typed, pending
     if not isinstance(o, dict) or o.get("isSidechain") or o.get("isMeta"):
         return typed, pending
+    q = o.get("attachment") if isinstance(o.get("attachment"), dict) else {}
+    if q.get("type") == "queued_command":   # typed while Claude was busy, or a task's or another agent's message
+        if q.get("isMeta") or q.get("commandMode") not in (None, "prompt"):
+            return typed, pending
+        o = {"type": "user", "timestamp": o.get("timestamp"), "origin": q.get("origin") or o.get("origin"),
+             "message": {"content": q.get("prompt")}}
     m = o.get("message") if isinstance(o.get("message"), dict) else {}
     if o.get("type") == "assistant":
         return (typed, pending) if not pending or m.get("model") == "<synthetic>" else (pending, "")

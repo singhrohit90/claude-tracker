@@ -120,6 +120,16 @@ class Facts(Home):
             with self.subTest(n=n):
                 self.assertTrue(self.item(s)["stale"])
 
+    def test_a_prompt_typed_while_claude_was_busy_counts_and_a_queued_message_of_others_does_not(self):
+        def queued(**a):
+            return json.dumps({"type": "attachment", "timestamp": "T", "attachment": dict(
+                {"type": "queued_command", "prompt": "and this", "commandMode": "prompt"}, **a)}).encode()
+        for a in ({}, {"origin": {"kind": "human"}}, {"prompt": [{"type": "text", "text": "and this"}]}):
+            self.assertEqual(tracker._typed_step(queued(**a), "", ""), ("T", ""), a)
+        for a in ({"commandMode": "task-notification", "origin": {"kind": "task-notification"}},
+                  {"origin": {"kind": "peer"}, "isMeta": True}, {"origin": {"kind": "peer"}}, {"prompt": None}):
+            self.assertEqual(tracker._typed_step(queued(**a), "", ""), ("", ""), a)
+
     def test_added_lines_are_read_from_where_the_reader_stopped(self):
         s = nr.sid(1)
         self.session(s, "park")
