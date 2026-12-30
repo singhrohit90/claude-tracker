@@ -9,6 +9,8 @@
 - New, Windows: **Move out** on a row moves the session to the computer you choose: the page server waits for `/exit`
   and two quiet minutes, then packs it, or lists every reason why not. **Take back** undoes a move nobody has accepted.
   Update the tracker on the receiving computer and open its page once, so that it can be chosen.
+- New, Windows: an **Incoming** box at the top of the list shows the sessions moved out to this computer. **Move in**
+  waits for the files to sync, moves the session in and gives the resume command, or lists every reason why not.
 
 ## v3.2.0 (2026-12-29)
 
