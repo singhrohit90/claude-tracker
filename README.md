@@ -280,6 +280,7 @@ python tracker.py uninstall            # remove the hook and the session command
 | Running | Claude Code is open for that session. Status: working, ✋ waiting for you (a permission prompt), asks you (❓, see below), new reply, idle |
 | Parked | `/park` was typed, then the window was closed. Shows the next step and a resume command |
 | Ended without /park or /close | The window was closed without either (`python tracker.py` calls it NOT PARKED) |
+| Moved out | Windows, with [session move](#move-a-session-to-another-computer) set up: the session is on another computer now. **Moved to <computer>, <time>**, or **Moved out, waiting for <computer>** while nobody has accepted it. Those waiting always show; the others once the **moved out** checkbox is ticked. No resume command: it cannot be resumed here |
 | Done | `/close` or `/done` was typed, or the row was dismissed. Not shown until the **done** checkbox is ticked |
 
 - **not resumable (no saved conversation)**: a session that is not running and has no conversation file (its
@@ -1592,12 +1593,14 @@ python tracker.py move-setup --folder "C:\path\to\synced\claude-moves" --project
   `session-pull --list` shows every moved session.
 - **Refused** as well: a newer copy here, another profile kind, an older Claude Code (`--force` moves it in anyway), a
   repo with uncommitted changes, and a session run from a git worktree.
-- The page does not show moves yet: the old row says there is no saved conversation, the new one appears at the first
-  resume. Comments, cost and the parked or done mark stay on the old computer.
+- **On the page** of the computer you left, the row is under **Moved out** (see [The page](#the-page)). Opening a row
+  that was moved shows how often and from where to where. On the other computer the row appears at the first resume.
+  The page reads the synced folder every 5 seconds and keeps what it saw in `session-moves.jsonl`, so the history stays
+  when the folder is offline. A hub is not told yet: there the row stays where it was. Comments, cost and the parked or
+  done mark stay on the old computer.
 - **Known limits.** After a split you settled by deleting one copy, the session cannot be moved again. A note you deleted
   on one computer can come back with a later move. When a note differed on both computers and you did not merge it, the
-  next move back can replace yours; the replaced file is named and kept. The old computer's row can still offer an
-  earlier conversation from before `/clear`: that is not the moved one.
+  next move back can replace yours; the replaced file is named and kept.
 
 ## Back up (optional)
 
@@ -1907,6 +1910,7 @@ Check: `tracker.py hook` no longer appears in `settings.json`, and a new session
 | `~/.claude/tracker-config.json` | Your settings: `areas`, `ignore`, `diff`, `notify`, `notify_after`, `notify_kinds`, `notify_mute`, `ask_patterns`, `ask_paragraphs`, `exclude_areas` (all optional; shown and changed in **⚙ Settings**) |
 | `~/.claude/tracker-config.json.last` | The settings as they were before the tracker's last change of `tracker-config.json`: a save, a mute or a Reset on the page, the one-time move of `hubs` and `profiles`, or `areas --suggest --write`. One copy, replaced at each change and only when something changed. **Reset to last** swaps the two files, so a second Reset to last undoes the first. The one-time move and the CLI's `areas --suggest --write` also keep a dated `tracker-config.json.bak-<time>` copy |
 | `~/.claude/tracker-machine.json` | This machine's id, label and time zone ([This machine](#this-machine)), `hub_tokens` ([Hubs (v2)](#hubs-v2)), the hub list `hubs` and the work profiles `profiles`; also `hub_pending` (a Join hub waiting for the hub: hub address, code creation time, expired, and `join_code` for a join code that got no answer; never the token), `setup_choice` (the first-start answer: single, create or join) and `new_install` (written once when the file is created: true when no tracker data file existed yet); created by the page server, `install`, `python tracker.py machine` or `hub --add`; backed up only in part, as `machines/<id>/machine-settings.json` (id, label, time zone, `hubs`, `profiles`; never `hub_tokens`, `hub_pending`, `setup_choice` or `new_install`), so deleting it drops `hubs` and `profiles` here (copy them from Connections (never reset) first) |
+| `~/.claude/session-moves.jsonl` | The history of [moved sessions](#move-a-session-to-another-computer), written by the page server while session move is set up: per move the session IDs and name, from and to which computer, and when. Only added to; not in the backup |
 | `~/.claude/session-move-backup/` | [Moved sessions](#move-a-session-to-another-computer): what was put away or replaced (in each profile folder), and which notes came from which computer (`landed.json`); the settings are `session_move` in `tracker-machine.json`, which the backup leaves out of its `machine-settings.json` |
 | `~/.claude/tracker-hub.json` | [Hub mode](#hub-mode) only: the machines that may send here (label, SHA-256 of the token, the machine id it is bound to), the viewer key, the hub flag (`"hub": true`, set by Create hub, cleared by Stop being a hub) and pending join codes (label, SHA-256, creation time and a short ref, never the token; removed when used, cancelled or expired); written by `python tracker.py hub-serve` and by the page server (Create hub, Stop being a hub, Add a machine, Remove, Make a join code, Cancel and the bound id); never backed up; on Linux / WSL readable only by you |
 | `~/.claude/tracker-hub.lock` | [Hub mode](#hub-mode) only: an empty file that `hub-serve` and the page server lock while they change `tracker-hub.json`; never deleted by the tracker, and no harm when it stays |
@@ -1926,6 +1930,7 @@ Check: `tracker.py hook` no longer appears in `settings.json`, and a new session
 | `tracker_push.py` | Sends the snapshot to each hub with a token: the only code that connects to a hub, with Join hub's one reachability check |
 | `tracker_hub.py` | The hub side ([Hub mode](#hub-mode)): the hub flag, the pairing code (made and read there), tokens, the stored lists, the answer to each push; opens no connection |
 | `tracker_backup.py` | The backup's git steps for `python tracker.py backup`: the lock, the sync before writing, the commit of only the files it wrote, the push with one rebase and retry (never forced) and the screenshot branch `phone-view-<id>`; talks only to the backup clone's `origin` |
+| `tracker_history.py` | The page's history of moves and its **Moved out** rows: reads the records in the synced folder in the background |
 | `tracker_move.py`, `tracker_pack.py` | [Moving a session](#move-a-session-to-another-computer): the records and packs in the synced folder; `move-out` and `session-pull` |
 | `commands/*.md`, `docs/session-rules.md` | Templates for the session commands and their rules (`install` and `wsl-setup` fill in `{{TRACKER}}`, `{{RULES}}`, `{{RULES_READ}}`, `{{RESUME}}`) |
 | `docs/diff-provider.md` | What the **diff** button runs and reads: the contract any diff program must meet |

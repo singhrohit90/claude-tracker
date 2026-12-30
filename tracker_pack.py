@@ -1159,7 +1159,7 @@ def _pull(s, store, packs, record, sid, sources, work, profile, folder, force):
         _place(transcript, final + ".jsonl")
         if _sha(final + ".jsonl") != m["files"][f"session/{sid}.jsonl"]:
             raise Refused("the transcript did not land whole")
-        if not store.arrived(record, s["id"]):
+        if not store.arrived(record, s["id"], _clean(s["label"], 100)):
             raise Refused("another computer moved this session in at the same moment, or its records are still syncing")
     except BaseException as e:
         broken = _undo(undo)

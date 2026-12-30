@@ -16,6 +16,7 @@ synced folder cannot lock: two computers that act before it has synced are repor
 Everything read back is untrusted: it is checked, and a record that cannot be read makes the session "unknown",
 because it may still be syncing.
 """
+import datetime
 import glob
 import json
 import os
@@ -35,6 +36,7 @@ PROFILES = ("personal", "work")
 MAX_RECORD = 64 * 1024  # bytes; a longer record file is not one of ours
 _LABEL = 100
 _NAME = 200
+_AT = 40
 
 
 def _is(pattern, value):
@@ -53,6 +55,8 @@ def _valid(r):
     """True when r is a whole, well formed record of its event."""
     if not isinstance(r, dict) or not _is(_HEX32, r.get("id")):
         return False
+    if "at" in r and not _text(r["at"], _AT):   # none in records written by v3.2.0; only shown, never for order
+        return False
     event = r.get("event")
     if event == "offer":
         ids = r.get("ids")
@@ -68,7 +72,36 @@ def _valid(r):
         return False
     if not (_is(_HEX32, r.get("offer")) and tracker.valid_machine_id(r.get("machine"))):
         return False
+    if event == "arrived" and "label" in r and not _text(r["label"], _LABEL):
+        return False
     return event != "release" or _is(_HEX32, r.get("claim"))
+
+
+def stamped(text):
+    """A record's time in the tracker's own form (ISO with offset, seconds), "" for anything else: it is untrusted, and
+    a time without an offset or out of range can raise where it is converted."""
+    try:
+        at = datetime.datetime.fromisoformat(text)
+    except (TypeError, ValueError):
+        return ""
+    return at.isoformat(timespec="seconds") if at.tzinfo else ""
+
+
+def _lines(records):
+    """One line per offer of these records: who sent it where, who received it, whether it was taken back."""
+    out = {r["id"]: {"offer": r["id"], "parent": r["parent"], "generation": r["generation"], "ids": r["ids"],
+                     "name": r["name"], "from": r["from"], "from_label": r["from_label"], "to": r["to"],
+                     "to_label": r["to_label"], "at": stamped(r.get("at")), "accepted_by": "", "accepted_label": "",
+                     "accepted_at": "", "taken_back": False, "taken_back_at": ""}
+           for r in records if r["event"] == "offer"}
+    for r in sorted((r for r in records if r["event"] in ("arrived", "cancel") and r["offer"] in out),
+                    key=lambda r: (r["machine"], r["id"])):   # received twice (a split): one of them is shown
+        line = out[r["offer"]]
+        if r["event"] == "arrived" and not line["accepted_by"]:
+            line.update(accepted_by=r["machine"], accepted_label=r.get("label", ""), accepted_at=stamped(r.get("at")))
+        elif r["event"] == "cancel" and r["machine"] == line["from"]:
+            line.update(taken_back=True, taken_back_at=stamped(r.get("at")))
+    return list(out.values())
 
 
 def _session_ids(ids):
@@ -149,8 +182,9 @@ class FolderStateStore:
             return []
         return sorted(n for n in names if _SESSION.fullmatch(n) and os.path.isdir(os.path.join(self.root, n)))
 
-    def _read(self, key):
-        """(records, False), or (records that could be read, True) when one of them could not."""
+    def _read(self, key, seen=None):
+        """(records, False), or (records that could be read, True) when one of them could not. seen: {path: record} of
+        those read before, which are not read again: a record is written once."""
         folder = os.path.join(self.root, key, "records")
         records, bad = [], False
         try:
@@ -161,14 +195,19 @@ class FolderStateStore:
             m = _RECORD.fullmatch(name)
             if not m:
                 continue
-            try:
-                with open(os.path.join(folder, name), "rb") as f:
-                    data = f.read(MAX_RECORD + 1)
-                r = json.loads(data.decode("utf-8")) if len(data) <= MAX_RECORD else None
-            except (OSError, ValueError, RecursionError):
-                r = None
+            path = os.path.join(folder, name)
+            r = seen.get(path) if seen is not None else None
+            if r is None:
+                try:
+                    with open(path, "rb") as f:
+                        data = f.read(MAX_RECORD + 1)
+                    r = json.loads(data.decode("utf-8")) if len(data) <= MAX_RECORD else None
+                except (OSError, ValueError, RecursionError):
+                    r = None
             if _valid(r) and (r["event"], r["id"]) == m.groups():
                 records.append(r)
+                if seen is not None:
+                    seen[path] = r
             else:
                 bad = True
         return records, bad
@@ -236,6 +275,18 @@ class FolderStateStore:
                 out.append(dict(h, key=key))
         return out
 
+    def table(self, seen=None):
+        """One line per offer (_lines), from the records that can be read now. OSError when the folder itself cannot be
+        listed, which is not the same as "no moves"."""
+        out = []
+        for key in sorted(os.listdir(self.root)):
+            if _SESSION.fullmatch(key):
+                try:
+                    out += _lines(self._read(key, seen)[0])
+                except OSError:
+                    pass
+        return out
+
     # -------- writing
 
     def key_for(self, ids):
@@ -264,12 +315,12 @@ class FolderStateStore:
             return None
         if h["state"] == "held" and h["machine"] != record["from"]:
             return None
-        stored = dict(record, event="offer", id=uuid.uuid4().hex, generation=h["generation"] + 1)
+        stored = dict(record, event="offer", id=uuid.uuid4().hex, generation=h["generation"] + 1, at=tracker.stamp())
         self._write(self.key_for(record["ids"]), stored)
         return stored
 
     def _act(self, event, record, machine, **more):
-        r = dict(more, event=event, id=uuid.uuid4().hex, offer=record["id"], machine=machine)
+        r = dict(more, event=event, id=uuid.uuid4().hex, offer=record["id"], machine=machine, at=tracker.stamp())
         self._write(self.key_for(record["ids"]), r)
 
     def _newest(self, record):
@@ -303,7 +354,7 @@ class FolderStateStore:
             self._act("release", record, machine, claim=claim)
         return bool(mine)
 
-    def arrived(self, record, machine):
+    def arrived(self, record, machine, label=""):
         """Say the session landed. Call only after the unpacked transcript is verified. False without a claim, also
         when another computer received it first: the caller must then take its unpacked copy away again."""
         h = self._newest(record)
@@ -311,7 +362,7 @@ class FolderStateStore:
             return h["machine"] == machine
         if not h or h["claimed_by"] != machine:
             return False
-        self._act("arrived", record, machine)
+        self._act("arrived", record, machine, label=label)
         return True
 
     def cancel(self, record, machine):
