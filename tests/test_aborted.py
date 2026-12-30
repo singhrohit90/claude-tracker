@@ -221,6 +221,8 @@ class Hubs(Home):
         self.assertNotIn("aborted", tracker_hub._view_row(dict(b, aborted="yes")))
         r = tracker_mcp._remote_row(seen)
         self.assertEqual((r["state"], r["aborted"], r["stale"]), ("parked", True, True))
+        out = tracker_mcp.brief(dict(r, project="Others"))
+        self.assertEqual((out["aborted"], out["handoff_stale"], "stale" in out), (True, True, False))
         r = tracker_mcp._remote_row(tracker_hub._view_row(b))   # also what an older sender's row gives
         self.assertEqual((r["aborted"], r["stale"]), (False, False))
 

@@ -503,7 +503,10 @@ def brief(r):
            "handoff": bool(r["handoff"]), "open_tasks": r["pending"], "comments": r["comments"]}
     if r["status"]:
         out["status_since"] = r["since"]
-    out.update({k: True for k in ts.FLAGS if r.get(k)})   # never exited; typed after /park or /close
+    if r.get("aborted"):   # never exited (crash, restart or closed window)
+        out["aborted"] = True
+    if r.get("stale"):     # typed after /park or /close: not stale_sessions' idle, nor a silent machine's "stale"
+        out["handoff_stale"] = True
     if "machine_stale" in r:   # on a hub
         out.update(machine=r["machine"], machine_stale=r["machine_stale"])
     return out

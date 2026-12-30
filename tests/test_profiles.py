@@ -1166,7 +1166,8 @@ class GoldenNoProfiles(unittest.TestCase):
         self.assertGreaterEqual(len(old["sessions"]), 7)
         self.assertTrue(any(r["host"] == "wsl" for r in old["sessions"]))
         self.assertTrue(old["legacy"])
-        drop = ("machine", "profile", "source_dir", "no_conversation", "resume_id")
+        drop = ("machine", "profile", "source_dir", "no_conversation", "resume_id", "hooked", "nothing_yet",
+                "aborted")
         self.assertEqual([{k: v for k, v in r.items() if k not in drop} for r in new["sessions"]], old["sessions"])
         self.assertEqual(new["legacy"], old["legacy"])
         self.assertFalse(os.path.exists(os.path.join(self.home, "tracker-machine.json")))

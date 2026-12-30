@@ -937,6 +937,9 @@ claude mcp add --scope user claude-tracker -- python "<clone>\tracker.py" mcp --
 | `machines` | On a hub: every machine, its last contact, whether it is stale, and its session counts |
 | `waiting_everywhere` | On a hub: the sessions on every machine that wait for you |
 
+A session in an answer has `aborted: true` when it never exited, and `handoff_stale: true` when you typed after its
+last `/park` or `/close` ([The page](#the-page)); neither is there otherwise.
+
 ### On a hub: all machines
 
 Register the server on the [hub](#hub-mode) machine and the same tools answer for every machine that sends to it. Ask

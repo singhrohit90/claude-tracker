@@ -5356,7 +5356,7 @@ def _collect_source(folder, cfg, live, old, show_all, ignore, find=None, handoff
     # a WSL session with no end line cannot be told aborted while its status files cannot be read
     wsl_status = bool(cfg) and os.path.isdir(os.path.join(cfg["home"], "sessions"))
     rows = []
-    for r in list(s.values()):
+    for r in s.values():
         if r["hidden"] and not show_all:
             continue
         if ignored(r["cwd"], ignore):
@@ -5367,7 +5367,6 @@ def _collect_source(folder, cfg, live, old, show_all, ignore, find=None, handoff
         unwritten = readable and not transcript_of(r["id"], r["transcript"], find[0], *find[2:])
         # A window without a conversation (such as the `claude -r` list) is not a session
         if unwritten and not (r["hooked"] or r["marks"] or r["intent"] or r["hidden"] or r.get("after")):
-            del s[r["id"]]
             continue
         headless = r["entrypoint"] not in ("", "cli")
         if headless and not show_all:
@@ -5918,7 +5917,10 @@ h2 span{font-weight:400}.r{height:50px;padding:7px 14px 0;border-top:1px solid #
 .n{flex:1;overflow:hidden;text-overflow:ellipsis;font-weight:600}.t{color:#98a2b3;font-size:12px}
 .r p.s{display:block;margin-top:3px;color:#98a2b3;font-size:12px;text-overflow:ellipsis}
 .d{width:8px;height:8px;border-radius:50%;flex:none;background:#98a2b3}.d.running{background:#12b76a}
-.d.parked{background:#f79009}.d.aborted{background:#d92d20}.b{flex:none;background:#7c95ff;color:#fff;border-radius:999px;padding:0 7px;font-size:11px;font-weight:600}.more{height:50px;padding:16px 14px 0;color:#98a2b3;font-size:12px}"""
+.d.parked{background:#f79009}
+.d.aborted{background:#d92d20}
+.b{flex:none;background:#7c95ff;color:#fff;border-radius:999px;padding:0 7px;font-size:11px;font-weight:600}
+.more{height:50px;padding:16px 14px 0;color:#98a2b3;font-size:12px}"""
 
 
 def _phone_at(v):
@@ -5953,7 +5955,8 @@ def phone_groups(rows, comments=None):
         stale = k == "parked" and is_stale(r, last_typed(artifact_sources(by_id, r)))
         state = ("Park (stale)" if stale else k) + (", aborted" if r.get("aborted") else "")
         g[k].append({"name": r["name"] or r["id"], "host": "WSL" if r.get("host") == "wsl" else "Windows",
-                     "state": state, "dot": "aborted" if r.get("aborted") else k, "at": (r["start"] if k == "running" else r["intent_at"]) or r["start"],
+                     "state": state, "dot": "aborted" if r.get("aborted") else k,
+                     "at": (r["start"] if k == "running" else r["intent_at"]) or r["start"],
                      "next": (r.get("handoff") or {}).get("next") or "", "resume": resume_cmd(r), "id": r["id"],
                      "no_conversation": bool(r.get("no_conversation")), "nothing_yet": bool(r.get("nothing_yet")),
                      "comments": sum(comments.get(i, 0) for i in [r["id"]] + list(r.get("owned") or []))})
@@ -5973,6 +5976,10 @@ def _md_code(s):  # one table cell holding a command
     return f"`{s}`" if s else ""
 
 
+def _why_no_resume(i):
+    return NO_CONVERSATION if i.get("no_conversation") else NOTHING_YET if i.get("nothing_yet") else ""
+
+
 def _bubble(i):  # the comment count after a name: " 💬 2", or "" (the text stays out of the phone view)
     return f" 💬 {i['comments']}" if i.get("comments") else ""
 
@@ -5989,8 +5996,7 @@ def phone_markdown(groups, link=""):
         out += [f"## {h} ({len(items)})", "", "| Name | Host | State | Time | Next step | Resume |",
                 "|---|---|---|---|---|---|"]
         out += [f"| {_md(i['name'])}{_bubble(i)} | {i['host']} | {i['state']} | {_phone_at(i['at'])} | {_md(i['next'])} | "
-                f"{_md_code(i['resume']) or (NO_CONVERSATION if i.get('no_conversation') else '') or (NOTHING_YET if i.get('nothing_yet') else '')} |"
-                for i in items]
+                f"{_md_code(i['resume']) or _why_no_resume(i)} |" for i in items]
         out.append("")
     if not groups:
         out.append("No sessions to show.")
