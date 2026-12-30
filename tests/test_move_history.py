@@ -363,9 +363,9 @@ class Moved(mp.Laptops):
         pack.move_out(SID)
         h, stop = history.History(), threading.Event()
         reads = []
-        real = move.FolderStateStore.table
+        real = move.FolderStateStore.read
 
-        def table(store, seen=None):
+        def read(store, seen=None):
             try:
                 return real(store, seen)
             finally:
@@ -374,7 +374,7 @@ class Moved(mp.Laptops):
                     os.rename(self.shared, self.shared + ".gone")
                 else:
                     stop.set()
-        with unittest.mock.patch.object(move.FolderStateStore, "table", table), \
+        with unittest.mock.patch.object(move.FolderStateStore, "read", read), \
                 unittest.mock.patch.object(pack, "WINDOWS", True):
             history.reader(stop, h, every=0.01)
         self.assertEqual((len(reads), len(h.lines())), (2, 1))

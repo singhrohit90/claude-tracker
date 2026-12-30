@@ -39,7 +39,7 @@ tracker-config.json.last), Session move in Settings (GET /api/session-move reads
 through tracker_hub the latest snapshot of each machine (tracker-hub-snapshots.json: read at start, flushed on stop and
 restart), while session move is set up a thread that reads the synced folder every 5 s for the page's "Moved out" rows
 and keeps the history in session-moves.jsonl (tracker_history), where Move out and Take back are jobs of a worker
-thread (tracker_moving; POST /api/session-move-out, -stop and -back; GET /api/status carries them), the hub file
+thread (tracker_moving; POST /api/session-move-out, -stop, -back and -in; GET /api/status carries them and the Incoming list), the hub file
 tracker-hub.json (the hub flag, machines added or removed on the page, join codes, and the machine
 a token belongs to: machine_id, through tracker_hub under the lock file tracker-hub.lock) and the
 note that tracker-config.json hides rows from /all (tracker-hub-exclude.txt, own_config), and Back up now (POST
@@ -210,7 +210,7 @@ _HUB_JOIN = 5           # seconds a closing server waits for pushes still being 
 MOVES_JOIN = 2          # seconds a closing server waits for the reader of the session moves
 MOVES = tracker_history.History()   # the lines that reader keeps; start_moves replaces it
 MOVING = tracker_moving.Jobs()      # the Move out and Take back jobs; start_moves replaces it
-MOVE_BUSY = {"error": "a session is being moved: wait until its row is under Moved out, then try again"}
+MOVE_BUSY = {"error": "a session is being moved: wait until that is done, then try again"}
 MOVE_OFF = "session move is not set up here (Settings > Session move)"
 _hub_state = {"busy": 0, "closed": False}   # pushes inside HUB.receive; closed: no more are let in
 _hub_cv = threading.Condition()             # guards _hub_state
@@ -2110,7 +2110,9 @@ class Handler(BaseHTTPRequestHandler):
             except Exception as e:
                 t.log(f"web /api/status error: {type(e).__name__}")
             if start_moves():   # only on this route: never in the push, /all or the MCP tools
-                status = dict(status, moves={"computers": MOVES.computers, "jobs": MOVING.view()})
+                incoming = [{k: x[k] for k in ("id", "name", "from", "at", "here")} for x in MOVES.incoming]
+                status = dict(status, moves={"computers": MOVES.computers, "jobs": MOVING.view(),
+                                             "incoming": incoming})
             return self._send(200, json.dumps(status))
         if self.path == "/ping":
             return self._send(200, json.dumps({"app": "claude-tracker", "run": RUN}))
@@ -2145,7 +2147,8 @@ class Handler(BaseHTTPRequestHandler):
                    "/api/config": "_set_config", "/api/notify/mute": "_set_mute",
                    "/api/config/reset": "_reset_config", "/api/connections": "_set_connection",
                    "/api/session-move": "_set_move", "/api/session-move-out": "_move_out",
-                   "/api/session-move-stop": "_move_stop", "/api/session-move-back": "_move_back"}
+                   "/api/session-move-stop": "_move_stop", "/api/session-move-back": "_move_back",
+                   "/api/session-move-in": "_move_in"}
 
     def _restart(self, change=None, note=""):
         """(code, answer) of a restart request, shared by Restart server and the hub flag routes. An open diff run
@@ -2550,6 +2553,21 @@ class Handler(BaseHTTPRequestHandler):
         if r is None:
             return ids
         ok, message = MOVING.press("back", ids)
+        return 200 if ok else 409, {"ok": ok, "message": message}
+
+    def _move_in(self, raw):
+        body = self._body(raw)
+        if body is None or set(body) - {"id", "profile"}:
+            return 400, {"ok": False, "message": MOVE_BAD_BODY}
+        if not start_moves():
+            return 400, {"ok": False, "message": MOVE_OFF}
+        offer = next((x for x in MOVES.incoming if x["id"] == body.get("id")), None)   # only what the server sees
+        if not offer:
+            return 400, {"ok": False, "message": "that session is not waiting here: reload the page"}
+        profile = body.get("profile", "")
+        if profile != "" and profile not in [p["label"] for p in t.profiles()[0]]:
+            return 400, {"ok": False, "message": "no profile here has that label: reload the page"}
+        ok, message = MOVING.press_in(offer, profile)
         return 200 if ok else 409, {"ok": ok, "message": message}
 
     def _move_stop(self, raw):

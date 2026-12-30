@@ -1,8 +1,8 @@
-"""The sessions page's Move out and Take back: jobs that the page server does by itself.
+"""The sessions page's Move out, Take back and Move in: jobs that the page server does by itself.
 
 A Move out job waits until the session is closed and its transcript quiet, then calls tracker_pack.move_out, the same
-function as the command; a Take back job calls tracker_pack.cancel. One thread does them one after the other. The page
-only asks for a job and shows it.
+function as the command; a Take back job calls tracker_pack.cancel; a Move in job waits until the pack is here and
+calls tracker_pack.pull. One thread does them one after the other. The page only asks for a job and shows it.
 
 The jobs are kept in session-moving.json, so they go on after a restart or a crash. A job that was at work when the
 server ended is never done again by itself: the records in the synced folder say whether it finished.
@@ -10,6 +10,7 @@ server ended is never done again by itself: the records in the synced folder say
 import contextlib
 import json
 import math
+import os
 import threading
 import time
 
@@ -23,6 +24,12 @@ TICK = 1            # seconds between two looks at the waiting jobs
 RETRY = 5           # seconds before another try after a refusal that can pass
 MAX_FILE = 4 * 1024 ** 2
 MAX_JOBS = 200
+MAX_LINES = 200             # reasons, or things to tell, of one job
+ARRIVE_LIMIT = 24 * 3600    # how long a Move in waits for the pack
+DAMAGED_LIMIT = 900         # and how long for a pack of the right size whose content is wrong
+MAX_PAUSE = 120
+# what a Move in job has on top of the others; defaults, so that a file written without them still loads
+MORE = {"name": "", "at": "", "offer": "", "profile": "", "resume": "", "choices": [], "again": True}
 
 
 def _text(value, limit):
@@ -39,19 +46,32 @@ def _usable(v):
     if not (isinstance(v, dict) and isinstance(v.get("id"), str) and tracker_move._SESSION.fullmatch(v["id"])):
         return False
     to, pressed, problems = v.get("to"), v.get("pressed"), v.get("problems")
-    return (v.get("kind") in ("move", "back") and v.get("state") in ("wait", "work", "refused", "note")
+    return (v.get("kind") in ("move", "back", "in") and v.get("state") in ("wait", "work", "refused", "note")
             and (t.valid_machine_id(to) if v["kind"] == "move" else to == "")
+            and _text(v.get("name"), 200) and _text(v.get("at"), 40) and _text(v.get("profile"), 100)
+            and isinstance(v.get("offer"), str) and isinstance(v.get("again"), bool)
+            and isinstance(v.get("resume"), str) and len(v["resume"]) <= 5000
+            and isinstance(v.get("choices"), list) and len(v["choices"]) <= 50
+            and all(_text(c, 100) for c in v["choices"])
             and _text(v.get("to_label"), 100) and _ids(v.get("ids")) and _ids(v.get("after"))
             and type(pressed) in (int, float) and math.isfinite(pressed)
             and isinstance(v.get("checked"), bool) and isinstance(v.get("take_back"), bool)
-            and isinstance(problems, list) and len(problems) <= 50
+            and isinstance(problems, list) and len(problems) <= MAX_LINES
             and all(isinstance(p, str) and len(p) <= 5000 for p in problems))
 
 
+def _lines(texts):
+    """Reasons, or things to tell, as the file keeps them."""
+    out = ["".join(c if c.isprintable() or c == "\n" else " " for c in str(x))[:5000] for x in texts]
+    return out if len(out) <= MAX_LINES else out[:MAX_LINES - 1] + [f"and {len(out) - MAX_LINES + 1} more"]
+
+
 class Jobs:
-    """The jobs by session ID. state: wait, work (packing, or taking back), refused, note (done, with something to
-    say). Only the worker thread calls step()."""
-    KEPT = ("id", "kind", "to", "to_label", "ids", "after", "pressed", "state", "checked", "take_back", "problems")
+    """The jobs by session ID. state: wait, work (packing, taking back or unpacking), refused, note (done, with
+    something to say; a Move in always ends so). to_label: the other computer, where to or (Move in) where from.
+    Only the worker thread calls step()."""
+    KEPT = ("id", "kind", "to", "to_label", "ids", "after", "pressed", "state", "checked", "take_back", "problems",
+            *MORE)
 
     def __init__(self, history=None, clock=time.time):
         self.history, self.clock = history, clock
@@ -75,6 +95,7 @@ class Jobs:
             return
         with self.lock:
             for v in found[:MAX_JOBS]:
+                v = dict(MORE, **v) if isinstance(v, dict) else v
                 if _usable(v):
                     job = {k: v[k] for k in self.KEPT}
                     job["pressed"] = min(job["pressed"], self.clock())   # a clock set back must not lengthen the hour
@@ -97,8 +118,8 @@ class Jobs:
 
     # -------- what the page asks
 
-    def press(self, kind, ids, to="", to_label=""):
-        """(ok, message): a new job for the row whose ID is ids[0] and whose earlier IDs follow."""
+    def press(self, kind, ids, to="", to_label="", **more):
+        """(ok, message): a new job for the row whose ID is ids[0] and whose earlier IDs follow. more: see MORE."""
         sid = ids[0]
         with self.lock:
             if self.closed:
@@ -116,12 +137,17 @@ class Jobs:
                 del self._jobs[j["id"]]
             self._jobs[sid] = {"id": sid, "kind": kind, "to": to, "to_label": to_label, "ids": list(ids), "after": [],
                                "pressed": self.clock(), "state": "wait", "checked": False, "take_back": False,
-                               "problems": []}
+                               "problems": [], **MORE, **more}
             if not self._save():
                 self._jobs = before
                 return False, "cannot write " + FILE + ", nothing started"
         self.wake.set()
-        return True, "Moving out to " + to_label if kind == "move" else "Taking back"
+        return True, {"move": "Moving out to " + to_label, "back": "Taking back", "in": "Moving in"}[kind]
+
+    def press_in(self, offer, profile=""):
+        """press() for an entry of the Incoming list, into the profile with this label when one was chosen."""
+        return self.press("in", offer["ids"], to_label=offer["from"], name=offer["name"], at=offer["at"],
+                          offer=offer["offer"], profile=profile)
 
     def stop(self, sid):
         """(ok, message): Stop, or Close of a refusal."""
@@ -165,14 +191,17 @@ class Jobs:
         with self.lock:
             for j in self._jobs.values():
                 state, until = j["state"], 0
-                if state == "wait":
+                if state == "wait" and j["kind"] != "in":
                     state = "checking" if not j["checked"] else j.get("phase", "")
                     until = j.get("until", 0) if state == "quiet" else 0
                     state = state or ("checking" if j["kind"] == "back" else "quiet")
                 elif state == "work":
                     state = "lost" if j.get("lost") else "work"
-                out.append({"id": j["id"], "kind": j["kind"], "to": j["to_label"], "to_id": j["to"], "state": state,
-                            "until": until, "problems": list(j["problems"]), "take_back": j["take_back"]})
+                one = {"id": j["id"], "kind": j["kind"], "to": j["to_label"], "to_id": j["to"], "state": state,
+                       "until": until, "problems": list(j["problems"]), "take_back": j["take_back"]}
+                if j["kind"] == "in":
+                    one.update({k: j[k] for k in ("name", "at", "resume", "again")}, choices=list(j["choices"]))
+                out.append(one)
         return out
 
     # -------- the worker
@@ -200,6 +229,8 @@ class Jobs:
                     self._recover(job)
                 elif job["kind"] == "back":
                     self._take_back(job)
+                elif job["kind"] == "in":
+                    self._move_in(job)
                 else:
                     self._move(job)
             except Exception as e:
@@ -207,20 +238,21 @@ class Jobs:
                 if isinstance(e, tracker_pack.Busy) or job.get("lost"):
                     job["not_before"] = self.clock() + RETRY   # lost: look again once the records can be read
                 elif isinstance(e, tracker_pack.Refused):
-                    self._refuse(job, e.problems)
+                    self._refuse(job, e.problems, choices=e.choices)
                 else:
                     t.log(f"session moves: {job['kind']}: {e!r}")
                     self._refuse(job, [f"it failed: {type(e).__name__}: {e}"])
 
-    def _refuse(self, job, problems):
+    def _refuse(self, job, problems, choices=(), again=True):
         import tracker_pack
         stranded = False
-        with contextlib.suppress(Exception):   # put away but not offered: only cancel() brings it back
-            sources = t.profiles()[0]
-            stranded = bool(tracker_pack.put_away_copies(job["id"], sources)) \
-                and not tracker_pack.copies(job["id"], sources)
-        lines = ["".join(c if c.isprintable() or c == "\n" else " " for c in str(p))[:5000] for p in problems[:50]]
-        self._set(job, state="refused", problems=lines, take_back=stranded, lost=False)
+        if job["kind"] != "in":   # there, copies put away by an earlier move out say nothing
+            with contextlib.suppress(Exception):   # put away but not offered: only cancel() brings it back
+                sources = t.profiles()[0]
+                stranded = bool(tracker_pack.put_away_copies(job["id"], sources)) \
+                    and not tracker_pack.copies(job["id"], sources)
+        self._set(job, state="refused", problems=_lines(problems), take_back=stranded, lost=False,
+                  choices=[c for c in choices if _text(c, 100)][:50], again=again)
 
     def _set(self, job, **new):
         with self.lock:
@@ -229,15 +261,16 @@ class Jobs:
                 self._save()
 
     def _end(self, job, notes=()):
-        """A job that is done: the history is read first, so the row is under Moved out when the job goes."""
+        """A job that is done: the folder is read first, so the row is under Moved out (or out of it) and the Incoming
+        box is up to date when the job changes. A Move in stays, to show the resume command."""
         with contextlib.suppress(Exception):
             folder = tracker_history.configured()
             if folder and self.history:
-                self.history.add(tracker_move.FolderStateStore(folder).table())
+                tracker_history.read_moves(folder, self.history)
         with self.lock:
             if self._jobs.get(job["id"]) is job:
-                if notes:
-                    job.update(state="note", problems=list(notes), lost=False)
+                if notes or job["kind"] == "in":
+                    job.update(state="note", problems=_lines(notes), choices=[], lost=False)
                 else:
                     del self._jobs[job["id"]]
                 self._save()
@@ -297,18 +330,84 @@ class Jobs:
             return self._set(job, state="wait")
         self._end(job, [x for x in lines if x.startswith("The pack could not be deleted")])
 
+    def _not_yet(self, job):
+        """The pack is not here, or cannot be known to be: look again, for a day after the press."""
+        if self.clock() - job["pressed"] > ARRIVE_LIMIT:
+            return self._refuse(job, ["it did not arrive within 24 hours: look at your sync program, then try again"])
+        job["not_before"] = self.clock() + RETRY
+        if job["state"] != "wait":
+            self._set(job, state="wait")
+
+    def _move_in(self, job):
+        import tracker_pack
+        if self.clock() < job.get("not_before", 0):
+            return
+        folder = tracker_history.configured()
+        if folder and not os.path.isdir(folder):   # it may come back, as a pack may arrive
+            return self._not_yet(job)
+        s = tracker_pack.settings(moving=True)
+        store, packs = tracker_pack.stores(s)
+        h = store.holder(job["ids"])
+        r = h["record"]
+        if h["state"] == "unknown":   # still syncing
+            return self._not_yet(job)
+        if h["state"] == "split":
+            return self._refuse(job, ["SPLIT: two computers acted on this session before they had synced, so two "
+                                      "versions may exist. Nothing was changed"], again=False)
+        if h["state"] == "held" and h["machine"] == s["id"] and tracker_pack.copies(job["id"], t.profiles()[0]):
+            return self._end(job)   # session-pull did it meanwhile
+        if not (tracker_pack.may_take(h, s["id"]) and r["id"] == job["offer"]):
+            why, again = self._gone(store, job, h, s["id"])
+            return self._refuse(job, [why], again=again)
+        if packs.size(r["pack"]) != r["size"]:
+            return self._not_yet(job)
+        if not self._begin(job):
+            return
+        try:
+            lines = tracker_pack.pull(job["ids"][0], job["profile"],
+                                      planned=lambda resume: self._set(job, resume=resume))
+        except tracker_pack.NotHere:
+            return self._not_yet(job)
+        except tracker_pack.Busy:
+            job["not_before"] = self.clock() + RETRY
+            return self._set(job, state="wait")
+        except tracker_pack.Damaged as e:   # it may still be syncing: longer and longer between two looks
+            if self.clock() - job.setdefault("damaged", self.clock()) >= DAMAGED_LIMIT:
+                return self._refuse(job, e.problems)
+            job["pause"] = min(job.get("pause", RETRY / 2) * 2, MAX_PAUSE)
+            job["not_before"] = self.clock() + job["pause"]
+            return self._set(job, state="wait")
+        self._end(job, lines[1:-1])   # without "Moved in: ..." and the resume command
+
+    @staticmethod
+    def _gone(store, job, h, me):
+        """(why the offer of this job is not there to take any more, whether trying again can work)."""
+        line = next((x for x in store.table() if x["offer"] == job["offer"]), None)
+        if h["record"] and h["record"]["id"] == job["offer"] or line and line["accepted_by"] not in ("", me):
+            return "another computer has taken it", False
+        if line and line["taken_back"] and not line["accepted_by"]:
+            return "it was taken back on the computer that sent it", False
+        return "what you pressed Move in for is not waiting for this computer any more", True
+
     def _recover(self, job):
         """The server ended while this job was at work. Raises while the records cannot be read."""
         import tracker_pack
         if self.clock() < job.get("not_before", 0):
             return
         s = tracker_pack.settings()
-        h = tracker_pack.stores(s)[0].holder(job["ids"])
+        store, packs = tracker_pack.stores(s)
+        h = store.holder(job["ids"])
         here = tracker_pack.copies(job["id"], t.profiles()[0])
         if h["state"] == "unknown":   # the folder is still syncing
             job["not_before"] = self.clock() + RETRY
             return
         r = h["record"]
+        if job["kind"] == "in":
+            if not (here and h["state"] == "held" and h["machine"] == s["id"]):
+                return self._refuse(job, ["the page server stopped during the move in"])
+            left = tracker_pack._remove_pack(packs, r["pack"])   # a server that ended here may not have
+            return self._end(job, ["The page server stopped as it finished, so what it had to say about your notes is "
+                                   "lost.", *([left] if left else [])])
         if job["kind"] == "move":
             done = not here and h["state"] in ("offered", "held") and r["from"] == s["id"] and r["to"] == job["to"]
         else:
