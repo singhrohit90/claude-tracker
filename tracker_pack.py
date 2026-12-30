@@ -1112,7 +1112,7 @@ def _target_folder(m, s, folder):
     what = f"Clone {_clean(m['git']['remote'], 200)} first, or name" if m["git"] else "Name"
     how = f"clone {_clean(m['git']['remote'], 200)}" if m["git"] else "make the folder"
     if tries:
-        where = f"{how} to {_clean(tries[0], 300)}"
+        where = f"{how}{' to' if m['git'] else ''} {_clean(tries[0], 300)}"
     else:
         rel = f" as {_clean(m['rel'], 200)}" if m["rel"] else ""
         where = f"set the projects folder in Settings > Session move and {how} in it{rel}"

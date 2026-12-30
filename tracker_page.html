@@ -736,7 +736,7 @@ function holding(){return pressing()||selecting()||typing()||!!document.querySel
 function later(){stale=true}
 // The running version, as the server worked it out at its start; nothing for an answer without one.
 function showVersion(v){const e=$("#ver");e.textContent=typeof v==="string"?v:"";e.hidden=!e.textContent}
-function apply(d){keepStarted(d);data=d;showVersion(d.version);const h=$("#heading");h.textContent=h.title=typeof d.machine==="string"?d.machine:"";if(setRegion(d.timezone)){if(setupOpen)renderSetup();if(regionOpen)renderRegion()}maybeSeed(d);setAreas(d.areas);$("#wslbox").hidden=!d.wsl;$("#movedbox").hidden=!d.moves;for(const id in leaving)fresh.add(id);
+function apply(d){keepStarted(d);data=d;showVersion(d.version);const h=$("#heading");h.textContent=h.title=typeof d.machine==="string"?d.machine:"";if(setRegion(d.timezone)){if(setupOpen)renderSetup();if(regionOpen)renderRegion();drawIncoming()}maybeSeed(d);setAreas(d.areas);$("#wslbox").hidden=!d.wsl;$("#movedbox").hidden=!d.moves;for(const id in leaving)fresh.add(id);
  if(settingsOpen&&settingsSigOf()!==settingsSig)renderSettings()}   // the Settings panel follows notify, areas and the zone
 // Rows on screen, as [key, top] pairs: compared before and after a rebuild to see whether anything moved.
 function onScreen(){const out=[];let n=0;for(const r of document.querySelectorAll("#main .row[data-k],#incoming .inc[data-k],#diffwarn .dw h3,header :is(label,button),#side :is(label,button)")){
@@ -808,7 +808,7 @@ function redrawMoves(){const newest=new Map(data?rowsOf(pending||data).map(i=>[r
   if(cid!=null){const t=n.querySelector(cid?`textarea.cmtin[data-cid="${CSS.escape(cid)}"]`:".cmts>textarea");if(t)t.focus({preventScroll:true})}}}
 // The Incoming box: what another computer moved out to this one, with Move in and its jobs (kind "in", never in a row).
 // It is above the list and outside #main, which render() empties, and is built again only when it changes.
-let incSig="[]";
+let incSig="";
 function incomingList(){if(!mv)return[];const m=new Map((mv.incoming||[]).map(e=>[e.id,{...e,listed:true}]));
  for(const j of mv.jobs)if(j.kind==="in")m.set(j.id,{...(m.get(j.id)||{id:j.id,name:j.name,from:j.to,at:j.at}),job:j});
  return[...m.values()].sort((a,b)=>String(a.at).localeCompare(String(b.at))||a.id.localeCompare(b.id))}
@@ -831,7 +831,7 @@ function incomingRow(x){const j=x.job,r=el("div","inc"+(j&&j.state==="refused"?"
    else{r.append(el("span",null,"Move in to:"));for(const c of j.choices)btn(c,()=>moveIn(x.id,c))}}
   stop("Close")}
  return r}
-function drawIncoming(){const all=incomingList(),sig=JSON.stringify(all);if(sig===incSig)return;incSig=sig;
+function drawIncoming(){const all=incomingList(),sig=JSON.stringify([ZONE,all]);if(sig===incSig)return;incSig=sig;
  const box=$("#incoming"),a=document.activeElement,f=a&&box.contains(a)?a.dataset.f:null;
  box.replaceChildren();box.hidden=!all.length;if(!all.length)return;
  const s=el("section"),l=el("div","list");for(const x of all)l.append(incomingRow(x));

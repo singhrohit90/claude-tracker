@@ -467,7 +467,8 @@ python tracker.py uninstall            # remove the hook and the session command
 - **Hubs**: **⚙ Settings > Hubs** holds Hub setup and the hub list as text (**Connections**, below); the profile list as text is under
   **Advanced**.
 - **Session move** (Windows): the synced folder, the projects folder and the personal profiles of
-  [Move a session](#move-a-session-to-another-computer), with one **Save**. Moving a session is done on its row and in the **Incoming** box, or in a terminal.
+  [Move a session](#move-a-session-to-another-computer), with one **Save**. Moving a session is done
+  on its row and in the **Incoming** box, or in a terminal.
 - **Server**: **Restart server** and **Stop server** (which asks first).
 - **Advanced**: every other one, the project and profile settings as text (folded; open and in full when a
   hand-edited file has a shape the cards cannot show), and the two Resets.
@@ -2080,8 +2081,9 @@ opening a browser.
 ## Develop
 
 - Tests: from the clone, `python tests/run_parallel.py` (several files at a time, much faster) or
-  `python -m unittest discover -s tests` on Windows; on Linux or in WSL, from a clone there, `bash tests/wsl.sh`. Some tests start a local server on a free port. The result starts with
-  `OK`, usually `OK (skipped=N)`: a page test needs Node.js, and some tests run only on Windows or only on Linux.
+  `python -m unittest discover -s tests` on Windows; on Linux or in WSL, from a clone there,
+  `bash tests/wsl.sh`. Some tests start a local server on a free port. The result starts with `OK`, usually
+  `OK (skipped=N)`: a page test needs Node.js, and some tests run only on Windows or only on Linux.
 - Describe each user-visible change in CHANGELOG.md under `## Unreleased`.
 - The pages (`tracker_page.html`, and `tracker_all.html` for `/all`) are read on every request; changes to the
   Python files need a server restart.

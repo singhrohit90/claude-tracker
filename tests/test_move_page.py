@@ -206,6 +206,13 @@ return out;})();""")
         self.assertEqual(got, [[2, ["Try again", "Close"]], ["<b>w</b>", "two", "Close"],
                                [{"id": "in1", "profile": "two"}], ["Close"], [["Close"], True]])
 
+    def test_the_time_follows_the_region_that_comes_after_the_box(self):
+        got = self.run_page("""return (async () => {
+setRegion(""); await inc([offer()]); const utc = incText().includes(full(T1));
+apply(Object.assign(snap(), { timezone: "Asia/Singapore" })); return [utc, ZONE, incText().includes(full(T1))];
+})();""")
+        self.assertEqual(got, [True, "Asia/Singapore", True])
+
     def test_its_job_is_in_no_row_and_the_row_keeps_its_buttons(self):
         got = self.run_page("""return (async () => {
 showSnap(snap()); await inc([offer({ id: "here" })], [inJob("wait", { id: "here" })]); render();
