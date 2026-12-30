@@ -4,6 +4,7 @@
     python tracker.py move-out <session id> [--folder <project folder>] | --cancel <session id>
     python tracker.py session-pull [<session id>] [--profile <label>] [--folder <project folder>] [--force]
                                    | --list | --release <session id>
+    python tracker.py session-check [<session id>]      what happened, and what to do now (tracker_check.py)
 
 The rule everything here keeps: whatever fails, the session can be resumed in at most one place. move-out therefore
 puts the transcript away BEFORE it offers the pack (a crash in between leaves no copy to resume, and --cancel brings
@@ -1169,7 +1170,7 @@ def _finish(s, store, packs, h, folder="", planned=None):
     top, cwd = _folders_of(s, m, transcript, folder)
     resume = t.resume_cmd({"id": sid, "cwd": cwd, "host": "", "source_dir": source["dir"],
                            "with_profiles": bool(source["label"])})
-    if cwd:
+    if cwd and landed:   # none: arrived by a version that wrote none, and was in use since
         if planned:
             planned(resume)
         try:
@@ -1697,6 +1698,7 @@ USAGE = {
     "move-out": "usage: python tracker.py move-out <session id> [--folder <project folder>] | --cancel <session id>",
     "session-pull": "usage: python tracker.py session-pull [<session id>] [--profile <label>] "
                     "[--folder <project folder>] [--force] | --list | --release <session id>",
+    "session-check": "usage: python tracker.py session-check [<session id>]",
 }
 
 
@@ -1734,6 +1736,11 @@ def _run(cmd, args):
             return cancel(p[0]["--cancel"])
         if p and "--cancel" not in p[0] and len(p[1]) == 1:
             return move_out(p[1][0], p[0].get("--folder", ""))
+    elif cmd == "session-check":
+        p = _parse(args, (), ())
+        if p and len(p[1]) <= 1:
+            import tracker_check   # here: it imports this module
+            return tracker_check.text(tracker_check.report([_session_id(x) for x in p[1]]))
     else:
         p = _parse(args, ("--profile", "--folder", "--release"), ("--force", "--list"))
         alone = p and len(p[0]) == 1 and not p[1]

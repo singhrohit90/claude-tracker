@@ -270,6 +270,7 @@ python tracker.py hub-serve            # on a hub: list machines; add or remove 
 python tracker.py backup               # back up now, as the daily task does (Back up)
 python tracker.py move-out <id>        # pack a session for another computer (Move a session to another computer)
 python tracker.py session-pull         # move a waiting session in (Move a session to another computer)
+python tracker.py session-check        # what happened to the moved sessions, and what to do (What happened?)
 python tracker.py uninstall            # remove the hook and the session commands (Uninstall)
 ```
 
@@ -1596,10 +1597,27 @@ button works already. A session never comes in by itself.
   session stays in the box. When several profiles fit, there is one button per profile. An offer taken back or taken by
   another computer has no **Try again**. There is no way to force an older Claude Code from the page: run
   `claude update`.
-- A move in cut off by the server ending is never run a second time by itself: it shows the resume command when the
-  session had arrived, else **Try again**. **Restart server** and **Stop server** are refused while it unpacks.
+- A move in cut off by the server ending is finished by itself when only its last step was missing (see **Stopped at
+  the last step?** below). Otherwise it is never run a second time by itself: **Try again**. **Restart server** and
+  **Stop server** are refused while it unpacks.
+- A session that arrived is in this computer's list at once, with its resume command (**moved in** and the time under
+  **Last active**, in **Ended without /park or /close** unless it had been parked or closed here before).
 - The box is drawn from what the page server reads in the synced folder now: with the folder offline it is not there.
   Nothing of it is sent to a hub, to **All machines** or to Claude's tracker answers.
+
+### What happened?
+
+A moved row, opened, has **What happened?**, and so does a refused **Move out**, **Take back** or **Move in**. It says
+where the session is, what happened last, and what to do: a button, or a PowerShell command with a **Copy** button. It
+only reads. When it cannot tell (still syncing, folder away, two copies), it says that instead of guessing.
+
+The same in a terminal, also with the page server off; **⚙ Settings** > **Session move** shows the command with the
+full path of your clone, ready to copy. Without an ID it answers for every moved session, newest first:
+
+```powershell
+python "C:\path\to\claude-tracker\tracker.py" session-check
+python "C:\path\to\claude-tracker\tracker.py" session-check <session id>
+```
 
 ### Move it from a terminal
 
@@ -1631,11 +1649,15 @@ button works already. A session never comes in by itself.
 - **A split.** A synced folder cannot lock. When two computers act before it has synced, the session is reported as
   `SPLIT` and nothing is changed; keep one copy, they cannot be merged.
 - **Stopped half way?** Run `session-pull <session id>` again, or `session-pull --release <session id>` to give it up.
-  `session-pull --list` shows every moved session.
+  `session-pull --list` shows every moved session; [`session-check`](#what-happened) says what to do.
+- **Stopped at the last step?** Just before the conversation is put in place, the synced folder is told that only that
+  is left, with the conversation's size and fingerprint. The next `session-pull`, **Move in** or page server start then
+  finishes the move in from that, also when you have resumed and gone on working meanwhile. A conversation that is not
+  what was sent is left alone and named; `--release` refuses it too.
 - **Refused** as well: a newer copy here, another profile kind, an older Claude Code (`--force` moves it in anyway), a
   repo with uncommitted changes, and a session run from a git worktree.
 - **The record on the page** of the computer you left: the row is under **Moved out** (see [The page](#the-page)).
-  Opening a row that was moved shows how often and from where to where. On the other computer the row appears at the first resume.
+  Opening a row that was moved shows how often and from where to where. On the other computer the row is there once the session has arrived.
   The page reads the synced folder every 5 seconds and keeps what it saw in `session-moves.jsonl`, so the history stays
   when the folder is offline. A hub is not told yet: there the row stays where it was. Comments, cost and the parked or
   done mark stay on the old computer.
@@ -1975,6 +1997,7 @@ Check: `tracker.py hook` no longer appears in `settings.json`, and a new session
 | `tracker_history.py` | The page's history of moves and its **Moved out** rows: reads the records in the synced folder in the background |
 | `tracker_moving.py` | The page's **Move out**, **Take back** and **Move in**: the waiting jobs and the thread that runs them |
 | `tracker_move.py`, `tracker_pack.py` | [Moving a session](#move-a-session-to-another-computer): the records and packs in the synced folder; `move-out` and `session-pull` |
+| `tracker_check.py` | [What happened?](#what-happened): the answer for a moved session, on the page and in `session-check`; only reads |
 | `commands/*.md`, `docs/session-rules.md` | Templates for the session commands and their rules (`install` and `wsl-setup` fill in `{{TRACKER}}`, `{{RULES}}`, `{{RULES_READ}}`, `{{RESUME}}`) |
 | `docs/diff-provider.md` | What the **diff** button runs and reads: the contract any diff program must meet |
 | `sessions.cmd`, `install-shortcuts.ps1` | Start the server; create the sign-in and Start-menu shortcuts |

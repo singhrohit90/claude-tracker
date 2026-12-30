@@ -31,6 +31,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
 sys.path.insert(0, ROOT)
 import tracker  # noqa: E402
+import tracker_check  # noqa: E402
 
 tracker.PHONE_IMAGE = False  # backups in tests make no screenshot
 import tracker_web  # noqa: E402
@@ -1144,7 +1145,7 @@ class MoveRoute(ConfigCase):
 
     def read(self, **over):
         want = {"windows": True, "problem": "", "folder": "", "projects": "", "missing": False, "gone": [],
-                "profiles": []}
+                "profiles": [], "check": tracker_check.command("session-check")}
         self.assertEqual(self.get(S), (200, dict(want, **over)))
 
     def profile_list(self, *personal):

@@ -27,7 +27,7 @@ Commands:
   python tracker.py wsl-setup <distro> <user>   also track the Claude sessions of that WSL user (README)
   python tracker.py areas --suggest [--write]   propose project areas for the page from your past sessions
   python tracker.py asks [--test "<text>"]      sessions whose last reply asks you something; try a pattern
-  python tracker.py move-setup | move-out <session id> | session-pull [<session id>]
+  python tracker.py move-setup | move-out <session id> | session-pull [<session id>] | session-check [<session id>]
                                     carry a session to another computer through a synced folder (README "Move a
                                     session to another computer"; tracker_pack.py)
   python tracker.py status | mark park|done | intents | exclude <file>...
@@ -6608,7 +6608,7 @@ def main(argv):
             print(f"mcp: {e.name} is missing beside tracker.py; run it from the clone", file=sys.stderr)
             return 1
         return tracker_mcp.serve(args)
-    if cmd in ("move-setup", "move-out", "session-pull"):
+    if cmd in ("move-setup", "move-out", "session-pull", "session-check"):
         sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
         try:   # the single-file WSL copy has no tracker_pack.py
             import tracker_pack

@@ -137,6 +137,8 @@ button.mutebtn{all:unset;cursor:pointer;flex:none;width:18px;text-align:center;f
 .mv,.mvpick{display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px;min-width:0;font-size:13px;overflow-wrap:anywhere}
 .mv{padding:0 16px 8px 62px}.mv.bad .mvtx{color:var(--warn);font-weight:600}.mv ul{flex-basis:100%;margin:0;padding-left:18px}
 .mv li{white-space:pre-wrap}.mv button.btn,.mvpick button.btn{max-width:100%;text-align:left;overflow-wrap:anywhere}
+.what{flex-basis:100%;display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px;min-width:0;font-size:13px;overflow-wrap:anywhere}
+.what p{flex-basis:100%;margin:0}.what code{font-family:var(--mono);font-size:12px;min-width:0;overflow-wrap:anywhere}
 /* Incoming: names and labels come from another computer, so a long one breaks instead of widening the page */
 #incoming{padding:0 24px;max-width:1600px}.inc{display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px;min-width:0;padding:8px 12px;
 border-top:1px solid var(--line);font-size:13px;overflow-wrap:anywhere}.inc:first-child{border-top:0}.inc>*{min-width:0;max-width:100%}
@@ -780,6 +782,26 @@ async function postMove(path,body){try{const r=await fetch(path,{method:"POST",h
 const moveOut=(i,to)=>{moveOpen.delete(rowKey(i));return postMove("/api/session-move-out",{id:i.id,profile:i.profile,to})};
 const takeBack=i=>postMove("/api/session-move-back",{id:i.id,profile:i.profile});
 function moveBtn(text,fn,title){const b=el("button","btn",text);b.type="button";if(title)b.title=title;b.onclick=e=>{e.stopPropagation();fn()};return b}
+// "What happened?": the answers the owner has open, by session ID: null while looking, {answer} or {error}.
+const asked=new Map();
+function redrawAsked(){redrawMoves();incSig="";drawIncoming()}
+async function ask(id,profile){asked.set(id,null);redrawAsked();let got;
+ try{const r=await fetch("/api/session-move-check",{method:"POST",headers:{"Content-Type":"application/json","X-Tracker-Token":TOKEN},body:JSON.stringify(profile?{id,profile}:{id})});
+  if(r.status===403)got={error:"Server was restarted: reload this page first"};
+  else{const j=await r.json();got=j.ok&&j.answer?{answer:j.answer}:{error:j.message||"failed"}}}
+ catch(e){got={error:"Page server not reachable"}}
+ if(asked.has(id)){asked.set(id,got);redrawAsked()}}
+// Text only: nothing in an answer becomes markup or a link.
+function whatBox(id,profile){const box=el("div","what"),open=asked.has(id),got=asked.get(id);
+ const btn=(text,fn,key)=>{const b=moveBtn(text,fn);b.dataset.f=id+"|"+key;box.append(b);return b};
+ btn("What happened?",()=>ask(id,profile),"what").setAttribute("aria-expanded",String(open));
+ if(!open)return box;
+ btn("Close answer",()=>{asked.delete(id);redrawAsked()},"shut");
+ if(!got)box.append(el("p",null,"Looking…"));else if(got.error)box.append(el("p",null,got.error));
+ else{const a=got.answer;for(const[k,v]of[["Where",a.where],["What happened",a.what],["What to do",a.now]])box.append(el("p",null,k+": "+v));
+  (a.commands||[]).forEach((c,n)=>{const line=el("p");line.append(el("code",null,c)," ");
+   const b=moveBtn(n?"Copy second command":"Copy command",()=>copy(c));b.dataset.f=id+"|copy"+n;line.append(b);box.append(line)})}
+ return box}
 // The line under a row that has a job: what it is waiting for, or every reason why it was refused.
 function moveLine(i){const j=jobFor(i);if(!j)return null;const done=j.state==="refused"||j.state==="note",back=j.kind==="back",
   box=el("div","mv"+(j.state==="refused"?" bad":""));
@@ -790,6 +812,7 @@ function moveLine(i){const j=jobFor(i);if(!j)return null;const done=j.state==="r
    box.append(j.take_back&&!back?moveBtn("Take back",()=>takeBack(i),"Bring the session back into this computer's list"):
     moveBtn("Try again",()=>back?takeBack(i):moveOut(i,j.to_id)))}
  if(j.state!=="work"&&j.state!=="lost")box.append(moveBtn(done?"Close":"Stop",()=>postMove("/api/session-move-stop",{id:j.id})));
+ if(j.state==="refused")box.append(whatBox(j.id,i.profile));
  return box}
 // In the details: Move out with the computers to choose from, or Take back.
 function moveActions(i,a,det){if(canMove(i)){const k=rowKey(i),on=moveOpen.has(k);
@@ -798,7 +821,8 @@ function moveActions(i,a,det){if(canMove(i)){const k=rowKey(i),on=moveOpen.has(k
   if(on){const c=el("div","mvpick");if(!mv.computers.length)c.append(el("span",null,"No other computer yet: update the tracker there and open its page once"));
    else{c.append(el("span",null,"Move out to:"));for(const x of mv.computers)c.append(moveBtn(x.label,()=>moveOut(i,x.id)))}det.append(c)}}
  else if(mv&&i.state==="moved"&&i.moved&&!i.moved.accepted&&env(i)!=="wsl"&&!jobFor(i))a.append(moveBtn("Take back",()=>takeBack(i),"No other computer has accepted it yet: bring it back here"))}
-function moveSig(i){return JSON.stringify([!!mv,jobFor(i),moveOpen.has(rowKey(i))&&mv&&mv.computers])}
+function moveSig(i){const j=jobFor(i),ids=[i.id,j&&j.id];
+ return JSON.stringify([!!mv,j,moveOpen.has(rowKey(i))&&mv&&mv.computers,ids.map(x=>asked.has(x)&&[asked.get(x)])])}
 // Only the rows whose move part changed are built again, in place, so it shows also while the list is held.
 function redrawMoves(){const newest=new Map(data?rowsOf(pending||data).map(i=>[rowKey(i),i]):[]);
  for(const old of document.querySelectorAll("#main .row[data-k]")){if(!old.item||old.mvSig===moveSig(old.item))continue;
@@ -829,9 +853,9 @@ function incomingRow(x){const j=x.job,r=el("div","inc"+(j&&j.state==="refused"?"
  else{say("Not moved in:");list(j.problems);
   if(x.listed&&j.again){if(!j.choices.length)btn("Try again",()=>moveIn(x.id));
    else{r.append(el("span",null,"Move in to:"));for(const c of j.choices)btn(c,()=>moveIn(x.id,c))}}
-  stop("Close")}
+  stop("Close");r.append(whatBox(x.id))}
  return r}
-function drawIncoming(){const all=incomingList(),sig=JSON.stringify([ZONE,all]);if(sig===incSig)return;incSig=sig;
+function drawIncoming(){const all=incomingList(),sig=JSON.stringify([ZONE,all,[...asked]]);if(sig===incSig)return;incSig=sig;
  const box=$("#incoming"),a=document.activeElement,f=a&&box.contains(a)?a.dataset.f:null;
  box.replaceChildren();box.hidden=!all.length;if(!all.length)return;
  const s=el("section"),l=el("div","list");for(const x of all)l.append(incomingRow(x));
@@ -882,7 +906,8 @@ function row(i){const r=el("div","row "+(i.state||"legacy")+(open.has(rowKey(i))
    d.append(n,copyLink(x.url),el("span",null," "+ago(x.at)));v.append(d)}box.append(v)}
  if(i.moves&&i.moves.length){const v=el("div","v"),n=i.move_count;box.append(el("div","k","Moved"));
   if(n)v.append(el("div",null,n===1?"once":n+" times"));
-  for(const m of i.moves)v.append(el("div",null,m.from+" → "+(m.to||"another computer")+(m.at?", "+full(m.at):"")+(m.back?" (taken back)":m.accepted?"":" (waiting)")));box.append(v)}
+  for(const m of i.moves)v.append(el("div",null,m.from+" → "+(m.to||"another computer")+(m.at?", "+full(m.at):"")+(m.back?" (taken back)":m.accepted?"":" (waiting)")));
+  const j=jobFor(i);if(!(j&&j.state==="refused"))v.append(whatBox(i.id,i.profile));box.append(v)}
  det.append(box);
  const a=el("div","actions");
  if(i.state!=="running"&&i.state!=="moved"&&!(i.no_conversation&&!i.resume)){const b=el("button","btn primary","Copy resume command");b.onclick=()=>copy(i.resume);a.append(b)}
@@ -1685,7 +1710,10 @@ function moveSection(p,reg){const m=moveState,d=cfgDrafts.get(MOVE)||{},busy=cfg
   p.append(f,sl("A profile that is not ticked counts as work."))}
  for(const x of m.gone)p.append(sl("No profile here is labelled “"+x+"” any more. Save "+
   (m.profiles.length?"replaces the list with the ticked profiles.":"removes it."),true));
- p.append(sb(cbtn("Save",saveMove,busy)));say(p,cfgMsg,MOVE)}
+ p.append(sb(cbtn("Save",saveMove,busy)));say(p,cfgMsg,MOVE)
+ if(typeof m.check==="string"&&m.check){const code=el("code",null,m.check);
+  p.append(sl("Forgot where a moved session is, or what to do next? This command says it, also with the page server off:"),
+   code,sb(cbtn("Copy check command",()=>copy(m.check))))}}
 // Server: restart and stop (issue #25); Stop asks first.
 function serverSection(p){p.append(el("h3","sg","Server"),sl("The local page server behind this page."));
  for(const[label,fn,tip]of SERVER_ITEMS){const b=cbtn(label,fn);b.title=tip;p.append(sb(b),sl(tip+"."))}}
