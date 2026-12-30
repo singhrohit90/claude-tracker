@@ -1560,6 +1560,7 @@ async function saveMove(){const m=moveState,d=cfgDrafts.get(MOVE)||{},body={};if
  const now=(d.personal||ticked(m)).filter(x=>m.profiles.some(y=>y.label===x));
  if(m.gone.length||JSON.stringify([...now].sort())!==JSON.stringify(ticked(m).sort()))body.personal=now;
  if(!Object.keys(body).length){cfgDrafts.delete(MOVE);cfgMsg.set(MOVE,["Nothing changed.",false]);return renderSettings()}
+ if(tooLong(body)){cfgMsg.set(MOVE,["Too long to save from this screen. Nothing saved.",true]);return renderSettings()}
  const a=await cfgPost("/api/session-move",body,MOVE);
  if(a&&a.status===200&&a.j.ok===true)await loadMove()}
 function moveSection(p,reg){const m=moveState,d=cfgDrafts.get(MOVE)||{},busy=cfgBusy;

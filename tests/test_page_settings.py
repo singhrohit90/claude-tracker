@@ -2014,12 +2014,16 @@ await openMove();
 reply = answer(400, { ok: false, message: "X:\\no is not an existing folder with a full path" });
 type(F(), "X:\\no"); type(P(), "");
 await save();
-return { body: sent()[0], values: [F().value, P().value], msgs: msgs(), unsaved: unsaved() };
+const out = { body: sent()[0], values: [F().value, P().value], msgs: msgs(), unsaved: unsaved() };
+type(F(), "x".repeat(20000)); await save();
+out.long = [sent().length, sec().includes("Too long to save from this screen. Nothing saved.")];
+return out;
 """)
         self.assertEqual(r["body"], {"folder": "X:\\no", "projects": ""})
         self.assertEqual(r["values"], ["X:\\no", ""])
         self.assertIn(["X:\\no is not an existing folder with a full path", True], r["msgs"])
         self.assertTrue(r["unsaved"])
+        self.assertEqual(r["long"], [1, True])
 
     def test_the_states(self):
         r = run_page(MOVE_JS + r"""

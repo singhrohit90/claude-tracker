@@ -1188,6 +1188,24 @@ class MoveRoute(ConfigCase):
             self.assertEqual(self.post(S, body), (400, {"ok": False, "message": text}), body)
             self.assertEqual(read_bytes(self.mfile), m0, body)
 
+    def test_a_machine_file_that_cannot_be_used_or_written(self):
+        self.two()
+        m0 = read_bytes(self.mfile)
+        body = {"folder": self.synced}
+        with unittest.mock.patch.object(tracker, "_write_machine", return_value="disk full"):
+            self.assertEqual(self.post(S, body),
+                             (400, {"ok": False, "message": f"cannot write {self.mfile}: disk full"}))
+        with unittest.mock.patch.object(tracker, "ensure_machine", return_value=None):
+            self.assertEqual(self.post(S, body),
+                             (400, {"ok": False, "message": f"cannot read or create {self.mfile}"}))
+        self.assertEqual(read_bytes(self.mfile), m0)
+        write_bytes(self.mfile, b"{")
+        status, answer = self.get(S)
+        self.assertEqual(status, 200, answer)
+        self.assertTrue(answer["problem"])
+        self.assertEqual(self.post(S, body)[0], 400)
+        self.assertEqual(read_bytes(self.mfile), b"{")
+
     def test_bad_bodies_write_nothing(self):
         self.two()
         m0 = read_bytes(self.mfile)

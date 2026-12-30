@@ -36,8 +36,7 @@ Reset to default writes tracker-config.default.json and keeps the Connections; P
 "profiles" into tracker-machine.json, never showing or changing a hub token; each change keeps the file before it as
 tracker-config.json.last), Session move in Settings (GET /api/session-move reads the three stored settings, POST
 /api/session-move saves them as `tracker.py move-setup` does; refused from the network also in hub mode), in hub mode
-through
-tracker_hub the latest snapshot of each machine (tracker-hub-snapshots.json: read at start, flushed on stop and
+through tracker_hub the latest snapshot of each machine (tracker-hub-snapshots.json: read at start, flushed on stop and
 restart), the hub file tracker-hub.json (the hub flag, machines added or removed on the page, join codes, and the machine
 a token belongs to: machine_id, through tracker_hub under the lock file tracker-hub.lock) and the
 note that tracker-config.json hides rows from /all (tracker-hub-exclude.txt, own_config), and Back up now (POST

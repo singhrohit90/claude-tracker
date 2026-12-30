@@ -2,7 +2,8 @@
 
 ## Unreleased
 
-- The session move settings (synced folder, projects folder, personal profiles) can be set in **⚙ Settings** > **Session move**.
+- New, Windows: the session move settings (synced folder, projects folder, personal profiles) can be read and saved
+  in **⚙ Settings** > **Session move**.
 
 ## v3.2.0 (2026-12-29)
 

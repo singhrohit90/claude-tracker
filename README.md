@@ -465,6 +465,8 @@ python tracker.py uninstall            # remove the hook and the session command
   `tracker-machine.json`.
 - **Hubs**: **⚙ Settings > Hubs** holds Hub setup and the hub list as text (**Connections**, below); the profile list as text is under
   **Advanced**.
+- **Session move** (Windows): the synced folder, the projects folder and the personal profiles of
+  [Move a session](#move-a-session-to-another-computer), with one **Save**. Moving a session stays a terminal command.
 - **Server**: **Restart server** and **Stop server** (which asks first).
 - **Advanced**: every other one, the project and profile settings as text (folded; open and in full when a
   hand-edited file has a shape the cards cannot show), and the two Resets.
