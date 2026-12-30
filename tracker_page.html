@@ -780,9 +780,10 @@ function moveLine(i){const j=jobFor(i);if(!j)return null;const done=j.state==="r
  const t=el("span","mvtx",!done?moveText(j):j.state==="note"?(back?"Taken back, but:":"Moved out to "+j.to+", but:"):back?"Not taken back:":"Not moved out to "+j.to+":");
  t.job=done?null:j;box.append(t);
  if(done){const u=el("ul");for(const p of j.problems)u.append(el("li",null,p));box.append(u);
-  if(j.state==="refused"){box.append(moveBtn("Try again",()=>back?takeBack(i):moveOut(i,j.to_id)));
-   if(j.take_back&&!back)box.append(moveBtn("Take back",()=>takeBack(i),"Bring the session back into this computer's list"))}}
- if(j.state!=="work")box.append(moveBtn(done||j.state==="lost"?"Close":"Stop",()=>postMove("/api/session-move-stop",{id:j.id})));
+  if(j.state==="refused")   // put away but not offered: only Take back can work then
+   box.append(j.take_back&&!back?moveBtn("Take back",()=>takeBack(i),"Bring the session back into this computer's list"):
+    moveBtn("Try again",()=>back?takeBack(i):moveOut(i,j.to_id)))}
+ if(j.state!=="work"&&j.state!=="lost")box.append(moveBtn(done?"Close":"Stop",()=>postMove("/api/session-move-stop",{id:j.id})));
  return box}
 // In the details: Move out with the computers to choose from, or Take back.
 function moveActions(i,a,det){if(canMove(i)){const k=rowKey(i),on=moveOpen.has(k);
@@ -801,8 +802,8 @@ function redrawMoves(){const newest=new Map(data?rowsOf(pending||data).map(i=>[r
   if(cid!=null){const t=n.querySelector(cid?`textarea.cmtin[data-cid="${CSS.escape(cid)}"]`:".cmts>textarea");if(t)t.focus({preventScroll:true})}}}
 async function takeMoves(m){m=m&&Array.isArray(m.jobs)?m:null;const sig=JSON.stringify(m);if(sig===mvSig)return;
  const was=mv?mv.jobs:[];mv=m;mvSig=sig;
- // a job that is gone has moved the session or taken it back: read the rows before building its row again
- if(was.some(j=>j.state!=="refused"&&j.state!=="note"&&!(m&&m.jobs.some(n=>n.id===j.id))))await load(true);
+ // a job that is gone, or has only a note left, has moved the session or taken it back: read the rows first
+ if(was.some(j=>j.state!=="refused"&&j.state!=="note"&&!(m&&m.jobs.some(n=>n.id===j.id&&n.state!=="note"))))await load(true);
  const before=onScreen(),wasOver=over();redrawMoves();if(onScreen()!==before){movedAt=Date.now();if(wasOver)needMove=true}}
 setInterval(()=>{for(const t of document.querySelectorAll("#main .mvtx"))if(t.job&&t.job.state==="quiet")t.textContent=moveText(t.job)},1000);
 function row(i){const r=el("div","row "+(i.state||"legacy")+(open.has(rowKey(i))?" open":"")+(isPinned(i)?" pinned":"")+(isHidden(i)?" hid":""));r.dataset.k=key(i);r.rk=rowKey(i);r.dataset.state=i.state||"legacy";r.item=i;r.mvSig=moveSig(i);

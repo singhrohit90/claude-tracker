@@ -137,8 +137,17 @@ return [line.includes("type /exit"), sent("/api/session-move-stop"), sent("/api/
         got = self.run_page("""return (async () => {
 showSnap(snap()); await show(movesOf([jobOf("work")])); const before = posts("/api/sessions").length;
 route("/api/sessions", () => Promise.resolve(answer(200, snap())));
-await takeMoves(movesOf([])); return posts("/api/sessions").length - before;})();""")
-        self.assertEqual(got, 1)
+await takeMoves(movesOf([])); const gone = posts("/api/sessions").length - before;
+await takeMoves(movesOf([jobOf("work")])); await takeMoves(movesOf([jobOf("note", { problems: ["p"] })]));
+return [gone, posts("/api/sessions").length - before - gone];})();""")
+        self.assertEqual(got, [1, 1])
+
+    def test_no_try_again_when_only_take_back_can_work_and_no_close_while_lost(self):
+        got = self.run_page("""return (async () => {
+showSnap(snap()); await show(movesOf([jobOf("refused", { problems: ["x"], take_back: true })]));
+const a = buttonsOf("here").filter(x => ["Try again", "Take back", "Close"].includes(x));
+await show(movesOf([jobOf("lost")])); return [a, buttonsOf("here").filter(x => ["Stop", "Close"].includes(x))];})();""")
+        self.assertEqual(got, [["Take back", "Close"], []])
 
 
 if __name__ == "__main__":

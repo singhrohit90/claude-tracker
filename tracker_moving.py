@@ -129,7 +129,7 @@ class Jobs:
             job = self._jobs.get(sid)
             if not job:
                 return False, "nothing is waiting for this session"
-            if job["state"] == "work" and not job.get("lost"):
+            if job["state"] == "work":   # also one cut off by a restart: its Take back must not be forgotten
                 return False, "it is being moved now: too late to stop"
             del self._jobs[sid]
             self._save()

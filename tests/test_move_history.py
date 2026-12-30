@@ -400,11 +400,13 @@ class Moved(mp.Laptops):
                 unittest.mock.patch.object(pack, "WINDOWS", True):
             self.assertFalse(web.start_moves())
             self.assertNotIn("moves", web._pusher)
+            self.assertNotIn("moving", web._pusher)
 
     def test_the_thread_starts_only_when_set_up_and_stops(self):
         stop = threading.Event()
         with unittest.mock.patch.object(web, "_pusher", {"thread": None, "stop": stop}), \
                 unittest.mock.patch.object(web, "MOVES", history.History()), \
+                unittest.mock.patch.object(web, "MOVING", web.MOVING), \
                 unittest.mock.patch.object(pack, "WINDOWS", True):
             bf.write_machine(self.home("A"), IDS["A"], session_move={})
             self.assertFalse(web.start_moves())
@@ -415,8 +417,11 @@ class Moved(mp.Laptops):
             self.assertTrue(web.start_moves())
             self.assertIs(web._pusher["moves"], thread)
             stop.set()
+            web.MOVING.wake.set()
+            web._pusher["moving"].join(5)
             thread.join(5)
             self.assertFalse(thread.is_alive())
+            self.assertFalse(web._pusher["moving"].is_alive())
             self.assertFalse(web.start_moves())
         with unittest.mock.patch.object(pack, "WINDOWS", False):
             self.assertFalse(web.start_moves())

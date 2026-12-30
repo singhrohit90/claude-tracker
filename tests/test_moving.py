@@ -307,6 +307,7 @@ class Restarts(Base):
             self.jobs.step()
         self.jobs = self.new_jobs()
         self.assertEqual(self.state_of(), "lost")
+        self.assertFalse(self.jobs.stop(SID)[0])   # what it left must not be forgotten
         self.assertTrue(self.jobs.hold())   # nothing is being packed: a restart is allowed
         self.jobs.release()
 
@@ -533,6 +534,19 @@ class Routes(Base):
                 self.assertEqual((code, answer["error"]), (409, web.MOVE_BUSY["error"]), path)
             self.assertEqual(self.call("/api/session-move-stop", {"id": SID})[0], 409)
             done.set()
+
+    def test_from_the_press_to_the_moved_row(self):
+        self.say("one")   # closed and quiet
+        [item] = [i for i in self.call("/api/sessions?wsl=0")[1]["groups"]["notparked"] if i["id"] == SID]
+        self.assertTrue(item["resume"])   # read before the move, as by an open page
+        self.assertEqual(self.move()[0], 200)
+        for _ in range(300):
+            if not self.call("/api/status?wsl=0")[1]["moves"]["jobs"]:
+                break
+            time.sleep(0.2)
+        [item] = self.call("/api/sessions?wsl=0")[1]["groups"]["moved"]
+        self.assertEqual((item["id"], item["resume"], item["moved"]["to"], item["moved"]["accepted"]),
+                         (SID, "", "laptop B", False))
 
     def test_the_job_is_in_nothing_that_is_sent(self):
         self.move()
