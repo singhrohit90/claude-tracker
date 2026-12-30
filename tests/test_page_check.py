@@ -114,6 +114,7 @@ function snapOf(extra) { const d = Object.assign({ generated: T1, run: "__RUN__"
 function showSnap(d) { apply(d); render(); }
 function dump(e) { if (typeof e === "string") return e;
   const o = { tag: e.tagName, cls: e.className, title: e.title };
+  if (e.className === "dot") o.title = "";   // new: the dot says what its colour means
   if (e.html != null) o.html = e.html;
   if (Object.keys(e.dataset).length) o.dataset = Object.assign({}, e.dataset);
   if (Object.keys(e.attrs).length) o.attrs = Object.assign({}, e.attrs);
@@ -856,6 +857,7 @@ class NoHubGolden(unittest.TestCase):
         self.assertEqual(removed, session_rows(new["#main"]), "the row mute control is not on every session row exactly once")
         # the machine's name in the top row, and "Waiting for me" dimmed at 0 as every option is
         self.assertEqual(new.pop("#heading")["kids"], ["office laptop"] if v2 else [])
+        self.assertEqual([c["cls"] for c in new.pop("#aborts")["kids"]], ["chip zero"])   # the Aborted view
         chip = new["#waits"]["kids"][0]
         self.assertEqual(chip["cls"], "chip zero")
         chip["cls"] = "chip"
