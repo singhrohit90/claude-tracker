@@ -15,7 +15,8 @@
 - New, Windows: **What happened?** on a moved row or a refused move, and `python tracker.py session-check`, say where
   the session is, what happened last and what to do, with the command to copy.
 - Fix: a move in that was stopped after the conversation was put in place is finished by the next `session-pull`,
-  **Move in** or page server start, also when you have resumed the session meanwhile (before: "NEWER version").
+  **Move in** (or the page server, for one started on the page), also when you have resumed the session meanwhile
+  (before: "NEWER version").
 
 ## v3.2.0 (2026-12-29)
 

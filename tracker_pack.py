@@ -1089,7 +1089,7 @@ def _list_here(claude, transcript, cwd, record, since):
     for e in t.read_jsonl(file)[0]:
         if isinstance(e, dict) and e.get("session_id") == sid and e.get("event") == "start":
             at = t.parse_time(e.get("at"))
-            if e.get("offer") == record["id"] or since and at and at >= since:
+            if e.get("offer") == record["id"] or e.get("source") != "moved" and since and at and at >= since:
                 return
     if any(i == sid for i, _ in running(t.profiles()[0])):
         return

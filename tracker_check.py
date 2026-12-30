@@ -134,6 +134,7 @@ def _about(here, h, records, ids, label):
     cancel = ("move-out", "--cancel", sid)
     pull = ("session-pull", sid)
     back = [r for r in records if r["event"] == "cancel" and r["offer"] in offers
+            and r["machine"] == offers[r["offer"]]["from"]
             and (not head or offers[r["offer"]]["generation"] > head["generation"])]
     back = max(back, key=lambda r: offers[r["offer"]]["generation"], default=None)
 
@@ -198,7 +199,8 @@ def _about(here, h, records, ids, label):
                           "which is right.", [pull], record=arrival)
         if back and offers[back["offer"]]["from"] == me and here.put_away(ids):
             return answer("Taken back, but not put back",
-                          f"{what} You moved it out again and took it back{_at(back)}, and its files were not put back.",
+                          f"{what} You moved it out again and took it back{_at(back)}, and its files were not put "
+                          "back.",
                           "Run this in PowerShell to put them back:", [cancel], record=back)
         away = here.put_away(ids)
         return answer("Arrived on this computer, but its conversation is not here now", what,

@@ -12,14 +12,14 @@ The classes below use a folder that a sync program copies between computers. Lay
     <root>/<key>/packs/<32 hex>.zip
     <root>/machines/<machine id>.json          a computer that can receive: its id and name (the page's Move out)
 
-<key> is the session's oldest ID. A "landed" record (landed-<32 hex>.json) says that a move in has put every other file in place and is about to put the
-conversation there: its size and SHA-256. It never changes who holds a session, so it is read on its own (landing):
-a missing, damaged or unknown one is nothing, and the versions that do not know the name skip it.
-
-Order comes from each offer naming the offer before it, never from clocks. A
+<key> is the session's oldest ID. Order comes from each offer naming the offer before it, never from clocks. A
 synced folder cannot lock: two computers that act before it has synced are reported as "split", not prevented.
 Everything read back is untrusted: it is checked, and a record that cannot be read makes the session "unknown",
 because it may still be syncing.
+
+A "landed" record (landed-<32 hex>.json) says that a move in has put every other file in place and is about to put the
+conversation there: its size and SHA-256. It never changes who holds a session, so it is read on its own (landing):
+a missing, damaged or unknown one is nothing, and the versions that do not know the name skip it.
 """
 import contextlib
 import datetime

@@ -1651,13 +1651,15 @@ python "C:\path\to\claude-tracker\tracker.py" session-check <session id>
 - **Stopped half way?** Run `session-pull <session id>` again, or `session-pull --release <session id>` to give it up.
   `session-pull --list` shows every moved session; [`session-check`](#what-happened) says what to do.
 - **Stopped at the last step?** Just before the conversation is put in place, the synced folder is told that only that
-  is left, with the conversation's size and fingerprint. The next `session-pull`, **Move in** or page server start then
-  finishes the move in from that, also when you have resumed and gone on working meanwhile. A conversation that is not
-  what was sent is left alone and named; `--release` refuses it too.
+  is left, with the conversation's size and fingerprint. The next `session-pull` or **Move in** then
+  finishes the move in from that (one started on the page: the page server does it when it starts), also when you have
+  resumed and gone on working meanwhile. A conversation that is not what was sent is left alone and named; `--release`
+  refuses it too.
 - **Refused** as well: a newer copy here, another profile kind, an older Claude Code (`--force` moves it in anyway), a
   repo with uncommitted changes, and a session run from a git worktree.
 - **The record on the page** of the computer you left: the row is under **Moved out** (see [The page](#the-page)).
-  Opening a row that was moved shows how often and from where to where. On the other computer the row is there once the session has arrived.
+  Opening a row that was moved shows how often and from where to where. On the other computer the row is there once the
+  session has arrived.
   The page reads the synced folder every 5 seconds and keeps what it saw in `session-moves.jsonl`, so the history stays
   when the folder is offline. A hub is not told yet: there the row stays where it was. Comments, cost and the parked or
   done mark stay on the old computer.
