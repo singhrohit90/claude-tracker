@@ -624,7 +624,7 @@ function movedText(i){const m=i.moved||{},to=m.to||"another computer";
  return m.accepted?"Moved to "+to+(m.at?", "+when(m.at):""):"Moved out, waiting for "+to}
 function status(i){if(i.kind==="legacy")return"old Notion row";switch(i.state){case"moved":return movedText(i);case"running":return"running, "+when(i.start);
  case"parked":return"parked "+when(i.marked);case"done":return"done "+when(i.marked);
- case"exited":return"exited "+when(i.end);default:return"no exit (crash/reboot)"}}
+ case"exited":return(i.end_reason==="moved_in"?"moved in ":"exited ")+when(i.end);default:return"no exit (crash/reboot)"}}
 function key(i){return i.kind+":"+(i.id||i.name)}
 // One row on screen: a session can be listed twice (its copies in WSL and a Windows profile), and each copy opens on
 // its own. open and openCmt hold these; what is kept per session (pins, hidden, comments) stays on key(i).

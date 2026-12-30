@@ -407,7 +407,9 @@ class Kills(Base):
     def test_after_the_transcript_landed(self):
         self.killed(move.FolderStateStore, "arrived")
         self.assertEqual((self.state()[0], self.state()[2], self.resumable()), ("offered", IDS["B"], ["B"]))
-        self.refused_then_in()
+        self.jobs.step()   # nothing is pressed: the records say that only the last step is missing
+        self.assertIn("is finished now", self.done()["problems"][0])
+        self.assertEqual((self.resumable(), self.state()[:2], self.packs()), (["B"], ("held", IDS["B"]), []))
 
     def test_after_arrived_before_the_pack_was_deleted(self):
         self.killed(pack, "_remove_pack")

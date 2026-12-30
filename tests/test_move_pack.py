@@ -776,6 +776,7 @@ class PullFails(Laptops):
         self.assertEqual((self.resumable(), store.holder([SID])["claimed_by"]), (["B"], IDS["B"]))
         self.say("more")
         self.refused("you went on with this session here", pack.release, SID)
+        store.unland(store.holder([SID])["record"], IDS["B"])   # cut off by a version that wrote no landed record
         with unittest.mock.patch.object(tracker_move.FolderPackStore, "fetch", side_effect=PermissionError("locked")):
             self.refused("not known whether this copy is newer", pack.release, SID)
         self.assertEqual((self.resumable(), store.holder([SID])["claimed_by"], len(self.packs())), (["B"], IDS["B"], 1))
