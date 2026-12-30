@@ -6,6 +6,9 @@
   in **⚙ Settings** > **Session move**.
 - New, Windows: a session moved to another computer is listed under **Moved out** (tick **moved out** for the accepted
   ones) with where it went, and an opened row shows its moves. The history is kept in `session-moves.jsonl`.
+- New, Windows: **Move out** on a row moves the session to the computer you choose: the page server waits for `/exit`
+  and two quiet minutes, then packs it, or lists every reason why not. **Take back** undoes a move nobody has accepted.
+  Update the tracker on the receiving computer and open its page once, so that it can be chosen.
 
 ## v3.2.0 (2026-12-29)
 
