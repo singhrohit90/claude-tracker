@@ -116,7 +116,7 @@ button.diff,button.stopdiff{padding:1px 7px;font-size:11px;flex:none}button.diff
 .cp{all:unset;cursor:pointer;display:inline-grid;place-items:center;width:18px;height:18px;margin-left:4px;vertical-align:-4px;
 border-radius:4px;color:var(--muted)}.cp:hover{color:var(--accent);background:var(--hover)}.cp:focus-visible{outline:2px solid var(--accent)}
 .cp svg{width:13px;height:13px;display:block}
-.when{font-size:12px;color:var(--muted);white-space:pre-line;line-height:1.35}.line.colhead{cursor:default;padding-top:6px;padding-bottom:6px}.colhead>span{font-size:11px;font-weight:600;color:var(--muted);text-transform:uppercase;letter-spacing:.04em;white-space:nowrap;font-style:normal}.colhead>.when{cursor:pointer}.colhead>.when:hover{color:var(--accent)}button.rcp{all:unset;cursor:pointer;flex:none;width:16px;height:16px;color:var(--muted);border-radius:4px;display:inline-flex}button.rcp:hover{color:var(--accent)}.norc{flex:none;width:16px;height:16px;color:var(--muted);font-size:12px;line-height:16px;text-align:center;cursor:help}button.rcp svg{width:14px;height:14px;margin:1px}button.hidebtn{all:unset;cursor:pointer;flex:none;font-size:12px;line-height:1;opacity:0;border-radius:4px;padding:0 2px}.line:hover button.hidebtn,button.hidebtn:focus-visible{opacity:.7}.row.hid .line{opacity:.55}.pend{font-size:12px;color:var(--muted);text-align:right}
+.when{font-size:12px;color:var(--muted);white-space:pre-line;overflow-wrap:anywhere;line-height:1.35}.line.colhead{cursor:default;padding-top:6px;padding-bottom:6px}.colhead>span{font-size:11px;font-weight:600;color:var(--muted);text-transform:uppercase;letter-spacing:.04em;white-space:nowrap;font-style:normal}.colhead>.when{cursor:pointer}.colhead>.when:hover{color:var(--accent)}button.rcp{all:unset;cursor:pointer;flex:none;width:16px;height:16px;color:var(--muted);border-radius:4px;display:inline-flex}button.rcp:hover{color:var(--accent)}.norc{flex:none;width:16px;height:16px;color:var(--muted);font-size:12px;line-height:16px;text-align:center;cursor:help}button.rcp svg{width:14px;height:14px;margin:1px}button.hidebtn{all:unset;cursor:pointer;flex:none;font-size:12px;line-height:1;opacity:0;border-radius:4px;padding:0 2px}.line:hover button.hidebtn,button.hidebtn:focus-visible{opacity:.7}.row.hid .line{opacity:.55}.pend{font-size:12px;color:var(--muted);text-align:right}
 /* The row 🔕 (plan 05.1-02): a fixed 18px inside the name cell after the 🙈; shown on hover or focus, always when muted. */
 button.mutebtn{all:unset;cursor:pointer;flex:none;width:18px;text-align:center;font-size:12px;line-height:1;opacity:0;border-radius:4px}
 .line:hover button.mutebtn,button.mutebtn:focus-visible{opacity:.7}button.mutebtn.on,.line:hover button.mutebtn.on{opacity:1}button.mutebtn:disabled{cursor:default}
@@ -215,6 +215,7 @@ border-right:0;border-bottom:1px solid var(--line);flex-flow:row wrap;gap:8px 24
   <input type="search" id="q" placeholder="Filter by name, folder, comment or ID  ( / )" title="Press / or Ctrl+E to jump here, Esc to clear">
   </div><div>
   <label class="small" title="Sessions closed with /close or dismissed"><input type="checkbox" id="done"> done</label>
+  <label class="small" id="movedbox" hidden title="Sessions moved to another computer. A move nobody has accepted yet shows without the tick."><input type="checkbox" id="moved"> moved out</label>
   <label class="small" title="Automated runs (claude -p), and session IDs left behind by /clear"><input type="checkbox" id="headless"> headless</label>
   <label class="small" id="wslbox" hidden title="Show Claude sessions running in WSL. Reading them starts WSL if it has stopped, and keeps it running while this page is open."><input type="checkbox" id="wsl"> WSL</label>
   <button class="btn" id="settings" aria-expanded="false" aria-controls="settingsp" title="Settings: display, notifications, projects, profiles, Hub setup, and Restart or Stop the local page server">⚙ Settings</button>
@@ -260,10 +261,10 @@ function reloadFor(run){if(!run||run===RUN)return false;const b=$("#banner");sta
  try{sessionStorage.setItem("reloadedFor",run)}catch(e){}savePageState();
  location.reload();return true}
 function savePageState(){try{sessionStorage.setItem("pageState",JSON.stringify({q:$("#q").value,
-  done:$("#done").checked,headless:$("#headless").checked,only:[...only],onlyArea:[...onlyArea],onlyEnv:[...onlyEnv],
+  done:$("#done").checked,moved:$("#moved").checked,headless:$("#headless").checked,only:[...only],onlyArea:[...onlyArea],onlyEnv:[...onlyEnv],
   onlyMachine:[...onlyMachine],onlyProfile:[...onlyProfile],open:[...open],waiting:onlyWaiting,pinned:onlyPinned,openCmt:[...openCmt],drafts,edits,y:scrollY,ask:$("#askpanel").hidden?null:$("#asktext").value,setup:setupOpen&&setSec==="hubs"}))}catch(e){}}
 function restoreState(){let s=null;try{s=JSON.parse(sessionStorage.getItem("pageState")||"null");
- sessionStorage.removeItem("pageState")}catch(e){}if(!s)return;$("#q").value=s.q||"";$("#done").checked=!!s.done;
+ sessionStorage.removeItem("pageState")}catch(e){}if(!s)return;$("#q").value=s.q||"";$("#done").checked=!!s.done;$("#moved").checked=!!s.moved;
  $("#headless").checked=!!s.headless;for(const[set,v]of[[only,s.only],[onlyArea,s.onlyArea],[onlyEnv,s.onlyEnv],[onlyMachine,s.onlyMachine],[onlyProfile,s.onlyProfile],[open,s.open]])
   for(const k of v||[])set.add(k);onlyWaiting=!!s.waiting;onlyPinned=!!s.pinned;for(const k of s.openCmt||[])openCmt.add(k);Object.assign(drafts,s.drafts||{});Object.assign(edits,s.edits||{});
  if(typeof s.ask==="string"){$("#askpanel").hidden=false;$("#asktext").value=s.ask;askTest(false)}   // the ❓ patterns panel was open
@@ -274,7 +275,7 @@ let restoredY=0;
 // window is open, also minimised) is the same count as the title's (n).
 if("serviceWorker" in navigator)navigator.serviceWorker.register("/sw.js").catch(()=>{});
 let badged=-1;function badge(n){if(n===badged||!navigator.setAppBadge)return;badged=n;(n?navigator.setAppBadge(n):navigator.clearAppBadge()).catch(()=>{})}
-const GROUPS=[["running","Running"],["parked","Parked"],["notparked","Ended without /park or /close"],["done","Done"],
+const GROUPS=[["running","Running"],["parked","Parked"],["notparked","Ended without /park or /close"],["moved","Moved out"],["done","Done"],
  ["legacy","Old Notion rows"],["batch","Skill batch sessions (v4.x)"]];
 // Where a session runs: Windows, or WSL (host "wsl").
 const ENVS=[["win","Windows"],["wsl","WSL"]];
@@ -608,7 +609,10 @@ function diffWarnings(){const box=$("#diffwarn");box.replaceChildren();
    if(r.status===403)return toast("Server was restarted: reload this page first");const j=await r.json();toast(j.message||"done")}
    catch(e){toast("Page server not reachable")}load()};
   d.append(b);box.append(d)}}
-function status(i){if(i.kind==="legacy")return"old Notion row";switch(i.state){case"running":return"running, "+when(i.start);
+// A row whose session is on another computer now (state "moved", from the server's "moved": {to, at, accepted}).
+function movedText(i){const m=i.moved||{},to=m.to||"another computer";
+ return m.accepted?"Moved to "+to+(m.at?", "+when(m.at):""):"Moved out, waiting for "+to}
+function status(i){if(i.kind==="legacy")return"old Notion row";switch(i.state){case"moved":return movedText(i);case"running":return"running, "+when(i.start);
  case"parked":return"parked "+when(i.marked);case"done":return"done "+when(i.marked);
  case"exited":return"exited "+when(i.end);default:return"no exit (crash/reboot)"}}
 function key(i){return i.kind+":"+(i.id||i.name)}
@@ -636,7 +640,7 @@ function look(id){if(live[id]){seen[id]=Date.now();if(live[id].asks){delete seen
 // Needs me: blocked on a permission prompt, or idle after a reply that asks something (until its row is clicked).
 function asksNew(id){const v=live[id]||{};return v.status==="idle"&&!!v.asks&&seenAsk[id]!==v.asks}
 function needsMe(id){return(live[id]||{}).status==="waiting"||asksNew(id)}
-function isWaiting(i){return i.kind==="session"&&(needsMe(i.id)||opened.has(i.id))}
+function isWaiting(i){return i.kind==="session"&&i.state!=="moved"&&(needsMe(i.id)||opened.has(i.id))}
 // A session that just ended stays in Running for a few seconds, so its closing label can be read: its end line is
 // often written before its status goes away, and then the row would leave Running without any label.
 const HOLD=4000;
@@ -721,7 +725,7 @@ function holding(){return pressing()||selecting()||typing()||!!document.querySel
 function later(){stale=true}
 // The running version, as the server worked it out at its start; nothing for an answer without one.
 function showVersion(v){const e=$("#ver");e.textContent=typeof v==="string"?v:"";e.hidden=!e.textContent}
-function apply(d){keepStarted(d);data=d;showVersion(d.version);const h=$("#heading");h.textContent=h.title=typeof d.machine==="string"?d.machine:"";if(setRegion(d.timezone)){if(setupOpen)renderSetup();if(regionOpen)renderRegion()}maybeSeed(d);setAreas(d.areas);$("#wslbox").hidden=!d.wsl;for(const id in leaving)fresh.add(id);
+function apply(d){keepStarted(d);data=d;showVersion(d.version);const h=$("#heading");h.textContent=h.title=typeof d.machine==="string"?d.machine:"";if(setRegion(d.timezone)){if(setupOpen)renderSetup();if(regionOpen)renderRegion()}maybeSeed(d);setAreas(d.areas);$("#wslbox").hidden=!d.wsl;$("#movedbox").hidden=!d.moves;for(const id in leaving)fresh.add(id);
  if(settingsOpen&&settingsSigOf()!==settingsSig)renderSettings()}   // the Settings panel follows notify, areas and the zone
 // Rows on screen, as [key, top] pairs: compared before and after a rebuild to see whether anything moved.
 function onScreen(){const out=[];let n=0;for(const r of document.querySelectorAll("#main .row[data-k],#diffwarn .dw h3,header :is(label,button),#side :is(label,button)")){
@@ -784,9 +788,12 @@ function row(i){const r=el("div","row "+(i.state||"legacy")+(open.has(rowKey(i))
  if(arts.length){box.append(el("div","k",arts.length>1?"Artifacts":"Artifact"));const v=el("div","v links");
   for(const x of arts){const d=el("div"),n=el("a",null,x.title);n.href=x.url;n.target="_blank";n.rel="noopener noreferrer";
    d.append(n,copyLink(x.url),el("span",null," "+ago(x.at)));v.append(d)}box.append(v)}
+ if(i.moves&&i.moves.length){const v=el("div","v"),n=i.move_count;box.append(el("div","k","Moved"));
+  v.append(el("div",null,n===1?"once":n+" times"));
+  for(const m of i.moves)v.append(el("div",null,m.from+" → "+(m.to||"another computer")+(m.at?", "+full(m.at):"")+(m.back?" (taken back)":m.accepted?"":" (waiting)")));box.append(v)}
  det.append(box);
  const a=el("div","actions");
- if(i.state!=="running"&&!(i.no_conversation&&!i.resume)){const b=el("button","btn primary","Copy resume command");b.onclick=()=>copy(i.resume);a.append(b)}
+ if(i.state!=="running"&&i.state!=="moved"&&!(i.no_conversation&&!i.resume)){const b=el("button","btn primary","Copy resume command");b.onclick=()=>copy(i.resume);a.append(b)}
  if(i.state==="running"&&i.name&&!/^done - /i.test(i.name)){const b=el("button","btn primary","Copy rename to Done");
   b.title="Paste in the session's window, then /close and /exit";b.onclick=()=>copy("/rename Done - "+i.name,"the session's window");a.append(b)}
  if(i.id){const b=el("button","btn","Copy session id");b.onclick=()=>copy(i.id);a.append(b)}
@@ -797,7 +804,7 @@ function row(i){const r=el("div","row "+(i.state||"legacy")+(open.has(rowKey(i))
   else for(const repo of rs){const b=diffBtn(i,repo,"Show diff");b.classList.remove("diff");a.append(b)}}
  {const b=el("button","btn",isHidden(i)?"👁 Unhide":"🙈 Hide");b.title=isHidden(i)?"Show this row again":"Hide this row from the list on this screen (🙈 Hidden shows it)";
   b.onclick=()=>setHidden(i,!isHidden(i));a.append(b)}
- if(i.state!=="running"&&i.state!=="done"){const b=el("button","btn","Dismiss");
+ if(i.state!=="running"&&i.state!=="done"&&i.state!=="moved"){const b=el("button","btn","Dismiss");
   b.onclick=()=>dismiss(i.kind==="legacy"?{kind:"legacy",name:i.name,id:i.id}:{kind:"session",id:i.id,profile:i.profile},i.name);a.append(b)}
  let cp=null;if(i.kind==="session"&&i.id){const n=cmtCount(i),k=rowKey(i);cp=cmtPanel(i);
   const b=el("button","btn",(openCmt.has(k)?"Hide comments":"💬 "+(n?"Comments ("+n+")":"Add comment")));
@@ -832,11 +839,12 @@ function match(i){if(!inArea(i)||!inViews(i))return false;const q=$("#q").value.
 // for me" is ticked.
 function notHiddenAway(i){return showHidden?isHidden(i):!isHidden(i)||onlyWaiting&&isWaiting(i)}
 // every: all rows, whatever Hidden says, for the views' own counts and which filters there are
-function sets(every){const showDone=$("#done").checked;return GROUPS.filter(g=>g[0]!=="done"||showDone).map(g=>{
- const items=g[0]==="legacy"?data.legacy:g[0]==="batch"?data.batch:g[0]!=="running"?data.groups[g[0]].filter(i=>!held(i)):
+// "Moved out" is there only while the server reads the moves; unticked it lists the moves nobody has accepted yet.
+function sets(every){const showDone=$("#done").checked,showMoved=$("#moved").checked;return GROUPS.filter(g=>g[0]!=="done"||showDone).map(g=>{
+ const items=g[0]==="legacy"?data.legacy:g[0]==="batch"?data.batch:g[0]==="moved"?(data.groups.moved||[]).filter(i=>!held(i)&&(showMoved||!(i.moved||{}).accepted)):g[0]!=="running"?data.groups[g[0]].filter(i=>!held(i)):
   [...data.groups.running,...Object.values(data.groups).flat().filter(held).map(i=>({...i,state:"running"}))];
  return[g,(every?[...items]:[...items].filter(notHiddenAway)).sort((a,b)=>isPinned(b)-isPinned(a)||(g[0]==="running"?isWaiting(b)-isWaiting(a):0))]})
- .filter(([g,items])=>(g[0]!=="batch"&&g[0]!=="legacy")||items.length||only.has(g[0]))}
+ .filter(([g,items])=>g[0]==="moved"?!!data.moves&&(showMoved||items.length>0):(g[0]!=="batch"&&g[0]!=="legacy")||items.length||only.has(g[0]))}
 function render(){if(!data)return;stale=false;const fa=document.activeElement,fr=fa&&fa.closest&&fa.closest("#main .row[data-k]"),
   fk=fr&&fa.matches(":focus-visible")?[fr.dataset.k,fr.rk,[...fr.querySelectorAll("button")].indexOf(fa)]:null;queueMicrotask(()=>{if(!fk)return;
   const r=twin(fk[0],fk[1]),b=r&&r.querySelectorAll("button")[fk[2]];if(b)b.focus({preventScroll:true})});
@@ -1071,7 +1079,7 @@ async function askTest(test,again){const my=++askSeq,res=$("#askres");if(test)re
  catch(e){if(my===askSeq)res.textContent="request failed"}}
 $("#asktest").onclick=()=>askTest(true);
 $("#asktext").onkeydown=e=>{if(e.key==="Enter"&&(e.ctrlKey||e.metaKey)){e.preventDefault();askTest(true)}};
-$("#q").oninput=redraw;$("#done").onchange=redraw;$("#headless").onchange=()=>load();
+$("#q").oninput=redraw;$("#done").onchange=redraw;$("#moved").onchange=redraw;$("#headless").onchange=()=>load();
 // Hub setup (plan 04.1-07): a panel above the list, built only with el() / textContent / value (server and typed text is
 // never HTML). The state comes from GET /api/setup, re-read every SETUP_POLL ms while the panel is open; every action is a
 // POST with the page token. setupOpen is kept in pageState, so the reload after a restart reopens the panel.
