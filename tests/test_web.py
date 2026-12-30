@@ -534,7 +534,7 @@ class Web(unittest.TestCase):
         self.assertIn("#viewbtns.show{display:flex}", page)
         self.assertIn('u.id="unhideall"', page)
         # Last active: ago / clock / both, from the same status() the live patch uses
-        self.assertIn('case"parked":return"parked "+when(i.marked)', page)
+        self.assertIn('case"parked":return(i.stale?"Park (stale) ":"parked ")+when(i.marked)', page)
         self.assertIn('const TIMEFMTS=[["ago",', page)
         self.assertIn('radios(p,"Last active","settimefmt",TIMEFMTS,timeFmt,', page)
         # one Expand / Collapse button

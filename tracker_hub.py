@@ -1171,6 +1171,7 @@ def _view_row(row):
     conversation)."""
     out = {k: row.get(k) for k in ROW_KEYS}
     out["asks"] = row.get("asks") is True
+    out.update({k: True for k in ts.FLAGS if row.get(k) is True})
     if out["resume"] != "" and not t.is_resume_command(out["resume"]):
         if out["resume"] is not None:
             out["resume_refused"] = True   # /all says so instead of leaving the cell blank

@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- New: an aborted session (it never exited: crash, restart or closed window) has a red dot, also when it was parked or
+  done, and **🔴 Aborted** under **Views** lists them from every group. Point at a dot to read what its colour means.
+- New: **Park (stale)** and **Done (stale)** say that you typed something after the last `/park` or `/close`.
+- Fix: a window with no conversation (such as the `claude -r` list) is no longer listed as a session, and a session
+  whose first message is not written yet shows **nothing to resume yet** instead of a command that cannot work.
+- After this update the page reads your saved conversations once more (in the background), to find when you last typed.
 - New, Windows: the session move settings (synced folder, projects folder, personal profiles) can be read and saved
   in **⚙ Settings** > **Session move**.
 - New, Windows: a session moved to another computer is listed under **Moved out** (tick **moved out** for the accepted

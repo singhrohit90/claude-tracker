@@ -102,6 +102,7 @@ function snapOf(extra) { const d = Object.assign({ generated: T1, run: "__RUN__"
 function showSnap(d) { apply(d); render(); }
 function dump(e) { if (typeof e === "string") return e;
   const o = { tag: e.tagName, cls: e.className, title: e.title };
+  if (e.className === "dot") o.title = "";   // new: the dot says what its colour means
   if (e.html != null) o.html = e.html;
   if (Object.keys(e.dataset).length) o.dataset = Object.assign({}, e.dataset);
   if (Object.keys(e.attrs).length) o.attrs = Object.assign({}, e.attrs);

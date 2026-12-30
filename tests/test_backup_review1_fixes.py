@@ -47,7 +47,7 @@ class F1Wording(nr.Home):
     def test_the_label_claims_no_single_cause(self):
         self.assertEqual(tracker.NO_CONVERSATION, LABEL)
         a = nr.sid(101)
-        self.events(nr.ev("end", a, 5))
+        self.events(nr.ev("start", a, 9), nr.ev("end", a, 5))
         text = self.list_text()
         self.assertIn("resume: " + LABEL, text)
 

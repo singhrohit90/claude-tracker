@@ -465,6 +465,7 @@ class CollectProfiles(Base):
     def test_key_files_are_never_opened(self):
         self.two()
         for folder, pid in ((self.personal, 9), (self.work, 8)):
+            self.events(folder, start(f"prof-k{pid}", 0, pid=pid))
             self.status(folder, pid, f"prof-k{pid}", status="idle")
             with open(os.path.join(folder, "sessions", f"{pid}.abc.key"), "w") as f:
                 f.write("k")
@@ -1165,7 +1166,8 @@ class GoldenNoProfiles(unittest.TestCase):
         self.assertGreaterEqual(len(old["sessions"]), 7)
         self.assertTrue(any(r["host"] == "wsl" for r in old["sessions"]))
         self.assertTrue(old["legacy"])
-        drop = ("machine", "profile", "source_dir", "no_conversation", "resume_id")
+        drop = ("machine", "profile", "source_dir", "no_conversation", "resume_id", "hooked", "nothing_yet",
+                "aborted")
         self.assertEqual([{k: v for k, v in r.items() if k not in drop} for r in new["sessions"]], old["sessions"])
         self.assertEqual(new["legacy"], old["legacy"])
         self.assertFalse(os.path.exists(os.path.join(self.home, "tracker-machine.json")))

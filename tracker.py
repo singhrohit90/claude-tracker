@@ -3987,7 +3987,7 @@ def blank_rec(sid):
     return {"id": sid, "cwd": "", "pid": 0, "entrypoint": "", "name": "", "transcript": "", "first": None,
             "start": None, "end": None, "end_reason": "", "intent": "", "intent_at": None,
             "intent_name": "", "name_at": None, "names": [], "prev": [], "hidden": False,
-            "marks": [], "starts": [], "links": [], "host": ""}
+            "marks": [], "starts": [], "links": [], "host": "", "hooked": False}
 
 
 def fold(events, intents, alive=claude_alive, now=None, titles=transcript_title):
@@ -4013,6 +4013,7 @@ def fold(events, intents, alive=claude_alive, now=None, titles=transcript_title)
         if e.get("host"):
             r["host"] = e["host"]
         if e.get("event") == "start":
+            r["hooked"] = True   # the hook wrote a start line: without one and without a transcript it is no session
             r["first"] = r["first"] or t
             r["start"], r["pid"] = t, e.get("pid") or 0
             r["entrypoint"] = e.get("entrypoint") or r["entrypoint"]
@@ -4523,8 +4524,62 @@ def cmd_asks(args):
 
 _ARTIFACT_URL = re.compile(r"https://claude\.ai/(code/)?artifact/[A-Za-z0-9_-]+")
 _SID = re.compile(r"[0-9a-fA-F-]{36}")
+# A user entry that is not the user typing: output of a local command, a background task, another agent, an Esc.
+_NOT_TYPED = ("<task-notification", "<agent-message", "<teammate-message", "<bash-stdout", "<bash-stderr",
+              "[Request interrupted")
+_COMMAND_NAME = re.compile(r"<command-name>/?([^<\s]+)</command-name>")
+_OWN_COMMANDS = {c[:-3] for c in COMMANDS}   # /park, /close and the tracker's other commands
+_USER_ENTRY = re.compile(rb'"type":\s*"(?:user|queued_command)"')
+
+
+def _typed_step(line, typed, pending):
+    """(typed, pending) after one transcript line. typed: when the user last typed something here (the entry's own
+    time, "" never). pending: the time of a slash command still waiting for a reply: /exit, /model and other local
+    commands get none, so they never count."""
+    if b'"tool_result"' in line:   # most of a transcript, and never typed: not parsed
+        return typed, pending
+    user = _USER_ENTRY.search(line)
+    if not user and not (pending and (b'"assistant"' in line or b"<local-command-" in line)):
+        return typed, pending
+    try:
+        o = json.loads(line)
+    except (ValueError, RecursionError):
+        return typed, pending
+    if not isinstance(o, dict) or o.get("isSidechain") or o.get("isMeta"):
+        return typed, pending
+    q = o.get("attachment") if isinstance(o.get("attachment"), dict) else {}
+    if q.get("type") == "queued_command":   # typed while Claude was busy, or a task's or another agent's message
+        if q.get("isMeta") or q.get("commandMode") not in (None, "prompt"):
+            return typed, pending
+        o = {"type": "user", "timestamp": o.get("timestamp"), "origin": q.get("origin") or o.get("origin"),
+             "message": {"content": q.get("prompt")}}
+    m = o.get("message") if isinstance(o.get("message"), dict) else {}
+    if o.get("type") == "assistant":
+        return (typed, pending) if not pending or m.get("model") == "<synthetic>" else (pending, "")
+    if o.get("type") == "system":
+        return typed, "" if "<local-command-" in str(o.get("content")) else pending
+    if o.get("type") != "user" or o.get("isCompactSummary") or o.get("isVisibleInTranscriptOnly"):
+        return typed, pending
+    origin = o.get("origin")
+    if isinstance(origin, dict) and origin.get("kind") not in (None, "human"):
+        return typed, pending
+    at, c = o.get("timestamp"), m.get("content")
+    blocks = [b for b in c if isinstance(b, dict)] if isinstance(c, list) else []
+    s = c if isinstance(c, str) else "".join(str(b.get("text") or "") for b in blocks if b.get("type") == "text")
+    s = s.lstrip()
+    if s.startswith("<local-command-"):
+        return typed, ""
+    if not isinstance(at, str) or s.startswith(_NOT_TYPED) or not (s or any(b.get("type") == "image" for b in blocks)):
+        return typed, pending
+    if s.startswith(("<command-name>", "<command-message>")):
+        name = _COMMAND_NAME.search(s)
+        return typed, "" if not name or name.group(1).split(":")[-1] in _OWN_COMMANDS else at
+    return at, ""
+
+
 # What was read from each transcript, by path: {"size", "mtime" (when read), "pos" (bytes read), "tail_len", "tail" (a
-# hash of the last of those bytes, never the bytes), "rules", "title", "found" (publishes and delete markers), "saved"}.
+# hash of the last of those bytes, never the bytes), "rules", "title", "found" (publishes and delete markers), "typed",
+# "pending" (_typed_step), "saved"}.
 # Transcripts are large, so only added bytes are read. The page server saves this in tracker-index.db (tracker_index),
 # and a state stays when its file is gone, so its links and title are kept.
 def _sid_of(path):
@@ -4563,7 +4618,7 @@ class _States(dict):
 
 _artifacts = _States()
 TAIL_BYTES = 1024
-RULES_VERSION = 1   # raise it when _read_transcript reads more or differently: files are read again, old links show
+RULES_VERSION = 2   # raise it when _read_transcript reads more or differently: files are read again, old links show
 _store = None       # the page server's tracker_index.Index; None in every other process (nothing is saved)
 _reader = None      # the page server's background _Reader; None everywhere else (every read happens at once)
 _defer = threading.local()   # .budget: this thread may leave large unread files to the _Reader (deferring())
@@ -4646,6 +4701,7 @@ def transcript_of(sid, known, dirs=None, index=None):
 # tracker_page.html and tracker_all.html (/all) repeat both texts as plain JavaScript strings, so the files still work
 # when opened as they are; tests/test_backup_review2_fixes.py checks that the three copies stay equal.
 NO_CONVERSATION = "not resumable (no saved conversation)"
+NOTHING_YET = "nothing to resume yet"   # running, and its first message is not written
 NO_CONVERSATION_WHY = ("Claude Code has no saved conversation for this session: it ended before its first message, "
                        "or its conversation was deleted (cleanupPeriodDays).")
 _seen_running = set()   # ids a collect saw running: their remembered transcript miss is dropped once they stop
@@ -4712,17 +4768,18 @@ def _read_once(file, st):
 
 def _read_transcript(file, st):
     """Read the added lines of a transcript (all of it when it is not the file read before): every artifact publish in
-    order, and the latest custom title."""
+    order, the latest custom title and when the user last typed."""
     seen = _artifacts.get(file)
     if not seen or seen["rules"] != RULES_VERSION:
         seen = {"pos": 0, "tail_len": 0, "tail": None, "title": "", "found": []}
     done, title = seen["pos"], seen["title"]
+    typed, pending = seen.get("typed") or "", seen.get("pending") or ""
     found = list(seen["found"])  # the remembered state changes only after a complete read
     with open(file, "rb") as f:
         if done:
             f.seek(done - seen["tail_len"])
             if st.st_size < done or hashlib.sha256(f.read(seen["tail_len"])).digest() != seen["tail"]:
-                done, title, found = 0, "", []  # not the file read before: start over
+                done, title, found, typed, pending = 0, "", [], "", ""  # not the file read before: start over
                 f.seek(0)
         background = threading.current_thread().name == "tracker-reader"
         for n, line in enumerate(f):
@@ -4739,6 +4796,7 @@ def _read_transcript(file, st):
                 except (ValueError, RecursionError):
                     pass
                 continue
+            typed, pending = _typed_step(line, typed, pending)
             if b'"toolUseResult"' not in line or not (b'"artifact_id"' in line or b'"mcpMeta"' in line):
                 continue
             try:
@@ -4785,7 +4843,8 @@ def _read_transcript(file, st):
         f.seek(done - n)
         tail = hashlib.sha256(f.read(n)).digest()
     state = {"size": st.st_size, "mtime": st.st_mtime_ns, "pos": done, "tail_len": n, "tail": tail,
-             "rules": RULES_VERSION, "title": title, "found": found, "saved": False}
+             "rules": RULES_VERSION, "title": title, "found": found, "typed": typed, "pending": pending,
+             "saved": False}
     _artifacts[file] = state
     return state
 
@@ -5065,12 +5124,42 @@ class Source(tuple):
 def artifact_sources(s, r):
     """(transcript, until) of a session and of the IDs it had before /clear, each a Source. What an earlier ID
     published after it was resumed belongs to that ID alone."""
-    out = [Source(transcript_of(r["id"], r["transcript"]), None, r["id"])]
-    for sid, linked in r["links"]:
+    out = [Source(transcript_of(r["id"], r.get("transcript")), None, r["id"])]
+    for sid, linked in r.get("links") or []:
         o = s.get(sid)
         out.append(Source(transcript_of(sid, o["transcript"] if o else ""), resumed_after(o, linked) if o else None,
                           sid))
     return out
+
+
+def last_typed(sources):
+    """When the user last typed something in these artifact_sources, as a time, or None (never, no transcript, not
+    read yet). What was typed in an earlier ID after it was resumed belongs to that ID alone."""
+    out = None
+    for source in sources:
+        (f, until), state = source, None
+        if f:
+            try:
+                state = _transcript_state(f)
+                if state is None:
+                    reader = _reader
+                    if reader is not None:
+                        reader.add(f, False, keep=True)
+                else:
+                    _keep(f, state)
+            except FileNotFoundError:
+                pass
+            except OSError:
+                state = _artifacts.get(f)
+        at = parse_time(state.get("typed")) if state else None
+        if at and not (until and at >= until) and (out is None or at > out):
+            out = at
+    return out
+
+
+def is_stale(r, typed):
+    """Parked or done, and the user typed something after that mark: the HANDOFF is not the latest."""
+    return r["state"] in ("parked", "done") and bool(typed and r["intent_at"] and typed > r["intent_at"])
 
 
 def artifacts_of(sources):
@@ -5284,11 +5373,20 @@ def _collect_source(folder, cfg, live, old, show_all, ignore, find=None, handoff
         want["wsl" if r["host"] == "wsl" else ""].update([r["id"]] + r["prev"])
     costs = {"": session_costs(os.path.join(folder, COST_DIR), want[""]),
              "wsl": session_costs(os.path.join(cfg["home"], COST_DIR), want["wsl"]) if cfg else {}}
+    # a WSL session with no end line cannot be told aborted while its status files cannot be read
+    wsl_status = bool(cfg) and os.path.isdir(os.path.join(cfg["home"], "sessions"))
     rows = []
     for r in s.values():
         if r["hidden"] and not show_all:
             continue
         if ignored(r["cwd"], ignore):
+            continue
+        readable = r["host"] != "wsl" or find[1]   # WSL's projects folder, for a transcript lookup
+        if r["state"] == "running" and not (_found.get(r["id"]) or ("x",))[0]:
+            _found.pop(r["id"], None)   # written with the first message: a remembered miss is looked up again
+        unwritten = readable and not transcript_of(r["id"], r["transcript"], find[0], *find[2:])
+        # A window without a conversation (such as the `claude -r` list) is not a session
+        if unwritten and not (r["hooked"] or r["marks"] or r["intent"] or r["hidden"] or r.get("after")):
             continue
         headless = r["entrypoint"] not in ("", "cli")
         if headless and not show_all:
@@ -5317,6 +5415,10 @@ def _collect_source(folder, cfg, live, old, show_all, ignore, find=None, handoff
                 _found.pop(r["id"], None)
         known = {i: (s[i]["transcript"] if i in s else "") for i in [r["id"]] + r["prev"]}
         r["resume_id"], r["no_conversation"] = resume_target(r, known, *find)
+        r["nothing_yet"] = bool(unwritten) and r["state"] == "running"
+        # aborted: the newest start has no end and the process is gone (crash, reboot, closed window)
+        r["aborted"] = bool(r["start"] and (r["end"] is None or r["end"] < r["start"]) and r["state"] != "running"
+                            and (r["host"] != "wsl" or wsl_status))
         rows.append(r)
     return s, rows, bad_e + bad_i, alias
 
@@ -5444,8 +5546,9 @@ def profile_prefix(d):
 def resume_cmd(r):
     """The command that resumes the row's session: its "resume_id" (set by collect: after /clear the newest earlier
     id with a conversation, when the row's own id has none), else its id; "" for a row with no conversation
-    (RES-01), which cannot be resumed: the places that print it show NO_CONVERSATION instead."""
-    if r.get("no_conversation"):
+    (RES-01), which cannot be resumed: the places that print it show NO_CONVERSATION instead. "" also while a running
+    session has no transcript yet (NOTHING_YET)."""
+    if r.get("no_conversation") or r.get("nothing_yet"):
         return ""
     sid = r.get("resume_id") or r["id"]
     w = r.get("wsl")
@@ -5477,6 +5580,8 @@ def when(t):
 def cmd_list(args):
     show_all = "--all" in args or "all" in args
     rows, legacy, bad = collect(show_all)
+    index_hydrate()   # read-only: only what was added to a transcript since the page server last read it is read
+    by_id = {r["id"]: r for r in rows}
     if "--json" in args:
         out = [{k: (v.isoformat() if isinstance(v, dt.datetime) else v) for k, v in r.items()} for r in rows]
         print(json.dumps({"sessions": out, "legacy": legacy}, indent=1, default=str))
@@ -5492,14 +5597,16 @@ def cmd_list(args):
         for r in g:
             if r["state"] == "running":
                 info = f"since {when(r['start'])}"
-            elif r["state"] == "parked":
-                info = f"parked {when(r['intent_at'])}"
-            elif r["state"] == "done":
-                info = f"done {when(r['intent_at'])}"
+            elif r["state"] in ("parked", "done"):
+                stale = is_stale(r, last_typed(artifact_sources(by_id, r)))
+                word = {"parked": "Park (stale)", "done": "Done (stale)"}[r["state"]] if stale else r["state"]
+                info = f"{word} {when(r['intent_at'])}"
             elif r["state"] == "exited":
                 info = f"exited {when(r['end'])}"
             else:
                 info = f"no exit recorded (crash or reboot) since {when(r['start'])}"
+            if r["aborted"] and r["state"] != "crashed":   # crashed already says so below
+                info += ", aborted"
             h = r.get("handoff")
             if h:
                 info += f", {h['pending']} pending"
@@ -5830,7 +5937,10 @@ h2 span{font-weight:400}.r{height:50px;padding:7px 14px 0;border-top:1px solid #
 .n{flex:1;overflow:hidden;text-overflow:ellipsis;font-weight:600}.t{color:#98a2b3;font-size:12px}
 .r p.s{display:block;margin-top:3px;color:#98a2b3;font-size:12px;text-overflow:ellipsis}
 .d{width:8px;height:8px;border-radius:50%;flex:none;background:#98a2b3}.d.running{background:#12b76a}
-.d.parked{background:#f79009}.b{flex:none;background:#7c95ff;color:#fff;border-radius:999px;padding:0 7px;font-size:11px;font-weight:600}.more{height:50px;padding:16px 14px 0;color:#98a2b3;font-size:12px}"""
+.d.parked{background:#f79009}
+.d.aborted{background:#d92d20}
+.b{flex:none;background:#7c95ff;color:#fff;border-radius:999px;padding:0 7px;font-size:11px;font-weight:600}
+.more{height:50px;padding:16px 14px 0;color:#98a2b3;font-size:12px}"""
 
 
 def _phone_at(v):
@@ -5854,15 +5964,21 @@ def phone_groups(rows, comments=None):
     comment_counts()); the phone view shows only how many comments a row has, never their text."""
     if comments is None:
         comments = comment_counts()
+    if _store is None:
+        index_hydrate()
+    by_id = {r["id"]: r for r in rows}
     g = {k: [] for k, _ in PHONE_GROUPS}
     for r in rows:
         k = r["state"]
         if r.get("hidden") or r.get("entrypoint") not in ("", "cli") or k not in g:
             continue
+        stale = k == "parked" and is_stale(r, last_typed(artifact_sources(by_id, r)))
+        state = ("Park (stale)" if stale else k) + (", aborted" if r.get("aborted") else "")
         g[k].append({"name": r["name"] or r["id"], "host": "WSL" if r.get("host") == "wsl" else "Windows",
-                     "state": k, "dot": k, "at": (r["start"] if k == "running" else r["intent_at"]) or r["start"],
+                     "state": state, "dot": "aborted" if r.get("aborted") else k,
+                     "at": (r["start"] if k == "running" else r["intent_at"]) or r["start"],
                      "next": (r.get("handoff") or {}).get("next") or "", "resume": resume_cmd(r), "id": r["id"],
-                     "no_conversation": bool(r.get("no_conversation")),
+                     "no_conversation": bool(r.get("no_conversation")), "nothing_yet": bool(r.get("nothing_yet")),
                      "comments": sum(comments.get(i, 0) for i in [r["id"]] + list(r.get("owned") or []))})
     for k in g:
         # by the moment, not the text: Windows and WSL events can carry different UTC offsets
@@ -5878,6 +5994,10 @@ def _md(s):  # one table cell of plain text
 def _md_code(s):  # one table cell holding a command
     s = " ".join(str(s).split()).replace("`", "'").replace("|", "\\|")
     return f"`{s}`" if s else ""
+
+
+def _why_no_resume(i):
+    return NO_CONVERSATION if i.get("no_conversation") else NOTHING_YET if i.get("nothing_yet") else ""
 
 
 def _bubble(i):  # the comment count after a name: " 💬 2", or "" (the text stays out of the phone view)
@@ -5896,7 +6016,7 @@ def phone_markdown(groups, link=""):
         out += [f"## {h} ({len(items)})", "", "| Name | Host | State | Time | Next step | Resume |",
                 "|---|---|---|---|---|---|"]
         out += [f"| {_md(i['name'])}{_bubble(i)} | {i['host']} | {i['state']} | {_phone_at(i['at'])} | {_md(i['next'])} | "
-                f"{_md_code(i['resume']) or (NO_CONVERSATION if i.get('no_conversation') else '')} |" for i in items]
+                f"{_md_code(i['resume']) or _why_no_resume(i)} |" for i in items]
         out.append("")
     if not groups:
         out.append("No sessions to show.")

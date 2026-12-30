@@ -261,6 +261,7 @@ class Row(Cut):
         self.assertEqual((r["state"], r["end_reason"], r["cwd"]), ("exited", "moved_in", self.proj("B")))
         self.assertEqual(lines[-1], "Resume it (PowerShell): " + t.resume_cmd(r))
         self.assertFalse(r["no_conversation"])
+        self.assertFalse(r["aborted"] or r["nothing_yet"])
 
     def test_the_name_is_kept(self):
         pack.pull()
