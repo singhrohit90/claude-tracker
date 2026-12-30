@@ -2057,8 +2057,7 @@ opening a browser.
 ## Develop
 
 - Tests: from the clone, `python tests/run_parallel.py` (several files at a time, much faster) or
-  `python -m unittest discover -s tests` on Windows; in WSL, from a clone there,
-  `python3 -m unittest discover -s tests`. Some tests start a local server on a free port. The result starts with
+  `python -m unittest discover -s tests` on Windows; on Linux or in WSL, from a clone there, `bash tests/wsl.sh`. Some tests start a local server on a free port. The result starts with
   `OK`, usually `OK (skipped=N)`: a page test needs Node.js, and some tests run only on Windows or only on Linux.
 - Describe each user-visible change in CHANGELOG.md under `## Unreleased`.
 - The pages (`tracker_page.html`, and `tracker_all.html` for `/all`) are read on every request; changes to the

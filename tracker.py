@@ -2650,10 +2650,10 @@ def read_rule(p):
     (Windows or Linux), else //<absolute path> (Claude Code's form for a path from the root)."""
     p = p.replace("\\", "/")
     home = os.path.expanduser("~").replace("\\", "/").rstrip("/")
+    if p.lower().startswith(home.lower() + "/"):   # first: a home folder can be deeper than /home/<user>
+        return "~/" + p[len(home) + 1:]
     if p.startswith("/home/") and p.count("/") >= 3:      # a WSL path rendered on Windows
         return "~/" + p.split("/", 3)[3]
-    if p.lower().startswith(home.lower() + "/"):
-        return "~/" + p[len(home) + 1:]
     if len(p) > 1 and p[1] == ":":
         return "//" + p[0].lower() + p[2:]
     return "/" + p if p.startswith("/") else p
