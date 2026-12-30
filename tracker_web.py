@@ -34,7 +34,9 @@ POST /api/notify/mute mutes or unmutes one session or one project in "notify_mut
 earlier ids after /clear; POST /api/config/reset: Reset to last swaps the file with tracker-config.json.last,
 Reset to default writes tracker-config.default.json and keeps the Connections; POST /api/connections saves "hubs" or
 "profiles" into tracker-machine.json, never showing or changing a hub token; each change keeps the file before it as
-tracker-config.json.last), in hub mode through
+tracker-config.json.last), Session move in Settings (GET /api/session-move reads the three stored settings, POST
+/api/session-move saves them as `tracker.py move-setup` does; refused from the network also in hub mode), in hub mode
+through
 tracker_hub the latest snapshot of each machine (tracker-hub-snapshots.json: read at start, flushed on stop and
 restart), the hub file tracker-hub.json (the hub flag, machines added or removed on the page, join codes, and the machine
 a token belongs to: machine_id, through tracker_hub under the lock file tracker-hub.lock) and the
@@ -144,6 +146,10 @@ MUTE_BAD_BODY = ('The request must be {"session": "<id>", "muted": true or false
 RESET_BAD_BODY = 'The request must be {"to": "last"} or {"to": "default"}; nothing changed.'
 CONN_BAD_BODY = ('The request must be {"key": "hubs" or "profiles", "value": <JSON list>}, at most 10,000 bytes; '
                  'nothing saved.')
+MOVE_BAD_BODY = ('The request must be {"folder": "<full path>", "projects": "<full path>", "personal": ["<label>"]}, '
+                 'each one optional, at most 10,000 bytes; nothing saved.')
+MOVE_EMPTY = "The synced folder and the projects folder cannot be empty; nothing saved."
+MOVE_NOT_WINDOWS = "Session move works on Windows only; nothing saved."
 REGION_SET = "Region set to {zone}."
 REGION_SAME = "Region is already {zone}."
 REGION_CHOSEN = "The Region was already chosen, so this browser's zone was not saved."
@@ -2071,6 +2077,13 @@ class Handler(BaseHTTPRequestHandler):
             except Exception as e:   # the type only
                 t.log(f"web /api/config error: {type(e).__name__}")
                 return self._send(500, '{"error":"error, see tracker.log"}')
+        if route == "/api/session-move":   # the Session move section's read: loopback only, also in hub mode
+            try:
+                import tracker_pack   # here, not at the top: the single-file WSL copy has no tracker_pack.py
+                return self._send(200, json.dumps(tracker_pack.stored()))
+            except Exception as e:   # the type only
+                t.log(f"web /api/session-move error: {type(e).__name__}")
+                return self._send(500, '{"error":"error, see tracker.log"}')
         self._send(404, '{"error":"not found"}')
 
     # ---- Hub setup routes (04.1-05): behind the network, Host and page-token checks of do_POST
@@ -2079,7 +2092,8 @@ class Handler(BaseHTTPRequestHandler):
                    "/api/hub/remove": "_hub_remove", "/api/hub/join": "_hub_join", "/api/hub/leave": "_hub_leave",
                    "/api/setup-choice": "_setup_choice", "/api/timezone": "_set_timezone",
                    "/api/config": "_set_config", "/api/notify/mute": "_set_mute",
-                   "/api/config/reset": "_reset_config", "/api/connections": "_set_connection"}
+                   "/api/config/reset": "_reset_config", "/api/connections": "_set_connection",
+                   "/api/session-move": "_set_move"}
 
     def _restart(self, change=None, note=""):
         """(code, answer) of a restart request, shared by Restart server and the hub flag routes. An open diff run
@@ -2404,6 +2418,29 @@ class Handler(BaseHTTPRequestHandler):
         why = t.page_profiles_problem(body["value"]) if body["key"] == "profiles" else ""
         ok, msg = (False, why) if why else t.set_connection(body["key"], body["value"])
         return (200 if ok else 400), {"ok": ok, "message": msg}
+
+    def _set_move(self, raw):
+        """Save the session move settings: {"folder", "projects", "personal"}, each one optional (absent: left as
+        stored). tracker_pack.setup checks and writes them, and its refusal is the answer. An empty path is refused
+        here: setup would store it, and neither it nor move-setup is meant to clear a folder."""
+        import tracker_pack
+        if not tracker_pack.WINDOWS:
+            return 400, {"ok": False, "message": MOVE_NOT_WINDOWS}
+        body = self._body(raw)
+        if body is None or len(raw) >= 10000 or set(body) - {"folder", "projects", "personal"}:
+            return 400, {"ok": False, "message": MOVE_BAD_BODY}
+        paths = [body[k] for k in ("folder", "projects") if k in body]
+        personal = body.get("personal", [])
+        if not (all(isinstance(p, str) for p in paths) and isinstance(personal, list)
+                and all(isinstance(p, str) and p for p in personal)):
+            return 400, {"ok": False, "message": MOVE_BAD_BODY}
+        if not all(p.strip() for p in paths):
+            return 400, {"ok": False, "message": MOVE_EMPTY}
+        try:
+            tracker_pack.setup(body.get("folder"), body.get("projects"), body.get("personal"))
+        except tracker_pack.Refused as e:
+            return 400, {"ok": False, "message": str(e)}
+        return 200, {"ok": True, "message": "Saved."}
 
     def _join_with_code(self, fields):
         """Direction A (D-20): the hub made the token. Candidates are the line's addresses; the check push runs BEFORE

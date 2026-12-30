@@ -1382,7 +1382,7 @@ let settingsOpen=false,cfgState=null,cfgErr="",cfgSeq=0,cfgNewest=0,cfgBusy=fals
 const cfgMsg=new Map(),cfgDrafts=new Map(),connMsg=new Map(),connDrafts=new Map();
 const NOTIFY_KEYS=["notify","notify_after","notify_kinds","notify_mute"];
 const SECTIONS=[["display","Display"],["notifications","Notifications"],["projects","Projects"],["profiles","Profiles"],
- ["hubs","Hubs"],["server","Server"],["advanced","Advanced"]];
+ ["hubs","Hubs"],["move","Session move"],["server","Server"],["advanced","Advanced"]];
 let setSec="display",setNavBtns=null,setFocusKey="";
 function buildNav(){if(setNavBtns)return;setNavBtns=new Map();const nav=$("#setnav");
  for(const[k,label]of SECTIONS){const b=el("button","btn snav",label);b.type="button";b.dataset.go=k;b.onclick=()=>selectSection(k);
@@ -1396,10 +1396,10 @@ function showSection(){for(const[k,b]of setNavBtns){const on=k===setSec;b.classL
 // Hub setup is read only while Hubs is shown: started on the first visit, its 5 s reads stop when another section shows.
 function showHubSetup(){if(setSec!=="hubs"){clearTimeout(setupTimer);return}
  if(setupOpen){loadSetup();return}setupOpen=true;$("#setup").hidden=false;renderSetup();loadSetup()}
-function selectSection(k){if(k===setSec)return;setSec=k;showSection();showHubSetup()}
+function selectSection(k){if(k===setSec)return;setSec=k;showSection();showHubSetup();if(k==="move")loadMove()}
 function openSettings(sec){if(sec)setSec=sec;settingsOpen=true;const p=$("#settingsp");p.hidden=false;
  $("#settings").setAttribute("aria-expanded","true");buildNav();renderSettings();
- setNavBtns.get(setSec).focus({preventScroll:true});p.scrollIntoView({block:"nearest"});showHubSetup();return loadConfig()}
+ setNavBtns.get(setSec).focus({preventScroll:true});p.scrollIntoView({block:"nearest"});showHubSetup();if(setSec==="move")loadMove();return loadConfig()}
 // Typed and not saved, or a code that is shown only once: closing asks first.
 function unsaved(){return cfgDrafts.size>0||connDrafts.size>0||areaDrafts.size>0||profDrafts.size>0}
 // Typed text a reload, a closed tab or Close would lose: unsaved Settings drafts, a typed Region, the Hub setup boxes. Of
@@ -1487,6 +1487,7 @@ function renderSettings(){if(!settingsOpen)return;const head=$("#sethead"),main=
  const pr=sec("projects");if(cfg)projectsSection(pr,s,reg);else unread(pr);
  const pf=sec("profiles");if(s)profilesSection(pf,s,reg);
  title(sec("hubs"),"Hubs");if(s)connSection(raw,s,reg,"hubs");
+ moveSection(sec("move"),reg);
  serverSection(sec("server"));
  const ad=sec("advanced");title(ad,"Advanced");
  if(s){if(cfg){keyList(asText(ad,"Projects as text",areasKnown(cfg),rawAreas,o=>{rawAreas=o}),s,reg,PROJECT_KEYS);keyList(ad,s,reg,null)}
@@ -1543,6 +1544,46 @@ function regionSection(p){const why=ZONE===region?"":region===""?" (no Region se
  p.append(el("h4","sg","Region"),sl("Region of this machine: "+(region||"not set")),sl("Times on this page are in "+ZONE+why),
   sl("Kept in tracker-machine.json: Reset to last and Reset to default do not change it."),sb(cbtn("Change Region",()=>{openRegion();const r=$("#region");r.scrollIntoView({block:"center"});
    const i=r.querySelector("input");if(i){i.focus({preventScroll:true});i.select()}})))}
+// Session move: the three settings of `tracker.py move-setup`. Read on each visit of the section; what was typed or
+// ticked and not saved is kept in cfgDrafts under MOVE, so Close asks first and a redraw keeps it.
+const MOVE="move:";let moveState=null,moveErr="",moveSeq=0;
+async function loadMove(){const my=++moveSeq;let r=null,j=null;
+ try{r=await fetch("/api/session-move",{cache:"no-store"});try{j=await r.json()}catch(e){}}catch(e){}
+ if(my!==moveSeq)return;   // an older answer never replaces a newer one
+ if(r&&r.ok&&sObj(j)&&Array.isArray(j.profiles)){moveState=j;moveErr=""}
+ else moveErr="Could not read the session move settings: "+(!r?"page server not reachable":sObj(j)&&typeof j.error==="string"&&j.error?j.error:"error "+r.status);
+ renderSettings()}
+const ticked=m=>m.profiles.filter(x=>x.personal).map(x=>x.label);
+// Only what differs from the stored values is sent, so a stored folder that is missing just now is not checked again.
+async function saveMove(){const m=moveState,d=cfgDrafts.get(MOVE)||{},body={};if(cfgBusy||!m)return;
+ for(const k of["folder","projects"]){const v=String(d[k]==null?m[k]:d[k]).trim();if(v!==m[k]||k==="folder"&&!v)body[k]=v}
+ const now=(d.personal||ticked(m)).filter(x=>m.profiles.some(y=>y.label===x));
+ if(m.gone.length||JSON.stringify([...now].sort())!==JSON.stringify(ticked(m).sort()))body.personal=now;
+ if(!Object.keys(body).length){cfgDrafts.delete(MOVE);cfgMsg.set(MOVE,["Nothing changed.",false]);return renderSettings()}
+ const a=await cfgPost("/api/session-move",body,MOVE);
+ if(a&&a.status===200&&a.j.ok===true)await loadMove()}
+function moveSection(p,reg){const m=moveState,d=cfgDrafts.get(MOVE)||{},busy=cfgBusy;
+ p.append(el("h3","sg","Session move"),sl("The folders and profiles used to carry a session to another computer through a synced folder."));
+ if(moveErr)p.append(sl(moveErr,true),sb(cbtn("Retry",()=>{moveErr="";renderSettings();return loadMove()})));
+ if(!m){if(!moveErr)p.append(sl("Reading the session move settings…"));return}
+ if(!m.windows){p.append(sl("Session move works on Windows only."));return}
+ if(m.problem){p.append(sl(m.problem,true));return}
+ p.append(sl(m.folder?"Set up on this computer.":"Not set up on this computer yet."));
+ if(m.missing)p.append(sl("The synced folder is not there now: "+m.folder,true));
+ const set=(k,v)=>{cfgDrafts.set(MOVE,{...(cfgDrafts.get(MOVE)||{}),[k]:v})};
+ for(const[k,text]of[["folder","Synced folder (full path)"],["projects","Projects folder (full path)"]]){
+  const t=reg(el("input"),"move-"+k);t.type="text";t.value=d[k]==null?m[k]:d[k];t.setAttribute("spellcheck","false");
+  t.oninput=()=>set(k,t.value);t.onkeydown=e=>{if(e.key==="Enter"&&!e.isComposing){e.preventDefault();return saveMove()}};
+  if(busy)t.disabled=true;fieldIn(p,text,t,"set-move-"+k)}
+ if(!m.profiles.length)p.append(sl("Personal profiles: this computer has one profile without a label, so its sessions count as work."));
+ else{const f=el("fieldset","set"),now=d.personal||ticked(m);f.append(el("legend",null,"Personal profiles"));
+  for(const x of m.profiles){const l=el("label"),c=reg(el("input"),"move-personal:"+x.label);c.type="checkbox";c.checked=now.includes(x.label);
+   if(busy)c.disabled=true;c.onchange=()=>{const was=(cfgDrafts.get(MOVE)||{}).personal||ticked(m),rest=was.filter(y=>y!==x.label);
+    set("personal",c.checked?[...rest,x.label]:rest)};l.append(c,x.label);f.append(l)}
+  p.append(f,sl("A profile that is not ticked counts as work."))}
+ for(const x of m.gone)p.append(sl("No profile here is labelled “"+x+"” any more. Save "+
+  (m.profiles.length?"replaces the list with the ticked profiles.":"removes it."),true));
+ p.append(sb(cbtn("Save",saveMove,busy)));say(p,cfgMsg,MOVE)}
 // Server: restart and stop (issue #25); Stop asks first.
 function serverSection(p){p.append(el("h3","sg","Server"),sl("The local page server behind this page."));
  for(const[label,fn,tip]of SERVER_ITEMS){const b=cbtn(label,fn);b.title=tip;p.append(sb(b),sl(tip+"."))}}
