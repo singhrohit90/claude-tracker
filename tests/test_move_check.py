@@ -165,6 +165,17 @@ class Check(mp.Laptops):
         pack.cancel(SID)
         self.assertEqual(self.resumable(), ["A"])
 
+    def test_put_away_by_something_else(self):
+        """A note without the place it came from: the command to take it back would refuse, so it is not offered."""
+        away = os.path.join(self.home("A"), pack.KEEP, "out-20260102-030405-" + SID[:8])
+        mp.write(os.path.join(away, SID + ".jsonl"), "{}\n")
+        mp.write(os.path.join(away, "moved.json"), json.dumps({"to": "somewhere", "at": "2026-01-02T03:04:05"}))
+        a = self.says("Not known: it was moved out by something else", "other computers first")
+        self.assertIn("on 2026-01-02 03:04", a["what"])
+        self.assertEqual(check.report(), [a])
+        with self.assertRaises(pack.Refused):
+            pack.cancel(SID)
+
     def test_no_move_of_it(self):
         self.say("one")
         self.says("On this computer", "no move of it")

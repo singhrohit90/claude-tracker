@@ -286,6 +286,12 @@ def _unrecorded(here, ids):
         except ValueError:
             at = ""
         sid = os.path.basename(away[-1])[:-6]
+        if not isinstance(tp._noted(os.path.dirname(away[-1])).get("transcript"), str):   # cancel() refuses it
+            return _answer(sid, sid[:8], "Not known: it was moved out by something else",
+                           f"Its files were put away{f' on {_when(at)}' if at else ''}, but not by this version of the "
+                           "tracker, and the synced folder has no move of it. Another computer may have it.",
+                           "Look for it on your other computers first and work on it there. Only when it is on none of "
+                           f"them, use the copy that was put away here: {away[-1]}", at=at)
         return _answer(sid, sid[:8], "Put away on this computer, but never offered",
                        f"A move out put its files away{f' on {_when(at)}' if at else ''} and the synced folder has no "
                        "move of it, so no other computer can move it in.",
