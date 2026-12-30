@@ -772,6 +772,17 @@ class ShowDiff(OpenFolder):
         self.installed = self.inst.start()
         self.addCleanup(lambda: self.w.diff_installed is self.installed and self.inst.stop())
 
+    def tearDown(self):
+        """Let the watch threads of this test's diff runs end first: one that logs after TRACKER_HOME is restored
+        writes into the real tracker.log."""
+        import time
+        if getattr(self, "done", None):
+            self.done.set()
+        end = time.monotonic() + 5
+        while self.w._runs and time.monotonic() < end:
+            time.sleep(0.01)
+        super().tearDown()
+
     # git pushdiff not installed: no button, and a click says so without running anything
     def test_not_installed_hides_the_button_and_runs_nothing(self):
         self.plan()
