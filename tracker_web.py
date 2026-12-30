@@ -37,7 +37,8 @@ Reset to default writes tracker-config.default.json and keeps the Connections; P
 tracker-config.json.last), Session move in Settings (GET /api/session-move reads the three stored settings, POST
 /api/session-move saves them as `tracker.py move-setup` does; refused from the network also in hub mode), in hub mode
 through tracker_hub the latest snapshot of each machine (tracker-hub-snapshots.json: read at start, flushed on stop and
-restart), the hub file tracker-hub.json (the hub flag, machines added or removed on the page, join codes, and the machine
+restart), while session move is set up a thread that reads the synced folder every 5 s for the page's "Moved out" rows
+and keeps the history in session-moves.jsonl (tracker_history), the hub file tracker-hub.json (the hub flag, machines added or removed on the page, join codes, and the machine
 a token belongs to: machine_id, through tracker_hub under the lock file tracker-hub.lock) and the
 note that tracker-config.json hides rows from /all (tracker-hub-exclude.txt, own_config), and Back up now (POST
 /api/backup), which runs
@@ -115,6 +116,7 @@ import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import tracker as t
+import tracker_history
 import tracker_push as tp
 import tracker_snapshot as ts
 import tracker_hub as th
@@ -200,6 +202,8 @@ _NET_MAX_ADDR = 8       # of those from one address, so one laptop cannot keep t
 _net_open = {}          # client address -> its network requests being served
 _net_lock = threading.Lock()   # guards _net_open
 _HUB_JOIN = 5           # seconds a closing server waits for pushes still being received
+MOVES_JOIN = 2          # seconds a closing server waits for the reader of the session moves
+MOVES = tracker_history.History()   # the lines that reader keeps; start_moves replaces it
 _hub_state = {"busy": 0, "closed": False}   # pushes inside HUB.receive; closed: no more are let in
 _hub_cv = threading.Condition()             # guards _hub_state
 
@@ -397,6 +401,33 @@ def push_reader():
             return None, None, t.CONFIG_UNREADABLE
         return push_doc(box[0])
     return build, hubs
+
+
+def start_moves():
+    """Start this run's reader of the session move records (tracker_history) unless it runs; nothing when session move
+    is not set up here. Called at start, after a save on the page and by the page's refresh (move-setup in a terminal).
+    Never raises."""
+    global MOVES
+    try:
+        if not tracker_history.configured():
+            return False
+        with _pusher_lock:
+            if _pusher.get("stop") is None:
+                _pusher["stop"] = threading.Event()
+            if _pusher["stop"].is_set():
+                return False
+            running = _pusher.get("moves")
+            if running is None or not running.is_alive():
+                MOVES = tracker_history.History()
+                MOVES.load()   # the local file, so the history is there before the first read of the synced folder
+                thread = threading.Thread(target=tracker_history.reader, args=(_pusher["stop"], MOVES),
+                                          name="tracker-moves", daemon=True)
+                thread.start()
+                _pusher["moves"] = thread
+        return True
+    except Exception as e:
+        t.log(f"page server: session moves not read: {e!r}")
+        return False
 
 
 def start_push():
@@ -2042,6 +2073,8 @@ class Handler(BaseHTTPRequestHandler):
                 own_config()   # only to remember that rows are hidden from /all
             take_comments(wsl)
             snap = snapshot("all=1" in query.split("&"), wsl)
+            if start_moves():   # only here: never in snapshot(), so never in the push, /all or the MCP tools
+                tracker_history.apply(snap, MOVES.lines())
             if FIRST_RUN and t.setup_choice() is None:   # a new install's first run offers the setup choice once
                 snap["first_run"] = True
             snap.update(region())   # the Region as stored and whether it was chosen (D-06, D-23): not in snapshot()
@@ -2447,6 +2480,7 @@ class Handler(BaseHTTPRequestHandler):
             tracker_pack.setup(body.get("folder"), body.get("projects"), body.get("personal"))
         except tracker_pack.Refused as e:
             return 400, {"ok": False, "message": str(e)}
+        start_moves()
         return 200, {"ok": True, "message": "Saved."}
 
     def _join_with_code(self, fields):
@@ -3523,6 +3557,7 @@ def _serve(args):
             start_push()
     except Exception as e:
         t.log(f"page server: push thread not started: {e!r}")
+    start_moves()
     try:   # the first-run choice (D-15) is decided once per run, after the machine file exists
         FIRST_RUN = bool(t.first_run_due(HUB_ON))
     except Exception as e:
@@ -3536,6 +3571,8 @@ def _serve(args):
         FIRST_RUN = False   # no later run or test inherits it
         stop.set()
         server.server_close()
+        if run.get("moves"):
+            run["moves"].join(MOVES_JOIN)   # a read of a folder that hangs is left behind (a daemon thread)
         t.reader_stop()
         if HUB_ON:   # on every way out, and before restart_self: the new server reads the store at its start
             try:
