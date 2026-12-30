@@ -1610,8 +1610,8 @@ Only one computer can move the session in: the one you chose. It still does that
   `session-pull --list` shows every moved session.
 - **Refused** as well: a newer copy here, another profile kind, an older Claude Code (`--force` moves it in anyway), a
   repo with uncommitted changes, and a session run from a git worktree.
-- **The record on the page** of the computer you left: the row is under **Moved out** (see [The page](#the-page)). Opening a row
-  that was moved shows how often and from where to where. On the other computer the row appears at the first resume.
+- **The record on the page** of the computer you left: the row is under **Moved out** (see [The page](#the-page)).
+  Opening a row that was moved shows how often and from where to where. On the other computer the row appears at the first resume.
   The page reads the synced folder every 5 seconds and keeps what it saw in `session-moves.jsonl`, so the history stays
   when the folder is offline. A hub is not told yet: there the row stays where it was. Comments, cost and the parked or
   done mark stay on the old computer.

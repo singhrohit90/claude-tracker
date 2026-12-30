@@ -828,7 +828,8 @@ def move_out(sid, folder="", to="", to_label=""):
             raise Used(again, ["it was used while it was being packed"])
         record = store.offer({"ids": ids, "parent": h["record"]["id"] if h["record"] else "", "route": "office",
                               "profile": kind, "from": s["id"], "from_label": _clean(s["label"], 100), "to": to,
-                              "to_label": _clean(to_label, 100) if to else "", "name": name, "pack": ref, "size": size, "sha256": sha})
+                              "to_label": _clean(to_label, 100) if to else "", "name": name, "pack": ref, "size": size,
+                              "sha256": sha})
         if not record:
             raise Refused("another computer offered or took this session at the same moment")
     except BaseException as e:

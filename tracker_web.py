@@ -39,7 +39,8 @@ tracker-config.json.last), Session move in Settings (GET /api/session-move reads
 through tracker_hub the latest snapshot of each machine (tracker-hub-snapshots.json: read at start, flushed on stop and
 restart), while session move is set up a thread that reads the synced folder every 5 s for the page's "Moved out" rows
 and keeps the history in session-moves.jsonl (tracker_history), where Move out and Take back are jobs of a worker
-thread (tracker_moving; POST /api/session-move-out, -stop and -back; GET /api/status carries them), the hub file tracker-hub.json (the hub flag, machines added or removed on the page, join codes, and the machine
+thread (tracker_moving; POST /api/session-move-out, -stop and -back; GET /api/status carries them), the hub file
+tracker-hub.json (the hub flag, machines added or removed on the page, join codes, and the machine
 a token belongs to: machine_id, through tracker_hub under the lock file tracker-hub.lock) and the
 note that tracker-config.json hides rows from /all (tracker-hub-exclude.txt, own_config), and Back up now (POST
 /api/backup), which runs
@@ -412,8 +413,8 @@ def push_reader():
 
 def start_moves():
     """Start this run's reader of the session move records (tracker_history) and its worker of the Move out jobs
-    (tracker_moving), each unless it runs; nothing when session move is not set up here. Called at start, after a save on the page and by the page's refresh (move-setup in a terminal).
-    Only in a server run, whose stop ends the thread. Never raises."""
+    (tracker_moving), each unless it runs; nothing when session move is not set up here. Called at start, after a save
+    on the page and by the page's refresh (move-setup in a terminal). Only in a server run, whose stop ends the thread. Never raises."""
     global MOVES, MOVING
     try:
         if not tracker_history.configured():
