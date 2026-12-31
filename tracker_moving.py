@@ -193,6 +193,17 @@ class Jobs:
             job = self._jobs.get(sid)
             return job["offer"] if job and job["kind"] == "in" else ""
 
+    def drop_outdated(self, offers):
+        """A session offered again: the note of its earlier Move in goes, so that the row has Move in. offers: what
+        waits here now (the folder's and the hubs'); one with the job's own offer ID is the arrival the note is of."""
+        with self.lock:
+            old = [sid for sid, j in self._jobs.items() if j["kind"] == "in" and j["state"] == "note"
+                   and any(x["offer"] != j["offer"] and set(x["ids"]) & set(j["ids"]) for x in offers)]
+            for sid in old:
+                del self._jobs[sid]
+            if old:
+                self._save()
+
     def view(self):
         """The jobs for the page."""
         out = []

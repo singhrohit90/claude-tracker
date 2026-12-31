@@ -18,6 +18,7 @@ import tracker as t  # noqa: E402
 import tracker_history as history  # noqa: E402
 import tracker_move as move  # noqa: E402
 import tracker_moving as moving  # noqa: E402
+import tracker_news as news  # noqa: E402
 import tracker_pack as pack  # noqa: E402
 import tracker_web as web  # noqa: E402
 from test_moving import COMMAND_WORDS, Killed  # noqa: E402
@@ -371,6 +372,38 @@ class Buttons(Base):
         self.assertNotIn("Resume it", told)
 
 
+class OldNote(Base):
+    """The note of a finished move in stays until Close; a later offer of the same session takes its place."""
+
+    def arrived(self):
+        self.offer()
+        self.press()
+        self.jobs.step()
+        return self.done()
+
+    def test_the_note_of_the_current_arrival_stays(self):
+        self.arrived()
+        same = {"offer": self.jobs._jobs[SID]["offer"], "ids": [SID]}   # the folder or a hub still lists it
+        self.jobs.drop_outdated([same, {"offer": "f" * 32, "ids": [OTHER]}])
+        self.assertEqual(self.state_of(), "note")
+
+    def test_a_new_offer_only_a_hub_has_told_of(self):
+        self.arrived()
+        heard = news.incoming([], [], [{"offer": "f" * 32, "ids": [SID], "name": "n", "from": "laptop A",
+                                        "to": IDS["B"], "at": t.stamp()}])
+        self.assertEqual([x["hub"] for x in heard], [True])
+        self.jobs.drop_outdated(heard)
+        self.assertIsNone(self.view())
+        self.new_jobs()
+        self.assertIsNone(self.view(), "gone after a restart too")
+
+    def test_a_job_that_is_not_done_is_not_touched(self):
+        self.offer()
+        self.press()
+        self.jobs.drop_outdated([{"offer": "f" * 32, "ids": [SID]}])
+        self.assertEqual(self.state_of(), "wait")
+
+
 class Kills(Base):
     def killed(self, patch_on, name):
         """The server ends at this call, with nothing cleaned up: a kill runs no handler."""
@@ -550,6 +583,22 @@ class Routes(Base):
         self.assertEqual(self.rows("moved"), [])   # the row left Moved out by itself
         [item] = [i for g in ("parked", "notparked", "running") for i in self.rows(g)]
         self.assertEqual(item["move_count"], 2)
+
+    def test_moved_out_again_the_old_note_makes_way_for_the_new_offer(self):
+        self.offer()
+        self.serve("B")
+        self.move_in()
+        self.assertEqual([j["state"] for j in self.moves()["jobs"]], ["note"], "not read yet")
+        self.shut()
+        self.on("B")
+        pack.move_out(SID, to=IDS["A"])
+        self.on("A")
+        pack.pull(SID)
+        self.say("two")
+        pack.move_out(SID, to=IDS["B"])
+        self.serve("B")
+        self.until(lambda: self.moves()["incoming"])
+        self.assertEqual(self.moves()["jobs"], [])
 
     def test_what_is_refused(self):
         self.offer(to="C", sid=OTHER, text="two")

@@ -561,11 +561,13 @@ function copyIcon(label){  // a small copy button (two overlapping squares)
 function copyLink(url){const b=copyIcon("Copy link");b.onclick=()=>copy(url,"a browser or a chat");return b}
 // Dismiss is not Hide: a session is marked done (listed again under "done"); an old Notion row or a batch row is
 // marked dismissed in tracker-legacy.json, and no tick shows it again.
-function dismissAsk(body,label){
+// done: the row is done already (it moved in like that): Dismiss then only takes it out of "Moved in".
+function dismissAsk(body,label,done){
+ if(body.kind==="session"&&done)return"Dismiss "+label+"?\nIt is already marked done. This takes it out of \"Moved in\": it is then listed only when \"done\" is ticked.\n(Undo: resume it and /park.)";
  if(body.kind==="session")return"Dismiss "+label+"?\nThis marks it done: it is listed again when \"done\" is ticked.\n(Undo: resume it and /park.)";
  const all=body.kind==="batch";
  return"Dismiss "+(all?label:"the old Notion row "+label)+"?\nThis removes "+(all?"them":"it")+" for good: not listed under \"done\".\n(To track "+(all?"one":"it")+" again: resume it and /park.)"}
-async function dismiss(body,label){if(!sure(dismissAsk(body,label)))return;
+async function dismiss(body,label,done){if(!sure(dismissAsk(body,label,done)))return;
  try{const r=await fetch("/api/dismiss",{method:"POST",headers:{"Content-Type":"application/json","X-Tracker-Token":TOKEN},
  body:JSON.stringify(body)});if(r.status===403)return toast("Server was restarted: reload this page first");const j=await r.json();toast(j.message||"done")}catch(e){toast("Page server not reachable")}load()}
 // profile: the row's label (v2), so the server finds the right row; undefined drops out of the JSON (today's body)
@@ -1061,8 +1063,8 @@ function row(i){const r=el("div","row "+(i.state||"legacy")+(i.aborted?" aborted
    b.textContent=on?"Hide comments":"💬 Add comment";if(on)cp.querySelector(".cmts>textarea").focus({preventScroll:true})};a.append(b)}}
  {const b=el("button","btn quiet",isHidden(i)?"👁 Unhide":"🙈 Hide");b.title=isHidden(i)?"Show this row again":"Hide this row from the list on this screen (🙈 Hidden shows it)";
   b.onclick=()=>setHidden(i,!isHidden(i));a.append(b)}
- if(i.state!=="running"&&i.state!=="done"&&i.state!=="moved"&&i.state!=="incoming"){const b=el("button","btn quiet","Dismiss");
-  b.onclick=()=>dismiss(i.kind==="legacy"?{kind:"legacy",name:i.name,id:i.id}:{kind:"session",id:i.id,profile:i.profile},i.name);a.append(b)}
+ if(i.state!=="running"&&(i.state!=="done"||i.arrived)&&i.state!=="moved"&&i.state!=="incoming"){const b=el("button","btn quiet","Dismiss");
+  b.onclick=()=>dismiss(i.kind==="legacy"?{kind:"legacy",name:i.name,id:i.id}:{kind:"session",id:i.id,profile:i.profile},i.name,i.state==="done");a.append(b)}
  movedInNote(i,det);if(cp)det.append(cp);
  if(arts.length){const box=el("div","kv"),v=el("div","v links");box.append(el("div","k",arts.length>1?"Artifacts":"Artifact"));
   for(const x of arts){const d=el("div"),n=el("a",null,x.title);n.href=x.url;n.target="_blank";n.rel="noopener noreferrer";

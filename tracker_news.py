@@ -2,8 +2,9 @@
 
 The sender puts its waiting offers (moved out, not accepted, not taken back) beside the rows of the document it sends to
 its hubs, and only those whose session has a row in it: what is hidden, ignored or not sent to hubs is in no news. A
-computer asks its hubs for the offers made to it (Poller); a hub answers only with those of the asking machine. News is
-only for showing, and everything in it is untrusted: a move in takes its records and its files from the synced folder.
+computer asks its hubs for the offers made to it (Poller); a hub answers only with those of the asking machine. Everything
+in the news is untrusted: it is shown, and a new offer in it drops the note of an earlier move in (tracker_moving), but a
+move in takes its records and its files from the synced folder.
 
 This module also holds what the moves mean for the rows that leave this computer (for_others), and keeps a session
 that two machines list from being shown twice on /all and in Claude's answers (shown_once).
@@ -31,6 +32,11 @@ def _text(v, limit):
     return isinstance(v, str) and len(v) <= limit and v.isprintable()
 
 
+def _line(v, limit):
+    """A name as one short printable line, as tracker_pack makes them: an offer is not lost for its name."""
+    return "".join(c if c.isprintable() else " " for c in str(v)[:limit]).strip()
+
+
 def clean(raw, to):
     """The well formed offers to the computer `to` in raw, which came from another computer."""
     out = []
@@ -41,8 +47,9 @@ def clean(raw, to):
         if (isinstance(v.get("offer"), str) and _OFFER.fullmatch(v["offer"]) and v.get("to") == to and at
                 and isinstance(ids, list) and 0 < len(ids) <= MAX_IDS
                 and all(isinstance(i, str) and tracker_move._SESSION.fullmatch(i) for i in ids)
-                and _text(v.get("name"), 200) and _text(v.get("from"), 100)):
-            out.append({"offer": v["offer"], "ids": list(ids), "name": v["name"], "from": v["from"], "to": to, "at": at})
+                and isinstance(v.get("name"), str) and _text(v.get("from"), 100)):
+            out.append({"offer": v["offer"], "ids": list(ids), "name": _line(v["name"], 200),
+                        "from": v["from"], "to": to, "at": at})
     return out
 
 
@@ -75,12 +82,13 @@ def for_others(groups, lines):
 def offers_for(groups, outgoing):
     """The news of the offers in outgoing (tracker_history) whose session has a row in groups, which hold only rows that
     may leave. Only IDs that the row carries."""
-    out, label = [], t.machine_label()
+    out, label = [], _line(t.machine_label(), 100)
     for item in (i for rows in groups.values() for i in rows):
         if item.get("host") == "wsl":
             continue
         ids = {item.get("id"), *t.earlier_ids(item)}
-        out += [{"offer": o["offer"], "ids": [i for i in o["ids"] if i in ids][:MAX_IDS], "name": item["name"],
+        name = _line(item["name"], 200)
+        out += [{"offer": o["offer"], "ids": [i for i in o["ids"] if i in ids][:MAX_IDS], "name": name,
                  "from": label, "to": o["to"], "at": o["at"]} for o in outgoing if o["ids"][0] in ids]
     return sorted(out, key=lambda o: o["offer"])
 

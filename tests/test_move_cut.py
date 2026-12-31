@@ -82,6 +82,38 @@ class Finish(Cut):
         self.cut()
         self.finished(pack.pull())
 
+    def test_a_locked_transcript_does_not_stop_another_move_in(self):
+        self.cut()
+        self.on("A")
+        self.say("other", sid=mp.OTHER)
+        pack.move_out(mp.OTHER, to=IDS["B"])
+        self.on("B")
+        real = pack._starts_with
+
+        def locked(path, *args):
+            if path.endswith(SID + ".jsonl"):
+                raise PermissionError(13, "in use", path)
+            return real(path, *args)
+
+        def of_the_locked():
+            found = [os.path.join(d, n) for d, _, names in os.walk(os.path.join(self.shared, SID)) for n in names]
+            found.append(self.transcript("B"))
+            out = {}
+            for f in found:
+                with open(f, "rb") as fh:
+                    out[f] = fh.read()
+            return out
+        before = of_the_locked()
+        with unittest.mock.patch.object(pack, "_starts_with", locked):
+            said = self.refused("cannot be finished", pack.pull, SID)
+            self.assertIn("PermissionError", said)
+            lines = pack.pull(mp.OTHER)
+            self.assertTrue(lines[0].startswith("Moved in: "), lines)
+            self.assertTrue(os.path.exists(self.transcript("B", mp.OTHER)))
+            self.refused("cannot be finished", pack.pull)   # nothing else waits
+        self.assertEqual(of_the_locked(), before)
+        self.assertIn("is finished now", pack.pull(SID)[1])
+
     def test_resumed_and_continued_meanwhile(self):
         self.cut()
         self.say("I went on")

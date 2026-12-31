@@ -798,7 +798,7 @@ def own_block():
             "timezone": doc["machine"]["timezone"] if doc else "UTC",
             "version": doc["version"] if doc else ts.tracker_version(),
             "last_contact": None, "received": None, "stale": False, "problem": problem or "",
-            "rows": [dict({k: r.get(k) for k in th.ROW_KEYS},
+            "rows": [dict({k: r.get(k) for k in th.ROW_KEYS}, **{k: True for k in ts.FLAGS if r.get(k) is True},
                           **({"moving_to": r["moving_to"]} if r.get("moving_to") else {}))
                      for r in doc["rows"]] if doc and not problem else []}
 
@@ -2309,8 +2309,9 @@ class Handler(BaseHTTPRequestHandler):
             except Exception as e:
                 t.log(f"web /api/status error: {type(e).__name__}")
             if start_moves():   # only on this route: never in the push, /all or the MCP tools
-                incoming = [{k: x[k] for k in ("id", "ids", "name", "from", "at", "here", "hub")}
-                            for x in heard_here()]
+                waiting = heard_here()
+                MOVING.drop_outdated(waiting)
+                incoming = [{k: x[k] for k in ("id", "ids", "name", "from", "at", "here", "hub")} for x in waiting]
                 status = dict(status, moves={"computers": MOVES.computers, "jobs": MOVING.view(),
                                              "incoming": incoming})
             return self._send(200, json.dumps(status))
@@ -2724,12 +2725,13 @@ class Handler(BaseHTTPRequestHandler):
         sid = body.get("id")
         if not (isinstance(sid, str) and tracker_move._SESSION.fullmatch(sid)):
             return None, (400, {"ok": False, "message": MOVE_BAD_BODY})
-        with t.deferring():
-            rows, _, _ = t.collect(show_all=True)
+        with t.deferring():   # without WSL, which a move never needs and which may hang
+            rows, _, _ = t.collect(show_all=True, wsl=False)
         r = _find_row(rows, body)
-        if not r:
-            return None, (400, {"ok": False, "message": "that session is not in the list: reload the page"})
-        if r["host"] == "wsl" or r["entrypoint"] not in ("", "cli"):
+        if not r:   # also a WSL session
+            return None, (400, {"ok": False, "message": "that session is not in the list: reload the page (only a "
+                                                        "Windows session you worked in can be moved)"})
+        if r["entrypoint"] not in ("", "cli"):
             return None, (400, {"ok": False, "message": "only a Windows session you worked in can be moved"})
         return r, [r["id"]] + [i for i in r["owned"] if tracker_move._SESSION.fullmatch(i)]
 

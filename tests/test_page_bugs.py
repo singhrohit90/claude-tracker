@@ -58,6 +58,19 @@ return { seen, posted: posts("/api/dismiss").length };""")
         self.assertIn("all 3 batch rows", batch)
 
 
+    def test_a_session_that_is_already_done_is_told_what_dismiss_still_does(self):
+        r = main.run_page(r"""
+const seen = []; confirm = m => { seen.push(m); return false; };
+await dismiss({ kind: "session", id: "s1" }, "my work", true);
+return seen;""")
+        [text] = r
+        self.assertTrue(text.startswith("Dismiss my work?"), text)
+        self.assertIn("already marked done", text)
+        self.assertIn("Moved in", text)
+        self.assertNotIn("marks it done", text)
+        self.assertIn("resume it and /park", text)
+
+
 @unittest.skipUnless(main.NODE, "node not installed")
 class SessionListedTwice(unittest.TestCase):
     """Both rows have the same key; each keeps its own details and both take the change."""
