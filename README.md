@@ -15,7 +15,7 @@ It shows, on a page at `http://127.0.0.1:47321/`:
   **diff** button for commits not pushed yet.
 
 It also adds commands you type inside a Claude Code session to leave it safely: `/park`, `/can-close`,
-`/close` (`/done`), `/handoff`, plus `/sessions` to open the page. Claude itself carries them out, which is why
+`/close`, `/handoff`, plus `/sessions` to open the page. Claude itself carries them out, which is why
 some take a minute.
 
 **What it touches.** Two Claude Code *hooks* (commands Claude Code runs when a session starts and ends) append
@@ -85,7 +85,7 @@ About 10 minutes.
    - sets the `SessionStart` and `SessionEnd` hooks in `settings.json` to run `tracker.py hook`. A dated backup
      `settings.json.bak-<time>` is made first; your other hooks and settings are kept. A `tracker.py hook`
      from an earlier install (a clone you moved, an older Python) is pointed at this clone and Python.
-   - writes `/park`, `/close`, `/done`, `/can-close`, `/handoff` and `/sessions` to `commands\`, and the rules
+   - writes `/park`, `/close`, `/can-close`, `/handoff` and `/sessions` to `commands\`, and the rules
      they follow to `tracker\session-rules.md`. These files end with a `written by claude-tracker` line. A
      command or rules file of yours with the same name (no such line), or one from v2, is kept as
      `<name>.bak-<time>`.
@@ -163,11 +163,11 @@ Claude Code may ask before the commands edit these files; that is normal. A perm
 |---|---|
 | `/park` | Marks the session parked, updates its HANDOFF (pending items are never dropped), and prints a card with the next step and the resume command. |
 | `/can-close` | Read-only check of what is still open: HANDOFF items, uncommitted or unpushed work, running background tasks, and work or questions from this conversation that no HANDOFF holds. Each is saved (it survives `/exit`) or not. The first line is the verdict (below); the last line is `Next: <what to type>`. |
-| `/close`, `/done` | The same check. If anything is open it stops. Otherwise it renames the session `Done - <name>` and marks it done. `/close anyway` closes regardless. |
+| `/close` | The same check. If anything is open it stops. Otherwise it renames the session `Done - <name>` and marks it done. `/close anyway` closes regardless. |
 | `/handoff` | Updates this session's HANDOFF file. |
 | `/sessions` | Opens the page. `/sessions text` prints the list in Claude instead. |
 
-**Pin, hide and comment from the session.** `/park`, `/close` and `/done` also take `pin` or `hide` and a comment,
+**Pin, hide and comment from the session.** `/park` and `/close` also take `pin` or `hide` and a comment,
 all optional:
 
 ```
@@ -209,14 +209,14 @@ python tracker.py install --from C:\path\to\my-commands
 python tracker.py wsl-setup <distro> <linux-user>    # only if you use WSL
 ```
 
-A file there named `park.md`, `close.md`, `done.md`, `can-close.md`, `handoff.md`, `sessions.md` or
+A file there named `park.md`, `close.md`, `can-close.md`, `handoff.md`, `sessions.md` or
 `session-rules.md` replaces the built-in one of that name. The others stay built in, and `install` says which it
 used. The folder is remembered (in `tracker-machine.json`) for every profile and for WSL; `install --from off` goes
 back to the built-in files. **Edit the files in your folder, never the installed copies**, then run `install` (and
 `wsl-setup`) again; `selftest` says when they differ. If the folder cannot be read, or a file in it is empty, not
 UTF-8 or has an unknown placeholder, or if it is a folder `install` writes to (such as `.claude\commands`), `install`
 stops and changes nothing. It warns about a file with a fixed path to `tracker.py` (a copy of an installed file) and
-about a `park.md`, `close.md` or `done.md` without its `mark` call.
+about a `park.md` or `close.md` without its `mark` call.
 
 These files become commands Claude Code runs with the permissions they list, so use only a folder you trust.
 
@@ -227,7 +227,7 @@ command, and a line with `` !`...` `` runs that program and puts its output in t
 
 **What your files must keep** so that sessions stay tracked:
 
-- `/park`, `/close` and `/done` record with `{{TRACKER}} mark park` or `{{TRACKER}} mark done`: a command in the
+- `/park` and `/close` record with `{{TRACKER}} mark park` or `{{TRACKER}} mark done`: a command in the
   file, not a hook.
 - Line 1 of a HANDOFF is `self.owner_line` exactly as `status` prints it.
 - Next steps and open questions are list items under markdown headings (`##`) that contain `Next steps` and
@@ -237,7 +237,7 @@ command, and a line with `` !`...` `` runs that program and puts its output in t
   resumes this session).
 - Run `tracker.py` as `{{TRACKER}} <args>` with nothing chained before or after, or the permission does not match.
 - The built-in commands ask your `session-rules.md` for **section A** (which HANDOFF to write and how) and **section D**
-  (the outstanding check, whose first line holds `GOOD` or `NOT YET`; `/close` and `/done` act on it). If you replace
+  (the outstanding check, whose first line holds `GOOD` or `NOT YET`; `/close` acts on it). If you replace
   only the rules file, keep both.
 - Commands you can use: `status`, `mark`, `note`, `intents`, `exclude`. `note park` or `note close` takes the
   command's arguments on standard input (never on the command line) and records `pin`, `hide` and the comment. `status` prints `self` (`id`, `owner_line`,
@@ -284,7 +284,7 @@ python tracker.py uninstall            # remove the hook and the session command
 | Parked | `/park` was typed, then the window was closed. Shows the next step and a resume command |
 | Ended without /park or /close | The window was closed without either (`python tracker.py` calls it NOT PARKED) |
 | Moved out | Windows, with [session move](#move-a-session-to-another-computer) set up: the session is on another computer now. **State** says **Moved to <computer>**, or **Waiting for <computer>** while nobody has accepted it; **Last active** is when it was moved (blank when no time was recorded). Those waiting always show; the others once the **moved out** checkbox is ticked. No resume command: it cannot be resumed here |
-| Done | `/close` or `/done` was typed, or the row was dismissed. Not shown until the **done** checkbox is ticked |
+| Done | `/close` was typed, or the row was dismissed. Not shown until the **done** checkbox is ticked |
 
 - **The dot** before a row says how the session stands; point at it to read it. Green: running. Yellow: parked. Grey:
   done, or ended with `/exit` without `/park` or `/close`. **Red: aborted**: it never exited (crash, restart or closed
@@ -662,7 +662,7 @@ reads that user's `~/.claude` through `\\wsl.localhost\<distro>`; nothing is syn
    ```
    For example `python tracker.py wsl-setup Ubuntu-24.04 alex`. It copies `tracker.py` to that user's
    `~/.claude/tracker/`, sets the same start/end hook in their `~/.claude/settings.json` (backup first, other
-   hooks kept), writes `/park`, `/close`, `/done`, `/can-close` and `/handoff` for WSL (not `/sessions`), and
+   hooks kept), writes `/park`, `/close`, `/can-close` and `/handoff` for WSL (not `/sessions`), and
    records the distro and user in `$env:USERPROFILE\.claude\tracker-wsl.json`.
 3. Check it, inside WSL (a bash command):
    ```bash
@@ -1931,7 +1931,7 @@ Run the commands from your clone (`cd C:\tools\claude-tracker`), and delete the 
    `SessionEnd`, delete each entry whose `command` ends with `tracker.py hook`, for example
    `{"hooks": [{"type": "command", "command": "<python.exe> -I -S <clone>/tracker.py hook", "timeout": 10}]}`.
    Check the file is still valid: `Get-Content $env:USERPROFILE\.claude\settings.json | ConvertFrom-Json`.
-   Then delete `park.md`, `close.md`, `done.md`, `can-close.md`, `handoff.md` and `sessions.md` from
+   Then delete `park.md`, `close.md`, `can-close.md`, `handoff.md` and `sessions.md` from
    `$env:USERPROFILE\.claude\commands\` (rename back any `<name>.bak-<time>` of yours), and the folder
    `$env:USERPROFILE\.claude\tracker\`. Delete `$env:USERPROFILE\.claude\session-cost\` too if you want (the
    status line stops saving costs once that folder is gone).
@@ -1991,7 +1991,7 @@ Check: `tracker.py hook` no longer appears in `settings.json`, and a new session
 | `~/.claude/tracker-legacy.json` | Old rows with no session ID (from an earlier version; most installs have none) |
 | `~/.claude/tracker.log` | Hook errors, backup results, page actions (`web diff:`, `web dismiss:` ...), config problems |
 | `~/.claude/tracker-comments.json` | Windows only: your comments on session rows (💬 on the page, Windows and WSL rows), by session ID; written by the page server |
-| `~/.claude/session-marks.jsonl` | Pins, hides and the comments given to `/park`, `/close` and `/done`; one line per change, only added to |
+| `~/.claude/session-marks.jsonl` | Pins, hides and the comments given to `/park` and `/close`; one line per change, only added to |
 | `~/.claude/tracker-index.db` | [The saved index](#the-saved-index): what was read from the transcripts (paths, titles, artifact links; no conversation text), written by the page server |
 | `~/.claude/tracker-links.json` | Only when you copied it there during a restore: saved titles and links to load at the next start |
 | `~/.claude/diff-warnings.json` | Windows only: warnings from diff runs (the repo changed while the viewer was open), until dismissed on the page |

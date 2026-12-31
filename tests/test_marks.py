@@ -58,7 +58,7 @@ class Parsing(unittest.TestCase):
 class Templates(unittest.TestCase):
     def test_the_heredoc_lines_start_at_the_left_margin(self):
         """An indented end marker does not end the heredoc, and would be saved as part of the comment."""
-        for name in ("park.md", "close.md", "done.md"):
+        for name in ("park.md", "close.md"):
             with open(os.path.join(ROOT, "commands", name), encoding="utf-8") as f:
                 lines = f.read().splitlines()
             self.assertIn("TRACKER_NOTE_END", lines, name)

@@ -839,6 +839,10 @@ class Wsl(unittest.TestCase):
         settings = os.path.join(self.wh, "settings.json")
         with open(settings, "w") as f:
             json.dump({"hooks": {"SessionStart": [{"hooks": [{"type": "command", "command": "other"}]}]}, "x": 1}, f)
+        old_done = os.path.join(self.wh, "commands", "done.md")   # an earlier version's /done
+        os.makedirs(os.path.dirname(old_done), exist_ok=True)
+        with open(old_done, "w", encoding="utf-8") as f:
+            f.write("old\n\n" + tracker.MARK + "\n")
         with unittest.mock.patch.dict(os.environ, {"TRACKER_WSL_ROOT": self.root}):
             for _ in range(2):
                 with unittest.mock.patch("sys.stdout"):
@@ -852,6 +856,7 @@ class Wsl(unittest.TestCase):
         self.assertEqual(len([f for f in os.listdir(self.wh) if f.startswith("settings.json.bak-")]), 1)
         self.assertTrue(os.path.isfile(os.path.join(self.wh, "tracker", "tracker.py")))
         self.assertEqual(tracker.wsl_config()["home"], self.wh)
+        self.assertFalse(os.path.exists(old_done))
         for n in tracker.WSL_COMMANDS:
             with open(os.path.join(self.wh, "commands", n), encoding="utf-8") as f:
                 text = f.read()

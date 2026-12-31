@@ -317,7 +317,7 @@ class Contract(Base):
         for name, text in texts.items():
             self.assertLessEqual(set(re.findall(r"\{\{[^}]*\}\}", text)), set(tracker.PLACEHOLDERS), name)
         self.assertEqual(tracker.rules_warnings(texts, [tracker.RULES_FILE]), [])
-        for name in ("park.md", "close.md", "done.md"):
+        for name in ("park.md", "close.md"):
             self.assertIn("{{TRACKER}} mark ", texts[name])
 
     def test_status_fields(self):

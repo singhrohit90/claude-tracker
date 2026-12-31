@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Removed: `/done`, which did the same as `/close`. Run `install` (and `wsl-setup`) again: it deletes the installed
+  `done.md` when the tracker wrote it. A `done.md` in your own commands folder is no longer used.
 - Fix: a session that was parked or closed arrives on the other computer with that mark, its time and the comment given
   to `/park` or `/close`.
 - New: on a row that is moving out, **type /exit in its window** and the countdown stand out in colour.
