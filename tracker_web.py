@@ -2260,7 +2260,8 @@ class Handler(BaseHTTPRequestHandler):
                    "/api/config/reset": "_reset_config", "/api/connections": "_set_connection",
                    "/api/session-move": "_set_move", "/api/session-move-out": "_move_out",
                    "/api/session-move-stop": "_move_stop", "/api/session-move-back": "_move_back",
-                   "/api/session-move-in": "_move_in", "/api/session-move-check": "_move_check"}
+                   "/api/session-move-in": "_move_in", "/api/session-move-check": "_move_check",
+                   "/api/session-move-look": "_move_look"}
 
     def _restart(self, change=None, note=""):
         """(code, answer) of a restart request, shared by Restart server and the hub flag routes. An open diff run
@@ -2714,6 +2715,55 @@ class Handler(BaseHTTPRequestHandler):
             return 503 if slow else 500, {"ok": False, "message": CHECK_SLOW if slow else "error, see tracker.log"}
         return 200, {"ok": True, "answer": found[0]}
 
+    def _move_look(self, raw):
+        """"Check now" for a row that waits to be moved, in either direction: the synced folder is read at once, in a
+        thread of its own, as "What happened?" does. Only the session ID comes from the page."""
+        body = self._body(raw)
+        sid = body.get("id") if body else None
+        if body is None or set(body) - {"id"} or not (isinstance(sid, str) and tracker_move._SESSION.fullmatch(sid)):
+            return 400, {"ok": False, "message": MOVE_BAD_BODY}
+        if not start_moves():
+            return 400, {"ok": False, "message": MOVE_OFF}
+        entry = next((x for x in heard_here() if x["id"] == sid), None)
+        out = [x for x in MOVES.lines() if sid in x["ids"] and not x["accepted_by"] and not x["taken_back"]]
+        if entry:
+            offer, ids = entry["offer"], entry["ids"]
+        elif MOVING.offer_of(sid):
+            offer, ids = MOVING.offer_of(sid), [sid]
+        elif out:
+            line = max(out, key=lambda x: x["generation"])
+            offer, ids = line["offer"], line["ids"]
+        else:
+            return 400, {"ok": False, "message": "that session does not wait to be moved: reload the page"}
+        info = t.read_machine()[0]
+        told = NEWS.offers() + (HUB.moves_for(info["id"]) if HUB_ON and info else [])
+        sent = next((o["at"] for o in told if o["offer"] == offer), "")
+        import tracker_check   # here, not at the top, as tracker_pack
+        import tracker_pack
+        found = []
+
+        def look():
+            try:
+                with contextlib.suppress(OSError):   # the row follows what was just read
+                    tracker_history.read_moves(tracker_history.configured(), MOVES)
+                found.append((True, tracker_check.look(ids, offer)))
+            except tracker_pack.Refused as e:
+                found.append((False, str(e)))
+            except OSError as e:
+                found.append((False, f"the synced folder cannot be read ({type(e).__name__})"))
+            except Exception as e:   # the type only
+                t.log(f"web /api/session-move-look error: {type(e).__name__}")
+        worker = threading.Thread(target=look, name="tracker-look", daemon=True)
+        worker.start()
+        worker.join(CHECK_WAIT)
+        if not found:
+            slow = worker.is_alive()
+            return 503 if slow else 500, {"ok": False, "message": CHECK_SLOW if slow else "error, see tracker.log"}
+        ok, got = found[0]
+        if not ok:
+            return 200, {"ok": False, "message": got}
+        return 200, {"ok": True, "lines": got, "at": t.stamp(), "sent": sent}
+
     def _move_stop(self, raw):
         body = self._body(raw)
         sid = body.get("id") if body else None
@@ -2795,6 +2845,8 @@ class Handler(BaseHTTPRequestHandler):
             return self._prove(network)
         if HUB_ON and self.path == "/api/push":
             return self._push(network)
+        if HUB_ON and self.path == tp.MOVES_PATH:
+            return self._moves(network)
         if network:
             return self._refuse()
         # Read the body before any answer: on Windows, closing a socket with unread data resets the connection,
@@ -2845,8 +2897,6 @@ class Handler(BaseHTTPRequestHandler):
                 cfg, hubs, problem = t.push_config()
                 if cfg is None:
                     code, answer = 400, {"ok": False, "message": problem, "hubs": []}
-        if HUB_ON and self.path == tp.MOVES_PATH:
-            return self._moves(network)
                 elif not hubs:
                     code, answer = 400, {"ok": False, "message": "no hubs configured", "hubs": []}
                 else:
@@ -3818,6 +3868,8 @@ def _serve(args):
         server.server_close()
         if run.get("moves"):
             run["moves"].join(MOVES_JOIN)   # a read of a folder that hangs is left behind (a daemon thread)
+        if run.get("news"):
+            run["news"].join(MOVES_JOIN)   # a hub that is slow to answer is left behind (a daemon thread)
         if run.get("moving"):
             packing = run["jobs"].close()   # a pack being made (Ctrl+C) is finished first; a second Ctrl+C ends it
             with contextlib.suppress(KeyboardInterrupt):
@@ -3868,8 +3920,6 @@ def page():
     with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "tracker_page.html"), encoding="utf-8") as f:
         return f.read()
 
-        if run.get("news"):
-            run["news"].join(MOVES_JOIN)   # a hub that is slow to answer is left behind (a daemon thread)
 
 def all_page():
     """The merged page (tracker_all.html next to this file) as bytes, read on each request and served unchanged."""

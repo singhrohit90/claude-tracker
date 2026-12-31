@@ -10,6 +10,7 @@ import os
 import zipfile
 
 import tracker as t
+import tracker_cloud
 import tracker_history
 import tracker_move
 import tracker_pack as tp
@@ -342,6 +343,47 @@ def report(ids=()):
                     known.add(sid)
                     out.append(_unrecorded(here, [sid]))
     return sorted(out, key=lambda a: (tracker_history._when(a["at"]), a["id"]), reverse=True)
+
+
+def _size(n):
+    return f"{n / 1024 ** 2:.1f} MB" if n >= 1024 ** 2 else f"{n // 1024} KB"
+
+
+def look(ids, offer):
+    """Check now: what the synced folder holds of this offer now, in short sentences, for the computer that sent it or
+    the one that waits for it. Records are read; a pack is never opened, only its size and Windows' cloud state are
+    asked, so that nothing is downloaded. Raises tracker_pack.Refused and OSError when the folder cannot be used."""
+    s = tp.settings()
+    store, packs = tp.stores(s)
+    line = next((x for x in store.table() if x["offer"] == offer), None)
+    h = store.holder(line["ids"] if line else ids)
+    record = h["record"] if h["record"] and h["record"]["id"] == offer else None
+    if line and line["from"] == s["id"]:
+        if line["accepted_by"]:
+            return ["It has been moved in on " + (line["accepted_label"] or "another computer")]
+        if line["taken_back"]:
+            return ["It was taken back"]
+        out = ["Nobody has accepted it yet"]
+        if record:
+            key = record["pack"].split("/")[0]
+            up = tracker_cloud.uploaded([packs._path(record["pack"]),
+                                         os.path.join(s["folder"], key, "records", f"offer-{offer}.json")])
+            if up is not None:
+                out.append("Uploaded" if up else "Still uploading")
+        return out
+    if not line:
+        return ["The offer has not arrived", "The files have not arrived"]
+    if line["taken_back"] and not line["accepted_by"]:
+        return ["It was taken back on the computer that sent it"]
+    if line["accepted_by"] not in ("", s["id"]):
+        return ["Another computer has moved it in"]
+    out = ["The offer has arrived"]
+    if record:
+        size = packs.size(record["pack"])
+        out.append("The files have not arrived" if size is None
+                   else "The files are complete" if size == record["size"]
+                   else f"The files are not complete: {_size(size)} of {_size(record['size'])}")
+    return out
 
 
 def text(answers):
