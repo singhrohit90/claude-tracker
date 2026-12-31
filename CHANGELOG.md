@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- New: the sessions page notes its own trouble in `tracker.log`: a freeze (with the step it was in), an error of its
+  script (type and line:column only) and a page that stopped asking without being closed. `selftest` shows the newest
+  of the last 7 days. See README, Troubleshooting, "The page is blank or stuck".
 - Fix: a session that moved in and was never started here no longer shows a "Started" time.
 - Fix: the sessions page is no longer blank while the first list is read: it says so, and for how long. A list that
   is slow to build no longer holds the page up: the last one is shown, marked with its time, until the new one is

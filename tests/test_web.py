@@ -350,7 +350,7 @@ class Web(unittest.TestCase):
         page = self.get("/")
         self.assertIn('lnk("edit","Change this comment"', page)                 # small links, not buttons
         self.assertIn('lnk("delete","Delete this comment (asks first)",()=>delComment(i,x))', page)
-        self.assertIn('if(!confirm("Delete this comment?', page)
+        self.assertIn('if(!sure("Delete this comment?', page)
         self.assertIn('await once(i,ta,{edit:x.id,text},', page)
         self.assertIn('function sendKey(e){return e.key==="Enter"&&!e.shiftKey&&!e.isComposing', page)  # Enter sends
         self.assertEqual(page.count("if(sendKey(e)){e.preventDefault();"), 2)  # the add box and the edit box
@@ -416,7 +416,7 @@ class Web(unittest.TestCase):
     def test_page_comment_review_fixes(self):
         page = self.get("/")
         self.assertIn('!document.querySelector(".repomenu")&&!typing()){waitDue=false;show()', page)
-        self.assertIn("const d=await r.json();fixComments(d,my);", page)       # an older reply cannot undo a change
+        self.assertIn("function takeList(d,my,auto){fixComments(d,my);", page)    # an older reply cannot undo a change
         self.assertIn("function setComments(i,list){cmtFix[key(i)]=[loadSeq,list];", page)
         self.assertIn("savePageState();setTimeout(()=>location.reload(),1200);return null}", page)   # 403 keeps text
         self.assertIn("also copies them to your private backup repo", page)

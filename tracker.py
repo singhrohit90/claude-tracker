@@ -5841,6 +5841,25 @@ def last_error():
     return best
 
 
+_PAGE_TROUBLE = re.compile(r"(\S+) page: (?:froze for |answers again |error |an open page stopped ).*")
+
+
+def last_page_trouble():
+    """The newest line of tracker.log, not older than 7 days, about the sessions page itself (it froze, had an error
+    or stopped asking), else None. The page server writes them (tracker_web.PageWatch)."""
+    try:
+        with open(path("tracker.log"), encoding="utf-8", errors="replace") as f:
+            lines = f.read().splitlines()
+    except OSError:
+        return None
+    for line in reversed(lines):
+        m = _PAGE_TROUBLE.fullmatch(line)
+        at = m and parse_time(m[1])
+        if at:
+            return line if (now_local() - at).days < 7 else None
+    return None
+
+
 # ---------------------------------------------------------------- dismiss, lineage, selftest
 
 def cmd_dismiss(args):
@@ -6146,6 +6165,9 @@ def _selftest(say):
         say("WARN", f"last hook error: {err}")
     else:
         say("OK", "no hook errors logged")
+    trouble = last_page_trouble()
+    if trouble:
+        say("INFO", f"last page trouble: {trouble}")
     return 0 if ok else 1
 
 

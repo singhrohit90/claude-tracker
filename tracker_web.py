@@ -18,6 +18,11 @@ POST /api/hub/remove removes one; POST /api/hub/code makes a join code, only whi
 name, its IPv4 addresses, the port and a one-time token, shown once in that answer and never logged; the joining
 machine's first push binds it within 15 minutes) and POST /api/hub/cancel cancels a pending one. Like every page action
 they answer only this machine, the POSTs with the page token.
+The page reports its own trouble with POST /api/page-trouble (a freeze its watcher worker saw, an error of its own
+script, a box open, a tab hidden or closed): fixed words and numbers only, at most 5 tracker.log lines a minute, and it
+does not count as "the page did something". The status poll and the list request name their page (X-Tracker-Page), and the server loop
+(Server.service_actions, no thread of its own) notes a visible page that has not asked for 3 minutes and waits for no
+answer (PageWatch).
 Reads the same files as `tracker.py list`, plus the sessions' transcripts for the links of artifacts they
 published (and, after `tracker.py wsl-setup`, the same files of one WSL user through \\wsl.localhost,
 unless the page's WSL box is unticked); the only writes are the Dismiss buttons, the row comments (POST /api/comment, tracker-comments.json), diff-warnings.json (warnings from watched Windows diff runs,
@@ -2257,6 +2262,12 @@ class Handler(BaseHTTPRequestHandler):
         self._send(status, json.dumps(answer))
 
     def do_GET(self):
+        ours = (self.headers.get("X-Tracker-Token") == TOKEN and self._host_ok()   # a page of this run
+                and not th.is_network(self._client_ip()))
+        with self.server.pagewatch.asking(self.headers.get("X-Tracker-Page") if ours else None):
+            self._get()
+
+    def _get(self):
         route, _, query = self.path.partition("?")
         if th.is_network(self._client_ip()):
             if not HUB_ON or route not in ("/all", "/api/all"):
@@ -2938,6 +2949,12 @@ class Handler(BaseHTTPRequestHandler):
         raw = self.rfile.read(n) if n else b""
         if not self._host_ok() or self.headers.get("X-Tracker-Token") != TOKEN:
             return self._send(403, '{"error":"forbidden"}')
+        if self.path == "/api/page-trouble":   # before the bump below: nothing listed changes, so no new build
+            try:
+                ok = self.server.pagewatch.report(json.loads(raw))
+            except (ValueError, RecursionError):
+                ok = False
+            return self._send(200 if ok else 400, json.dumps({"ok": ok}))
         # before the action and again before its answer (_send): a list built meanwhile may not show it
         self._bumps = True
         self.server.changed = next(_changes)
@@ -3740,6 +3757,146 @@ def icon_png(size):
     return _icons[size]
 
 
+# ---------------------------------------------------------------- the page's own freezes and errors (PageWatch)
+PAGE_STEPS = {"start": "while starting", "list": "while reading the list", "draw": "while drawing the list",
+              "status": "while showing the live status", "moves": "while showing the session moves",
+              "search": "while searching", "settings": "while drawing Settings", "idle": "between its named steps"}
+PAGE_ERRORS = ("Error", "TypeError", "RangeError", "ReferenceError", "SyntaxError", "URIError", "AbortError",
+               "SecurityError", "QuotaExceededError", "InvalidStateError", "NotFoundError", "NotAllowedError",
+               "DataCloneError")   # as ERRS in tracker_page.html
+PAGE_SILENT = 180   # seconds a visible page may not ask before it is noted
+PAGE_LINES = 5      # lines a minute, so that no page can fill the log
+PAGE_GAP = 30       # seconds without a look: the server loop itself did not run, so this computer slept
+PAGE_KEPT = 50      # open pages remembered
+_PAGE_ID = re.compile(r"[a-z0-9]{1,16}")
+
+
+class PageWatch:
+    """What the open pages report, and which of them stopped asking. Every log line is made here from fixed words and
+    checked numbers: no text of a request reaches tracker.log."""
+
+    def __init__(self, clock=time.time, log=None):
+        self.clock, self.log = clock, log
+        self.lock = threading.Lock()
+        self.pages = {}   # page id -> (time of its last status poll, visible), oldest poll first
+        self.gone = {}    # ids closed or already noted: a late poll does not bring one back
+        self.busy = {}    # page id -> its requests being answered now: a page waiting for the server is not silent
+        self.written, self.full = [], False
+        self.looked = clock()
+
+    def _write(self, text):
+        now = self.clock()
+        self.written = [x for x in self.written if 0 <= now - x < 60]
+        if len(self.written) < PAGE_LINES:
+            self.written.append(now)
+            self.full = False
+        elif self.full:
+            return
+        else:
+            self.full, text = True, "page: more left out"
+        (self.log or t.log)(text)
+
+    def _drop(self, page):
+        self.pages.pop(page, None)
+        self.gone[page] = True
+        while len(self.gone) > 200:
+            del self.gone[next(iter(self.gone))]
+
+    def asked(self, header):
+        """A request of a page with this run's token: header "<page id> v" (visible) or "h" (hidden). The id, or
+        None when nothing was noted."""
+        page, _, seen = (header or "").partition(" ")
+        if not _PAGE_ID.fullmatch(page) or seen not in ("v", "h"):
+            return
+        with self.lock:
+            if page in self.gone:
+                return
+            self.pages.pop(page, None)
+            self.pages[page] = (self.clock(), seen == "v")
+            while len(self.pages) > PAGE_KEPT:
+                del self.pages[next(iter(self.pages))]
+        return page
+
+    @contextlib.contextmanager
+    def asking(self, header):
+        """Around the answer to a page's request: the page is not silent while it waits, and its 3 minutes count from
+        the answer. What it said meanwhile (hidden, closed) stays."""
+        page = self.asked(header)
+        if page:
+            with self.lock:
+                self.busy[page] = self.busy.get(page, 0) + 1
+        try:
+            yield
+        finally:
+            if page:
+                with self.lock:
+                    self.busy[page] -= 1
+                    if not self.busy[page]:
+                        del self.busy[page]
+                    if page in self.pages:
+                        self.pages[page] = (self.clock(), self.pages[page][1])
+
+    def report(self, body):
+        """One POST /api/page-trouble body. False, and nothing written, unless every field it needs is right."""
+        def number(key):
+            v = body.get(key)
+            return v if type(v) is int and 0 <= v <= 10 ** 7 else None   # type(): True is not a number here
+
+        def word(key, known):
+            v = body.get(key)
+            return v if isinstance(v, str) and v in known else None
+
+        if not isinstance(body, dict):
+            return False
+        page, kind = body.get("page"), word("kind", ("froze", "again", "error", "hidden", "bye"))
+        if not isinstance(page, str) or not _PAGE_ID.fullmatch(page) or kind is None:
+            return False
+        text = None
+        if kind == "froze":
+            s, step = number("seconds"), word("step", PAGE_STEPS)
+            if s is None or step is None:
+                return False
+            text = f"page: froze for {s} s so far {PAGE_STEPS[step]} (the server is fine: this was the page)"
+        elif kind == "again":
+            s = number("seconds")
+            if s is None:
+                return False
+            text = f"page: answers again after {s} s"
+        elif kind == "error":
+            name, line, col = word("type", PAGE_ERRORS), number("line"), number("col")
+            if name is None or line is None or col is None:
+                return False
+            text = f"page: error {name} at {line}:{col}"
+        with self.lock:
+            if kind == "bye":
+                self._drop(page)
+            elif kind == "hidden":
+                if page in self.pages:
+                    self.pages[page] = (self.pages[page][0], False)
+            else:
+                self._write(text)
+        return True
+
+    def check(self):
+        """Called by the server loop, which runs at least every half second: note each visible page that has not asked
+        for PAGE_SILENT seconds, once. After the computer slept (the clock jumped) every page is forgotten: the ones
+        still there ask again by themselves."""
+        now = self.clock()
+        with self.lock:
+            gap = now - self.looked
+            if 0 <= gap < 5:
+                return
+            self.looked = now
+            if not 0 <= gap <= PAGE_GAP:
+                self.pages.clear()
+                return
+            for page, (last, visible) in list(self.pages.items()):
+                if visible and page not in self.busy and now - last >= PAGE_SILENT:
+                    self._drop(page)
+                    self._write("page: an open page stopped asking 3 minutes ago without being closed: the browser "
+                                "froze or was ended, or the computer slept")
+
+
 class Server(ThreadingHTTPServer):
     # SO_REUSEADDR on Windows would let a second server bind the port of a running one.
     allow_reuse_address = os.name != "nt"
@@ -3747,7 +3904,16 @@ class Server(ThreadingHTTPServer):
     def __init__(self, *args, **kwargs):
         self.lists, self.wsl_lists = tracker_pagelist.Lists(), tracker_pagelist.Wsl()
         self.changed = 0
+        self.pagewatch = PageWatch()
         super().__init__(*args, **kwargs)
+
+    def service_actions(self):
+        """serve_forever calls this on every turn (at least every half second): no thread of its own is needed."""
+        super().service_actions()
+        try:
+            self.pagewatch.check()
+        except Exception as e:   # never ends the server loop
+            t.log(f"page server: page check failed: {type(e).__name__}")
 
     def server_bind(self):
         """Windows also lets one program bind 127.0.0.1 and another 0.0.0.0 on the same port: a server from before hub
