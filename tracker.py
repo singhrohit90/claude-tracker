@@ -5732,12 +5732,69 @@ def cmd_lineage(args):
     return 0
 
 
+# the status words of selftest; in a terminal each has its colour
+STATUS_COLOURS = {"OK": "32", "INFO": "33", "WARN": "38;5;208", "WARNING": "38;5;208", "FAIL": "31"}
+
+
+def _console_mode(new=None):
+    """The mode of the Windows console behind stdout, or with new, set it. None or False when the call is refused."""
+    import ctypes
+    from ctypes import wintypes
+    k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    k32.GetStdHandle.argtypes, k32.GetStdHandle.restype = [wintypes.DWORD], wintypes.HANDLE
+    k32.GetConsoleMode.argtypes = [wintypes.HANDLE, ctypes.POINTER(wintypes.DWORD)]
+    k32.GetConsoleMode.restype = wintypes.BOOL
+    k32.SetConsoleMode.argtypes, k32.SetConsoleMode.restype = [wintypes.HANDLE, wintypes.DWORD], wintypes.BOOL
+    h = k32.GetStdHandle(-11)   # standard output
+    if new is not None:
+        return bool(k32.SetConsoleMode(h, new))
+    mode = wintypes.DWORD()
+    return mode.value if k32.GetConsoleMode(h, ctypes.byref(mode)) else None
+
+
+def _start_colour():
+    """(colour, mode): whether to colour the status words, and the console mode to put back afterwards (None: nothing
+    was changed). Colour only in a terminal, without NO_COLOR and TERM=dumb; a Windows console also needs virtual
+    terminal processing, which an old one has off."""
+    try:
+        if not sys.stdout.isatty() or os.environ.get("NO_COLOR") or os.environ.get("TERM") == "dumb":
+            return False, None
+        if sys.platform != "win32":
+            return True, None
+        mode = _console_mode()
+        if mode is None:
+            return False, None
+        if mode & 4:   # ENABLE_VIRTUAL_TERMINAL_PROCESSING
+            return True, None
+        return (True, mode) if _console_mode(mode | 4) else (False, None)
+    except Exception:   # no isatty, a closed stream, no kernel32: plain text
+        return False, None
+
+
 def cmd_selftest():
+    colour, mode = _start_colour()
+
+    def say(word, text):
+        """One status line: the word, padded to 6 characters outside its colour, then the text."""
+        shown = f"\x1b[{STATUS_COLOURS[word]}m{word}\x1b[0m" if colour else word
+        print(shown + " " * (6 - len(word)) + text)
+
+    try:
+        return _selftest(say)
+    finally:
+        if mode is not None:
+            with contextlib.suppress(Exception):
+                sys.stdout.flush()   # the codes must reach the console while it still reads them
+            with contextlib.suppress(Exception):
+                _console_mode(mode)
+
+
+def _selftest(say):
     ok = True
 
     def check(cond, good, bad):
         nonlocal ok
-        print(("OK    " if cond else "FAIL  ") + (good if cond else bad))
+        say("OK" if cond else "FAIL", good if cond else bad)
         ok = ok and cond
 
     check(sys.version_info >= (3, 8), f"python {sys.version.split()[0]}", "python 3.8 or newer needed")
@@ -5800,7 +5857,7 @@ def cmd_selftest():
         from_dir = ""
     elif from_dir:
         for line in rules_warnings(texts, own):
-            print(line)
+            say("WARNING", line[len("WARNING"):])   # the line's own first word, coloured
     folders, problems, _ = _setup_folders()
     source = _profiles_source() if problems else ""
     for p in problems:
@@ -5809,7 +5866,7 @@ def cmd_selftest():
         setup_checks(claude_dir(), "", "run python tracker.py install")
     else:
         if not any(s["home"] for s in folders):
-            print(f'INFO  the default folder {default_home()} is not in "profiles": its sessions are not shown')
+            say("INFO", f'the default folder {default_home()} is not in "profiles": its sessions are not shown')
         for s in folders:
             d, pre = s["dir"], f"profile {s['label']}: "
             if not os.path.isdir(d):
@@ -5817,11 +5874,11 @@ def cmd_selftest():
                 continue
             ev_n, bad_ev = read_jsonl(os.path.join(d, "session-events.jsonl"))
             in_n, bad_in = read_jsonl(os.path.join(d, "session-intent.jsonl"))
-            print(f"INFO  {pre}{d}, {len(ev_n)} event lines, {len(in_n)} intent lines, {bad_ev + bad_in} unreadable")
+            say("INFO", f"{pre}{d}, {len(ev_n)} event lines, {len(in_n)} intent lines, {bad_ev + bad_in} unreadable")
             setup_checks(d, pre, f'run python tracker.py install --profile "{s["label"]}"')
     wsl = wsl_config() if os.name == "nt" and from_dir else None
     if wsl and not os.path.isdir(wsl["home"]):
-        print(f"INFO  WSL commands not checked: {wsl['home']} cannot be read")
+        say("INFO", f"WSL commands not checked: {wsl['home']} cannot be read")
     elif wsl:   # WSL gets the folder's files only through wsl-setup, run on Windows
         old = differing(command_files(texts, *wsl_render_args(wsl["home"], wsl["distro"], wsl["user"]),
                                       WSL_COMMANDS))
@@ -5830,17 +5887,17 @@ def cmd_selftest():
               f"{wsl['distro']} {wsl['user']}")
     for v in ("CLAUDE_CODE_SESSION_ID", "CLAUDE_PID"):
         if v in os.environ:
-            print(f"OK    {v} is set")
+            say("OK", f"{v} is set")
         else:
-            print(f"INFO  {v} not set (normal outside a Claude Code shell)")
+            say("INFO", f"{v} not set (normal outside a Claude Code shell)")
     events, bad_e = read_jsonl(path("session-events.jsonl"))
     intents, bad_i = read_jsonl(path("session-intent.jsonl"))
-    print(f"INFO  {len(events)} event lines, {len(intents)} intent lines, {bad_e + bad_i} unreadable")
+    say("INFO", f"{len(events)} event lines, {len(intents)} intent lines, {bad_e + bad_i} unreadable")
     info, why = read_machine()   # never creates the file
     mp = machine_path()
     if info is None and not why:
-        print(f'INFO  no machine file yet ({mp}); rows show "{machine_label()}" until the page server, install or '
-              "python tracker.py machine creates it")
+        say("INFO", f'no machine file yet ({mp}); rows show "{machine_label()}" until the page server, install or '
+            "python tracker.py machine creates it")
     elif info is None:
         check(False, "", f"machine file {mp} is unreadable ({why}): fix it, or delete it and run "
               "python tracker.py machine (this machine then gets a new id and loses its label, hubs and profiles; if "
@@ -5853,17 +5910,17 @@ def cmd_selftest():
     for key in CONNECTION_KEYS:   # where "hubs" and "profiles" are read from; never moves, never writes
         value, src = connection(key, info=info)
         if src == "machine" and value not in ([], None):
-            print(f"INFO  {key}: read from {MACHINE_FILE}")
+            say("INFO", f"{key}: read from {MACHINE_FILE}")
         elif src == "config" and value not in ([], None):
-            print(f"INFO  {key}: read from tracker-config.json (moved to {MACHINE_FILE} at the next page server "
-                  "start or install)")
+            say("INFO", f"{key}: read from tracker-config.json (moved to {MACHINE_FILE} at the next page server "
+                "start or install)")
         try:
             copy = read_config(_connection_file(key)).get(key) if src == "machine" else None
         except Exception:   # a config nested too deep: the settings check below reports it
             copy = None
         if copy not in ([], None):
-            print(f"INFO  {key} in tracker-config.json is ignored: {MACHINE_FILE} holds {key} (Reset to default "
-                  "removes the copy)")
+            say("INFO", f"{key} in tracker-config.json is ignored: {MACHINE_FILE} holds {key} (Reset to default "
+                "removes the copy)")
     cfile = shared_path("tracker-config.json")
     if os.path.exists(cfile):
         try:
@@ -5896,21 +5953,24 @@ def cmd_selftest():
                     if isinstance(v, bool):
                         check(True, f"notify: {'on' if v else 'off'}", "")
                     else:
-                        print("INFO  notify is not true or false; the page saves true or false")
+                        say("INFO", "notify is not true or false; the page saves true or false")
                     continue
                 try:
                     rule = _config_rule(key, v, c)
                 except ImportError as e:   # the single-file WSL copy has no tracker_snapshot.py / tracker_web.py
                     mod = e.name or ("tracker_snapshot" if key == "exclude_areas" else "tracker_web")
-                    print(f"INFO  {key}: not checked by this copy of tracker.py ({mod}.py is not beside it)")
+                    say("INFO", f"{key}: not checked by this copy of tracker.py ({mod}.py is not beside it)")
                     continue
                 check(not rule, f"{key}: valid", rule)
         except (OSError, ValueError) as e:
             check(False, "", f"{cfile} not readable, so no areas and nothing ignored: {e}")
     else:
-        print("INFO  no tracker-config.json (no project areas; python tracker.py areas --suggest proposes some)")
+        say("INFO", "no tracker-config.json (no project areas; python tracker.py areas --suggest proposes some)")
     err = last_error()
-    print(f"INFO  last hook error: {err}" if err else "OK    no hook errors logged")
+    if err:   # a warning, not a failure
+        say("WARN", f"last hook error: {err}")
+    else:
+        say("OK", "no hook errors logged")
     return 0 if ok else 1
 
 
