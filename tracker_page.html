@@ -7,11 +7,11 @@ try{const t=localStorage.getItem("theme");if(t==="light"||t==="dark")document.do
 <style>
 :root{color-scheme:light dark}:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
 :root{--ease:cubic-bezier(.2,.8,.2,1);--bg:#f6f7f9;--card:#fff;--ink:#1d2330;--muted:#667085;--line:#e4e7ec;--hover:#eef1f6;--accent:#3b5bdb;
---run:#12b76a;--park:#f79009;--gone:#98a2b3;--warn:#d92d20;--work:#079455;--sweep:#6ce9a6;--mono:ui-monospace,Consolas,monospace}
+--run:#12b76a;--park:#f79009;--gone:#98a2b3;--warn:#d92d20;--work:#079455;--doink:#93370d;--dobg:#fef0c7;--sweep:#6ce9a6;--mono:ui-monospace,Consolas,monospace}
 @media (prefers-color-scheme:dark){:root:not([data-theme=light]){--bg:#0f1218;--card:#171b23;--ink:#e6e9ef;--muted:#98a2b3;
---line:#262c38;--hover:#1e2430;--accent:#7c95ff;--work:#12b76a;--sweep:#c4fadf}}
+--line:#262c38;--hover:#1e2430;--accent:#7c95ff;--work:#12b76a;--sweep:#c4fadf;--doink:#fedf89;--dobg:#4a3208}}
 :root[data-theme=dark]{--bg:#0f1218;--card:#171b23;--ink:#e6e9ef;--muted:#98a2b3;
---line:#262c38;--hover:#1e2430;--accent:#7c95ff;--work:#12b76a;--sweep:#c4fadf}
+--line:#262c38;--hover:#1e2430;--accent:#7c95ff;--work:#12b76a;--sweep:#c4fadf;--doink:#fedf89;--dobg:#4a3208}
 *{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);
 font:14px/1.45 system-ui,-apple-system,"Segoe UI",sans-serif}
 header{position:sticky;top:0;z-index:2;background:var(--bg);border-bottom:1px solid var(--line);
@@ -136,7 +136,8 @@ button.mutebtn{all:unset;cursor:pointer;flex:none;width:18px;text-align:center;f
 .actions{display:flex;gap:8px;flex-wrap:wrap;margin-top:4px}
 /* Move out: what a row's job says (always shown), and the choice of computers (in the details) */
 .mv,.mvpick{display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px;min-width:0;font-size:13px;overflow-wrap:anywhere}
-.mv{padding:0 16px 8px 62px}.mv.bad .mvtx{color:var(--warn);font-weight:600}.mv ul{flex-basis:100%;margin:0;padding-left:18px}
+.mv{padding:0 16px 8px 62px}.mvdo{display:inline-block;font-weight:700;color:var(--doink);background:var(--dobg);border-radius:4px;padding:1px 7px}
+.mvdo code{font-family:var(--mono)}.mvt{font-weight:700;color:var(--accent);font-variant-numeric:tabular-nums}.mv.bad .mvtx{color:var(--warn);font-weight:600}.mv ul{flex-basis:100%;margin:0;padding-left:18px}
 .mv li{white-space:pre-wrap}.mv button.btn,.mvpick button.btn{max-width:100%;text-align:left;overflow-wrap:anywhere}
 .what{flex-basis:100%;display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px;min-width:0;font-size:13px;overflow-wrap:anywhere}
 .what p{flex-basis:100%;margin:0}.what code{font-family:var(--mono);font-size:12px;min-width:0;overflow-wrap:anywhere}
@@ -789,10 +790,18 @@ let mv=null,mvSig="null";const moveOpen=new Set();   // rows whose choice of com
 function jobFor(i){return mv&&i.kind==="session"&&i.id&&env(i)!=="wsl"&&mv.jobs.find(j=>j.kind!=="in"&&(j.id===i.id||(i.prev||[]).includes(j.id)))||null}
 function canMove(i){return!!mv&&i.kind==="session"&&!!i.id&&env(i)!=="wsl"&&!i.headless&&i.state!=="moved"&&!i.no_conversation&&!jobFor(i)}
 function moveText(j){if(j.kind==="back")return j.state==="lost"?"Taking back: the server restarted during it, looking at the synced folder…":"Taking back…";
- const head="Moving out to "+(j.to||"another computer");switch(j.state){case"checking":return head+": checking…";
- case"open":return head+": type /exit in its window";case"lost":return head+": the server restarted during it, looking at the synced folder…";
- case"quiet":{const s=Math.ceil(j.until-Date.now()/1000);return s>0?head+" in "+Math.floor(s/60)+":"+String(s%60).padStart(2,"0"):head+" now"}
- default:return head+" now"}}
+ const head=moveHead(j);switch(j.state){case"checking":return head+": checking…";
+ case"lost":return head+": the server restarted during it, looking at the synced folder…";default:return head+" now"}}
+function moveHead(j){return"Moving out to "+(j.to||"another computer")}
+// The time left of the two quiet minutes, "" when it is over.
+function moveClock(j){const s=Math.ceil(j.until-Date.now()/1000);return s>0?Math.floor(s/60)+":"+String(s%60).padStart(2,"0"):""}
+// What a waiting job says into t. What the owner has to do (/exit) and the countdown are marked; the words are the
+// same without colour. The countdown is in an element of its own (t.clock): only that changes each second.
+function moveWait(t,j){t.clock=null;
+ if(j.kind!=="back"&&j.state==="open"){const d=el("span","mvdo");d.append("type ",el("code",null,"/exit")," in its window");
+  t.replaceChildren(moveHead(j)+": ",d);return}
+ const left=j.kind!=="back"&&j.state==="quiet"?moveClock(j):"";
+ if(left){t.clock=el("span","mvt",left);t.replaceChildren(moveHead(j)+" in ",t.clock)}else t.textContent=moveText(j)}
 async function postMove(path,body){try{const r=await fetch(path,{method:"POST",headers:{"Content-Type":"application/json","X-Tracker-Token":TOKEN},body:JSON.stringify(body)});
   if(r.status===403)return toast("Server was restarted: reload this page first");const j=await r.json();toast(j.message||"failed")}
  catch(e){return toast("Page server not reachable")}await poll()}
@@ -822,7 +831,8 @@ function whatBox(id,profile){const box=el("div","what"),open=asked.has(id),got=a
 // The line under a row that has a job: what it is waiting for, or every reason why it was refused.
 function moveLine(i){const j=jobFor(i);if(!j)return null;const done=j.state==="refused"||j.state==="note",back=j.kind==="back",
   box=el("div","mv"+(j.state==="refused"?" bad":""));
- const t=el("span","mvtx",!done?moveText(j):j.state==="note"?(back?"Taken back, but:":"Moved out to "+j.to+", but:"):back?"Not taken back:":"Not moved out to "+j.to+":");
+ const t=el("span","mvtx",!done?"":j.state==="note"?(back?"Taken back, but:":"Moved out to "+j.to+", but:"):back?"Not taken back:":"Not moved out to "+j.to+":");
+ if(!done)moveWait(t,j);
  t.job=done?null:j;box.append(t);
  if(done){const u=el("ul");for(const p of j.problems)u.append(el("li",null,p));box.append(u);
   if(j.state==="refused")   // put away but not offered: only Take back can work then
@@ -884,7 +894,8 @@ async function takeMoves(m){m=m&&Array.isArray(m.jobs)?m:null;const sig=JSON.str
  if(was.some(j=>j.state!=="refused"&&j.state!=="note"&&!(m&&m.jobs.some(n=>n.id===j.id&&n.state!=="note"))))await load(true);
  const before=onScreen(),wasOver=over();redrawMoves();drawIncoming();
  if(onScreen()!==before){movedAt=Date.now();if(wasOver)needMove=true}}
-setInterval(()=>{for(const t of document.querySelectorAll("#main .mvtx"))if(t.job&&t.job.state==="quiet")t.textContent=moveText(t.job)},1000);
+setInterval(()=>{for(const t of document.querySelectorAll("#main .mvtx"))if(t.clock){const left=moveClock(t.job);
+ if(left)t.clock.textContent=left;else moveWait(t,t.job)}},1000);
 function row(i){const r=el("div","row "+(i.state||"legacy")+(i.aborted?" aborted":"")+(open.has(rowKey(i))?" open":"")+(isPinned(i)?" pinned":"")+(isHidden(i)?" hid":""));r.dataset.k=key(i);r.rk=rowKey(i);r.dataset.state=i.state||"legacy";r.item=i;r.mvSig=moveSig(i);
  const l=el("div","line");l.title="Click to expand, drag to select text";
  const dot=el("span","dot");dot.title=dotTitle(i);l.append(caret());l.append(dot);

@@ -118,6 +118,27 @@ return out;})();""")
         self.assertEqual(got, [[to + ": type /exit in its windowStop", True, False], [to + " in 1:47Stop", True, False],
                                [to + " nowStop", True, False], [to + " now", False, False]])
 
+    def test_the_exit_step_and_the_countdown_are_marked(self):
+        got = self.run_page("""return (async () => {
+showSnap(snap()); const out = [], marked = c => [...lineOf("here").walk()].filter(e => e.className === c)
+  .map(e => e.textContent);
+await show(movesOf([jobOf("open")])); out.push([marked("mvdo"), marked("mvt"),
+  [...lineOf("here").walk()].filter(e => e.tagName === "CODE").map(e => e.textContent)]);
+const real = Date.now, start = real(); Date.now = () => start;
+await show(movesOf([jobOf("quiet", { until: start / 1000 + 107 })]));
+const line = lineOf("here"), clock = [...line.walk()].find(e => e.className === "mvt"); out.push(marked("mvt"));
+document.querySelectorAll = () => [...box("main").walk()].filter(e => e.className === "mvtx");
+const ticking = intervals.find(t => String(t.fn).includes("clock")).fn;
+Date.now = () => start + 1000; ticking();
+out.push([clock.textContent, lineOf("here") === line, [...line.walk()].includes(clock),
+  line.textContent.includes("in 1:46"), htmls(box("main")).join("").includes("<b>two")]);
+Date.now = () => start + 200000; ticking(); out.push([marked("mvt"), line.textContent]);
+const said = [...line.walk()].some(e => e.getAttribute && (e.getAttribute("aria-live") || e.getAttribute("role")));
+Date.now = real; return out.concat(said);})();""")
+        self.assertEqual(got, [[["type /exit in its window"], [], ["/exit"]], ["1:47"],
+                               ["1:46", True, True, True, False],
+                               [[], "Moving out to <b>two</b> nowStop"], False])
+
     def test_a_refusal_lists_every_reason_with_try_again_and_close(self):
         got = self.run_page("""return (async () => {
 showSnap(snap()); await show(movesOf([jobOf("refused", { problems: ["one <i>", "two"] })]));
