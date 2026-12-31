@@ -1078,12 +1078,12 @@ function fold(i,name,label,det){const k=rowKey(i)+"|"+name,box=el("div","tfold")
 // A time in the page's own format, on one line; "" for none or one that cannot be read.
 function atTime(iso){return typeof iso==="string"&&!isNaN(Date.parse(iso))?when(iso).replace("\n",", "):""}
 // The headline: what is known of the move for a session that just arrived, else the next step, else a plain state
-// the row already has; under it when it started, ended and was parked. The buttons (a) share its line.
+// the row already has (not for one on its way: the row line says it); under it when it started, ended and was parked. The buttons (a) share its line.
 function detailHead(i,det,a){const h=el("div","dhead"),t=el("div","dht"),lines=[];
  if(i.arrived&&(i.mark==="park"||i.mark==="done")){const c=(i.comments||[]).filter(x=>Date.parse(x.at)>=Date.parse(i.marked)-60000).pop();
   lines.push("Was "+(i.mark==="park"?"parked":"done")+" on "+(i.arrived.from||"another computer")+(c?": "+c.text:""))}
  if(i.next)lines.push("Next: "+i.next);
- if(!lines.length){const s=i.no_conversation&&!i.resume?NO_CONVO:i.nothing_yet?NOTHING_YET:stateText(i)||dotTitle(i);if(s)lines.push(s)}
+ if(!lines.length&&i.state!=="incoming"){const s=i.no_conversation&&!i.resume?NO_CONVO:i.nothing_yet?NOTHING_YET:stateText(i)||dotTitle(i);if(s)lines.push(s)}
  lines.forEach((x,n)=>t.append(el("div",n?"dh2":"dh1",x)));
  const times=[],add=(word,iso)=>{const v=atTime(iso);if(v)times.push(word+" "+v)};
  if(!i.arrived)add("Started",i.start);

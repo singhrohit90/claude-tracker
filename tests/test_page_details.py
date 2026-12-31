@@ -102,7 +102,7 @@ class Facts(unittest.TestCase):
         self.assertEqual(under, ["Move in", "Check now"])
         self.assertEqual(details, ["\U0001f4ac Add comment", "\U0001f648 Hide", "Add comment",
                                    "Folder, session ID and times", "Copy session id"])
-        self.assertEqual(headline, ["On its way from laptop one"])
+        self.assertEqual(headline, [])   # the State column says it already
         self.assertEqual(fold_names, ["Folder, session ID and times"])
 
     def test_comments_are_in_sight_where_there_are_some(self):
