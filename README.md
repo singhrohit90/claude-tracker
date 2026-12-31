@@ -1681,8 +1681,9 @@ python "C:\path\to\claude-tracker\tracker.py" session-check <session id>
   Opening a row that was moved shows how often and from where to where. On the other computer the row is there once the
   session has arrived.
   The page reads the synced folder every 5 seconds and keeps what it saw in `session-moves.jsonl`, so the history stays
-  when the folder is offline. A hub is not told yet: there the row stays where it was. Comments, cost and the parked or
-  done mark stay on the old computer.
+  when the folder is offline. A hub is not told yet: there the row stays where it was. A parked or done mark travels
+  with the session, with its time and the comment given to `/park` or `/close`; other comments and the cost stay on the
+  old computer.
 - **Known limits.** After a split you settled by deleting one copy, the session cannot be moved again. A note you deleted
   on one computer can come back with a later move. When a note differed on both computers and you did not merge it, the
   next move back can replace yours; the replaced file is named and kept.

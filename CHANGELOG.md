@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Fix: a session that was parked or closed arrives on the other computer with that mark, its time and the comment given
+  to `/park` or `/close`.
 - New: on a row that is moving out, **type /exit in its window** and the countdown stand out in colour.
 - Fix: a session keeps one name on its row, under **Moved out**, in the **Incoming** box, in `session-check` and on the
   other computer: the name you gave it, else the title Claude Code made for it, else its folder's name. `/park` and

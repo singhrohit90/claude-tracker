@@ -3427,11 +3427,16 @@ def transcript_facts(file):
     return title, cwd, started, claude
 
 
-def shown_name(claude, sid, transcript, cwd):
-    """The name of the session's row, from the profile folder claude and its transcript; no other session is read."""
+def row_of(claude, sid):
+    """The session's row as the profile folder claude records it, or None; no transcript is read."""
     events, intents = (read_jsonl(os.path.join(claude, f))[0]
                        for f in ("session-events.jsonl", "session-intent.jsonl"))
-    r = fold(events, intents, alive=lambda p, s: None, titles=lambda f: "").get(sid)
+    return fold(events, intents, alive=lambda p, s: None, titles=lambda f: "").get(sid)
+
+
+def shown_name(claude, sid, transcript, cwd):
+    """The name of the session's row, from the profile folder claude and its transcript."""
+    r = row_of(claude, sid)
     cwd = r["cwd"] if r and r["cwd"] else cwd
     marked = r["name"] if r and r["name"] != folder_name(r["cwd"], sid) else ""
     own, _, _, made = transcript_facts(transcript)
