@@ -545,7 +545,7 @@ class DocsHubMode(unittest.TestCase):
 
     def test_readme_develop_rule(self):
         s = plain(self.section(self.read("README.md"), "## Develop"))
-        for want in ("binds 127.0.0.1 unless hub mode is on; then only /api/push and the read-only /all are reachable "
+        for want in ("binds 127.0.0.1 unless hub mode is on; then only /api/push, /api/moves and the read-only /all are reachable "
                      "from the network", "tracker_push.post", "tracker_hub.py", "tracker_all.html",
                      "uninstall starts one Windows PowerShell for a read-only lookup of the hub's firewall rule"):
             self.assertIn(want, s)

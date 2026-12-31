@@ -2,7 +2,7 @@
 
 Serves one page on http://127.0.0.1:<port> (default 47321, env TRACKER_PORT). It
 binds 127.0.0.1 unless hub mode is on: tracker-hub.json has the hub flag ("hub": true, written by Hub setup > Create
-hub) or lists at least one machine when the server starts (`python tracker.py hub-serve`). Then it binds 0.0.0.0, and only /api/push, /api/prove and the read-only /all (with /api/all, its data) are
+hub) or lists at least one machine when the server starts (`python tracker.py hub-serve`). Then it binds 0.0.0.0, and only /api/push, /api/moves, /api/prove and the read-only /all (with /api/all, its data) are
 reachable from the network: POST /api/prove, where a sender asks this hub to prove it holds their pairing before it
 sends its token; POST /api/push, where other machines send their snapshots, checked by its Bearer machine
 token; GET /all, the sessions of every machine, by the viewer key or the cookie it sets. Any other request from the
@@ -40,7 +40,9 @@ through tracker_hub the latest snapshot of each machine (tracker-hub-snapshots.j
 restart), while session move is set up a thread that reads the synced folder every 5 s for the page's "Moved out" rows
 and keeps the history in session-moves.jsonl (tracker_history), where Move out, Take back and Move in are jobs of a
 worker thread (tracker_moving; POST /api/session-move-out, -stop, -back and -in; GET /api/status carries them and
-what waits to be moved in), the hub file
+what waits to be moved in), the news of a move that a hub carries (tracker_news: a thread asks each hub, POST
+/api/moves, which moves wait for this computer; on a hub /api/moves answers a machine's token with its own), POST
+/api/session-move-look (Check now: reads the synced folder for one row that waits), the hub file
 tracker-hub.json (the hub flag, machines added or removed on the page, join codes, and the machine
 a token belongs to: machine_id, through tracker_hub under the lock file tracker-hub.lock) and the
 note that tracker-config.json hides rows from /all (tracker-hub-exclude.txt, own_config), and Back up now (POST
@@ -123,6 +125,7 @@ import tracker as t
 import tracker_history
 import tracker_move
 import tracker_moving
+import tracker_news
 import tracker_push as tp
 import tracker_snapshot as ts
 import tracker_hub as th
@@ -211,6 +214,7 @@ _HUB_JOIN = 5           # seconds a closing server waits for pushes still being 
 MOVES_JOIN = 2          # seconds a closing server waits for the reader of the session moves
 MOVES = tracker_history.History()   # the lines that reader keeps; start_moves replaces it
 MOVING = tracker_moving.Jobs()      # the Move out and Take back jobs; start_moves replaces it
+NEWS = tracker_news.Poller()        # what the hubs tell about moves to this computer
 MOVE_BUSY = {"error": "a session is being moved: wait until that is done, then try again"}
 CHECK_WAIT = 15     # seconds "What happened?" waits for the synced folder
 CHECK_SLOW = "the synced folder is answering slowly: try again in a moment"
@@ -372,11 +376,57 @@ def _push_snap(cfg, keep=True, wsl=None):
     if keep and (unread and fresh or unsure == "wsl"):   # the rows kept above were read, their hides were not
         with _push_wsl_lock:
             _push_wsl["groups"] = {}
+    # what was moved out: "Waiting for X" until accepted, then only the other computer lists it
+    try:
+        snap["groups"] = tracker_news.for_others(snap["groups"], moved_lines())
+        snap["offers"] = tracker_news.offers_for(snap["groups"], MOVES.outgoing)
+    except Exception as e:
+        t.log(f"push: moves: {type(e).__name__}")
     if unread:
         t.log(f"push: cannot read {t.MARKS_FILE}: {unread}")
         snap["marks_problem"] = f"cannot read {t.MARKS_FILE}, so nothing is shown or sent (see tracker.log)"
     snap["areas"] = areas(cfg)
     return snap
+
+
+def moved_lines():
+    """The moves this computer knows of, from memory, else from its own file: never the synced folder."""
+    lines = MOVES.lines()
+    if lines:
+        return lines
+    stored = tracker_history.History()
+    stored.load()
+    return stored.lines()
+
+
+def own_offers(mid):
+    """This computer's news of its offers to the machine mid, when it is the hub that is asked: built under the very
+    rules of its own rows on /all. Nothing is read when no offer to mid waits."""
+    if not any(o["to"] == mid for o in MOVES.outgoing):
+        return []
+    try:
+        cfg, problem = own_config()
+        doc = None if problem else ts.make_doc(_push_snap(cfg, keep=False), cfg)[0]
+    except Exception as e:
+        t.log(f"web /api/moves: own offers failed: {type(e).__name__}")
+        return []
+    return [o for o in (doc or {}).get("moves", []) if o["to"] == mid]
+
+
+def heard_here():
+    """The sessions that wait to be moved in here: the synced folder's, and those only a hub has told of."""
+    info = t.read_machine()[0]
+    heard = NEWS.offers()
+    if HUB_ON and info:   # a hub needs no request: it reads what it stored
+        heard = heard + HUB.moves_for(info["id"])
+    return tracker_news.incoming(MOVES.incoming, MOVES.lines(), heard)
+
+
+def news_hubs():
+    """The hubs to ask about moves: none while session move is not set up here."""
+    if not tracker_history.configured():
+        return []
+    return t.push_config()[1] or []
 
 
 def push_doc(cfg=None):
@@ -450,6 +500,13 @@ def start_moves():
                 thread.start()
                 _pusher["moving"], _pusher["jobs"] = thread, MOVING
             MOVING.history = MOVES
+            MOVES.changed = PUSH.wake.set
+            asker = _pusher.get("news")
+            if asker is None or not asker.is_alive():
+                thread = threading.Thread(target=tracker_news.run, args=(_pusher["stop"], NEWS, news_hubs),
+                                          name="tracker-moves-news", daemon=True)
+                thread.start()
+                _pusher["news"] = thread
         return True
     except Exception as e:
         t.log(f"page server: session moves not read: {e!r}")
@@ -657,7 +714,9 @@ def own_block():
             "timezone": doc["machine"]["timezone"] if doc else "UTC",
             "version": doc["version"] if doc else ts.tracker_version(),
             "last_contact": None, "received": None, "stale": False, "problem": problem or "",
-            "rows": [{k: r.get(k) for k in th.ROW_KEYS} for r in doc["rows"]] if doc and not problem else []}
+            "rows": [dict({k: r.get(k) for k in th.ROW_KEYS},
+                          **({"moving_to": r["moving_to"]} if r.get("moving_to") else {}))
+                     for r in doc["rows"]] if doc and not problem else []}
 
 
 def wsl_idle():
@@ -676,6 +735,9 @@ def all_answer(network=False):
     if not network:
         answer["wsl_idle"] = wsl_idle()
     answer["machines"] = [own] + HUB.view(skip=own["id"] or None)
+    once = tracker_news.shown_once([m["rows"] for m in answer["machines"]])
+    for machine, rows in zip(answer["machines"], once):
+        machine["rows"] = rows
     return answer
 
 
@@ -2038,6 +2100,42 @@ class Handler(BaseHTTPRequestHandler):
                 _hub_cv.notify_all()
         self._send(status, b"" if status == 204 else json.dumps(answer))
 
+    def _moves(self, network):
+        """POST /api/moves: a machine asks which session moves wait for it. Judged like a push, and answered only with
+        the offers to the machine its token is bound to."""
+        try:
+            n = max(int(self.headers.get("Content-Length") or 0), 0)
+        except ValueError:
+            n = 0
+        if n > tp.PROOF_MAX:
+            self.close_connection = True
+            self._drain(min(n, 65536))
+            return self._send(413, '{"error":"too large"}')
+        self._drain(n)   # the body says nothing: the token says who asks
+        if not network and not self._host_ok():
+            return self._send(403, '{"error":"forbidden"}')
+        auth = self.headers.get("Authorization")
+        if not HUB.authorize(auth, self._client_ip()):
+            return self._send(401, '{"error":"token"}')
+        with _hub_cv:
+            closed = _hub_state["closed"]
+            if not closed:
+                _hub_state["busy"] += 1
+        if closed:
+            return self._send(503, '{"error":"hub stopping"}')
+        try:
+            mid = HUB.machine_of(auth)
+            offers = HUB.moves_for(mid) + tracker_news.clean(own_offers(mid), mid) if mid else []
+            status, answer = 200, {"moves": offers[:tracker_news.MAX_OFFERS]}
+        except Exception as e:
+            t.log(f"web /api/moves error: {type(e).__name__}")
+            status, answer = 500, {"error": "error, see tracker.log"}
+        finally:
+            with _hub_cv:
+                _hub_state["busy"] -= 1
+                _hub_cv.notify_all()
+        self._send(status, json.dumps(answer))
+
     def _prove(self, network):
         """POST /api/prove: a sender asks this hub to prove it holds their pairing before it sends its token. After a
         proof the connection stays open for the push. A proxy may reuse it for later proofs and pushes; the time limit
@@ -2121,7 +2219,8 @@ class Handler(BaseHTTPRequestHandler):
             except Exception as e:
                 t.log(f"web /api/status error: {type(e).__name__}")
             if start_moves():   # only on this route: never in the push, /all or the MCP tools
-                incoming = [{k: x[k] for k in ("id", "ids", "name", "from", "at", "here")} for x in MOVES.incoming]
+                incoming = [{k: x[k] for k in ("id", "ids", "name", "from", "at", "here", "hub")}
+                            for x in heard_here()]
                 status = dict(status, moves={"computers": MOVES.computers, "jobs": MOVING.view(),
                                              "incoming": incoming})
             return self._send(200, json.dumps(status))
@@ -2574,7 +2673,7 @@ class Handler(BaseHTTPRequestHandler):
             return 400, {"ok": False, "message": MOVE_BAD_BODY}
         if not start_moves():
             return 400, {"ok": False, "message": MOVE_OFF}
-        offer = next((x for x in MOVES.incoming if x["id"] == body.get("id")), None)   # only what the server sees
+        offer = next((x for x in heard_here() if x["id"] == body.get("id")), None)   # only what the server sees
         if not offer:
             return 400, {"ok": False, "message": "that session is not waiting here: reload the page"}
         profile = body.get("profile", "")
@@ -2746,6 +2845,8 @@ class Handler(BaseHTTPRequestHandler):
                 cfg, hubs, problem = t.push_config()
                 if cfg is None:
                     code, answer = 400, {"ok": False, "message": problem, "hubs": []}
+        if HUB_ON and self.path == tp.MOVES_PATH:
+            return self._moves(network)
                 elif not hubs:
                     code, answer = 400, {"ok": False, "message": "no hubs configured", "hubs": []}
                 else:
@@ -3767,6 +3868,8 @@ def page():
     with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "tracker_page.html"), encoding="utf-8") as f:
         return f.read()
 
+        if run.get("news"):
+            run["news"].join(MOVES_JOIN)   # a hub that is slow to answer is left behind (a daemon thread)
 
 def all_page():
     """The merged page (tracker_all.html next to this file) as bytes, read on each request and served unchanged."""

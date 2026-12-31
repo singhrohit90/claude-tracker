@@ -65,6 +65,7 @@ else:
     import fcntl
 
 import tracker as t
+import tracker_news
 import tracker_push as tp
 import tracker_snapshot as ts
 
@@ -1172,6 +1173,9 @@ def _view_row(row):
     out = {k: row.get(k) for k in ROW_KEYS}
     out["asks"] = row.get("asks") is True
     out.update({k: True for k in ts.FLAGS if row.get(k) is True})
+    to = row.get("moving_to")
+    if isinstance(to, str) and to:   # "Waiting for <to>" on /all
+        out["moving_to"] = "".join(c if c.isprintable() else " " for c in to[:100])
     if out["resume"] != "" and not t.is_resume_command(out["resume"]):
         if out["resume"] is not None:
             out["resume_refused"] = True   # /all says so instead of leaving the cell blank
@@ -1489,6 +1493,34 @@ class Hub:
             return outcome
         self._logged.discard("bind write")
         return None
+
+    def machine_of(self, auth):
+        """The machine id this token is bound to, None for an unknown or unbound one (a join code not yet used)."""
+        with self.lock:
+            try:
+                entry = _entry_for(auth, (read_hub()[0] or {}).get("machines", []))
+                return None if entry is None or _is_pending(entry) else entry["machine_id"]
+            except Exception as e:
+                self._log_once("receive error", f"hub: receive error: {e!r}")
+                return None
+
+    def moves_for(self, mid, now=None):
+        """The news of the offers made to the machine mid, from the stored lists of the machines listed here
+        (tracker_news.clean: what they sent is untrusted). mid: the machine a token is bound to, or this hub's own,
+        which is in no list; who may ask is decided by the caller. Never raises."""
+        with self.lock:
+            try:
+                if not self._loaded:
+                    self._load()
+                listed = {e["machine_id"] for e in self._refresh(time.time() if now is None else now) or []}
+                if not mid:
+                    return []
+                found = [o for sender, r in self._records.items() if sender != mid and sender in listed
+                         for o in tracker_news.clean(r.doc.get("moves"), mid)]
+                return found[:tracker_news.MAX_OFFERS]
+            except Exception as e:
+                self._log_once("receive error", f"hub: receive error: {e!r}")
+                return []
 
     def latest(self):
         """{machine id: (last contact, number of session rows, version)} as held in memory, for the hub's Machines list: the

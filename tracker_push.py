@@ -45,6 +45,7 @@ PROBE_TIMEOUT = 5        # seconds Join hub's reachability check waits for the h
 SYNC_WAIT = 12           # seconds Sync now answers within, counted from the call, the build included
 PUSH_JOIN = 15           # seconds a restart waits for the push thread and its sends
 PUSH_PATH = "/api/push"
+MOVES_PATH = "/api/moves"   # what a hub tells this machine about moves to it (tracker_news)
 PUSH_MAX = 2 * 1024 * 1024   # tracker_hub.PUSH_MAX: a longer push body is not sent, every hub would refuse it
 TOO_LARGE = "list too large to send"
 PROOF_PATH = "/api/prove"
@@ -262,12 +263,13 @@ def _refused(code, answer):
     return error
 
 
-def post(url, token, body, timeout=None, prove=True):
+def post(url, token, body, timeout=None, prove=True, path=None, reply=None):
     """POST body as JSON to url + PUSH_PATH with 'Authorization: Bearer <token>', after url has proved it holds this
     pairing. Returns (status, error, detail): (2xx, None, "") on success; never raises. The token never appears in
     error or detail. An answerer that gives no proof gets neither the token nor the body (the one exception: a token
     and pairing from before proofs, answered as an older hub answers). prove=False asks for none: only for
-    probe_hub, whose token is made up and whose body is {}."""
+    probe_hub, whose token is made up and whose body is {}. path: another path than PUSH_PATH, which only a hub that
+    proves itself has; the answer's body (capped) is then appended to the list reply."""
     if not isinstance(url, str) or not (url.startswith("http://") or url.startswith("https://")):
         return None, "not an http address", ""
     if not _token_ok(token):
@@ -293,12 +295,14 @@ def post(url, token, body, timeout=None, prove=True):
                 conn = _reopen(url, timeout, peer, cert)
                 if conn is None:
                     return None, CLOSED, ""
-            conn.request("POST", prefix + PUSH_PATH, data, dict(_headers(token), Connection="close"))
+            conn.request("POST", prefix + (path or PUSH_PATH), data, dict(_headers(token), Connection="close"))
             try:
                 answer = conn.getresponse()
                 status = answer.status
                 if 200 <= status < 300:
-                    answer.read(_ANSWER_MAX)
+                    got = answer.read(_ANSWER_MAX)
+                    if reply is not None:
+                        reply.append(got)
                     return status, None, ""
                 return status, _refused(status, answer), f"HTTP {status}"
             except (OSError, http.client.HTTPException) as e:
@@ -309,6 +313,8 @@ def post(url, token, body, timeout=None, prove=True):
             return 503, "HTTP 503", ""
         if who != "old":   # no status: nothing was sent
             return None, who if who.startswith("HTTP ") else NOT_HUB, ""
+        if path:   # a hub from before proofs has only the push path: no token for nothing
+            return None, NOT_HUB, ""
         seen = True if token.startswith(PROOF_TOKEN) else _has_proven(key)
         if seen is None:
             return None, NO_MARK, ""
@@ -387,6 +393,7 @@ class PushState:
         self.hubs = {}
         self.inflight = []
         self.abandoned = []   # Sync now builds still running after their Sync answered (no second build meanwhile)
+        self.wake = threading.Event()   # set: something changed that the hubs should hear now, not at the next tick
 
     def entry(self, url, token):
         with self.lock:
@@ -518,7 +525,7 @@ def _shape(hub, doc, digest):
     address is not yet known to be a tracker hub) gets the document with no session rows; the first 2xx ends the
     wait and the next send is the full snapshot."""
     if hub.get("waiting"):
-        bare = dict(doc, rows=[])
+        bare = {k: v for k, v in dict(doc, rows=[]).items() if k != "moves"}
         return bare, _digest(bare)
     return doc, digest
 
@@ -693,8 +700,29 @@ def push_once(state, build, hubs, clock=None, send=None):
         return []
 
 
+WAKE_EVERY = 0.5   # seconds between two looks at state.wake while the push thread waits
+
+
+def _pause(stop, state, seconds):
+    """Wait for the next tick. True when stop is set."""
+    end = time.monotonic() + seconds
+    while not state.wake.is_set():
+        left = end - time.monotonic()
+        if left <= 0:
+            return stop.is_set()
+        if stop.wait(min(left, WAKE_EVERY)):
+            return True
+    with state.lock:
+        sending = list(state.inflight)
+    for th in sending:
+        th.join(REQUEST_TIMEOUT)
+    state.wake.clear()   # before the build: a change during it wakes again
+    return stop.is_set()
+
+
 def pusher(stop, state, build, hubs, every=None, clock=None, send=None):
-    """The push thread (D-10): one tick at once, then one every `every` (PUSH_EVERY) seconds until stop is set; the
+    """The push thread (D-10): one tick at once, then one every `every` (PUSH_EVERY) seconds until stop is set, and
+    sooner when state.wake is set (after the sends under way, so that none of them swallows the news); the
     hub list is re-read each tick. An exception is logged once until a different one comes; never ends the loop."""
     if stop.is_set():
         return
@@ -707,7 +735,7 @@ def pusher(stop, state, build, hubs, every=None, clock=None, send=None):
             if repr(e) != last:
                 t.log(f"push: {e!r}")
             last = repr(e)
-        if stop.wait(every or PUSH_EVERY):
+        if _pause(stop, state, every or PUSH_EVERY):
             return
 
 

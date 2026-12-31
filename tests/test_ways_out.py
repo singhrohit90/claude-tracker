@@ -18,10 +18,12 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 import tracker
 import tracker_backup
+import tracker_history
 import tracker_snapshot as ts
 import tracker_web as web
 
 NOW = dt.datetime.now().astimezone()
+OTHER = "b" * 32   # the computer the moved-out sessions wait for
 
 
 def at(minutes):
@@ -42,6 +44,13 @@ class WaysOut(unittest.TestCase):
             p.start()
             self.addCleanup(p.stop)
         self.config(True)
+        self.me = tracker.ensure_machine()["id"]
+        moves = unittest.mock.patch.object(web, "MOVES", tracker_history.History())
+        moves.start()
+        self.addCleanup(moves.stop)
+        seen = unittest.mock.patch.dict(web._all_seen, clear=True)   # a config that hid rows is remembered per run
+        seen.start()
+        self.addCleanup(seen.stop)
         web._push_wsl.clear()
         self.addCleanup(web._push_wsl.clear)
         self.addCleanup(web._page_wsl.__setitem__, 0, web._page_wsl[0])
@@ -70,6 +79,17 @@ class WaysOut(unittest.TestCase):
                    dict(base, at=at(n), event="start", source="startup", pid=n),
                    dict(base, at=at(n + 10), event="end", reason="prompt_input_exit", pid=n))
         self.write(folder, "session-intent.jsonl", dict(base, at=at(n + 9), intent="park", name="name-" + sid))
+        if folder != self.wsl:
+            self.moved_out(sid, n)
+
+    def moved_out(self, sid, n):
+        """sid was moved out to OTHER and waits there: what the reader of the synced folder would know."""
+        offer = f"{n:032x}"
+        web.MOVES.add([{"offer": offer, "parent": "", "generation": 1, "ids": [sid], "name": "name-" + sid,
+                        "from": self.me, "from_label": "here", "to": OTHER, "to_label": "there", "at": at(100),
+                        "accepted_by": "", "accepted_label": "", "accepted_at": "", "taken_back": False,
+                        "taken_back_at": ""}])
+        web.MOVES.outgoing = web.MOVES.outgoing + [{"offer": offer, "ids": [sid], "to": OTHER, "at": at(100)}]
 
     def hide(self, folder, sid, **more):
         self.write(folder, tracker.MARKS_FILE,
@@ -79,6 +99,12 @@ class WaysOut(unittest.TestCase):
     def sent(self, page_open, keep=True, wsl=None):
         web._page_wsl[0] = time.time() if page_open else 0.0
         return json.dumps(ts.push_rows(web._push_snap({}, keep=keep, wsl=wsl), [], set()))
+
+    def news(self):
+        """The news of the waiting offers in a send, and what this computer as a hub would answer OTHER."""
+        web._page_wsl[0] = time.time()
+        doc = ts.make_doc(web._push_snap({}), {})[0]
+        return json.dumps((doc or {}).get("moves", [])), json.dumps(web.own_offers(OTHER))
 
     def phone(self, png="no Edge", have="old", delete=""):
         """(README text, page given to the screenshot, delete_image calls)"""
@@ -100,18 +126,46 @@ class WaysOut(unittest.TestCase):
     def leaves(self):
         """Everything that leaves, way by way. The closed page comes after the open one, as in real use."""
         text, page, _ = self.phone()
-        return {"push, page open": self.sent(True), "push, page closed": self.sent(False),
+        ways = {"push, page open": self.sent(True), "push, page closed": self.sent(False),
                 "own block on /all": self.sent(False, keep=False), "Claude's answers": self.sent(False, keep=False, wsl=True),
                 "phone tables": text, "phone picture": page}
+        ways["news of a move in a send"], ways["news this hub answers"] = self.news()   # last, as in real use
+        return ways
 
     def check(self, secrets=("secret-win", "secret-wsl"), shown=()):
         for way, text in self.leaves().items():
             with self.subTest(way=way):
                 for s in secrets:
                     self.assertNotIn(s, text)
+                if way.startswith("news"):   # only Windows sessions are moved
+                    for s in shown:
+                        if s.endswith("-win"):
+                            self.assertIn("name-" + s, text)
+                    continue
                 for s in shown:
                     if "wsl" not in s or way != "own block on /all":   # that one never reads WSL with the page closed
                         self.assertIn(s, text)
+
+    # ---- the news of a move
+    def test_a_session_hidden_after_it_was_moved_out_is_in_no_news(self):
+        self.assertIn("secret-win", "".join(self.news()))
+        self.hide(self.home, "secret-win")
+        text = "".join(self.news())
+        self.assertNotIn("secret-win", text)
+        self.assertIn("open-win", text)
+
+    def test_an_area_not_sent_to_hubs_is_in_no_news(self):
+        self.write(self.home, "tracker-config.json", {"areas": [{"name": "private", "env": "windows",
+                   "folders": [self.tmp]}], "exclude_areas": ["private"]})
+        cfg = tracker.push_config()[0]
+        doc = ts.make_doc(web._push_snap(cfg), cfg)[0]
+        self.assertEqual((doc["rows"], "moves" in doc, web.own_offers(OTHER)), ([], False, []))
+
+    def test_a_hub_not_yet_proven_gets_no_news(self):
+        doc = ts.make_doc(web._push_snap({}), {})[0]
+        self.assertIn("moves", doc)
+        bare = web.tp._shape({"waiting": True}, doc, "x")[0]
+        self.assertEqual((bare["rows"], "moves" in bare), ([], False))
 
     # ---- the conditions
     def test_all_is_well(self):
