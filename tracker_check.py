@@ -161,7 +161,7 @@ def _about(here, h, records, ids, label):
                 what += f" But there is also a copy in this computer's list, do not resume it: {listed}"
             if pack:
                 what += " " + pack + " Take back still works: your files are here."
-            return answer(where, what, f"On {other}: press Move in in the Incoming box at the top of the page. Or, to "
+            return answer(where, what, f"On {other}: press Move in on its row under Moved in, at the top of the page. Or, to "
                           "go on working here, press Take back in the row's details, or run this in PowerShell:",
                           [cancel])
         if to not in ("", me):
@@ -170,7 +170,7 @@ def _about(here, h, records, ids, label):
                           "back.")
         if pack:
             return answer("Waiting to be moved in here", f"{sent} {pack}",
-                          "Wait for your sync program, then press Move in in the Incoming box at the top of the page, "
+                          "Wait for your sync program, then press Move in on its row under Moved in, at the top of the page, "
                           "or run this in PowerShell:", [pull])
         files = mine + here.put_away(ids)
         differs = _versus_pack(here.packs, head, files) if files else ""
@@ -182,7 +182,7 @@ def _about(here, h, records, ids, label):
                           [pull])
         more = "" if differs == "" else " Whether the copy here matches could not be checked."
         return answer("Waiting to be moved in here", sent + more,
-                      "Press Move in (Try again, if it was refused) in the Incoming box at the top of the page, or run "
+                      "Press Move in (Try again, if it was refused) on its row under Moved in, at the top of the page, or run "
                       "this in PowerShell:", [pull])
 
     if state == "held" and h["machine"] == me:
@@ -249,7 +249,7 @@ def _cut_off(here, h, answer, label, pack):
         went_on = " You have gone on working in it since." if word == "continued" else ""
         return answer(where, f"{sent}, and the conversation is here. Only telling the other computer is missing."
                       + went_on,
-                      "Nothing is lost and you can keep working. To finish, press Move in in the Incoming box at the "
+                      "Nothing is lost and you can keep working. To finish, press Move in on its row under Moved in, at the "
                       "top of the page, or run this in PowerShell:" + wait, [pull])
     if word == "different":
         return answer(where, f"{sent}, but the conversation here is not the one that was sent: {paths}",
@@ -264,7 +264,7 @@ def _cut_off(here, h, answer, label, pack):
         what += " " + pack
     then = " If it then says that this computer has a newer version, that copy holds your work: keep one." \
         if found else ""
-    return answer(where, what, "Press Try again, or Move in in the Incoming box at the top of the page, or run the "
+    return answer(where, what, "Press Try again, or Move in on its row under Moved in, at the top of the page, or run the "
                   "first command in PowerShell. To give it up, so that it can be moved in elsewhere, run the second."
                   + then + wait, [pull, give_up])
 

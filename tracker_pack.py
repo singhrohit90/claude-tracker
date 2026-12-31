@@ -653,6 +653,80 @@ def _marks(ids):
     return marks, UNREAD_WSL if missed and "hide" not in marks else ""
 
 
+def _mark_to_carry(claude, sid, ids):
+    """The park or done mark the session's row shows here, for the pack: {"intent", "at"[, "comment": {"id", "at",
+    "text"}]}, or None. The comment is the one given to that /park or /close, as it reads now; one deleted on the page
+    stays deleted."""
+    r = t.row_of(claude, sid)
+    if not r or r["intent"] not in ("park", "done"):
+        return None
+    mark = {"intent": r["intent"], "at": t.stamp(r["intent_at"])}
+    try:
+        lines = t.read_marks(wsl=False, bad=[])
+    except OSError:
+        return mark
+    keys = {"session:" + i for i in ids}
+    notes = [v for v in lines if v.get("key") in keys and isinstance(v.get("comment"), str)
+             and isinstance(v.get("id"), str) and t._mark_time(v) >= r["intent_at"].timestamp() - 60]
+    if not notes:
+        return mark
+    note = notes[-1]
+    try:
+        with open(t.shared_path("tracker-comments.json"), encoding="utf-8") as f:
+            kept = json.load(f)
+        now = [x for i in ids for x in kept.get(i, []) if x.get("id") == note["id"]]
+    except (OSError, ValueError, AttributeError, TypeError):
+        now = []
+    if not now and any(v.get("taken") == note["id"] for v in lines):
+        return mark
+    comment = {"id": note["id"], "at": note.get("at"), "text": str(now[0].get("text") if now else note["comment"])}
+    comment["text"] = comment["text"][:t.MAX_NOTE]
+    if _mark_ok(dict(mark, comment=comment)):
+        mark["comment"] = comment
+    return mark
+
+
+def _time_ok(v):
+    if not isinstance(v, str) or len(v) > 40:
+        return False
+    try:
+        at = t.parse_time(v)
+        return bool(at) and 2000 <= at.year < 9999 and at.timestamp() > 0
+    except (ValueError, OverflowError, OSError):
+        return False
+
+
+def _mark_ok(mark):
+    """Whether the "mark" of a pack may go into this computer's files."""
+    if not isinstance(mark, dict) or mark.get("intent") not in ("park", "done") or not _time_ok(mark.get("at")):
+        return False
+    c = mark.get("comment")
+    if c is None:
+        return True
+    if not (isinstance(c, dict) and isinstance(c.get("id"), str) and re.fullmatch(r"[0-9a-f]{8,64}", c["id"])
+            and _time_ok(c.get("at")) and isinstance(c.get("text"), str) and 0 < len(c["text"]) <= t.MAX_NOTE):
+        return False
+    return not any("\ud800" <= x <= "\udfff" for x in c["text"])
+
+
+def _carry_mark(claude, cwd, record, m):
+    """Write the park or done mark that came with a session that has arrived, once. Its own time is kept: whether it is
+    stale depends on what was typed after it."""
+    mark = m.get("mark") if m else None
+    if not mark:
+        return
+    sid, at = record["ids"][0], t.parse_time(mark["at"])
+    file = os.path.join(claude, "session-intent.jsonl")
+    if not any(i.get("session_id") == sid and i.get("intent") == mark["intent"] and t.parse_time(i.get("at")) == at
+               for i in t.read_jsonl(file)[0]):
+        t.append_json(file, {"at": mark["at"], "session_id": sid, "intent": mark["intent"], "name": "", "cwd": cwd,
+                             "from": _clean(record["from_label"], 100), "offer": record["id"]})
+    c = mark.get("comment")
+    if c and not any(v.get("id") == c["id"] for v in t.read_marks(wsl=False, bad=[])):
+        t.append_json(t.shared_path(t.MARKS_FILE),
+                      {"at": c["at"], "key": "session:" + sid, "comment": c["text"], "id": c["id"]})
+
+
 def _build(zip_path, items, manifest):
     """Write the pack; the manifest, last, holds the hash of every file as it was packed."""
     manifest["files"], total = {}, 0
@@ -679,6 +753,17 @@ def _build(zip_path, items, manifest):
 
 # ---------------------------------------------------------------- move-out
 
+def _never_ran(claude, sid, transcript):
+    """(whether it moved in and nothing has run it here since, the folder it was listed in)."""
+    r = t.row_of(claude, sid)
+    arrived = r and r["arrived"]
+    try:   # the arrival's line is written after the conversation is in place, and its time is cut to whole seconds
+        still = bool(arrived) and os.path.getmtime(transcript) <= arrived["at"].timestamp() + 2
+    except OSError:
+        still = False
+    return still, r["cwd"] if arrived else ""
+
+
 def _in_use(changed, every, sources):
     """("open", 0), ("quiet", when it will have been quiet) or ("", 0): whether the session whose transcript changed
     at `changed` may still be running here."""
@@ -696,7 +781,11 @@ def in_use(sid, every):
         changed = os.stat(found[0][1]).st_mtime if len(found) == 1 else None
     except OSError:
         changed = None
-    return ("", 0) if changed is None else _in_use(changed, every, sources)
+    if changed is None:
+        return "", 0
+    if _never_ran(found[0][0]["dir"], sid, found[0][1])[0]:
+        changed = 0   # only its files were written just now
+    return _in_use(changed, every, sources)
 
 
 def continued_by(sid):
@@ -723,7 +812,8 @@ def _look(s, sid, folder):
         raise Refused("there are several copies of this session: " + ", ".join(f for _, f in found))
     source, transcript = found[0]
     claude, project = source["dir"], os.path.dirname(transcript)
-    cwd = os.path.abspath(folder) if folder else _session_folder(transcript)
+    # one that never ran here: its conversation names only the other computer's folder
+    cwd = os.path.abspath(folder) if folder else _session_folder(transcript) or _never_ran(claude, sid, transcript)[1]
     if not cwd or not os.path.isdir(cwd):
         why = f"the session's folder {cwd or 'is not known'}{' is not there' if cwd else ''}"
         raise Refused(why + "; name it with --folder", [why])
@@ -785,7 +875,7 @@ def move_out(sid, folder="", to="", to_label=""):
         return (now.st_size, now.st_mtime_ns) != (before.st_size, before.st_mtime_ns) \
             or any(i in every for i, _ in running(sources))
 
-    busy = _in_use(before.st_mtime, every, sources)[0]
+    busy = _in_use(0 if _never_ran(claude, sid, transcript)[0] else before.st_mtime, every, sources)[0]
     top, facts, ignored, repo, marks, unread = _repo_and_marks(x)
     if busy:
         first, shown = (("the session is open here: type /exit there",) * 2 if busy == "open" else
@@ -808,12 +898,15 @@ def move_out(sid, folder="", to="", to_label=""):
     shared = [(f"memory/{r}", p) for r, p in _files(memory)] + [(f"repo/{r}", p) for r, p in notes]
     items += shared
     _check_names([n for n, _ in items], sid)
-    name = _clean(t.session_name(transcript)[0], 200)
+    name = _clean(t.shown_name(claude, sid, transcript, cwd), 200)
     kind = "personal" if source["label"].casefold() in s["personal"] else "work"
     manifest = {"format": FORMAT, "packed": _pack_time(), "id": sid, "name": name, "kind": kind,
                 "label": source["label"],
                 "claude": claude_version(), "path": top, "rel": rel, "sub": sub, "git": facts, "marks": marks,
                 "left": _left_behind(top, ignored, notes, claude)}
+    mark = _mark_to_carry(claude, sid, every)   # a key of its own: a receiver that does not know it takes the pack
+    if mark:
+        manifest["mark"] = mark
 
     left_over = _clean_up(sid, sources, packs, "")
     away = os.path.join(claude, KEEP, f"out-{_stamp()}-{sid[:8]}")
@@ -1094,8 +1187,12 @@ def _list_here(claude, transcript, cwd, record, since):
     if any(i == sid for i, _ in running(t.profiles()[0])):
         return
     line = {"at": t.stamp(), "session_id": sid, "cwd": cwd, "pid": 0, "offer": record["id"]}
-    start = dict(line, event="start", source="moved", entrypoint="cli", transcript=transcript)
-    title = t.strip_done(t.transcript_facts(transcript)[0] or _clean(record["name"], 200))
+    start = dict(line, event="start", source="moved", entrypoint="cli", transcript=transcript,
+                 **{"from": _clean(record["from_label"], 100)})
+    own, _, _, made = t.transcript_facts(transcript)
+    offered = t.strip_done(_clean(record["name"], 200))
+    # the offered name only when the conversation does not say it: as a start name it would outlast a later title
+    title = t.strip_done(own) or ("" if offered in (made, t.folder_name(cwd, sid)) else offered)
     if title:
         start["name"] = title
     end = dict(line, event="end", reason="moved_in")
@@ -1175,6 +1272,7 @@ def _finish(s, store, packs, h, folder="", planned=None):
             planned(resume)
         try:
             _list_here(source["dir"], transcript, cwd, record, landed["at"] if landed else "")
+            _carry_mark(source["dir"], cwd, record, m)
         except OSError as e:
             t.log(f"session move: not put in the list: {type(e).__name__}")
     if m and top:
@@ -1233,6 +1331,8 @@ def _open_pack(path, sid):
             or f"session/{sid}.jsonl" not in infos or not isinstance(m.get("left"), list) \
             or not isinstance(m.get("marks"), list) or any(x not in ("hide", "pin") for x in m["marks"]):
         raise Refused("the pack does not hold what its list says")
+    if "mark" in m and not _mark_ok(m["mark"]):
+        raise Refused("the pack holds a park or done mark that cannot be used")
     _check_names(list(infos), sid)
     if sum(i.file_size for i in infos.values()) > MAX_BYTES:
         raise Refused(f"the pack unpacks to more than {MAX_BYTES >> 30} GB")
@@ -1496,6 +1596,7 @@ def _pull(s, store, packs, record, sid, sources, work, profile, folder, force, p
 
     try:
         _list_here(target["dir"], final + ".jsonl", cwd, record, t.stamp())
+        _carry_mark(target["dir"], cwd, record, m)
     except OSError as e:
         t.log(f"session move: not put in the list: {type(e).__name__}")
     _save_landed(record["from"], hashes, m["packed"])

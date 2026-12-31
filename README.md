@@ -279,10 +279,11 @@ python tracker.py uninstall            # remove the hook and the session command
 
 | Group | Means |
 |---|---|
+| Moved in | Windows, with [session move](#move-a-session-to-another-computer) set up: first in the list, only while it has rows. **Waiting: move in from <computer>**, with **Move in** on the row, or **Moved in from <computer>** for one that arrived and was not started here yet (also a parked or closed one). **Last active** is when it was moved out, or when it arrived |
 | Running | Claude Code is open for that session. Status: working, ✋ waiting for you (a permission prompt), asks you (❓, see below), new reply, idle |
 | Parked | `/park` was typed, then the window was closed. Shows the next step and a resume command |
 | Ended without /park or /close | The window was closed without either (`python tracker.py` calls it NOT PARKED) |
-| Moved out | Windows, with [session move](#move-a-session-to-another-computer) set up: the session is on another computer now. **Moved to <computer>, <time>**, or **Moved out, waiting for <computer>** while nobody has accepted it. Those waiting always show; the others once the **moved out** checkbox is ticked. No resume command: it cannot be resumed here |
+| Moved out | Windows, with [session move](#move-a-session-to-another-computer) set up: the session is on another computer now. **State** says **Moved to <computer>**, or **Waiting for <computer>** while nobody has accepted it; **Last active** is when it was moved (blank when no time was recorded). Those waiting always show; the others once the **moved out** checkbox is ticked. No resume command: it cannot be resumed here |
 | Done | `/close` or `/done` was typed, or the row was dismissed. Not shown until the **done** checkbox is ticked |
 
 - **The dot** before a row says how the session stands; point at it to read it. Green: running. Yellow: parked. Grey:
@@ -371,7 +372,7 @@ python tracker.py uninstall            # remove the hook and the session command
   show pins. A pin stays on its row after `/clear`, and when its row leaves the list (Done unticked, WSL off)
   it shows again when the row comes back. **After updating from 3.0, open the page once:** that browser's old pins
   and hides are taken over then, and until then a session you had hidden is still sent to a hub.
-- **Columns.** Each group's rows sit under column names: Session, Where, State (the live status: working, ✋, ❓, new reply), Project, Last active, Tasks (the
+- **Columns.** Each group's rows sit under column names: Session, Where, State (the live status: working, ✋, ❓, new reply; for a moved session, where it is), Project, Last active, Tasks (the
   **N pending** count), Cost
   and Artifacts (in a narrower window some columns drop out with their names: between about 1253 and 1465 pixels Where and Tasks,
   below about 1253 pixels Project, and below about 990 pixels more). In the Project column the ⧉ before
@@ -483,7 +484,7 @@ python tracker.py uninstall            # remove the hook and the session command
   **Advanced**.
 - **Session move** (Windows): the synced folder, the projects folder and the personal profiles of
   [Move a session](#move-a-session-to-another-computer), with one **Save**. Moving a session is done
-  on its row and in the **Incoming** box, or in a terminal.
+  on its row, or in a terminal.
 - **Server**: **Restart server** and **Stop server** (which asks first).
 - **Advanced**: every other one, the project and profile settings as text (folded; open and in full when a
   hand-edited file has a shape the cards cannot show), and the two Resets.
@@ -1571,6 +1572,9 @@ or a terminal.
 would trust with that. It is deleted when the session has arrived. A session you pinned or hid
 stays pinned or hidden; one you unhid on the other computer stays hidden here until you unhide it here too.
 
+A session keeps one name on both computers: the one you gave it (`/rename`, `--name`), else the title Claude Code made
+for it, else its folder's name.
+
 **Set up once on each computer** (PowerShell, in the clone). `--folder` must exist; `--projects` is where your clones are;
 `--personal` names a [profile](#profiles-optional) that is personal, every other one counts as work (`--personal none`: all of them).
 The same three settings can also be read and saved on the page, in **⚙ Settings** > **Session move**; there a new
@@ -1599,28 +1603,33 @@ Only one computer can move the session in: the one you chose.
 
 ### Move in on the page
 
-While another computer has moved a session out to this one, an **Incoming** box is at the top of the list: per session
-its name, the computer it comes from, when it was moved out, and **Move in**. A session offered from a terminal is for
-any computer and is shown too; one for another computer is not. **Arriving** means the pack is not all here yet: the
-button works already. A session never comes in by itself.
+While another computer has moved a session out to this one, it has a row under **Moved in**, first in the list:
+**Waiting: move in from** that computer, when it was moved out (under **Last active**), and **Move in** on the row. The
+section has the same columns, search and project and profile filters as the others. A session offered from a terminal
+is for any computer and is shown too; one for another computer is not. **Arriving** means the pack is not all here yet:
+the button works already. A session never comes in by itself.
 
 - After the press the server does the rest, also with the page closed: **Moving in: waiting for the files** (with
-  **Stop**), then **Moving in now**, then **Moved in from** the other computer with the resume command, **Copy resume
-  command** and **Close**. Below it: notes changed on both computers or replaced, files left behind, and a pack that
-  could not be deleted.
+  **Stop**), then **Moving in now**. After that the session has its own row, with the resume command; what the move in
+  has to say (notes changed on both computers or replaced, files left behind, a pack that could not be deleted) is in
+  its opened details as **Move in note**, until **Close** or until you start the session here. The opened row says
+  **Moved in** with the time; the arrival is not shown as an end.
 - It waits up to 24 hours for the pack. A pack of the right size with the wrong content may still be syncing: it is
   looked at again for 15 minutes before it is refused.
 - A refusal (the same as `session-pull`'s) lists its reasons, with **Try again** and **Close**; after **Close** the
-  session stays in the box. When several profiles fit, there is one button per profile. An offer taken back or taken by
+  session stays under **Moved in**. When several profiles fit, there is one button per profile. An offer taken back or taken by
   another computer has no **Try again**. There is no way to force an older Claude Code from the page: run
   `claude update`.
 - A move in cut off by the server ending is finished by itself when only its last step was missing (see **Stopped at
   the last step?** below). Otherwise it is never run a second time by itself: **Try again**. **Restart server** and
   **Stop server** are refused while it unpacks.
-- A session that arrived is in this computer's list at once, with its resume command (**moved in** and the time under
-  **Last active**, in **Ended without /park or /close** unless it had been parked or closed here before).
-- The box is drawn from what the page server reads in the synced folder now: with the folder offline it is not there.
-  Nothing of it is sent to a hub, to **All machines** or to Claude's tracker answers.
+- A session that arrived stays under **Moved in** (**Moved in from** that computer), with its resume command and **Move
+  out**, until it is started here; then it is under **Running** and follows the usual rules. A parked or closed one is
+  listed there too: its opened row says **Was parked on** (or **done on**) that computer, with the comment. **Dismiss**
+  also takes it out of the section. Until it has run here it can be moved out again at once, with no `/exit` and no
+  2 minutes of waiting.
+- What waits is read by the page server from the synced folder: with the folder offline it is not there. Nothing of it
+  is sent to a hub, to **All machines** or to Claude's tracker answers. A hidden session stays hidden.
 
 ### What happened?
 
@@ -1678,8 +1687,9 @@ python "C:\path\to\claude-tracker\tracker.py" session-check <session id>
   Opening a row that was moved shows how often and from where to where. On the other computer the row is there once the
   session has arrived.
   The page reads the synced folder every 5 seconds and keeps what it saw in `session-moves.jsonl`, so the history stays
-  when the folder is offline. A hub is not told yet: there the row stays where it was. Comments, cost and the parked or
-  done mark stay on the old computer.
+  when the folder is offline. A hub is not told yet: there the row stays where it was. A parked or done mark travels
+  with the session, with its time and the comment given to `/park` or `/close`; other comments and the cost stay on the
+  old computer.
 - **Known limits.** After a split you settled by deleting one copy, the session cannot be moved again. A note you deleted
   on one computer can come back with a later move. When a note differed on both computers and you did not merge it, the
   next move back can replace yours; the replaced file is named and kept.

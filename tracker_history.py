@@ -1,5 +1,5 @@
 """The history of session moves, for the sessions page: one line per move, which local rows have moved out, and what
-waits for this computer (the Incoming box).
+waits for this computer (the page's "Moved in" section).
 
 The lines are built from the records in the synced folder (tracker_move.py) by a thread of the page server, so that no
 page request waits for a folder that may be slow or gone. They are also kept in session-moves.jsonl, so that the
@@ -207,7 +207,15 @@ def apply(snap, lines):
                                   "at": tracker_move.stamped(x["at"]), "accepted": bool(x["accepted_by"]),
                                   "back": x["taken_back"] and not x["accepted_by"]} for x in found]
                 item["move_count"] = sum(bool(x["accepted_by"]) for x in found)
+            if item.get("arrived") and not item["arrived"]["from"]:   # moved in by a version that did not note it
+                got = [x for x in found if x["accepted_by"] == me]
+                if got:
+                    item["arrived"] = dict(item["arrived"], **{"from": name(got[-1]["from"])})
             if head:
+                item.pop("arrived", None)
+                folder = t.folder_name(item["cwd"], item["id"])
+                if item["name"] == folder:   # its conversation is not here and no name of it is known
+                    item["name"] = t.pick_name(offered=head["name"], folder=folder)
                 at = tracker_move.stamped(head["accepted_at"] or head["at"])
                 item.update(state="moved", resume="", no_conversation=False, aborted=False, stale=False,
                             moved={"to": name(head["accepted_by"] or head["to"]),

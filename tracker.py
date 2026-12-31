@@ -3390,13 +3390,25 @@ def find_transcript(sid):
     return hits[0] if hits else ""
 
 
+def folder_name(cwd, sid):
+    """What a session with no name at all is called: its folder's name."""
+    return os.path.basename(str(cwd or "").rstrip("\\/")) or sid[:8]
+
+
+def pick_name(own="", claude="", offered="", folder=""):
+    """A session's one name. Everything that shows or carries a name goes by this order: the name you gave it
+    (/rename, --name, /park), the title Claude Code made by itself, the name it was offered under (its conversation
+    is not here), the folder's name."""
+    return own or claude or offered or folder
+
+
 def transcript_facts(file):
-    """The latest custom title, and the first cwd and its timestamp."""
-    title, cwd, started = "", "", None
+    """(the latest title you gave it, the first cwd, its timestamp, the latest title Claude Code made)."""
+    title, cwd, started, claude = "", "", None, ""
     try:
         with open(file, "rb") as f:
             for line in f:
-                if b'"custom-title"' not in line and (cwd or b'"cwd"' not in line):
+                if b'-title"' not in line and (cwd or b'"cwd"' not in line):
                     continue
                 try:
                     o = json.loads(line)
@@ -3406,11 +3418,29 @@ def transcript_facts(file):
                     continue
                 if o.get("type") == "custom-title" and o.get("customTitle"):
                     title = o["customTitle"]
+                if o.get("type") == "ai-title" and isinstance(o.get("aiTitle"), str):
+                    claude = o["aiTitle"] or claude
                 if not cwd and o.get("cwd"):
                     cwd, started = o["cwd"], parse_time(o.get("timestamp"))
     except OSError:
         pass
-    return title, cwd, started
+    return title, cwd, started, claude
+
+
+def row_of(claude, sid):
+    """The session's row as the profile folder claude records it, or None; no transcript is read."""
+    events, intents = (read_jsonl(os.path.join(claude, f))[0]
+                       for f in ("session-events.jsonl", "session-intent.jsonl"))
+    return fold(events, intents, alive=lambda p, s: None, titles=lambda f: "").get(sid)
+
+
+def shown_name(claude, sid, transcript, cwd):
+    """The name of the session's row, from the profile folder claude and its transcript."""
+    r = row_of(claude, sid)
+    cwd = r["cwd"] if r and r["cwd"] else cwd
+    marked = r["name"] if r and r["name"] != folder_name(r["cwd"], sid) else ""
+    own, _, _, made = transcript_facts(transcript)
+    return pick_name(own or marked, made, folder=folder_name(cwd, sid))
 
 
 def strip_done(name):
@@ -3420,10 +3450,10 @@ def strip_done(name):
 
 
 def session_name(tr):
-    """(name without "Done - ", folder): the custom title, else <folder>-YYMMDD."""
-    title, cwd, started = transcript_facts(tr) if tr else ("", "", None)
+    """(name without "Done - ", folder): the session's title (pick_name), else <folder>-YYMMDD."""
+    title, cwd, started, claude = transcript_facts(tr) if tr else ("", "", None, "")
     cwd = cwd or os.getcwd()
-    name = strip_done(title)
+    name = strip_done(pick_name(title, claude))
     if name:
         return name, cwd
     folder = os.path.basename(cwd.replace("\\", "/").rstrip("/")) or "session"
@@ -3969,25 +3999,29 @@ def handoff_for(cwd, sids, memo=None):
 # ---------------------------------------------------------------- fold
 
 def transcript_title(file):
-    """Latest custom title (/rename or -n) in a transcript, or ''. When the file cannot be read (Claude Code deleted
-    the conversation, WSL is off) or still waits for the background reader: the title last read, if any."""
+    """A transcript's title, or '': pick_name of transcript_names."""
+    return pick_name(*transcript_names(file))
+
+
+def transcript_names(file):
+    """(the latest title you gave it (/rename or -n), the latest title Claude Code made), "" for none. When the file
+    cannot be read (Claude Code deleted the conversation, WSL is off) or still waits for the background reader: the
+    titles last read, if any."""
     if not file:
-        return ""
+        return "", ""
     try:
         state = _transcript_state(file)
     except (OSError, TypeError, ValueError):
         state = None
-    if state:
-        return state["title"]
-    saved = _saved_states("", _sid_of(file)) if isinstance(file, str) else []
-    return next((s["title"] for s in reversed(saved) if s["title"]), "")
+    saved = [state] if state else _saved_states("", _sid_of(file)) if isinstance(file, str) else []
+    return tuple(next((s[k] for s in reversed(saved) if s.get(k)), "") for k in ("title", "ai"))
 
 
 def blank_rec(sid):
     return {"id": sid, "cwd": "", "pid": 0, "entrypoint": "", "name": "", "transcript": "", "first": None,
             "start": None, "end": None, "end_reason": "", "intent": "", "intent_at": None,
             "intent_name": "", "name_at": None, "names": [], "prev": [], "hidden": False,
-            "marks": [], "starts": [], "links": [], "host": "", "hooked": False}
+            "marks": [], "starts": [], "links": [], "host": "", "hooked": False, "arrived": None}
 
 
 def fold(events, intents, alive=claude_alive, now=None, titles=transcript_title):
@@ -4021,6 +4055,11 @@ def fold(events, intents, alive=claude_alive, now=None, titles=transcript_title)
             if e.get("name"):
                 r["name"], r["name_at"] = e["name"], t
                 r["names"].append(e["name"])
+            # moved in and not started here since: {"at", "from"}, else None
+            if e.get("source") == "moved":
+                r["arrived"] = {"at": t, "from": str(e.get("from") or "")[:100]}
+            elif e.get("source") in ("startup", "resume", "clear"):
+                r["arrived"] = None
             if e.get("source") == "clear":
                 link_clear(s, r, t)
             elif e.get("source") == "moved":   # session move's arrival line (tracker_pack._list_here)
@@ -4038,6 +4077,8 @@ def fold(events, intents, alive=claude_alive, now=None, titles=transcript_title)
             continue
         r = rec(sid)
         r["marks"].append((t, i["intent"], i.get("name") or ""))
+        if i.get("by") == "dismiss" and r["arrived"] and t >= r["arrived"]["at"]:
+            r["arrived"] = None   # dealt with here
         if r["intent_at"] is None or t >= r["intent_at"]:
             r["intent"], r["intent_at"] = i["intent"], t
             r["intent_name"] = i.get("name") or ""
@@ -4055,8 +4096,7 @@ def fold(events, intents, alive=claude_alive, now=None, titles=transcript_title)
         r["names"].append(r["intent_name"])
         if r["name_at"] and r["intent_at"] and r["name_at"] > r["intent_at"]:
             r["intent_name"] = ""
-        r["name"] = (r["intent_name"] or r["name"] or titles(r["transcript"])
-                     or os.path.basename(r["cwd"].rstrip("\\/")) or r["id"][:8])
+        r["name"] = r["intent_name"] or r["name"] or titles(r["transcript"]) or folder_name(r["cwd"], r["id"])
     return s
 
 
@@ -4214,7 +4254,7 @@ def _merge_live(s, live):
         r["cwd"] = r["cwd"] or e["cwd"]
         if e["name"] and not e["derived"]:  # what the window's title bar shows now, /rename included
             r["names"].append(r["name"])
-            r["name"] = e["name"]
+            r["name"], r["live_name"] = e["name"], True
         r["entrypoint"] = r["entrypoint"] or e["entrypoint"]
         if r.get("state") != "running":
             if not r["start"] or (r["end"] and r["end"] >= r["start"]):
@@ -4578,7 +4618,7 @@ def _typed_step(line, typed, pending):
 
 
 # What was read from each transcript, by path: {"size", "mtime" (when read), "pos" (bytes read), "tail_len", "tail" (a
-# hash of the last of those bytes, never the bytes), "rules", "title", "found" (publishes and delete markers), "typed",
+# hash of the last of those bytes, never the bytes), "rules", "title" (the one you gave), "ai" (Claude Code's), "found" (publishes and delete markers), "typed",
 # "pending" (_typed_step), "saved"}.
 # Transcripts are large, so only added bytes are read. The page server saves this in tracker-index.db (tracker_index),
 # and a state stays when its file is gone, so its links and title are kept.
@@ -4618,7 +4658,7 @@ class _States(dict):
 
 _artifacts = _States()
 TAIL_BYTES = 1024
-RULES_VERSION = 2   # raise it when _read_transcript reads more or differently: files are read again, old links show
+RULES_VERSION = 3   # raise it when _read_transcript reads more or differently: files are read again, old links show
 _store = None       # the page server's tracker_index.Index; None in every other process (nothing is saved)
 _reader = None      # the page server's background _Reader; None everywhere else (every read happens at once)
 _defer = threading.local()   # .budget: this thread may leave large unread files to the _Reader (deferring())
@@ -4772,14 +4812,14 @@ def _read_transcript(file, st):
     seen = _artifacts.get(file)
     if not seen or seen["rules"] != RULES_VERSION:
         seen = {"pos": 0, "tail_len": 0, "tail": None, "title": "", "found": []}
-    done, title = seen["pos"], seen["title"]
+    done, title, ai = seen["pos"], seen["title"], seen.get("ai") or ""
     typed, pending = seen.get("typed") or "", seen.get("pending") or ""
     found = list(seen["found"])  # the remembered state changes only after a complete read
     with open(file, "rb") as f:
         if done:
             f.seek(done - seen["tail_len"])
             if st.st_size < done or hashlib.sha256(f.read(seen["tail_len"])).digest() != seen["tail"]:
-                done, title, found, typed, pending = 0, "", [], "", ""  # not the file read before: start over
+                done, title, ai, found, typed, pending = 0, "", "", [], "", ""  # not the file read before
                 f.seek(0)
         background = threading.current_thread().name == "tracker-reader"
         for n, line in enumerate(f):
@@ -4793,6 +4833,14 @@ def _read_transcript(file, st):
                     o = json.loads(line)
                     name = o.get("customTitle") if isinstance(o, dict) else None
                     title = name if name and isinstance(name, str) else title
+                except (ValueError, RecursionError):
+                    pass
+                continue
+            if b'"ai-title"' in line[:80]:
+                try:
+                    o = json.loads(line)
+                    name = o.get("aiTitle") if isinstance(o, dict) else None
+                    ai = name if name and isinstance(name, str) else ai
                 except (ValueError, RecursionError):
                     pass
                 continue
@@ -4843,7 +4891,7 @@ def _read_transcript(file, st):
         f.seek(done - n)
         tail = hashlib.sha256(f.read(n)).digest()
     state = {"size": st.st_size, "mtime": st.st_mtime_ns, "pos": done, "tail_len": n, "tail": tail,
-             "rules": RULES_VERSION, "title": title, "found": found, "typed": typed, "pending": pending,
+             "rules": RULES_VERSION, "title": title, "ai": ai, "found": found, "typed": typed, "pending": pending,
              "saved": False}
     _artifacts[file] = state
     return state
@@ -5313,7 +5361,7 @@ def collect(show_all=False, wsl=True):
     # a folder with a row still named by the folder because its transcript waits for the reader: which of its old rows
     # that row replaces is not known yet, so none of them is listed until it is read
     waiting = {norm(r["cwd"]) for s in folded for r in s.values() if r["transcript"] in unread
-               and r["name"] == (os.path.basename(r["cwd"].rstrip("\\/")) or r["id"][:8])}
+               and r["name"] == folder_name(r["cwd"], r["id"])}
     for r in rows:   # in the page server: save what fold read for a title, also of rows the page does not show
         _keep_title(r["transcript"])
     _alias = aliases
@@ -5384,13 +5432,19 @@ def _collect_source(folder, cfg, live, old, show_all, ignore, find=None, handoff
         readable = r["host"] != "wsl" or find[1]   # WSL's projects folder, for a transcript lookup
         if r["state"] == "running" and not (_found.get(r["id"]) or ("x",))[0]:
             _found.pop(r["id"], None)   # written with the first message: a remembered miss is looked up again
-        unwritten = readable and not transcript_of(r["id"], r["transcript"], find[0], *find[2:])
+        found = transcript_of(r["id"], r["transcript"], find[0], *find[2:]) if readable else ""
+        unwritten = readable and not found
         # A window without a conversation (such as the `claude -r` list) is not a session
         if unwritten and not (r["hooked"] or r["marks"] or r["intent"] or r["hidden"] or r.get("after")):
             continue
         headless = r["entrypoint"] not in ("", "cli")
         if headless and not show_all:
             continue
+        if not r.get("live_name"):   # a /rename made after it started is newer than the start or /park name
+            own = transcript_names(found or r["transcript"])[0]
+            if own and own != r["name"]:
+                r["names"].append(r["name"])
+                r["name"] = own
         # The session plus the ids it continued after /clear, each counted on one row only: an id left by /clear
         # (hidden) is added here and gets no cost of its own; one resumed later has its own row and is not added.
         own = costs["wsl" if r["host"] == "wsl" else ""]
@@ -5583,7 +5637,8 @@ def cmd_list(args):
     index_hydrate()   # read-only: only what was added to a transcript since the page server last read it is read
     by_id = {r["id"]: r for r in rows}
     if "--json" in args:
-        out = [{k: (v.isoformat() if isinstance(v, dt.datetime) else v) for k, v in r.items()} for r in rows]
+        out = [{k: (v.isoformat() if isinstance(v, dt.datetime) else v) for k, v in r.items()
+                if v or k not in ("arrived", "live_name")} for r in rows]   # those two only when they say something
         print(json.dumps({"sessions": out, "legacy": legacy}, indent=1, default=str))
         return 0
     groups = [("RUNNING", ["running"]), ("PARKED", ["parked"]),

@@ -271,7 +271,7 @@ class Row(Cut):
         pack.move_out(SID)
         self.on("A")
         pack.pull()
-        self.assertEqual(self.row()["name"], "my fix")
+        self.assertEqual(self.row()["name"], "Done - my fix")   # what the row said on the other computer
 
     def test_a_name_that_is_not_in_the_conversation_comes_from_the_offer(self):
         for path in files(self.shared, "offer-"):
@@ -319,7 +319,7 @@ class Row(Cut):
         t.append_json(t.path("session-events.jsonl"), {"at": t.stamp(), "session_id": OTHER, "cwd": "x", "pid": 0,
                                                        "event": "start", "source": "startup"})
         other = next(i for i in self.items() if i["id"] == OTHER)
-        self.assertEqual(sorted(item), sorted(other))
+        self.assertEqual(sorted(set(item) - {"arrived"}), sorted(other))
         self.assertTrue(tracker_mcp._REASON.fullmatch(item["end_reason"]))
 
     def test_two_profiles_keep_one_row(self):

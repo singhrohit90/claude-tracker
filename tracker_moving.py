@@ -145,7 +145,7 @@ class Jobs:
         return True, {"move": "Moving out to " + to_label, "back": "Taking back", "in": "Moving in"}[kind]
 
     def press_in(self, offer, profile=""):
-        """press() for an entry of the Incoming list, into the profile with this label when one was chosen."""
+        """press() for a session that waits to be moved in, into the profile with this label when one was chosen."""
         return self.press("in", offer["ids"], to_label=offer["from"], name=offer["name"], at=offer["at"],
                           offer=offer["offer"], profile=profile)
 
@@ -261,8 +261,8 @@ class Jobs:
                 self._save()
 
     def _end(self, job, notes=()):
-        """A job that is done: the folder is read first, so the row is under Moved out (or out of it) and the Incoming
-        box is up to date when the job changes. A Move in stays, to show the resume command."""
+        """A job that is done: the folder is read first, so the row is under Moved out (or out of it) and what waits
+        is up to date when the job changes. A Move in stays, to show the resume command."""
         with contextlib.suppress(Exception):
             folder = tracker_history.configured()
             if folder and self.history:
