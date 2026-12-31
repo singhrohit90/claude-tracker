@@ -866,7 +866,7 @@ function moveSig(i){const j=jobFor(i),x=entryFor(i),ids=[i.id,j&&j.id,x&&x.id];
 function redrawMoves(){const newest=new Map(data?rowsOf(pending||data).map(i=>[rowKey(i),i]):[]);
  for(const old of document.querySelectorAll("#main .row[data-k]")){if(!old.item||old.mvSig===moveSig(old.item))continue;
   const a=document.activeElement,had=old.contains(a),text=had&&a.tagName==="BUTTON"?a.textContent:null,cid=had&&a.tagName==="TEXTAREA"?a.dataset.cid||"":null;
-  const n=row(old.item.incoming?old.item:newest.get(old.rk)||old.item);old.replaceWith(n);
+  const x=old.item.incoming&&entryFor(old.item),n=row(x?offerRow(x,old.item):old.item.incoming?old.item:newest.get(old.rk)||old.item);old.replaceWith(n);
   if(text!=null){const b=[...n.querySelectorAll("button")].find(x=>x.textContent===text);if(b)b.focus({preventScroll:true})}
   if(cid!=null){const t=n.querySelector(cid?`textarea.cmtin[data-cid="${CSS.escape(cid)}"]`:".cmts>textarea");if(t)t.focus({preventScroll:true})}}}
 // "Moved in", the first section: what another computer moved out to this one (mv.incoming), with Move in and its jobs

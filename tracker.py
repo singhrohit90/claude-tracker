@@ -5637,7 +5637,8 @@ def cmd_list(args):
     index_hydrate()   # read-only: only what was added to a transcript since the page server last read it is read
     by_id = {r["id"]: r for r in rows}
     if "--json" in args:
-        out = [{k: (v.isoformat() if isinstance(v, dt.datetime) else v) for k, v in r.items()} for r in rows]
+        out = [{k: (v.isoformat() if isinstance(v, dt.datetime) else v) for k, v in r.items()
+                if v or k not in ("arrived", "live_name")} for r in rows]   # those two only when they say something
         print(json.dumps({"sessions": out, "legacy": legacy}, indent=1, default=str))
         return 0
     groups = [("RUNNING", ["running"]), ("PARKED", ["parked"]),

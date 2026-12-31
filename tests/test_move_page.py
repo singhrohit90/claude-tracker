@@ -241,11 +241,12 @@ showSnap(snap()); await inc([offer()]); await press("Move in"); const out = [sen
 await inc([offer()], [inJob("wait")]); out.push([incText().includes("waiting for the files"), incButtons()]);
 await inc([offer()], [inJob("work")]); out.push([incText().includes("Moving in now"), incButtons()]);
 await inc([], [inJob("note", { resume: "claude <resume>", problems: ["<u>changed</u>", "left"] })]);
-out.push([incText().includes("Moved in from <i>one</i>"), incText().includes("claude <resume>"), incButtons(),
+out.push([incText().includes("Moved in from <i>one</i>"), stateOf("in1"), incText().includes("claude <resume>"), incButtons(),
   all().filter(e => e.tagName === "LI").length, htmls(box("main")).join("").includes("<u>")]);
 await press("Close"); out.push(sent("/api/session-move-stop")); return out;})();""")
         self.assertEqual(got, [[{"id": "in1"}], [True, ["Stop"]], [True, []],
-                               [True, True, ["Copy resume command", "Close"], 2, False], [{"id": "in1"}]])
+                               [True, "Moved in from <i>one</i>", True, ["Copy resume command", "Close"], 2,
+                                False], [{"id": "in1"}]])
 
     def test_a_refusal_the_choice_of_a_profile_and_an_offer_that_is_gone(self):
         got = self.run_page("""return (async () => {
