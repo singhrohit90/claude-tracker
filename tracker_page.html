@@ -844,9 +844,12 @@ async function lookNow(id){looked.set(id,null);redrawMoves();let got;
   if(r.status===403)got={error:"Server was restarted: reload this page first"};
   else{const j=await r.json();got=j.ok&&Array.isArray(j.lines)?{lines:j.lines,at:j.at,sent:j.sent}:{error:j.message||"failed"}}}
  catch(e){got={error:"Page server not reachable"}}
- looked.set(id,got);redrawMoves();await poll()}
+ looked.set(id,got);redrawMoves();await poll();got.sig=lookSig(id)}
+// What the row said of the offer when it was looked at: an answer from before a change is not shown beside the new state.
+function lookSig(id){const x=incomingList().find(x=>x.id===id);return x?JSON.stringify([!!x.hub,!!x.here]):""}
 function lookParts(id,box){const b=moveBtn("Check now",()=>lookNow(id),"Look at the synced folder now");b.dataset.f=id+"|Check now";box.append(b);
  if(!looked.has(id))return;const got=looked.get(id);
+ if(got&&"sig"in got&&got.sig!==lookSig(id)){looked.delete(id);return}
  box.append(el("span","looked",!got?"Looking…":got.error?got.error:"Looked at "+clock(got.at)+": "+got.lines.concat(got.sent?["Sent "+clock(got.sent)]:[]).join(". ")))}
 // "sent 2 min ago" of a move still on its way; and after 10 minutes, what to do.
 function sentAgo(at){const m=Math.floor((Date.now()-Date.parse(at))/60000);return!(m>=0)?"":m<1?"sent just now":"sent "+(m<60?m+" min":Math.floor(m/60)+" h")+" ago"}

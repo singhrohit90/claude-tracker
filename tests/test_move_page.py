@@ -262,6 +262,13 @@ return [sent("/api/session-move-look"), incText().includes("The offer has <b>arr
   buttonsOf("acc").includes("Check now"), buttonsOf("here").includes("Check now")];})();""")
         self.assertEqual(got, [[{"id": "in1"}], True, True, False, True, False, False])
 
+    def test_an_answer_of_check_now_goes_when_the_offer_has_changed(self):
+        got = self.run_page("""return (async () => {
+showSnap(snap()); await inc([offer({ here: false })]); await press("Check now"); await settle();
+await inc([offer({ here: false })]); const same = incText().includes("Looked at ");
+await inc([offer()]); return [same, incText().includes("Looked at "), incButtons()];})();""")
+        self.assertEqual(got, [True, False, ["Move in", "Check now"]])
+
     def test_from_move_in_to_the_resume_command(self):
         got = self.run_page("""return (async () => {
 showSnap(snap()); await inc([offer()]); await press("Move in"); const out = [sent("/api/session-move-in")];
