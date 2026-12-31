@@ -137,7 +137,7 @@ button.mutebtn{all:unset;cursor:pointer;flex:none;width:18px;text-align:center;f
 /* Move out: what a row's job says (always shown), and the choice of computers (in the details) */
 .mv,.mvpick{display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px;min-width:0;font-size:13px;overflow-wrap:anywhere}
 .mv{padding:0 16px 8px 62px}.mvdo{display:inline-block;font-weight:700;color:var(--doink);background:var(--dobg);border-radius:4px;padding:1px 7px}
-.mvdo code{font-family:var(--mono)}.mvt{font-weight:700;color:var(--accent);font-variant-numeric:tabular-nums}.mv.bad .mvtx{color:var(--warn);font-weight:600}.mv ul{flex-basis:100%;margin:0;padding-left:18px}
+.mvdo code{font-family:var(--mono)}.mvt{font-weight:700;color:var(--accent);font-variant-numeric:tabular-nums}.mv.bad .mvtx{color:var(--warn);font-weight:600}.mv ul{flex-basis:100%;margin:0;padding-left:18px}.mv .looked,.mv .paused{flex-basis:100%}
 .mv li{white-space:pre-wrap}.mv button.btn,.mvpick button.btn{max-width:100%;text-align:left;overflow-wrap:anywhere}
 .what{flex-basis:100%;display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px;min-width:0;font-size:13px;overflow-wrap:anywhere}
 .what p{flex-basis:100%;margin:0}.what code{font-family:var(--mono);font-size:12px;min-width:0;overflow-wrap:anywhere}
@@ -632,7 +632,7 @@ function diffWarnings(){const box=$("#diffwarn");box.replaceChildren();
 // from the server's "moved": {to, at, accepted}), waiting to be moved in here (state "incoming"), or moved in and never
 // started here ("arrived": {from, at}). Last active then shows when that happened.
 function stateText(i){if(!i)return"";
- if(i.state==="incoming")return(i.incoming.done?"Moved in from ":"Waiting: move in from ")+i.incoming.from;
+ if(i.state==="incoming")return(i.incoming.done?"Moved in from ":i.incoming.hub?"On its way from ":"Waiting: move in from ")+i.incoming.from;
  if(i.state==="moved"){const m=i.moved||{},to=m.to||"another computer";return(m.accepted?"Moved to ":"Waiting for ")+to}
  return i.arrived?"Moved in from "+(i.arrived.from||"another computer"):""}
 function status(i){if(i.kind==="legacy")return"old Notion row";if(i.state==="incoming")return when(i.incoming.at);
@@ -834,10 +834,28 @@ function whatBox(id,profile){const box=el("div","what"),open=asked.has(id),got=a
   (a.commands||[]).forEach((c,n)=>{const line=el("p");line.append(el("code",null,c)," ");
    const b=moveBtn(n?"Copy second command":"Copy command",()=>copy(c));b.dataset.f=id+"|copy"+n;line.append(b);box.append(line)})}
  return box}
+// "Check now": the server looks at the synced folder at once. By session ID: null while looking, {lines, at, sent} or
+// {error}.
+const looked=new Map();
+async function lookNow(id){looked.set(id,null);redrawMoves();let got;
+ try{const r=await fetch("/api/session-move-look",{method:"POST",headers:{"Content-Type":"application/json","X-Tracker-Token":TOKEN},body:JSON.stringify({id})});
+  if(r.status===403)got={error:"Server was restarted: reload this page first"};
+  else{const j=await r.json();got=j.ok&&Array.isArray(j.lines)?{lines:j.lines,at:j.at,sent:j.sent}:{error:j.message||"failed"}}}
+ catch(e){got={error:"Page server not reachable"}}
+ looked.set(id,got);redrawMoves();await poll()}
+function lookParts(id,box){const b=moveBtn("Check now",()=>lookNow(id),"Look at the synced folder now");b.dataset.f=id+"|Check now";box.append(b);
+ if(!looked.has(id))return;const got=looked.get(id);
+ box.append(el("span","looked",!got?"Looking…":got.error?got.error:"Looked at "+clock(got.at)+": "+got.lines.concat(got.sent?["Sent "+clock(got.sent)]:[]).join(". ")))}
+// "sent 2 min ago" of a move still on its way; and after 10 minutes, what to do.
+function sentAgo(at){const m=Math.floor((Date.now()-Date.parse(at))/60000);return!(m>=0)?"":m<1?"sent just now":"sent "+(m<60?m+" min":Math.floor(m/60)+" h")+" ago"}
+const PAUSED="Your sync program may be paused: open it, or restart it, on both computers.";
+function live_text(r,cls,text){const s=el("span",cls,text());s.tick=()=>{const v=text();if(s.textContent!==v)s.textContent=v};r.append(s)}
 // The line under a row: Move in for one that waits here, else a job's: what it is waiting for, or every reason why it
 // was refused.
 // A move in that is done has no line under the session's own row: its note is in the opened details (movedInNote).
-function moveLine(i){const x=entryFor(i);if(x&&(i.state==="incoming"||!x.job||x.job.state!=="note"))return inLine(x);const j=jobFor(i);if(!j)return null;const done=j.state==="refused"||j.state==="note",back=j.kind==="back",
+function moveLine(i){const x=entryFor(i);if(x&&(i.state==="incoming"||!x.job||x.job.state!=="note"))return inLine(x);const j=jobFor(i);
+ const waits=!!mv&&i.state==="moved"&&!!i.moved&&!i.moved.accepted&&env(i)!=="wsl";   // moved out, nobody has accepted
+ if(!j){if(!waits)return null;const b=el("div","mv");lookParts(i.id,b);return b}const done=j.state==="refused"||j.state==="note",back=j.kind==="back",
   box=el("div","mv"+(j.state==="refused"?" bad":""));
  const t=el("span","mvtx",!done?"":j.state==="note"?(back?"Taken back, but:":"Moved out to "+j.to+", but:"):back?"Not taken back:":"Not moved out to "+j.to+":");
  if(!done)moveWait(t,j);
@@ -848,6 +866,7 @@ function moveLine(i){const x=entryFor(i);if(x&&(i.state==="incoming"||!x.job||x.
     moveBtn("Try again",()=>back?takeBack(i):moveOut(i,j.to_id)))}
  if(j.state!=="work"&&j.state!=="lost")box.append(moveBtn(done?"Close":"Stop",()=>postMove("/api/session-move-stop",{id:j.id})));
  if(j.state==="refused")box.append(whatBox(j.id,i.profile));
+ if(waits)lookParts(i.id,box);
  return box}
 // In the details of a session that moved in and was not started here yet: what the move in had to say, until Close.
 function movedInNote(i,box){const x=i.arrived&&entryFor(i);if(!x||!x.job||x.job.state!=="note"||!x.job.problems.length)return;
@@ -861,7 +880,8 @@ function moveActions(i,a,det){if(canMove(i)){const k=rowKey(i),on=moveOpen.has(k
    else{c.append(el("span",null,"Move out to:"));for(const x of mv.computers)c.append(moveBtn(x.label,()=>moveOut(i,x.id)))}det.append(c)}}
  else if(mv&&i.state==="moved"&&i.moved&&!i.moved.accepted&&env(i)!=="wsl"&&!jobFor(i))a.append(moveBtn("Take back",()=>takeBack(i),"No other computer has accepted it yet: bring it back here"))}
 function moveSig(i){const j=jobFor(i),x=entryFor(i),ids=[i.id,j&&j.id,x&&x.id];
- return JSON.stringify([!!mv,j,x,moveOpen.has(rowKey(i))&&mv&&mv.computers,ids.map(x=>asked.has(x)&&[asked.get(x)])])}
+ return JSON.stringify([!!mv,j,x,moveOpen.has(rowKey(i))&&mv&&mv.computers,ids.map(x=>asked.has(x)&&[asked.get(x)]),
+  ids.map(x=>looked.has(x)&&[looked.get(x)])])}
 // Only the rows whose move part changed are built again, in place, so it shows also while the list is held.
 function redrawMoves(){const newest=new Map(data?rowsOf(pending||data).map(i=>[rowKey(i),i]):[]);
  for(const old of document.querySelectorAll("#main .row[data-k]")){if(!old.item||old.mvSig===moveSig(old.item))continue;
@@ -880,7 +900,7 @@ function entryFor(i){return incomingList().find(x=>isOf(x,i))||null}
 const toCome=x=>!x.job||x.job.state!=="note"&&(!!x.listed||x.job.state!=="refused");
 // The row of an offer, from the session's own row here when it has one (it was here before).
 function offerRow(x,i){return{...(i||{kind:"session",id:x.id,host:"",cwd:"",prev:[],machine:"",profile:"",comments:[],artifacts:[]}),
- name:x.name||i&&i.name,state:"incoming",incoming:{from:x.from||"another computer",at:x.at,done:!!x.job&&x.job.state==="note"},resume:"",aborted:false,stale:false,
+ name:x.name||i&&i.name,state:"incoming",incoming:{from:x.from||"another computer",at:x.at,hub:!!x.hub,done:!!x.job&&x.job.state==="note"},resume:"",aborted:false,stale:false,
  no_conversation:false,pending:null,arrived:undefined,moved:undefined}}
 // {rows of the section, the listed rows it takes from the other sections}: a session is in one place only.
 function movedIn(){const rows=[],used=new Set();if(!data)return{rows,used};
@@ -896,8 +916,9 @@ function inLine(x){const j=x.job,r=el("div","mv inc"+(j&&j.state==="refused"?" b
  const btn=(text,fn,primary)=>{const b=moveBtn(text,fn);b.dataset.f=x.id+"|"+text;if(primary)b.classList.add("primary");r.append(b)};
  const say=t=>r.append(el("span","mvtx",t)),list=a=>{const u=el("ul");for(const p of a)u.append(el("li",null,p));r.append(u)};
  const stop=text=>btn(text,()=>postMove("/api/session-move-stop",{id:x.id}));
- if(!j){if(!x.here)r.append(el("span","arr","Arriving"));btn("Move in",()=>moveIn(x.id),true)}
- else if(j.state==="wait"){say("Moving in: waiting for the files");stop("Stop")}
+ if(!j){if(!x.here&&!x.hub)r.append(el("span","arr","Arriving"));btn("Move in",()=>moveIn(x.id),true)}
+ else if(j.state==="wait"){if(x.here||!x.listed)say("Moving in: waiting for the files");
+  else live_text(r,"mvtx mvago",()=>{const a=sentAgo(x.at);return"Moving in: the files have not arrived yet"+(a?" ("+a+")":"")});stop("Stop")}
  else if(j.state==="work")say("Moving in now");
  else if(j.state==="lost")say("Moving in: the server restarted during it, looking at the synced folder…");
  else if(j.state==="note"){say("Moved in from "+from);
@@ -907,6 +928,8 @@ function inLine(x){const j=x.job,r=el("div","mv inc"+(j&&j.state==="refused"?" b
   if(x.listed&&j.again){if(!j.choices.length)btn("Try again",()=>moveIn(x.id));
    else{r.append(el("span",null,"Move in to:"));for(const c of j.choices)btn(c,()=>moveIn(x.id,c))}}
   stop("Close");r.append(whatBox(x.id))}
+ if(!j||j.state==="wait"){if(x.listed&&!x.here)live_text(r,"mvago paused",()=>Date.now()-Date.parse(x.at)>=600000?PAUSED:"");
+  lookParts(x.id,r)}
  return r}
 async function takeMoves(m){m=m&&Array.isArray(m.jobs)?m:null;const sig=JSON.stringify(m);if(sig===mvSig)return;
  const was=mv?mv.jobs:[];mv=m;mvSig=sig;
@@ -915,6 +938,7 @@ async function takeMoves(m){m=m&&Array.isArray(m.jobs)?m:null;const sig=JSON.str
  const before=onScreen(),wasOver=over();redrawMoves();
  if(onScreen()!==before){movedAt=Date.now();if(wasOver)needMove=true}
  if(data&&inSig()!==shownIn)rebuild()}
+setInterval(()=>{for(const t of document.querySelectorAll("#main .mvago"))if(t.tick)t.tick()},5000);
 setInterval(()=>{for(const t of document.querySelectorAll("#main .mvtx"))if(t.clock){const left=moveClock(t.job);
  if(left)t.clock.textContent=left;else moveWait(t,t.job)}},1000);
 function row(i){const r=el("div","row "+(i.state||"legacy")+(i.aborted?" aborted":"")+(open.has(rowKey(i))?" open":"")+(isPinned(i)?" pinned":"")+(isHidden(i)?" hid":""));r.dataset.k=key(i);r.rk=rowKey(i);r.dataset.state=i.state||"legacy";r.item=i;r.mvSig=moveSig(i);

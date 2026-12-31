@@ -527,10 +527,18 @@ class Routes(Base):
         self.say("one")
         self.move_out("B")
         self.assertEqual(len(self.rows("moved")), 1)
+        look = "/api/session-move-look"
+        self.assertEqual(self.call(look, {"id": SID}, token="wrong")[0], 403)
+        for body in ({"id": OTHER}, {"id": "../x"}, {"id": SID, "path": "C:/x"}, {}):
+            self.assertEqual(self.call(look, body)[0], 400, body)
+        code, got = self.call(look, {"id": SID})
+        self.assertEqual((code, sorted(got), got["lines"][0], got["sent"]),
+                         (200, ["at", "lines", "ok", "sent"], "Nobody has accepted it yet", ""))
         self.serve("B")
         self.until(lambda: self.moves()["incoming"])
         [x] = self.moves()["incoming"]
-        self.assertEqual(sorted(x), ["at", "from", "here", "id", "ids", "name"])
+        self.assertEqual(sorted(x), ["at", "from", "here", "hub", "id", "ids", "name"])
+        self.assertEqual(self.call(look, {"id": SID})[1]["lines"], ["The offer has arrived", "The files are complete"])
         self.move_in()
         self.assertEqual(self.call("/api/session-move-stop", {"id": SID})[0], 200)   # Close
         self.say("two")
