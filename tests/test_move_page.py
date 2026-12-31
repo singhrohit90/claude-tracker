@@ -333,6 +333,19 @@ showSnap(d); out.push(rowsIn()); return out;})();""")
                                "Was parked on <i>one</i>: <go> on", "Was done on <i>one</i>", True, True, False, False,
                                ["Parked (0)"], False, ["d"], ["d"], ["d"]])
 
+    def test_an_arrived_row_has_dismiss_whatever_its_state(self):
+        got = self.run_page("""return (async () => {
+const d = snap(); d.groups.parked = [arrived("p", { state: "parked", mark: "park", marked: T0 })];
+d.groups.done = [arrived("d", { state: "done", mark: "done", marked: T0 }),
+  item("old", { state: "done", mark: "done", marked: T0 })];
+showSnap(d); box("done").checked = true; render();
+const out = ["p", "d", "old"].map(id => buttonsOf(id).includes("Dismiss"));
+const seen = []; confirm = m => { seen.push(m.includes("already marked done")); return false; };
+for (const id of ["d", "p"]) { const b = [...rowOf(id).walk()].find(e => e.tagName === "BUTTON"
+  && e.textContent === "Dismiss"); if (b) b.onclick(ev); }
+await settle(); return [out, seen];})();""")
+        self.assertEqual(got, [[True, True, False], [True, False]])
+
     def test_after_the_move_in_and_the_start_there_is_one_row_only(self):
         got = self.run_page("""return (async () => {
 const note = inJob("note", { resume: "claude -r in1", problems: ["only <the> notes came along"] });

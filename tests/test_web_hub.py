@@ -480,6 +480,22 @@ class AllAnswer(HubCase):
         self.server()
         self.assertEqual([r["id"] for r in self.api_all()["machines"][0]["rows"]], ["wp-a"])
 
+    def test_own_rows_say_aborted_and_stale_as_other_machines_rows_do(self):
+        self.own_sessions()
+        self.server()
+        real = tracker_web.ts.make_doc
+
+        def flagged(*args, **kw):
+            doc, digest, problem = real(*args, **kw)
+            rows = {r["id"]: r for r in doc["rows"]}
+            rows["wp-a"].update(aborted=True, stale=True)
+            rows["wp-b"].update(aborted="yes")   # only true is true, as for another machine's row
+            return doc, digest, problem
+        self.patch(tracker_web.ts, "make_doc", flagged)
+        rows = {r["id"]: r for r in self.api_all()["machines"][0]["rows"]}
+        self.assertEqual((rows["wp-a"].get("aborted"), rows["wp-a"].get("stale")), (True, True))
+        self.assertFalse({"aborted", "stale"} & set(rows["wp-b"]))
+
     def test_no_config_file_ever_excludes_nothing(self):
         self.own_sessions()
         self.server()

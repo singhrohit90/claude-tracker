@@ -49,7 +49,7 @@ def line(n=1, ids=(SID,), at=AT, parent=""):
 class News(unittest.TestCase):
     def test_what_is_not_a_whole_offer_to_me_is_left_out(self):
         bad = [offer(to="c" * 32), offer(offer="x"), offer(ids=()), offer(ids=("../x",)), offer(ids=(SID,) * 21),
-               offer(name="a\nb"), offer(name=1), offer(name="n" * 201), offer(**{"from": "f" * 101}),
+               offer(name=1), offer(**{"from": None}),
                offer(at="yesterday"), offer(at=None), "text", None]
         for v in bad:
             with self.subTest(v=v):
@@ -58,6 +58,21 @@ class News(unittest.TestCase):
         self.assertEqual(news.clean([extra], ME), [offer()], "nothing else is taken over")
         self.assertEqual(news.clean({"moves": 1}, ME), [])
         self.assertEqual(len(news.clean([offer(n) for n in range(50)], ME)), news.MAX_OFFERS)
+
+    def test_an_offer_is_not_lost_for_its_name(self):
+        """An older sender sends names as they are: they are made one short printable line, nothing else is."""
+        joined = "x \U0001f469\u200d\U0001f4bb"
+        for name, want in (("a\nb", "a b"), ("n" * 201, "n" * 200), (joined, "x \U0001f469 \U0001f4bb")):
+            with self.subTest(name=name):
+                got = news.clean([offer(name=name, **{"from": "f" * 101})], ME)
+                self.assertEqual([(o["name"], o["from"]) for o in got], [(want, "f" * 100)])
+
+    def test_the_sender_cleans_and_cuts_the_names(self):
+        rows = {"parked": [{"id": SID, "name": "a\u200db" + "n" * 300}]}
+        out = [{"offer": "1" * 32, "ids": [SID], "to": ME, "at": AT}]
+        with unittest.mock.patch.object(t, "machine_label", lambda: "l\u200dl" + "f" * 200):
+            [got] = news.offers_for(rows, out)
+        self.assertEqual((got["name"], got["from"]), ("a b" + "n" * 197, "l l" + "f" * 97))
 
     def test_the_folders_word_counts(self):
         def got(folder=(), lines=(), heard=(offer(),)):
@@ -211,7 +226,8 @@ class Route(wh.HubCase):
     def test_a_token_gets_only_its_own_machines_offers(self):
         self.push(self.sender_token, "c" * 32, [offer(1, "a" * 32), offer(2, "b" * 32), offer(3, "d" * 32),
                                                 offer(4, "a" * 32, name="x\x1b")])
-        self.assertEqual(news.ask(self.base, self.a), (200, {"moves": [offer(1, "a" * 32)]}))
+        cleaned = offer(4, "a" * 32, name="x")   # the control character goes, the offer stays
+        self.assertEqual(news.ask(self.base, self.a), (200, {"moves": [offer(1, "a" * 32), cleaned]}))
         self.assertEqual(news.ask(self.base, self.b), (200, {"moves": [offer(2, "b" * 32)]}))
         self.push(self.sender_token, "c" * 32)   # no longer sent: gone
         self.assertEqual(news.ask(self.base, self.a), (200, {"moves": []}))

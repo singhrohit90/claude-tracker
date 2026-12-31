@@ -1438,9 +1438,14 @@ def pull(sid="", profile="", folder="", force=False, planned=None):
         wanted = not sid or sid in ids
         try:
             lines = _finish(s, store, packs, h, folder if wanted else "", planned if wanted else None)
-        except Refused as e:
+        except (Refused, OSError) as e:
+            if isinstance(e, OSError):   # e.g. a transcript another program holds: it must not stop other sessions
+                t.log(f"session move: a cut off move in was not finished: {type(e).__name__}")
+                why = ("a move in that was cut off cannot be finished: a file of it cannot be read or written "
+                       f"({type(e).__name__}). Close the program that uses it, then try again")
+                e = Refused(why, [why])
             if sid in ids:
-                raise
+                raise e
             stuck[h["record"]["id"]] = e
             continue
         if lines:

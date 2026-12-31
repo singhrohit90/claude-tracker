@@ -1,6 +1,8 @@
 """A session that moved in and was never started here: the row says so, and it can be moved on at once. Two fake
 laptops as in test_move_pack.py, made-up conversations only."""
 import safe_home  # noqa: F401  first: no test reaches the real ~/.claude
+import contextlib
+import io
 import json
 import os
 import sys
@@ -57,6 +59,23 @@ class Arrived(mh.Moved):
         t.append_json(t.path("session-intent.jsonl"), {"at": t.stamp(), "session_id": SID, "intent": "done",
                                                        "name": "n", "cwd": self.proj(), "by": "dismiss"})
         self.assertIsNone(self.arrived())
+
+    def test_a_done_one_can_be_dismissed_from_the_command_line(self):
+        self.say("one")
+        t.append_json(t.path("session-intent.jsonl"), {
+            "at": t.stamp(), "session_id": SID, "intent": "done", "name": "n", "cwd": self.proj()})
+        pack.move_out(SID)
+        self.on("B")
+        pack.pull()
+        self.assertIsNotNone(self.arrived())
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            self.assertEqual(t.cmd_dismiss([SID]), 0, out.getvalue())
+        self.assertIn("already done", out.getvalue())
+        group, item = self.row()
+        self.assertEqual((group, item.get("arrived")), ("done", None))
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(t.cmd_dismiss([SID]), 1, "nothing is left to dismiss")
 
     def test_one_that_arrived_with_an_earlier_version(self):
         self.there()

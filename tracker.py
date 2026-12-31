@@ -5882,7 +5882,7 @@ def cmd_dismiss(args):
         print(f"Dismissed {len(names)} skill batch rows.")
         return 0
     q = " ".join(args).strip().lower()
-    hits = [r for r in rows if r["state"] != "running" and r["intent"] != "done"
+    hits = [r for r in rows if r["state"] != "running" and (r["intent"] != "done" or r["arrived"])
             and (r["id"].lower().startswith(q) or (not r["hidden"] and r["name"].lower() == q))]
     leg = [l for l in legacy if (l.get("name") or "").lower() == q]
     if len(hits) + len(leg) != 1:
@@ -5898,7 +5898,8 @@ def cmd_dismiss(args):
         append_json(os.path.join(r.get("source_dir") or home(), "session-intent.jsonl"),
                     {"at": stamp(), "session_id": r["id"], "intent": "done", "name": r["name"], "cwd": r["cwd"],
                      "by": "dismiss"})
-        print(f"Dismissed {r['name']} (marked done). Undo: resume it and /park.")
+        how = "already done: it is no longer under Moved in" if r["intent"] == "done" else "marked done"
+        print(f"Dismissed {r['name']} ({how}). Undo: resume it and /park.")
     else:
         try:
             all_rows = legacy_rows(strict=True)
