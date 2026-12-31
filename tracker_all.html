@@ -267,7 +267,9 @@ async function copyResume(text,label){try{await navigator.clipboard.writeText(te
  document.body.append(a);a.select();document.execCommand("copy");a.remove()}toast("Copied - paste it in a terminal on "+label)}
 function lastActive(r){const s=str(r.start),e=str(r.end),m=str(r.marked);
  return r.state==="running"?s:r.state==="parked"||r.state==="done"?m:e||m||s}
-function stateText(r){if(r.stale===true&&(r.state==="parked"||r.state==="done"))return r.state==="parked"?"Park (stale)":"Done (stale)";
+function movingTo(r){return str(r.moving_to)}
+function stateText(r){if(movingTo(r))return"Waiting for "+movingTo(r);
+ if(r.stale===true&&(r.state==="parked"||r.state==="done"))return r.state==="parked"?"Park (stale)":"Done (stale)";
  return["running","parked","done","exited"].includes(r.state)?r.state:"no exit (crash/reboot)"}
 // What the colour of a row's dot means. Red: aborted, in whatever group the row is.
 function dotTitle(r){if(r.aborted===true)return"Aborted: never exited (crash, restart or closed window)";
@@ -331,7 +333,7 @@ function artifacts(r){const out=[];if(!Array.isArray(r.artifacts))return out;
 function usd(v){return typeof v==="number"&&isFinite(v)?"$"+v.toFixed(2):""}
 // RES-01: a sender leaves "resume" empty for a session with no conversation (an older sender always fills it)
 const NO_CONVERSATION="not resumable (no saved conversation)";
-function noConversation(r){return r.kind==="session"&&r.resume===""&&r.state!=="running"}
+function noConversation(r){return r.kind==="session"&&r.resume===""&&r.state!=="running"&&!movingTo(r)}
 // The sidebar's groups. skip names one that is left out, for that group's own counts: every count is of the rows that
 // pass all the OTHER groups' ticks ("state", "view", "env", "mach", "prof"). The search text counts for none.
 function inArea(b,r,skip){return(skip==="env"||!onlyEnv.size||onlyEnv.has(env(r)))

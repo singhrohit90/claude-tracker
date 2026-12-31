@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- New: with a hub, a session moved out shows under **Moved in** on the other computer at once (**On its way from**),
+  before the synced folder has it. **Move in** can be pressed right away: it waits for the files, and after 10 minutes
+  says that the sync program may be paused. A hub now also receives, while a move waits, the offer's ID, the session's
+  IDs and name, the sending computer's name, the receiving computer's ID and the time; never for a session you hid or do
+  not send to hubs. Update the hub as well: an older one accepts the list and tells nobody.
+- New: **Check now** on every row that waits: it reads the synced folder at once and says what has arrived, or, on the
+  sending computer, whether Windows says it is uploaded.
+- Fix: a moved session is listed once on **All machines** and in Claude's answers, on the computer that has it.
 - Fix: a session that was parked or closed arrives on the other computer with that mark, its time and the comment given
   to `/park` or `/close`.
 - New: on a row that is moving out, **type /exit in its window** and the countdown stand out in colour.

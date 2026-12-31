@@ -343,6 +343,16 @@ def run2(body, setup=""):
 
 
 @unittest.skipUnless(NODE, "node not installed")
+class Moving(unittest.TestCase):
+    def test_a_session_moving_to_another_computer_says_so(self):
+        got = run2("""give([block("m2", "office laptop",
+            [row("t1", { state: "parked", group: "parked", resume: "", moving_to: "<b>home</b>" })])]);
+          await load(); const t = box("main").textContent;
+          return [t.includes("Waiting for <b>home</b>"), htmls(box("main")).join("").includes("<b>home")]""")
+        self.assertEqual(got, [True, False])
+
+
+@unittest.skipUnless(NODE, "node not installed")
 class SidebarTracer(unittest.TestCase):
     """D-02, D-07: from the /api/all answer to the screen: All plus one tick per machine, a tick shows only its rows."""
 

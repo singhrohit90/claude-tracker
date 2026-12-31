@@ -1162,6 +1162,22 @@ shows `busy: another send to this hub is still running`. Next to Sync now is one
   `no token` instead.
 - `tracker-config.json cannot be read, so exclude_areas cannot be applied`: see "Keep an area off every hub".
 
+**The news of a move.** While a session you [moved out](#move-out-on-the-page) to another computer waits there, the
+list you send also holds, for each such move: the offer's ID, the session's IDs, its name, this computer's name, the ID
+of the computer it goes to, and the time of the move. No path, pack name, profile or folder. Nothing is added when no
+move waits. A move, a take back and an acceptance are sent at once, not at the next 30 s check. It follows the rules of
+the session list: a session you hid, one in an ignored folder or in a project with **Don't send to hubs** is never
+named, and the session is then found through the synced folder only. Its row in the list says which computer it waits
+for, and once that computer has accepted it, the row is no longer sent.
+
+**Asking for news.** A computer with [session move](#move-a-session-to-another-computer) set up also asks each hub it
+has a token for, every 5 s, which moves wait for it: one `POST /api/moves` with its token, after the same proof as a
+send, with no proxy and no redirect. The hub answers only with the moves to the computer that token belongs to. A hub
+that does not answer, or runs an older tracker, is asked less often (up to every 5 minutes) and `tracker.log` says so
+once. With session move not set up, or no hub, nothing is asked. A hub that is itself the receiving computer asks
+nobody: it reads what it stored. What a hub says is only shown: a move in takes its records and files from the synced
+folder, as before.
+
 **Sent and waiting.** A record is one session, and there is no queue: each send is the whole current list. Once a hub
 has accepted a list, its line in the sidebar and in Settings > Hubs says `office-laptop: 190 sessions sent · 2 min ago`
 (the time of its last answer, a check-in included). After a send that failed it says what the hub still has right and
@@ -1420,7 +1436,8 @@ same token from another machine is refused with HTTP 403 (`token bound to anothe
 as `token refused (HTTP 403)`. A laptop that got a new machine id must be removed and added again. A laptop that joins
 again with a new token while its old entry is still listed is refused too, until you **Remove** the old entry.
 
-**What other machines can reach.** Only `POST /api/push`, with a machine's token, `POST /api/prove` (a sender asks
+**What other machines can reach.** Only `POST /api/push` and `POST /api/moves` (which moves wait for the asking
+machine), with a machine's token, `POST /api/prove` (a sender asks
 the hub to prove it holds their pairing; it answers only for a token it knows), and `GET /all` and `GET /api/all`,
 with the viewer key. Everything else answers them 403: the main page, its session list `/api/sessions`, and every
 button's action. On the hub itself the pages at `http://127.0.0.1:47321` work as before. On the hub, only
@@ -1603,7 +1620,13 @@ Only one computer can move the session in: the one you chose.
 
 ### Move in on the page
 
-While another computer has moved a session out to this one, it has a row under **Moved in**, first in the list:
+While another computer has moved a session out to this one, it has a row under **Moved in**, first in the list.
+When a [hub](#hubs-v2) has told of the move before the synced folder brought it, the row says **On its way from** that
+computer; once the folder has it, **Waiting: move in from**. It stays one row. **Move in** can be pressed at once in
+both states: the job then waits (**Moving in: the files have not arrived yet (sent 2 min ago)**, with **Stop**) and goes
+on by itself. When the files have not come 10 minutes after the move, the row adds: **Your sync program may be paused:
+open it, or restart it, on both computers.** If the sender takes it back meanwhile, the job says so and ends.
+The row says
 **Waiting: move in from** that computer, when it was moved out (under **Last active**), and **Move in** on the row. The
 section has the same columns, search and project and profile filters as the others. A session offered from a terminal
 is for any computer and is shown too; one for another computer is not. **Arriving** means the pack is not all here yet:
@@ -1628,8 +1651,23 @@ the button works already. A session never comes in by itself.
   listed there too: its opened row says **Was parked on** (or **done on**) that computer, with the comment. **Dismiss**
   also takes it out of the section. Until it has run here it can be moved out again at once, with no `/exit` and no
   2 minutes of waiting.
-- What waits is read by the page server from the synced folder: with the folder offline it is not there. Nothing of it
-  is sent to a hub, to **All machines** or to Claude's tracker answers. A hidden session stays hidden.
+- What waits is read by the page server from the synced folder; before that, a hub may have told of it (see
+  [How sending works](#how-sending-works)). A hidden session stays hidden.
+- On **All machines** and in Claude's tracker answers a moved session is listed once, on the computer that has it: while
+  it waits, on the sender as **Waiting for** that computer; once accepted, on the receiver only (a receiver that sends to
+  no hub is then not listed there). There are no move buttons there.
+
+### Check now
+
+Every row that waits has **Check now**: under **Moved in**, and under **Moved out** while no computer has accepted. It
+reads the synced folder at once and answers in the row, with the time of the look:
+- on the receiving computer: whether the offer has arrived and whether the files are complete (or how much of them is
+  here), and when the move was sent, if a hub told it;
+- on the sending computer: **Nobody has accepted it yet**, with **Uploaded** or **Still uploading** when Windows can
+  tell (OneDrive and other programs that use Windows cloud files). For a plain file or another sync program it says
+  nothing about uploading.
+
+It never downloads a pack that is only in the cloud, and it starts and restarts no program.
 
 ### What happened?
 
@@ -1687,7 +1725,7 @@ python "C:\path\to\claude-tracker\tracker.py" session-check <session id>
   Opening a row that was moved shows how often and from where to where. On the other computer the row is there once the
   session has arrived.
   The page reads the synced folder every 5 seconds and keeps what it saw in `session-moves.jsonl`, so the history stays
-  when the folder is offline. A hub is not told yet: there the row stays where it was. A parked or done mark travels
+  when the folder is offline. A hub is told of the move (see [How sending works](#how-sending-works)). A parked or done mark travels
   with the session, with its time and the comment given to `/park` or `/close`; other comments and the cost stay on the
   old computer.
 - **Known limits.** After a split you settled by deleting one copy, the session cannot be moved again. A note you deleted
@@ -2026,6 +2064,8 @@ Check: `tracker.py hook` no longer appears in `settings.json`, and a new session
 | `tracker_history.py` | The page's history of moves and its **Moved out** rows: reads the records in the synced folder in the background |
 | `tracker_moving.py` | The page's **Move out**, **Take back** and **Move in**: the waiting jobs and the thread that runs them |
 | `tracker_move.py`, `tracker_pack.py` | [Moving a session](#move-a-session-to-another-computer): the records and packs in the synced folder; `move-out` and `session-pull` |
+| `tracker_news.py` | The [news of a move](#how-sending-works) a hub carries: what is sent, asked and shown, and the rows of a moved session on **All machines** |
+| `tracker_cloud.py` | Whether Windows says a file is uploaded, for [Check now](#check-now); never opens the file |
 | `tracker_check.py` | [What happened?](#what-happened): the answer for a moved session, on the page and in `session-check`; only reads |
 | `commands/*.md`, `docs/session-rules.md` | Templates for the session commands and their rules (`install` and `wsl-setup` fill in `{{TRACKER}}`, `{{RULES}}`, `{{RULES_READ}}`, `{{RESUME}}`) |
 | `docs/diff-provider.md` | What the **diff** button runs and reads: the contract any diff program must meet |
@@ -2144,11 +2184,11 @@ opening a browser.
 - Design rules:
   - the hook writes one line and starts no process (on laptops with endpoint security every process launch can
     take a second, and PowerShell several);
-  - the page server binds `127.0.0.1` unless hub mode is on; then only `/api/push` and the read-only `/all` are
+  - the page server binds `127.0.0.1` unless hub mode is on; then only `/api/push`, `/api/moves` and the read-only `/all` are
     reachable from the network, plus `POST /api/prove` (a sender asks the hub to prove their pairing) (`/all` with its data, `/api/all`, behind the viewer key), and every other path answers a
     network request with 403 before any routing;
   - for a request from `127.0.0.1` the page server checks the Host header, and a per-run token on every POST except
-    `/api/push` (which needs a machine's token) and `/api/prove` (which answers only for a token the hub knows), and takes only a row's ID from the page (the server looks up the folder itself; for diff also a repo name, checked
+    `/api/push` and `/api/moves` (which need a machine's token) and `/api/prove` (which answers only for a token the hub knows), and takes only a row's ID from the page (the server looks up the folder itself; for diff also a repo name, checked
     against the repos it finds in that folder; for a comment also its text, and for an edit or delete the comment's ID; the text is stored as text and
     never run);
   - child processes start with `CREATE_NO_WINDOW`, never detached; a notification starts one Windows
@@ -2168,7 +2208,8 @@ opening a browser.
     proxy, no redirect, 10 s timeout); it also connects once to the address typed into Join hub (a check with a
     throwaway token, 5 s timeout, before anything is stored); the push thread starts at server start or when Join hub
     stores a token (one per server run, joined before a restart); with no tokened hub and no Join hub the page server
-    starts no push thread and opens no connection; `tracker_hub.py` decides every answer of a hub and never connects out; tests use a fake or test hub on
+    starts no push thread and opens no connection; while session move is set up a second thread asks those same hubs for
+    [news of a move](#how-sending-works), through the same `tracker_push.post`; `tracker_hub.py` decides every answer of a hub and never connects out; tests use a fake or test hub on
     `127.0.0.1`, never a real one, and simulate a network client by patching `Handler._client_ip`;
   - the backup (`python tracker.py backup`, the daily task, **Back up now**) runs every git command through
     `tracker_backup.git` (no window, never a prompt) and talks only to the backup clone's `origin`; the data branch

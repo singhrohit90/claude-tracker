@@ -23,6 +23,7 @@ import sys
 import threading
 
 import tracker as t
+import tracker_news
 import tracker_snapshot as ts
 
 MODERN_VERSION = "2026-07-28"
@@ -328,6 +329,7 @@ def _remote_row(r):
             "artifacts": links, "artifacts_rejected": len(arts) - len(links),
             "resume": _str(r.get("resume")), "resume_refused": r.get("resume_refused") is True,
             "asks": asks, "status": None, "since": None, "waiting": "question" if asks else None, "remote": True,
+            "moving_to": clip(_str(r.get("moving_to")), 100),
             "aborted": r.get("aborted") is True, "stale": r.get("stale") is True}
 
 
@@ -438,6 +440,8 @@ def collect(labels, machine=None):
                 row["project"] = ts.area_of(row, areas) or "Others"
                 theirs.append(row)
         found.append((_machine_entry(block, False), theirs, unknown, excluded))
+    once = tracker_news.shown_once([x[1] for x in found])   # a moved session: on one machine only
+    found = [(x[0], rows_, x[2], x[3]) for x, rows_ in zip(found, once)]
     picked = _pick([x[0] for x in found], machine, problem)
     seen.hidden = hidden if any(found[0][0] is e for e in picked) else 0
     for entry, theirs, unknown, excluded in [x for x in found if any(x[0] is e for e in picked)]:
@@ -507,6 +511,8 @@ def brief(r):
         out["aborted"] = True
     if r.get("stale"):     # typed after /park or /close: not stale_sessions' idle, nor a silent machine's "stale"
         out["handoff_stale"] = True
+    if r.get("moving_to"):   # moved out, not accepted yet
+        out["waiting_for_computer"] = r["moving_to"]
     if "machine_stale" in r:   # on a hub
         out.update(machine=r["machine"], machine_stale=r["machine_stale"])
     return out
