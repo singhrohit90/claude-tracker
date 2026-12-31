@@ -1,5 +1,6 @@
 """The page's Move out and Take back: the jobs (tracker_moving), the cards of the computers, and the server's routes.
 Two fake laptops as in test_move_pack.py; the hour passes on a fake clock and "quiet" by the transcript's time."""
+import safe_home  # noqa: F401  first: no test reaches the real ~/.claude
 import json
 import os
 import re
@@ -474,7 +475,7 @@ class Routes(Base):
             web.MOVING.wake.set()
             self.server.shutdown()
             self.server.server_close()
-            for name in ("moves", "moving"):
+            for name in ("moves", "moving", "news"):
                 if web._pusher.get(name):
                     web._pusher[name].join(20)
         self.addCleanup(shut)

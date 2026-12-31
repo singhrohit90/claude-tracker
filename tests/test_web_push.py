@@ -7,6 +7,7 @@ module, in every in-process test and in every child process, and CLAUDE_CONFIG_D
 Nothing here reads or writes the real ~/.claude or ~/.claude-work. Every hub is a local fake hub on 127.0.0.1 started
 by the test, which checks the Bearer token; no test talks to a real hub or to a page server on the default port.
 """
+import safe_home  # noqa: F401  first: no test reaches the real ~/.claude
 import datetime as dt
 import http.client
 import http.server

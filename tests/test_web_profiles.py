@@ -5,6 +5,7 @@ Every test works in its own temp folder: TRACKER_HOME is patched in every in-pro
 subprocess, CLAUDE_CONFIG_DIR is removed from both, and the profile folders are absolute temp paths. Nothing here
 reads or writes the real ~/.claude or ~/.claude-work, and no test talks to a page server on the default port.
 """
+import safe_home  # noqa: F401  first: no test reaches the real ~/.claude
 import datetime as dt
 import json
 import os

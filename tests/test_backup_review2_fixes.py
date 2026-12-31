@@ -13,6 +13,7 @@ Isolation as in tests/test_backup_review1_fixes.py: temp folders through TRACKER
 bare repos only; git options are set per command (-c) or in a test clone's own config, never globally.
 Run: python -m unittest discover -s tests -p "test_backup_review2_fixes.py"
 """
+import safe_home  # noqa: F401  first: no test reaches the real ~/.claude
 import inspect
 import json
 import os

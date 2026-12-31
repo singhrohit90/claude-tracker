@@ -2,7 +2,7 @@
 
 Serves one page on http://127.0.0.1:<port> (default 47321, env TRACKER_PORT). It
 binds 127.0.0.1 unless hub mode is on: tracker-hub.json has the hub flag ("hub": true, written by Hub setup > Create
-hub) or lists at least one machine when the server starts (`python tracker.py hub-serve`). Then it binds 0.0.0.0, and only /api/push, /api/prove and the read-only /all (with /api/all, its data) are
+hub) or lists at least one machine when the server starts (`python tracker.py hub-serve`). Then it binds 0.0.0.0, and only /api/push, /api/moves, /api/prove and the read-only /all (with /api/all, its data) are
 reachable from the network: POST /api/prove, where a sender asks this hub to prove it holds their pairing before it
 sends its token; POST /api/push, where other machines send their snapshots, checked by its Bearer machine
 token; GET /all, the sessions of every machine, by the viewer key or the cookie it sets. Any other request from the
@@ -40,7 +40,9 @@ through tracker_hub the latest snapshot of each machine (tracker-hub-snapshots.j
 restart), while session move is set up a thread that reads the synced folder every 5 s for the page's "Moved out" rows
 and keeps the history in session-moves.jsonl (tracker_history), where Move out, Take back and Move in are jobs of a
 worker thread (tracker_moving; POST /api/session-move-out, -stop, -back and -in; GET /api/status carries them and
-what waits to be moved in), the hub file
+what waits to be moved in), the news of a move that a hub carries (tracker_news: a thread asks each hub, POST
+/api/moves, which moves wait for this computer; on a hub /api/moves answers a machine's token with its own), POST
+/api/session-move-look (Check now: reads the synced folder for one row that waits), the hub file
 tracker-hub.json (the hub flag, machines added or removed on the page, join codes, and the machine
 a token belongs to: machine_id, through tracker_hub under the lock file tracker-hub.lock) and the
 note that tracker-config.json hides rows from /all (tracker-hub-exclude.txt, own_config), and Back up now (POST
@@ -102,6 +104,7 @@ import contextlib
 import datetime as dt
 import io
 import ipaddress
+import itertools
 import json
 import os
 import pathlib
@@ -123,6 +126,8 @@ import tracker as t
 import tracker_history
 import tracker_move
 import tracker_moving
+import tracker_news
+import tracker_pagelist
 import tracker_push as tp
 import tracker_snapshot as ts
 import tracker_hub as th
@@ -211,6 +216,9 @@ _HUB_JOIN = 5           # seconds a closing server waits for pushes still being 
 MOVES_JOIN = 2          # seconds a closing server waits for the reader of the session moves
 MOVES = tracker_history.History()   # the lines that reader keeps; start_moves replaces it
 MOVING = tracker_moving.Jobs()      # the Move out and Take back jobs; start_moves replaces it
+NEWS = tracker_news.Poller()        # what the hubs tell about moves to this computer
+SLOW_NOTE = tracker_pagelist.SlowNote()
+_changes = itertools.count(1)       # numbers for Server.changed: something the page lists may be different now
 MOVE_BUSY = {"error": "a session is being moved: wait until that is done, then try again"}
 CHECK_WAIT = 15     # seconds "What happened?" waits for the synced folder
 CHECK_SLOW = "the synced folder is answering slowly: try again in a moment"
@@ -242,14 +250,16 @@ def _snapshot(show_all, wsl, local):
     configured (D-24)."""
     rows, legacy, bad = t.collect(show_all=True, wsl=wsl)
     by_id = {r["id"]: r for r in rows}
-    notes = read_comments()
+    with t.timed("comments"):
+        notes = read_comments()
     if local:
         cfg, memo, cmd, warns = t.wsl_config(), {}, diff_command(), diff_warnings()
     else:
         cfg, memo, cmd, warns = t.wsl_config(), {}, None, []
 
     def runs(local_dir_, rp):
-        return runs_of(local_dir_, rp, warns) if local else []
+        with t.timed("folders/Git"):
+            return runs_of(local_dir_, rp, warns) if local else []
 
     def repos(cwd, host):
         """Diff buttons for a folder, worked out once per distinct folder per refresh (WSL stats are slow);
@@ -257,23 +267,26 @@ def _snapshot(show_all, wsl, local):
         if not local:
             return []
         if (cwd, host) not in memo:
-            memo[(cwd, host)] = repos_cached(local_dir(cwd, host, cfg)) \
-                if cwd and diff_installed(host, cfg, cmd) else []
+            with t.timed("wsl" if host == "wsl" else "folders/Git"):
+                memo[(cwd, host)] = repos_cached(local_dir(cwd, host, cfg)) \
+                    if cwd and diff_installed(host, cfg, cmd) else []
         return memo[(cwd, host)]
     groups = {"running": [], "parked": [], "notparked": [], "done": []}
     for r in rows:
         if (r["hidden"] or r["entrypoint"] not in ("", "cli")) and not show_all:
             continue
         h = r.get("handoff") or {}
-        sources = t.artifact_sources(by_id, r)
-        typed = t.last_typed(sources)
+        with t.timed("wsl" if r["host"] == "wsl" else "transcripts"):
+            sources = t.artifact_sources(by_id, r)
+            typed = t.last_typed(sources)
+            links = t.artifacts_of(sources)
         item = {"kind": "session", "id": r["id"], "name": r["name"], "cwd": r["cwd"], "state": r["state"],
                 "start": iso(r["start"]), "end": iso(r["end"]), "marked": iso(r["intent_at"]),
                 "end_reason": r["end_reason"], "mark": r["intent"], "next": h.get("next", ""), "pending": h.get("pending"),
                 "handoff": h.get("file", ""), "resume": t.resume_cmd(r),
                 # RES-01: no transcript, so no resume command ("resume" is ""); the page shows t.NO_CONVERSATION
                 "no_conversation": bool(r.get("no_conversation")),
-                "artifacts": t.artifacts_of(sources),
+                "artifacts": links,
                 # never exited, and typed after /park or /close; "typed": when the user last typed
                 "aborted": bool(r.get("aborted")), "stale": t.is_stale(r, typed), "typed": iso(typed),
                 "nothing_yet": bool(r.get("nothing_yet")),
@@ -372,11 +385,127 @@ def _push_snap(cfg, keep=True, wsl=None):
     if keep and (unread and fresh or unsure == "wsl"):   # the rows kept above were read, their hides were not
         with _push_wsl_lock:
             _push_wsl["groups"] = {}
+    # what was moved out: "Waiting for X" until accepted, then only the other computer lists it
+    try:
+        snap["groups"] = tracker_news.for_others(snap["groups"], moved_lines())
+        snap["offers"] = tracker_news.offers_for(snap["groups"], MOVES.outgoing)
+    except Exception as e:
+        t.log(f"push: moves: {type(e).__name__}")
     if unread:
         t.log(f"push: cannot read {t.MARKS_FILE}: {unread}")
         snap["marks_problem"] = f"cannot read {t.MARKS_FILE}, so nothing is shown or sent (see tracker.log)"
     snap["areas"] = areas(cfg)
     return snap
+
+
+def moved_lines():
+    """The moves this computer knows of, from memory, else from its own file: never the synced folder."""
+    lines = MOVES.lines()
+    if lines:
+        return lines
+    stored = tracker_history.History()
+    stored.load()
+    return stored.lines()
+
+
+OWN_TTL = 300        # seconds the rows that have an offer are kept for the questions of the other computer
+OWN_RETRY = 30       # and after a build that failed
+_own_news = {}       # machine id -> (the offers to it, built again after, the rows that have one)
+_own_news_lock = threading.Lock()
+_clock = time.monotonic
+
+
+def _own_rows(cfg, mid, offers):
+    """This computer's rows that have one of these offers, from a list built at most every OWN_TTL seconds: a
+    question comes every 5 s, and building the whole list for each would keep the computer busy."""
+    now, key = _clock(), tuple(sorted(o["offer"] for o in offers))
+    with _own_news_lock:
+        kept = _own_news.get(mid)
+        if kept and kept[0] == key and now < kept[1]:
+            return kept[2]
+        try:
+            ids = {o["ids"][0] for o in offers}
+            snap = _push_snap(cfg, keep=False, wsl=False)   # only rows of Windows have news
+            rows = {g: [i for i in items if i.get("host") != "wsl" and ids & {i.get("id"), *t.earlier_ids(i)}]
+                    for g, items in snap["groups"].items()}
+            _own_news[mid] = key, now + OWN_TTL, rows
+        except Exception as e:
+            t.log(f"web /api/moves: own offers failed: {type(e).__name__}")
+            rows = {}
+            _own_news[mid] = key, now + OWN_RETRY, rows
+        return rows
+
+
+def own_offers(mid):
+    """This computer's news of its offers to the machine mid, when it is the hub that is asked: under the very rules
+    of its own rows on /all. The rows are kept for a while (_own_rows), but what may leave is checked again for every
+    question: a hide, an excluded or ignored folder, and marks or settings that cannot be read hold at once."""
+    offers = [o for o in MOVES.outgoing if o["to"] == mid]
+    if not offers:
+        return []
+    try:
+        cfg, problem = own_config()
+        if problem:
+            return []
+        rows = _own_rows(cfg, mid, offers)
+        pats = t.ignore_patterns(cfg)
+        rows = {g: [i for i in items if not t.ignored(i.get("cwd"), pats)] for g, items in rows.items()}
+        groups, _, unread, _ = t.may_leave(rows, wsl=False)
+        if unread:
+            return []
+        snap = {"groups": groups, "offers": tracker_news.offers_for(groups, offers), "areas": areas(cfg)}
+        doc = ts.make_doc(snap, cfg)[0]
+    except Exception as e:
+        t.log(f"web /api/moves: own offers failed: {type(e).__name__}")
+        return []
+    return (doc or {}).get("moves", [])
+
+
+def page_list(server, show_all, wsl):
+    """The answer of GET /api/sessions, built in a thread of its own (tracker_pagelist.Lists)."""
+    steps, start = {}, time.monotonic()
+
+    def read(with_wsl):
+        with t.timing(steps):
+            with t.timed("comments"):
+                take_comments(with_wsl)
+            return snapshot(show_all, with_wsl)
+    if wsl and t.wsl_config() is not None:   # a WSL that is starting must not hold up the Windows rows
+        snap = server.wsl_lists.get(show_all, read)
+        if snap.get("wsl_slow"):
+            steps["wsl"] = max(steps.get("wsl", 0), server.wsl_lists.wait)
+    else:
+        snap = read(wsl)
+    if start_moves():   # only here: never in snapshot(), so never in the push, /all or the MCP tools
+        tracker_history.show(snap, MOVES)
+    if FIRST_RUN and t.setup_choice() is None:   # a new install's first run offers the setup choice once
+        snap["first_run"] = True
+    snap.update(region())   # the Region as stored and whether it was chosen (D-06, D-23): not in snapshot()
+    snap["notify"] = notify_state(t.read_config())   # per machine: not in snapshot(), so never in the push (D-02)
+    # this server's own reading and saved index: not in snapshot(), so never in the push either
+    reading, note = t.reading_progress(), t.index_notice()
+    if reading:
+        snap["reading"] = reading
+    if note:
+        snap["index_note"] = note
+    SLOW_NOTE(time.monotonic() - start, steps)
+    return snap
+
+
+def heard_here():
+    """The sessions that wait to be moved in here: the synced folder's, and those only a hub has told of."""
+    info = t.read_machine()[0]
+    heard = NEWS.offers()
+    if HUB_ON and info:   # a hub needs no request: it reads what it stored
+        heard = heard + HUB.moves_for(info["id"])
+    return tracker_news.incoming(MOVES.incoming, MOVES.lines(), heard)
+
+
+def news_hubs():
+    """The hubs to ask about moves: none while session move is not set up here."""
+    if not tracker_history.configured():
+        return []
+    return t.push_config()[1] or []
 
 
 def push_doc(cfg=None):
@@ -450,6 +579,13 @@ def start_moves():
                 thread.start()
                 _pusher["moving"], _pusher["jobs"] = thread, MOVING
             MOVING.history = MOVES
+            MOVES.changed = PUSH.wake.set
+            asker = _pusher.get("news")
+            if asker is None or not asker.is_alive():
+                thread = threading.Thread(target=tracker_news.run, args=(_pusher["stop"], NEWS, news_hubs),
+                                          name="tracker-moves-news", daemon=True)
+                thread.start()
+                _pusher["news"] = thread
         return True
     except Exception as e:
         t.log(f"page server: session moves not read: {e!r}")
@@ -657,7 +793,9 @@ def own_block():
             "timezone": doc["machine"]["timezone"] if doc else "UTC",
             "version": doc["version"] if doc else ts.tracker_version(),
             "last_contact": None, "received": None, "stale": False, "problem": problem or "",
-            "rows": [{k: r.get(k) for k in th.ROW_KEYS} for r in doc["rows"]] if doc and not problem else []}
+            "rows": [dict({k: r.get(k) for k in th.ROW_KEYS},
+                          **({"moving_to": r["moving_to"]} if r.get("moving_to") else {}))
+                     for r in doc["rows"]] if doc and not problem else []}
 
 
 def wsl_idle():
@@ -676,6 +814,9 @@ def all_answer(network=False):
     if not network:
         answer["wsl_idle"] = wsl_idle()
     answer["machines"] = [own] + HUB.view(skip=own["id"] or None)
+    once = tracker_news.shown_once([m["rows"] for m in answer["machines"]])
+    for machine, rows in zip(answer["machines"], once):
+        machine["rows"] = rows
     return answer
 
 
@@ -903,13 +1044,20 @@ def _write_comments(c):
 
 def take_comments(wsl=True):
     """Copy the comments given to /park and /close (MARKS_FILE) into the comments file, each one once: a "taken"
-    line records it, so one you delete on the page does not come back. Never raises."""
+    line records it, so one you delete on the page does not come back. Never raises. WSL is read before the lock, as
+    it may not answer; "taken" is looked at again under it, in this computer's own files."""
+    def new_in(lines, taken):
+        return [v for v in lines if isinstance(v.get("comment"), str) and isinstance(v.get("id"), str)
+                and str(v.get("key")).startswith("session:") and v["id"] not in taken]
+
+    def taken_in(lines):
+        return {v["taken"] for v in lines if isinstance(v.get("taken"), str)}
     try:
+        lines = t.read_marks(wsl=wsl, bad=[])
+        if not new_in(lines, taken_in(lines)):
+            return
         with _comments_change:
-            lines = t.read_marks(wsl=wsl, bad=[])
-            taken = {v["taken"] for v in lines if isinstance(v.get("taken"), str)}
-            new = [v for v in lines if isinstance(v.get("comment"), str) and isinstance(v.get("id"), str)
-                   and str(v.get("key")).startswith("session:") and v["id"] not in taken]
+            new = new_in(lines, taken_in(t.read_marks(wsl=False, bad=[])))
             if not new:
                 return
             c = read_comments(strict=True)
@@ -1949,6 +2097,8 @@ class Handler(BaseHTTPRequestHandler):
 
     def _send(self, code, body, ctype="application/json", headers=()):
         data = body if isinstance(body, bytes) else body.encode("utf-8")
+        if self.command == "POST" and getattr(self, "_bumps", False):
+            self.server.changed = next(_changes)
         self.send_response(code)
         self.send_header("Content-Type", ctype if ctype.startswith("image/") else ctype + "; charset=utf-8")
         self.send_header("Content-Length", str(len(data)))
@@ -2038,6 +2188,42 @@ class Handler(BaseHTTPRequestHandler):
                 _hub_cv.notify_all()
         self._send(status, b"" if status == 204 else json.dumps(answer))
 
+    def _moves(self, network):
+        """POST /api/moves: a machine asks which session moves wait for it. Judged like a push, and answered only with
+        the offers to the machine its token is bound to."""
+        try:
+            n = max(int(self.headers.get("Content-Length") or 0), 0)
+        except ValueError:
+            n = 0
+        if n > tp.PROOF_MAX:
+            self.close_connection = True
+            self._drain(min(n, 65536))
+            return self._send(413, '{"error":"too large"}')
+        self._drain(n)   # the body says nothing: the token says who asks
+        if not network and not self._host_ok():
+            return self._send(403, '{"error":"forbidden"}')
+        auth = self.headers.get("Authorization")
+        if not HUB.authorize(auth, self._client_ip()):
+            return self._send(401, '{"error":"token"}')
+        with _hub_cv:
+            closed = _hub_state["closed"]
+            if not closed:
+                _hub_state["busy"] += 1
+        if closed:
+            return self._send(503, '{"error":"hub stopping"}')
+        try:
+            mid = HUB.machine_of(auth)
+            offers = HUB.moves_for(mid) + tracker_news.clean(own_offers(mid), mid) if mid else []
+            status, answer = 200, {"moves": offers[:tracker_news.MAX_OFFERS]}
+        except Exception as e:
+            t.log(f"web /api/moves error: {type(e).__name__}")
+            status, answer = 500, {"error": "error, see tracker.log"}
+        finally:
+            with _hub_cv:
+                _hub_state["busy"] -= 1
+                _hub_cv.notify_all()
+        self._send(status, json.dumps(answer))
+
     def _prove(self, network):
         """POST /api/prove: a sender asks this hub to prove it holds their pairing before it sends its token. After a
         proof the connection stays open for the push. A proxy may reuse it for later proofs and pushes; the time limit
@@ -2097,20 +2283,11 @@ class Handler(BaseHTTPRequestHandler):
         if route == "/api/sessions":
             if HUB_ON:
                 own_config()   # only to remember that rows are hidden from /all
-            take_comments(wsl)
-            snap = snapshot("all=1" in query.split("&"), wsl)
-            if start_moves():   # only here: never in snapshot(), so never in the push, /all or the MCP tools
-                tracker_history.show(snap, MOVES)
-            if FIRST_RUN and t.setup_choice() is None:   # a new install's first run offers the setup choice once
-                snap["first_run"] = True
-            snap.update(region())   # the Region as stored and whether it was chosen (D-06, D-23): not in snapshot()
-            snap["notify"] = notify_state(t.read_config())   # per machine: not in snapshot(), so never in the push (D-02)
-            # this server's own reading and saved index: not in snapshot(), so never in the push either
-            reading, note = t.reading_progress(), t.index_notice()
-            if reading:
-                snap["reading"] = reading
-            if note:
-                snap["index_note"] = note
+            server, show_all = self.server, "all=1" in query.split("&")
+            # what the page did, and a move job that went on by itself: no list from before it is given
+            gen = (server.changed, tuple((j["id"], j["state"]) for j in MOVING.view()))
+            have = urllib.parse.parse_qs(query).get("have", [""])[0]
+            snap = server.lists.get((show_all, wsl), gen, lambda: page_list(server, show_all, wsl), have)
             return self._send(200, json.dumps(snap, default=str))
         if route == "/api/status":
             status = t.live_status(wsl=wsl)
@@ -2121,7 +2298,8 @@ class Handler(BaseHTTPRequestHandler):
             except Exception as e:
                 t.log(f"web /api/status error: {type(e).__name__}")
             if start_moves():   # only on this route: never in the push, /all or the MCP tools
-                incoming = [{k: x[k] for k in ("id", "ids", "name", "from", "at", "here")} for x in MOVES.incoming]
+                incoming = [{k: x[k] for k in ("id", "ids", "name", "from", "at", "here", "hub")}
+                            for x in heard_here()]
                 status = dict(status, moves={"computers": MOVES.computers, "jobs": MOVING.view(),
                                              "incoming": incoming})
             return self._send(200, json.dumps(status))
@@ -2161,7 +2339,8 @@ class Handler(BaseHTTPRequestHandler):
                    "/api/config/reset": "_reset_config", "/api/connections": "_set_connection",
                    "/api/session-move": "_set_move", "/api/session-move-out": "_move_out",
                    "/api/session-move-stop": "_move_stop", "/api/session-move-back": "_move_back",
-                   "/api/session-move-in": "_move_in", "/api/session-move-check": "_move_check"}
+                   "/api/session-move-in": "_move_in", "/api/session-move-check": "_move_check",
+                   "/api/session-move-look": "_move_look"}
 
     def _restart(self, change=None, note=""):
         """(code, answer) of a restart request, shared by Restart server and the hub flag routes. An open diff run
@@ -2574,7 +2753,7 @@ class Handler(BaseHTTPRequestHandler):
             return 400, {"ok": False, "message": MOVE_BAD_BODY}
         if not start_moves():
             return 400, {"ok": False, "message": MOVE_OFF}
-        offer = next((x for x in MOVES.incoming if x["id"] == body.get("id")), None)   # only what the server sees
+        offer = next((x for x in heard_here() if x["id"] == body.get("id")), None)   # only what the server sees
         if not offer:
             return 400, {"ok": False, "message": "that session is not waiting here: reload the page"}
         profile = body.get("profile", "")
@@ -2614,6 +2793,55 @@ class Handler(BaseHTTPRequestHandler):
             slow = worker.is_alive()
             return 503 if slow else 500, {"ok": False, "message": CHECK_SLOW if slow else "error, see tracker.log"}
         return 200, {"ok": True, "answer": found[0]}
+
+    def _move_look(self, raw):
+        """"Check now" for a row that waits to be moved, in either direction: the synced folder is read at once, in a
+        thread of its own, as "What happened?" does. Only the session ID comes from the page."""
+        body = self._body(raw)
+        sid = body.get("id") if body else None
+        if body is None or set(body) - {"id"} or not (isinstance(sid, str) and tracker_move._SESSION.fullmatch(sid)):
+            return 400, {"ok": False, "message": MOVE_BAD_BODY}
+        if not start_moves():
+            return 400, {"ok": False, "message": MOVE_OFF}
+        entry = next((x for x in heard_here() if x["id"] == sid), None)
+        out = [x for x in MOVES.lines() if sid in x["ids"] and not x["accepted_by"] and not x["taken_back"]]
+        if entry:
+            offer, ids = entry["offer"], entry["ids"]
+        elif MOVING.offer_of(sid):
+            offer, ids = MOVING.offer_of(sid), [sid]
+        elif out:
+            line = max(out, key=lambda x: x["generation"])
+            offer, ids = line["offer"], line["ids"]
+        else:
+            return 400, {"ok": False, "message": "that session does not wait to be moved: reload the page"}
+        info = t.read_machine()[0]
+        told = NEWS.offers() + (HUB.moves_for(info["id"]) if HUB_ON and info else [])
+        sent = next((o["at"] for o in told if o["offer"] == offer), "")
+        import tracker_check   # here, not at the top, as tracker_pack
+        import tracker_pack
+        found = []
+
+        def look():
+            try:
+                with contextlib.suppress(OSError):   # the row follows what was just read
+                    tracker_history.read_moves(tracker_history.configured(), MOVES)
+                found.append((True, tracker_check.look(ids, offer)))
+            except tracker_pack.Refused as e:
+                found.append((False, str(e)))
+            except OSError as e:
+                found.append((False, f"the synced folder cannot be read ({type(e).__name__})"))
+            except Exception as e:   # the type only
+                t.log(f"web /api/session-move-look error: {type(e).__name__}")
+        worker = threading.Thread(target=look, name="tracker-look", daemon=True)
+        worker.start()
+        worker.join(CHECK_WAIT)
+        if not found:
+            slow = worker.is_alive()
+            return 503 if slow else 500, {"ok": False, "message": CHECK_SLOW if slow else "error, see tracker.log"}
+        ok, got = found[0]
+        if not ok:
+            return 200, {"ok": False, "message": got}
+        return 200, {"ok": True, "lines": got, "at": t.stamp(), "sent": sent}
 
     def _move_stop(self, raw):
         body = self._body(raw)
@@ -2691,11 +2919,14 @@ class Handler(BaseHTTPRequestHandler):
                                  else SETUP_JOINED.format(host=host, every=tp.PUSH_EVERY))}
 
     def do_POST(self):
+        self._bumps = False
         network = th.is_network(self._client_ip())
         if HUB_ON and self.path == tp.PROOF_PATH:
             return self._prove(network)
         if HUB_ON and self.path == "/api/push":
             return self._push(network)
+        if HUB_ON and self.path == tp.MOVES_PATH:
+            return self._moves(network)
         if network:
             return self._refuse()
         # Read the body before any answer: on Windows, closing a socket with unread data resets the connection,
@@ -2707,6 +2938,9 @@ class Handler(BaseHTTPRequestHandler):
         raw = self.rfile.read(n) if n else b""
         if not self._host_ok() or self.headers.get("X-Tracker-Token") != TOKEN:
             return self._send(403, '{"error":"forbidden"}')
+        # before the action and again before its answer (_send): a list built meanwhile may not show it
+        self._bumps = True
+        self.server.changed = next(_changes)
         if self.path == "/api/restart":   # issue #25: _serve starts the new server once this one has closed its port
             code, answer = self._restart()
             return self._send(code, '{"ok":true,"message":"Restarting"}' if code == 200 else json.dumps(answer))
@@ -3510,6 +3744,11 @@ class Server(ThreadingHTTPServer):
     # SO_REUSEADDR on Windows would let a second server bind the port of a running one.
     allow_reuse_address = os.name != "nt"
 
+    def __init__(self, *args, **kwargs):
+        self.lists, self.wsl_lists = tracker_pagelist.Lists(), tracker_pagelist.Wsl()
+        self.changed = 0
+        super().__init__(*args, **kwargs)
+
     def server_bind(self):
         """Windows also lets one program bind 127.0.0.1 and another 0.0.0.0 on the same port: a server from before hub
         mode and one from after it would both run. SO_EXCLUSIVEADDRUSE refuses that, whichever comes first."""
@@ -3717,6 +3956,8 @@ def _serve(args):
         server.server_close()
         if run.get("moves"):
             run["moves"].join(MOVES_JOIN)   # a read of a folder that hangs is left behind (a daemon thread)
+        if run.get("news"):
+            run["news"].join(MOVES_JOIN)   # a hub that is slow to answer is left behind (a daemon thread)
         if run.get("moving"):
             packing = run["jobs"].close()   # a pack being made (Ctrl+C) is finished first; a second Ctrl+C ends it
             with contextlib.suppress(KeyboardInterrupt):

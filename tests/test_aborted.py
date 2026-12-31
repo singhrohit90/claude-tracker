@@ -5,6 +5,7 @@ Everything runs in a TemporaryDirectory through TRACKER_HOME; nothing reads ~/.c
 NO_PID_RUNNING_HOURS and has no pid, so it reads as "process gone" on Windows and on Linux. Run:
 python -m unittest discover -s tests -p "test_aborted.py"
 """
+import safe_home  # noqa: F401  first: no test reaches the real ~/.claude
 import datetime as dt
 import json
 import os

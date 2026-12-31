@@ -1,4 +1,5 @@
 """Tests for the browser page (tracker_web.py). Run: python -m unittest discover -s tests"""
+import safe_home  # noqa: F401  first: no test reaches the real ~/.claude
 import json
 import os
 import re
@@ -768,6 +769,10 @@ class ShowDiff(OpenFolder):
         import unittest.mock
         super().setUp()
         os.makedirs(os.path.join(self.proj, ".git"))
+        # snapshot() asks git for the version once per process: never through this class's mocked subprocess
+        version = unittest.mock.patch.dict(self.w.ts._version_cache, {"v": "test"})
+        version.start()
+        self.addCleanup(version.stop)
         self.inst = unittest.mock.patch.object(self.w, "diff_installed", return_value=True)
         self.installed = self.inst.start()
         self.addCleanup(lambda: self.w.diff_installed is self.installed and self.inst.stop())

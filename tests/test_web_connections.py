@@ -18,6 +18,7 @@ tracker._alias; tp.post fails the test if called; the stub's server_close record
 one-time move ("move") and the push thread start ("push-start"), wrapping whatever those functions are at call time,
 and does not clear the order.
 """
+import safe_home  # noqa: F401  first: no test reaches the real ~/.claude
 import http.client
 import json
 import os

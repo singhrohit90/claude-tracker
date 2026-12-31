@@ -4,6 +4,7 @@ Each laptop is a folder with its own home (.claude) and projects folder; the onl
 repos are made once per class and copied per test (starting git is the slow part on Windows). Nothing here reads or
 writes the real ~/.claude, and claude itself is never started.
 """
+import safe_home  # noqa: F401  first: no test reaches the real ~/.claude
 import contextlib
 import errno
 import hashlib

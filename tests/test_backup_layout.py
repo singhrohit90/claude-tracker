@@ -8,6 +8,7 @@ TRACKER_BACKUP are removed, and the default folder is checked to be inside it. N
 subprocess.run and subprocess.Popen fail the test), runs git or opens a port, and nothing is read from or written to
 the real ~/.claude.
 """
+import safe_home  # noqa: F401  first: no test reaches the real ~/.claude
 import copy
 import hashlib
 import json

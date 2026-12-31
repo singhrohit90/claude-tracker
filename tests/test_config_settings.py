@@ -10,6 +10,7 @@ temp paths (the repo copy is never edited). tracker's module state (with _prev) 
 opened, no server is started and subprocess.run is refused. Tokens are never put into a failure message. Every
 message text is written out here; none is read from tracker.
 """
+import safe_home  # noqa: F401  first: no test reaches the real ~/.claude
 import builtins
 import copy
 import datetime as dt

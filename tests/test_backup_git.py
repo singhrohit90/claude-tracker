@@ -6,6 +6,7 @@ network remote. TRACKER_HOME points into a temp folder for the whole module, CLA
 GIT_WORK_TREE and GIT_INDEX_FILE are removed and a made-up git identity is set, so nothing here reads or writes the
 real ~/.claude and no test opens a port. Machine ids are made up (m1, m2).
 """
+import safe_home  # noqa: F401  first: no test reaches the real ~/.claude
 import json
 import os
 import shutil

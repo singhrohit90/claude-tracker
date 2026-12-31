@@ -8,6 +8,7 @@ Isolation: as tests/test_backup_run.py, whose Base this file uses: every test wo
 TRACKER_HOME, HOME and USERPROFILE inside it, against a local bare repo only: no port, no network, nothing read from
 or written to the real ~/.claude. The phone view runs for real here; its screenshot is off (PHONE_IMAGE).
 """
+import safe_home  # noqa: F401  first: no test reaches the real ~/.claude
 import hashlib
 import json
 import os

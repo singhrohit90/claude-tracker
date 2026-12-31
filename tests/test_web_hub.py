@@ -7,6 +7,7 @@ Every test runs in its own temp TRACKER_HOME, with HOME and USERPROFILE temp and
 removed. Every server listens on 127.0.0.1 only; a network request is simulated by patching
 tracker_web.Handler._client_ip. No test binds 0.0.0.0 or reads the real ~/.claude or ~/.claude-work.
 """
+import safe_home  # noqa: F401  first: no test reaches the real ~/.claude
 import builtins
 import copy
 import datetime as dt

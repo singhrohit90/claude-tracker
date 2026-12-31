@@ -3,6 +3,7 @@ on its way (D-14), also when the connection drops after it; a second join code n
 replaces that token; the /all "WSL" profile chip holds WSL rows only, and Copy resume shows the machine's name (D-09).
 Run: python -m unittest discover -s tests -p "test_review_p7_fixes.py"
 The join tests use the temp homes of test_web_setup_join.py; every server is on a free 127.0.0.1 port."""
+import safe_home  # noqa: F401  first: no test reaches the real ~/.claude
 import http.server
 import json
 import os

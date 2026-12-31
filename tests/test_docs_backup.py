@@ -14,6 +14,7 @@ made up.
 
 Run: python -m unittest discover -s tests -p "test_docs_backup.py"
 """
+import safe_home  # noqa: F401  first: no test reaches the real ~/.claude
 import fnmatch
 import json
 import os

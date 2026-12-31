@@ -7,6 +7,7 @@ CLAUDE_CONFIG_DIR and TRACKER_BACKUP removed, and asserts that the files it woul
 nothing here reads or writes the real ~/.claude or ~/.claude-work. The host name is patched to office-laptop, no
 connection is opened, and all names are made up. Tokens and keys are never put into a failure message.
 """
+import safe_home  # noqa: F401  first: no test reaches the real ~/.claude
 import hashlib
 import io
 import json
@@ -545,7 +546,7 @@ class DocsHubMode(unittest.TestCase):
 
     def test_readme_develop_rule(self):
         s = plain(self.section(self.read("README.md"), "## Develop"))
-        for want in ("binds 127.0.0.1 unless hub mode is on; then only /api/push and the read-only /all are reachable "
+        for want in ("binds 127.0.0.1 unless hub mode is on; then only /api/push, /api/moves and the read-only /all are reachable "
                      "from the network", "tracker_push.post", "tracker_hub.py", "tracker_all.html",
                      "uninstall starts one Windows PowerShell for a read-only lookup of the hub's firewall rule"):
             self.assertIn(want, s)

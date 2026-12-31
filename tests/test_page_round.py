@@ -3,6 +3,7 @@
 Runs the two pages' scripts with the fake DOMs of test_page_hubs.py (main page) and test_page_all.py (/all). Reads only
 the two pages and writes only into temporary folders. All names are made up.
 """
+import safe_home  # noqa: F401  first: no test reaches the real ~/.claude
 import re
 import unittest
 

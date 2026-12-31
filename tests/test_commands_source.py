@@ -1,4 +1,5 @@
 """Your own commands (install --from) and the contract a replacement relies on."""
+import safe_home  # noqa: F401  first: no test reaches the real ~/.claude
 import io
 import json
 import os

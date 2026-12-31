@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+- Fix: a session that moved in and was never started here no longer shows a "Started" time.
+- Fix: the sessions page is no longer blank while the first list is read: it says so, and for how long. A list that
+  is slow to build no longer holds the page up: the last one is shown, marked with its time, until the new one is
+  ready. A WSL that is slow to answer no longer holds up the Windows rows. A build over 5 s is noted in `tracker.log`.
+- New: with a hub, a session moved out shows under **Moved in** on the other computer at once (**On its way from**),
+  before the synced folder has it. **Move in** can be pressed right away: it waits for the files, and after 10 minutes
+  says that the sync program may be paused. A hub now also receives, while a move waits, the offer's ID, the session's
+  IDs and name, the sending computer's name, the receiving computer's ID and the time; never for a session you hid or do
+  not send to hubs. Update the hub as well: an older one accepts the list and tells nobody.
+- New: **Check now** on every row that waits: it reads the synced folder at once and says what has arrived, or, on the
+  sending computer, whether Windows says it is uploaded.
+- Fix: a moved session is listed once on **All machines** and in Claude's answers, on the computer that has it.
 - Removed: `/done`, which did the same as `/close`. Run `install` (and `wsl-setup`) again: it deletes the installed
   `done.md` when the tracker wrote it. A `done.md` in your own commands folder is no longer used.
 - Fix: a session that was parked or closed arrives on the other computer with that mark, its time and the comment given

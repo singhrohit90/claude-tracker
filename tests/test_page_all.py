@@ -11,6 +11,7 @@ The file reads only tracker_all.html and writes only into a TemporaryDirectory, 
 ~/.claude-work and needs no TRACKER_HOME (it does not import tracker, D-34). Labels in fixtures are made up: home
 desktop, office laptop, work, personal.
 """
+import safe_home  # noqa: F401  first: no test reaches the real ~/.claude
 import html.parser
 import json
 import os
@@ -340,6 +341,16 @@ KEY_MESSAGE = ("Viewer key needed: open /all?key=<viewer key> "
 
 def run2(body, setup=""):
     return run_page(CHIPS_JS + body, setup=setup)
+
+
+@unittest.skipUnless(NODE, "node not installed")
+class Moving(unittest.TestCase):
+    def test_a_session_moving_to_another_computer_says_so(self):
+        got = run2("""give([block("m2", "office laptop",
+            [row("t1", { state: "parked", group: "parked", resume: "", moving_to: "<b>home</b>" })])]);
+          await load(); const t = box("main").textContent;
+          return [t.includes("Waiting for <b>home</b>"), htmls(box("main")).join("").includes("<b>home")]""")
+        self.assertEqual(got, [True, False])
 
 
 @unittest.skipUnless(NODE, "node not installed")

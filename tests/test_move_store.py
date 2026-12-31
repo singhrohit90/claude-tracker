@@ -1,4 +1,5 @@
 """Session move step 1: the pack and state stores, with two fake laptops sharing (or not yet sharing) a folder."""
+import safe_home  # noqa: F401  first: no test reaches the real ~/.claude
 import json
 import os
 import shutil

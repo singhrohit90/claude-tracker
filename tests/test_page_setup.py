@@ -12,6 +12,7 @@ port 47321 or 0.0.0.0. Hosts in fixtures are made up: office-laptop, home-deskto
 documentation addresses 192.0.2.10 and 198.51.100.7 as IPv4 values of Make a join code).
 Run: python -m unittest discover -s tests -p "test_page_setup.py"
 """
+import safe_home  # noqa: F401  first: no test reaches the real ~/.claude
 import json
 import os
 import re

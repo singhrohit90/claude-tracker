@@ -9,6 +9,7 @@ git command runs. USERPROFILE, HOME, CLAUDE_CONFIG_DIR and TRACKER_HOME point in
 Windows, without powershell.exe, in an elevated window and when Group Policy blocks .ps1 files (the conditions of
 tests/test_install_hub.py), so a WSL run skips it. All names are made up.
 """
+import safe_home  # noqa: F401  first: no test reaches the real ~/.claude
 import json
 import os
 import shutil

@@ -9,6 +9,7 @@ patched (no PowerShell, no child process). Every server listens on a free 127.0.
 simulated by patching Handler._client_ip, and a _serve that asks for 0.0.0.0 gets a stub or a server forced onto
 127.0.0.1. Tokens and codes are never put into a failure message.
 """
+import safe_home  # noqa: F401  first: no test reaches the real ~/.claude
 import http.client
 import io
 import json

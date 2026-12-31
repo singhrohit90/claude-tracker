@@ -1,5 +1,6 @@
 """A session that moved in and was never started here: the row says so, and it can be moved on at once. Two fake
 laptops as in test_move_pack.py, made-up conversations only."""
+import safe_home  # noqa: F401  first: no test reaches the real ~/.claude
 import json
 import os
 import sys

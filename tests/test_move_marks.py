@@ -1,5 +1,6 @@
 """The park or done mark of a session travels with it: two fake laptops as in test_move_pack.py, made-up
 conversations and comments only."""
+import safe_home  # noqa: F401  first: no test reaches the real ~/.claude
 import json
 import os
 import sys

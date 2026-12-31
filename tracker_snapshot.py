@@ -24,6 +24,7 @@ import subprocess
 import tracker as t
 
 FORMAT = 1
+MOVES_MAX = 20   # tracker_news.MAX_OFFERS; this module imports neither it nor the sender
 GROUPS = ("running", "parked", "notparked", "done")
 KEEP = ("kind", "id", "name", "cwd", "state", "start", "end", "marked", "end_reason", "mark", "next", "pending",
         "handoff", "resume", "artifacts", "headless", "host", "cost", "prev", "machine", "profile", "asks")
@@ -113,6 +114,8 @@ def push_rows(snap, areas, keys):
             row["cost"] = _cost(row["cost"])
             row["asks"] = i.get("asks") is True   # D-25: a bool only; a question text becomes False and stays here
             row.update({k: True for k in FLAGS if i.get(k) is True})   # sent only when true
+            if isinstance(i.get("moving_to"), str):   # moved out and not accepted yet: sent only then
+                row["moving_to"] = i["moving_to"]
             rows.append(row)
     return rows
 
@@ -256,6 +259,11 @@ def make_doc(snap, cfg=None, info=None):
     if problem:
         return None, None, problem
     doc = {"format": FORMAT, "machine": machine, "version": tracker_version(), "rows": push_rows(snap, areas, keys)}
+    # the news of waiting moves (tracker_news), only of sessions whose row is sent; absent when there is none
+    here = {r["id"] for r in doc["rows"] if r.get("host") != "wsl"}
+    moves = [o for o in snap.get("offers") or [] if o["ids"] and o["ids"][0] in here][:MOVES_MAX]
+    if moves:
+        doc["moves"] = moves
     try:
         digest = snapshot_hash(doc)
     except (TypeError, ValueError, RecursionError):   # e.g. an object() or a list nested too deep in a row

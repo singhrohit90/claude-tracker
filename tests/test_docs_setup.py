@@ -8,6 +8,7 @@ TRACKER_HOME with HOME and USERPROFILE beside it, CLAUDE_CONFIG_DIR and TRACKER_
 office-laptop, and the firewall product query and tracker_push.post patched: no PowerShell, no socket, no server.
 This file never reads tracker_page.html (plan 04.1-07 writes it in the same wave). All names are made up.
 """
+import safe_home  # noqa: F401  first: no test reaches the real ~/.claude
 import io
 import os
 import re

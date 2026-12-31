@@ -6,6 +6,7 @@ subprocess, and the work-shell tests (no TRACKER_HOME) patch HOME and USERPROFIL
 default_home() and home() are inside it before tracker code writes anything. Nothing here reads or writes the real
 ~/.claude or ~/.claude-work.
 """
+import safe_home  # noqa: F401  first: no test reaches the real ~/.claude
 import io
 import json
 import os

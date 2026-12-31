@@ -7,6 +7,7 @@ push like a real hub) or an injected send, with time injected through the clock 
 temp folder for the whole module and again per test, CLAUDE_CONFIG_DIR is removed. Nothing here reads or writes the
 real ~/.claude or ~/.claude-work, and no test talks to a real hub. Tokens are made up.
 """
+import safe_home  # noqa: F401  first: no test reaches the real ~/.claude
 import http.server
 import json
 import os

@@ -56,6 +56,8 @@ class History:
         self._lines, self._unsaved = {}, set()
         self.computers = []   # the other computers' cards: where a session can be moved out to
         self.incoming = []    # what this computer can move in, from the last read of the folder only, never the file
+        self.outgoing = []    # its own offers that wait, from the last read of the folder that worked
+        self.changed = None   # called when outgoing changes, so that the hubs hear of it at once
 
     def load(self):
         """Read the local file."""
@@ -110,6 +112,17 @@ def waiting_here(folder, holders):
     return sorted(out, key=lambda x: (_when(x["at"]), x["offer"]))[:MAX_INCOMING]
 
 
+def waiting_there(holders):
+    """This computer's offers to a named computer that nobody has accepted or taken back."""
+    info, _ = t.read_machine()
+    if not info:
+        return []
+    return sorted(({"offer": h["record"]["id"], "ids": h["record"]["ids"], "to": h["record"]["to"],
+                    "at": tracker_move.stamped(h["record"].get("at"))} for h in holders
+                   if h["state"] == "offered" and h["record"]["from"] == info["id"] and h["record"]["to"]),
+                  key=lambda o: o["offer"])
+
+
 def read_moves(folder, history, seen=None):
     """One pass over the synced folder: what can be moved in here, and the lines of the history."""
     try:
@@ -118,7 +131,12 @@ def read_moves(folder, history, seen=None):
         history.incoming = []   # no button for what cannot be seen
         raise
     history.incoming = waiting_here(folder, holders)
-    history.add(lines)
+    history.add(lines)   # first: a send started by the change below reads these
+    waiting = waiting_there(holders)
+    if waiting != history.outgoing:
+        history.outgoing = waiting
+        if history.changed:
+            history.changed()
 
 
 def reader(stop, history, every=EVERY):
@@ -134,7 +152,7 @@ def reader(stop, history, every=EVERY):
                 read_moves(folder, history, seen)
                 cards(folder, history)
             else:
-                history.computers, history.incoming = [], []
+                history.computers, history.incoming, history.outgoing = [], [], []
             last = ""
         except Exception as e:
             if type(e).__name__ != last:
@@ -191,7 +209,7 @@ def _moved_to(item, found, me):
 def apply(snap, lines):
     """Put the moves on the page's snapshot: "moves" and "move_count" on each row that was moved, and the rows that are
     now elsewhere into the group "moved". Only GET /api/sessions calls this: a send to a hub, /all and the MCP tools
-    never see it, and a hub one version behind would drop a row of a group it does not know. snap changes only when the
+    take a moved session from tracker_news.for_others instead, and a hub one version behind would drop a row of a group it does not know. snap changes only when the
     whole of it worked."""
     info, _ = t.read_machine()
     me = info["id"] if info else ""

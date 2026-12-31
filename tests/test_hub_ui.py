@@ -1,6 +1,7 @@
 """Header grouping, Sync now in Settings, the immediate sidebar hub line and the hub's Refresh. Page scenarios run
 under node with the fake DOM of test_page_setup; the hub's Machines list runs on the page server of
 test_web_setup_hub (temp folders only)."""
+import safe_home  # noqa: F401  first: no test reaches the real ~/.claude
 import os
 import re
 import sys

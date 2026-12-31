@@ -29,7 +29,8 @@ ARRIVE_LIMIT = 24 * 3600    # how long a Move in waits for the pack
 DAMAGED_LIMIT = 900         # and how long for a pack of the right size whose content is wrong
 MAX_PAUSE = 120
 # what a Move in job has on top of the others; defaults, so that a file written without them still loads
-MORE = {"name": "", "at": "", "offer": "", "profile": "", "resume": "", "choices": [], "again": True}
+MORE = {"name": "", "at": "", "offer": "", "profile": "", "resume": "", "choices": [], "again": True,
+        "heard": False}   # heard: pressed when only a hub had told of the offer
 
 
 def _text(value, limit):
@@ -50,6 +51,7 @@ def _usable(v):
             and (t.valid_machine_id(to) if v["kind"] == "move" else to == "")
             and _text(v.get("name"), 200) and _text(v.get("at"), 40) and _text(v.get("profile"), 100)
             and isinstance(v.get("offer"), str) and isinstance(v.get("again"), bool)
+            and isinstance(v.get("heard"), bool)
             and isinstance(v.get("resume"), str) and len(v["resume"]) <= 5000
             and isinstance(v.get("choices"), list) and len(v["choices"]) <= 50
             and all(_text(c, 100) for c in v["choices"])
@@ -147,7 +149,7 @@ class Jobs:
     def press_in(self, offer, profile=""):
         """press() for a session that waits to be moved in, into the profile with this label when one was chosen."""
         return self.press("in", offer["ids"], to_label=offer["from"], name=offer["name"], at=offer["at"],
-                          offer=offer["offer"], profile=profile)
+                          offer=offer["offer"], profile=profile, heard=bool(offer.get("hub")))
 
     def stop(self, sid):
         """(ok, message): Stop, or Close of a refusal."""
@@ -184,6 +186,12 @@ class Jobs:
             packing = self._packing()
         self.wake.set()
         return packing
+
+    def offer_of(self, sid):
+        """The offer of the Move in job of this session, "" when it has none."""
+        with self.lock:
+            job = self._jobs.get(sid)
+            return job["offer"] if job and job["kind"] == "in" else ""
 
     def view(self):
         """The jobs for the page."""
@@ -354,6 +362,17 @@ class Jobs:
         if h["state"] == "split":
             return self._refuse(job, ["SPLIT: two computers acted on this session before they had synced, so two "
                                       "versions may exist. Nothing was changed"], again=False)
+        if job["heard"]:   # a hub was faster than the folder: wait until the folder knows the offer, then go by it
+            line = next((x for x in store.table() if x["offer"] == job["offer"]), None)
+            if not line:
+                return self._not_yet(job)
+            if job["id"] not in line["ids"]:   # the hub named another session's move: nothing of it is taken
+                return self._refuse(job, ["what you pressed Move in for is not waiting for this computer any more"],
+                                    again=False)
+            ids = line["ids"][:200]
+            self._set(job, heard=False, name=line["name"], to_label=line["from_label"], at=line["at"], ids=ids)
+            h = store.holder(ids)
+            r = h["record"]
         if h["state"] == "held" and h["machine"] == s["id"] and tracker_pack.copies(job["id"], t.profiles()[0]):
             return self._end(job)   # session-pull did it meanwhile
         if not (tracker_pack.may_take(h, s["id"]) and r["id"] == job["offer"]):

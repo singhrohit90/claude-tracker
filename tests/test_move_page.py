@@ -2,6 +2,7 @@
 test_page_settings.py (skipped without node).
 Run: python -m unittest discover -s tests -p "test_move_page.py"
 """
+import safe_home  # noqa: F401  first: no test reaches the real ~/.claude
 import os
 import sys
 import unittest
@@ -214,6 +215,8 @@ const rowsIn = () => [...box("main").walk()].filter(e => e.tagName === "SECTION"
   [...x.walk()].filter(e => e.className.split(" ").includes("row")).map(e => e.dataset.k.split(":")[1]));
 const arrived = (id, extra) => item(id, Object.assign({ resume: "claude -r " + id,
   arrived: { from: "<i>one</i>", at: T1 } }, extra || {}));
+route("/api/session-move-look", () => Promise.resolve(answer(200, { ok: true, at: T1, sent: T0,
+  lines: ["The offer has <b>arrived</b>", "The files are complete"] })));
 route("/api/session-move-in", () => Promise.resolve(answer(200, { ok: true, message: "Moving in" })));
 route("/api/sessions", () => Promise.resolve(answer(200, snap())));   // a job that is done reads the rows again
 """
@@ -232,8 +235,39 @@ await inc([offer()]); const one = [titles()[0], rowsIn(), stateOf("in1"), whenOf
 const asHtml = htmls(box("main")).join("").includes("<b>it");
 await inc([offer({ here: false })]); const arriving = [incText().includes("Arriving"), incButtons()];
 await inc([]); return [none, one, asHtml, arriving, sections()];})();""")
-        self.assertEqual(got, [[], ["Moved in (1)", ["in1"], "Waiting: move in from <i>one</i>", True, ["Move in"],
-                                    False, True], False, [True, ["Move in"]], []])
+        self.assertEqual(got, [[], ["Moved in (1)", ["in1"], "Waiting: move in from <i>one</i>", True, ["Move in", "Check now"],
+                                    False, True], False, [True, ["Move in", "Check now"]], []])
+
+    def test_on_its_way_waiting_for_the_files_and_the_sync_hint(self):
+        got = self.run_page("""return (async () => {
+const soon = new Date(Date.now() - 125000).toISOString(), old = new Date(Date.now() - 700000).toISOString();
+showSnap(snap()); await inc([offer({ hub: true, here: false, at: soon })]);
+const out = [[stateOf("in1"), rowsIn(), incButtons(), incText().includes("may be paused")]];
+await inc([offer({ hub: true, here: false, at: soon })], [inJob("wait")]);
+out.push([incText().includes("the files have not arrived yet (sent 2 min ago)"), incButtons()]);
+await inc([offer({ here: false, at: old })], [inJob("wait")]);
+out.push([stateOf("in1"), rowsIn(), incText().includes("may be paused")]);
+return out;})();""")
+        self.assertEqual(got, [["On its way from <i>one</i>", ["in1"], ["Move in", "Check now"], False],
+                               [True, ["Stop", "Check now"]],
+                               ["Waiting: move in from <i>one</i>", ["in1"], True]])
+
+    def test_check_now_answers_in_the_row_as_text(self):
+        got = self.run_page("""return (async () => {
+showSnap(snap()); await inc([offer()]); await press("Check now"); render();
+const asHtml = htmls(box("main")).join("").includes("<b>arrived");
+box("moved").checked = true; render();
+return [sent("/api/session-move-look"), incText().includes("The offer has <b>arrived</b>. The files are complete. Sent "),
+  incText().includes("Looked at "), asHtml, buttonsOf("wait").includes("Check now"),
+  buttonsOf("acc").includes("Check now"), buttonsOf("here").includes("Check now")];})();""")
+        self.assertEqual(got, [[{"id": "in1"}], True, True, False, True, False, False])
+
+    def test_an_answer_of_check_now_goes_when_the_offer_has_changed(self):
+        got = self.run_page("""return (async () => {
+showSnap(snap()); await inc([offer({ here: false })]); await press("Check now"); await settle();
+await inc([offer({ here: false })]); const same = incText().includes("Looked at ");
+await inc([offer()]); return [same, incText().includes("Looked at "), incButtons()];})();""")
+        self.assertEqual(got, [True, False, ["Move in", "Check now"]])
 
     def test_from_move_in_to_the_resume_command(self):
         got = self.run_page("""return (async () => {
@@ -244,7 +278,7 @@ await inc([], [inJob("note", { resume: "claude <resume>", problems: ["<u>changed
 out.push([incText().includes("Moved in from <i>one</i>"), stateOf("in1"), incText().includes("claude <resume>"), incButtons(),
   all().filter(e => e.tagName === "LI").length, htmls(box("main")).join("").includes("<u>")]);
 await press("Close"); out.push(sent("/api/session-move-stop")); return out;})();""")
-        self.assertEqual(got, [[{"id": "in1"}], [True, ["Stop"]], [True, []],
+        self.assertEqual(got, [[{"id": "in1"}], [True, ["Stop", "Check now"]], [True, []],
                                [True, "Moved in from <i>one</i>", True, ["Copy resume command", "Close"], 2,
                                 False], [{"id": "in1"}]])
 
@@ -311,6 +345,14 @@ showSnap(d); out.push(look().slice(0, 4));
 return out;})();""")
         self.assertEqual(got, [[1, ["in1"], 0, True, None, True, True, False], [1, ["in1"], 0, True, None],
                                [1, [], 0, False, None], [1, [], 0, False]])
+
+    def test_no_started_time_until_it_is_started_here(self):
+        got = self.run_page("""return (async () => {
+const d = snap(); d.groups.notparked.push(arrived("in1", { end_reason: "moved_in" })); showSnap(d);
+const out = [[kvOf("in1", "Started"), kvOf("in1", "Moved in") !== null]];
+const i = d.groups.notparked[d.groups.notparked.length - 1]; delete i.arrived; i.end_reason = "prompt_input_exit";
+showSnap(d); out.push([kvOf("in1", "Started") !== null]); return out;})();""")
+        self.assertEqual(got, [[None, True], [True]])
 
     def test_the_time_follows_the_region(self):
         got = self.run_page("""return (async () => {

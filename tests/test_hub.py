@@ -5,6 +5,7 @@ Run: python -m unittest discover -s tests -p "test_hub.py"
 Every test runs in its own temp TRACKER_HOME, with HOME and USERPROFILE also temp and CLAUDE_CONFIG_DIR and
 TRACKER_BACKUP removed. No test opens a network connection or reads the real ~/.claude or ~/.claude-work.
 """
+import safe_home  # noqa: F401  first: no test reaches the real ~/.claude
 import hashlib
 import io
 import json

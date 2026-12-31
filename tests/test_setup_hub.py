@@ -6,6 +6,7 @@ Every test runs in its own temp TRACKER_HOME, with HOME and USERPROFILE beside i
 TRACKER_BACKUP removed; the host name is patched to office-laptop and tracker_web.PORT to 47999. No server is started,
 no socket is opened and no real ~/.claude is read. Tokens are never put into a failure message.
 """
+import safe_home  # noqa: F401  first: no test reaches the real ~/.claude
 import base64
 import hashlib
 import io
