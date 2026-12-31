@@ -3,6 +3,7 @@ entry that never pushed, no session rows sent while a page join waits, and the a
 Run: python -m unittest discover -s tests -p "test_review1_fixes.py"
 Every test works in a temp TRACKER_HOME (see Home in test_setup_tracker.py); no socket is bound, the real ~/.claude
 is never touched."""
+import safe_home  # noqa: F401  first: no test reaches the real ~/.claude
 import os
 import sys
 import unittest

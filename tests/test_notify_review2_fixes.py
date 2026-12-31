@@ -7,6 +7,7 @@ Every test works in its own temp TRACKER_HOME (ConfigHome of tests/test_config_s
 the temp root, CLAUDE_CONFIG_DIR and TRACKER_BACKUP removed, subprocess.run refused. No port is opened and no server
 is started. Every message text is written out here.
 """
+import safe_home  # noqa: F401  first: no test reaches the real ~/.claude
 import os
 import sys
 import unittest

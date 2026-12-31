@@ -13,6 +13,7 @@ beside it and the paths asserted inside the temp root; register_app is mocked to
 self.blocked (a fake, unless fake_needs is False); tracker._alias and tracker._prev are saved, emptied and restored;
 the off-Windows notify_on goes through tracker_web.notify_switch; one look goes through _notify_once with a fake send.
 """
+import safe_home  # noqa: F401  first: no test reaches the real ~/.claude
 import datetime as dt
 import json
 import os

@@ -8,6 +8,7 @@ removed; the host name is patched to office-laptop, and tracker.firewall_line an
 patched (no PowerShell, no child process). Every server listens on a free 127.0.0.1 port, a network caller is
 simulated by patching Handler._client_ip. Tokens are made up and never put into a failure message.
 """
+import safe_home  # noqa: F401  first: no test reaches the real ~/.claude
 import http.client
 import io
 import json

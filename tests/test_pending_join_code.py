@@ -6,6 +6,7 @@ Run: python -m unittest discover -s tests -p "test_pending_join_code.py"
 Isolation: as tests/test_setup_tracker.py, whose Home, addresses, tokens and times this file uses: a temp TRACKER_HOME
 per test, a made-up host name, no port, no network, every subprocess.run refused. No failure message holds a token.
 """
+import safe_home  # noqa: F401  first: no test reaches the real ~/.claude
 import json
 import os
 import subprocess

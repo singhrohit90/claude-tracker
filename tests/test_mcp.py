@@ -4,6 +4,7 @@ Run: python -m unittest discover -s tests -p "test_mcp.py"
 Every test works in its own temp folder (TRACKER_HOME; CLAUDE_CONFIG_DIR removed). Nothing touches ~/.claude, opens a
 port or a network connection. All names and texts are made up; the "SECRET" ones must never appear in any answer.
 """
+import safe_home  # noqa: F401  first: no test reaches the real ~/.claude
 import datetime as dt
 import io
 import json

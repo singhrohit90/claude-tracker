@@ -7,6 +7,7 @@ TRACKER_BACKUP removed, and asserts that the files it touches lie in there befor
 writes the real ~/.claude. The host name is patched to office-laptop, no connection is opened, no server is started
 and no PowerShell runs (subprocess.run is patched in every test). Tokens are never put into a failure message.
 """
+import safe_home  # noqa: F401  first: no test reaches the real ~/.claude
 import io
 import json
 import os

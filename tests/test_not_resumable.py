@@ -12,6 +12,7 @@ A running row with no transcript yet has no resume command either ("nothing to r
 Everything runs in a TemporaryDirectory through TRACKER_HOME; nothing reads ~/.claude. Run:
 python -m unittest discover -s tests
 """
+import safe_home  # noqa: F401  first: no test reaches the real ~/.claude
 import contextlib
 import datetime as dt
 import io

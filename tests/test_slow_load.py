@@ -2,6 +2,7 @@
 many rows there are. Counted, not timed. Everything runs in a TemporaryDirectory through TRACKER_HOME. Run:
 python -m unittest discover -s tests
 """
+import safe_home  # noqa: F401  first: no test reaches the real ~/.claude
 import glob
 import os
 import sys

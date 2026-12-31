@@ -1,6 +1,7 @@
 """The saved index (tracker-index.db): one test per row of the design's corner-case table that applies to the index,
 the kept links and titles, the backup's text copy and the background first read. Everything runs in temporary folders
 through TRACKER_HOME; the server tests use a free port. Run: python -m unittest discover -s tests"""
+import safe_home  # noqa: F401  first: no test reaches the real ~/.claude
 import json
 import os
 import shutil

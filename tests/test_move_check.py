@@ -1,4 +1,5 @@
 """"What happened?": every state, from `tracker.py session-check` and from the page's route."""
+import safe_home  # noqa: F401  first: no test reaches the real ~/.claude
 import contextlib
 import io
 import json

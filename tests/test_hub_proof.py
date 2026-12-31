@@ -5,6 +5,7 @@ The hub is a second process (a real tracker_web.Server in hub mode on 127.0.0.1,
 clients); this process is the sender. Fake hubs record every byte they receive. Every file is in a temp folder; no
 test binds 0.0.0.0, uses the default port or reads the real ~/.claude.
 """
+import safe_home  # noqa: F401  first: no test reaches the real ~/.claude
 import hashlib
 import http.server
 import json

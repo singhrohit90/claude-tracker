@@ -5,6 +5,7 @@ the join and settings messages, and small page fixes.
 Temp folders only; a server here binds 127.0.0.1 on a free port; never the real ~/.claude, port 47321 or 0.0.0.0.
 Run: python -m unittest discover -s tests -p "test_release_review.py"
 """
+import safe_home  # noqa: F401  first: no test reaches the real ~/.claude
 import http.server
 import json
 import os

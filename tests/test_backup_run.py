@@ -13,6 +13,7 @@ network, nothing read from or written to the real ~/.claude. The phone view is r
 this file tests the data side, the phone view has its own tests (PhoneView in tests/test_tracker.py and
 tests/test_backup_phone.py).
 """
+import safe_home  # noqa: F401  first: no test reaches the real ~/.claude
 import hashlib
 import json
 import os

@@ -6,6 +6,7 @@ Run: python -m unittest discover -s tests -p "test_docs_all.py"
 README.md, CHANGELOG.md and the two pages are read from the repo root. The classes that run tracker code do it in the
 temp TRACKER_HOME of Home in test_docs_setup.py: no socket, no server, no real ~/.claude. All names are made up.
 """
+import safe_home  # noqa: F401  first: no test reaches the real ~/.claude
 import os
 import re
 import sys

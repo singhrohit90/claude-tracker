@@ -5,6 +5,7 @@ A real hub (a tracker_web.Server in hub mode, a second process on 127.0.0.1 and 
 made-up machines; then `python tracker.py mcp` is spoken to over its pipes. Every file is in a temp folder; nothing
 touches ~/.claude or the default port. All names and texts are made up; the "SECRET" ones must never appear.
 """
+import safe_home  # noqa: F401  first: no test reaches the real ~/.claude
 import datetime as dt
 import json
 import os

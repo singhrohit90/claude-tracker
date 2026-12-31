@@ -13,6 +13,7 @@ folders through TRACKER_HOME, HOME and USERPROFILE, local bare repos only; git o
 a test clone's own config, never globally.
 Run: python -m unittest discover -s tests -p "test_backup_review1_fixes.py"
 """
+import safe_home  # noqa: F401  first: no test reaches the real ~/.claude
 import json
 import os
 import sys

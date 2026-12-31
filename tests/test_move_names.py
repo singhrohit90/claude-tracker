@@ -1,5 +1,6 @@
 """One session, one name: the same on the page, in the offer and on the computer it moved to. Two fake laptops as in
 test_move_pack.py, made-up conversations only."""
+import safe_home  # noqa: F401  first: no test reaches the real ~/.claude
 import functools
 import json
 import os

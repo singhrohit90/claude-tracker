@@ -1,4 +1,5 @@
 """Tests for the browser page (tracker_web.py). Run: python -m unittest discover -s tests"""
+import safe_home  # noqa: F401  first: no test reaches the real ~/.claude
 import json
 import os
 import re

@@ -3,6 +3,7 @@ computer, a Move in pressed before the synced folder has the offer, and Check no
 Run: python -m unittest discover -s tests -p "test_move_hub.py"
 
 No test waits: clocks are injected. Two fake laptops as in test_move_pack.py, the hub as in test_web_hub.py."""
+import safe_home  # noqa: F401  first: no test reaches the real ~/.claude
 import json
 import os
 import shutil

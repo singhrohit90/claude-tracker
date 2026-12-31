@@ -4,6 +4,7 @@ Run: python -m unittest discover -s tests -p "test_profiles.py"
 Every test works in its own temp folder: TRACKER_HOME is patched in every test and every subprocess, and the
 profile folders are absolute temp paths. Nothing here reads or writes the real ~/.claude or ~/.claude-work.
 """
+import safe_home  # noqa: F401  first: no test reaches the real ~/.claude
 import builtins
 import datetime as dt
 import io

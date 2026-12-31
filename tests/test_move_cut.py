@@ -1,4 +1,5 @@
 """A move in that was cut off: the landed record, the finish from the records, and the row on arrival."""
+import safe_home  # noqa: F401  first: no test reaches the real ~/.claude
 import json
 import os
 import re

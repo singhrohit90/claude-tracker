@@ -7,6 +7,7 @@ its own temp folder and CLAUDE_CONFIG_DIR is removed; a test that starts a track
 USERPROFILE there and removes TRACKER_BACKUP. "Not reachable" is tested by patching the transport, never with a
 closed port (on some machines a closed local port times out instead of being refused). Tokens are made up.
 """
+import safe_home  # noqa: F401  first: no test reaches the real ~/.claude
 import http.server
 import json
 import os

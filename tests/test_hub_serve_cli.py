@@ -7,6 +7,7 @@ CLAUDE_CONFIG_DIR and TRACKER_BACKUP removed, and asserts that the files it woul
 nothing here reads or writes the real ~/.claude or ~/.claude-work. The host name is patched to office-laptop, no
 connection is opened, and all names are made up. Tokens and keys are never put into a failure message.
 """
+import safe_home  # noqa: F401  first: no test reaches the real ~/.claude
 import hashlib
 import io
 import json

@@ -4,6 +4,7 @@ Run: python -m unittest discover -s tests -p "test_hub_store_unreadable.py"
 Every test works in its own temp TRACKER_HOME (Home in test_setup_hub.py, which asserts that its files lie inside it);
 no socket is opened and no real ~/.claude is read. Codes and tokens are never put into a failure message or a subTest
 label."""
+import safe_home  # noqa: F401  first: no test reaches the real ~/.claude
 import os
 import sys
 import unittest

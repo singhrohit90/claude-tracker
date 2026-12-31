@@ -1,5 +1,6 @@
 """Move in on the page: what waits for this computer (tracker_history), the jobs (tracker_moving) and
 the server's route. Two fake laptops as in test_move_pack.py; the waiting is done on a fake clock."""
+import safe_home  # noqa: F401  first: no test reaches the real ~/.claude
 import json
 import os
 import sys
@@ -475,7 +476,7 @@ class Routes(Base):
         web.MOVING.wake.set()
         self.server.shutdown()
         self.server.server_close()
-        for name in ("moves", "moving"):
+        for name in ("moves", "moving", "news"):
             if web._pusher.get(name):
                 web._pusher[name].join(20)
         for p in reversed(self.patches):

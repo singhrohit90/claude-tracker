@@ -13,6 +13,7 @@ The file reads only tracker_page.html (and the pre-v2 copy through git) and writ
 TemporaryDirectory, so it never touches ~/.claude or ~/.claude-work and needs no TRACKER_HOME (it does not import
 tracker, D-34). Hosts in fixtures are made up: office-laptop, 127.0.0.1, hub.example.
 """
+import safe_home  # noqa: F401  first: no test reaches the real ~/.claude
 import json
 import os
 import re

@@ -9,6 +9,7 @@ removed; the host name is patched to office-laptop, and tracker.firewall_line an
 a patched tp.post / tp.probe_hub / tp.pusher; the one child process is the hub of BothDirections, in its own home on
 127.0.0.1. Tokens and codes are never put into a failure message.
 """
+import safe_home  # noqa: F401  first: no test reaches the real ~/.claude
 import http.client
 import http.server
 import io

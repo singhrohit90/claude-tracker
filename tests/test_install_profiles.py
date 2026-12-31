@@ -7,6 +7,7 @@ folder before it installs or uninstalls anything. Nothing here reads or writes t
 The hub firewall-rule lookup that uninstall runs is stubbed in every test (plan 04-02, HUB-15, HUB-17): no test starts
 PowerShell or looks at a real firewall rule.
 """
+import safe_home  # noqa: F401  first: no test reaches the real ~/.claude
 import datetime as dt
 import io
 import json

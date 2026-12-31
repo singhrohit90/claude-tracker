@@ -1,4 +1,5 @@
 """selftest's status words: coloured in a terminal only; the last hook error is a warning."""
+import safe_home  # noqa: F401  first: no test reaches the real ~/.claude
 import io
 import os
 import re

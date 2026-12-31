@@ -11,6 +11,7 @@ The file reads only tracker_all.html, writes only into a TemporaryDirectory, imp
 server and opens no socket, so it never touches ~/.claude. Labels are made up: home desktop, office laptop, work.
 Run: python -m unittest discover -s tests -p "test_page_all_tz.py"
 """
+import safe_home  # noqa: F401  first: no test reaches the real ~/.claude
 import json
 import os
 import re

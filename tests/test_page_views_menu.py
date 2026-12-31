@@ -3,6 +3,7 @@
 #side is sticky, so it is a stacking context of its own: the menu's z-index counts only inside it, and #side itself
 has to be above the header while the menu is open. Reads only tracker_page.html; no server, nothing written.
 """
+import safe_home  # noqa: F401  first: no test reaches the real ~/.claude
 import os
 import re
 import unittest

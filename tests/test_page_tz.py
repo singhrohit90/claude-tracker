@@ -10,6 +10,7 @@ no tracker module, starts no server and opens no socket (fetch is answered by th
 touches ~/.claude, port 47321 or 0.0.0.0. Names in fixtures are made up: office-laptop, hub.example, port 47999.
 Run: python -m unittest discover -s tests -p "test_page_tz.py"
 """
+import safe_home  # noqa: F401  first: no test reaches the real ~/.claude
 import json
 import os
 import re

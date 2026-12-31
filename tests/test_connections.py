@@ -10,6 +10,7 @@ CLAUDE_CONFIG_DIR at <root>/.claude-work, and assert that default_home() and hom
 The host name is patched to office-laptop, no port is opened, nothing binds 0.0.0.0, and subprocess.run is refused
 in-process (the CLI runs go through REAL_RUN, captured at import). Tokens are never put into a failure message.
 """
+import safe_home  # noqa: F401  first: no test reaches the real ~/.claude
 import io
 import json
 import os

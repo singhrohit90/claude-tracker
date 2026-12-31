@@ -2,6 +2,7 @@
 
 Real session files in temp folders (a Windows profile and a WSL home), real tracker code; only WSL's settings, the
 screenshot and the clock of the page are made up. The check is always on what leaves, never on a helper's answer."""
+import safe_home  # noqa: F401  first: no test reaches the real ~/.claude
 import contextlib
 import datetime as dt
 import json

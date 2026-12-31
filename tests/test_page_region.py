@@ -5,6 +5,7 @@ Reuses the node harness of tests/test_page_tz.py (skipped without node); the res
 opens no socket and writes only into temporary folders, so it never touches ~/.claude.
 Run: python -m unittest discover -s tests -p "test_page_region.py"
 """
+import safe_home  # noqa: F401  first: no test reaches the real ~/.claude
 import json
 import os
 import sys

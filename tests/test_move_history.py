@@ -1,5 +1,6 @@
 """The history of session moves on the sessions page: the records' times, the table built from them, the local copy,
 the "moved" rows, and the thread that reads the synced folder. Two fake laptops as in test_move_pack.py."""
+import safe_home  # noqa: F401  first: no test reaches the real ~/.claude
 import json
 import os
 import pathlib
@@ -420,6 +421,7 @@ class Moved(mp.Laptops):
             web.MOVING.wake.set()
             web._pusher["moving"].join(5)
             thread.join(5)
+            web._pusher["news"].join(5)
             self.assertFalse(thread.is_alive())
             self.assertFalse(web._pusher["moving"].is_alive())
             self.assertFalse(web.start_moves())

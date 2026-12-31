@@ -2,6 +2,7 @@
 test_page_settings.py (skipped without node).
 Run: python -m unittest discover -s tests -p "test_move_page.py"
 """
+import safe_home  # noqa: F401  first: no test reaches the real ~/.claude
 import os
 import sys
 import unittest

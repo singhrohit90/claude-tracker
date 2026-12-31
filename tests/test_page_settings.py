@@ -13,6 +13,7 @@ no server and opens no socket (fetch is answered by the harness's per-URL routes
 C:/home/demo.
 Run: python -m unittest discover -s tests -p "test_page_settings.py"
 """
+import safe_home  # noqa: F401  first: no test reaches the real ~/.claude
 import json
 import os
 import re

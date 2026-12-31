@@ -11,6 +11,7 @@ The file reads only tracker_all.html and writes only into a TemporaryDirectory, 
 ~/.claude-work and needs no TRACKER_HOME (it does not import tracker, D-34). Labels in fixtures are made up: home
 desktop, office laptop, work, personal.
 """
+import safe_home  # noqa: F401  first: no test reaches the real ~/.claude
 import html.parser
 import json
 import os

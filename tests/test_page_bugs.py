@@ -4,6 +4,7 @@ window, and finding a session by its ID.
 Runs the page's script with the fake DOM of test_page_hubs.py. Reads only tracker_page.html and writes only into
 temporary folders. All names are made up.
 """
+import safe_home  # noqa: F401  first: no test reaches the real ~/.claude
 import unittest
 
 import test_page_hubs as main

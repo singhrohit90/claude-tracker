@@ -17,6 +17,7 @@ All names are made up.
 
 Run: python -m unittest discover -s tests -p "test_docs_settings.py"
 """
+import safe_home  # noqa: F401  first: no test reaches the real ~/.claude
 import glob
 import json
 import os

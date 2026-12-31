@@ -9,6 +9,7 @@ import concurrent.futures
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -38,13 +39,32 @@ def units(name, times):
     return sorted({f"{name}::{type(t).__name__}" for t in found})
 
 
-def run(name):
+def nicely():
+    """A test process must not make the computer unusable: below normal priority, inherited by what it starts."""
+    if os.name == "nt":
+        return [sys.executable], {"creationflags": subprocess.BELOW_NORMAL_PRIORITY_CLASS}
+    nice = shutil.which("nice")
+    return ([nice, "-n", "10", sys.executable] if nice else [sys.executable]), {}
+
+
+def safe_env(folder):
+    """The environment of every test process: TRACKER_HOME is a throwaway folder (tests/safe_home.py, which also
+    notes a refused write to the real folder in the file named here)."""
+    env = dict(os.environ, TRACKER_HOME=folder, TRACKER_TEST_HOME=folder,
+               TRACKER_TEST_REFUSED=os.path.join(folder, "refused"),
+               TRACKER_TEST_REAL=os.path.expanduser("~"))
+    env.pop("CLAUDE_CONFIG_DIR", None)
+    return env
+
+
+def run(name, base):
     t = time.time()
     file, _, case = name.partition("::")
     what = ["discover", "-s", "tests", "-p", file] if not case else [f"{file[:-3]}.{case}"]
-    env = dict(os.environ, PYTHONPATH=os.pathsep.join([TESTS, ROOT])) if case else None
-    r = subprocess.run([sys.executable, "-m", "unittest", *what], cwd=ROOT, env=env,
-                       stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+    env = dict(base, PYTHONPATH=os.pathsep.join([TESTS, ROOT])) if case else base
+    command, options = nicely()
+    r = subprocess.run([*command, "-m", "unittest", *what], cwd=ROOT, env=env,
+                       stdout=subprocess.PIPE, stderr=subprocess.STDOUT, **options)
     out = r.stdout.decode("utf-8", "replace")
     ran = re.search(r"^Ran (\d+) tests? in ", out, re.M)
     skipped = re.search(r"^(?:OK|FAILED) \(.*?skipped=(\d+)", out, re.M)
@@ -77,14 +97,22 @@ def main(argv):
     names = [u for n in names for u in units(n, times)]
     names.sort(key=lambda n: -times.get(n, float("inf")))   # one never timed goes first
     start, results = time.time(), []
+    folder = tempfile.mkdtemp(prefix="tracker-test-home-")
+    env = safe_env(folder)
     for jobs, batch in ((max(1, args.j), [n for n in names if n not in ALONE]), (1, [n for n in names if n in ALONE])):
         with concurrent.futures.ThreadPoolExecutor(jobs) as pool:
-            for done in concurrent.futures.as_completed([pool.submit(run, n) for n in batch]):
+            for done in concurrent.futures.as_completed([pool.submit(run, n, env) for n in batch]):
                 name, ok, ran, skipped, took, out = done.result()
                 results.append(done.result())
                 print(f"{'ok  ' if ok else 'FAIL'} {name}: {ran} tests, {took:.0f} s", flush=True)
                 if not ok:
                     print(out, flush=True)
+    try:
+        with open(env["TRACKER_TEST_REFUSED"], encoding="utf-8") as f:
+            reached = sorted(set(f.read().split()))
+    except OSError:
+        reached = []
+    shutil.rmtree(folder, ignore_errors=True)
     try:
         times.update({r[0]: round(r[4], 1) for r in results})
         with open(TIMES, "w", encoding="utf-8") as f:
@@ -95,8 +123,10 @@ def main(argv):
     files = len({r[0].partition("::")[0] for r in results})
     print(f"Ran {sum(r[2] for r in results)} tests from {files} files in {time.time() - start:.0f} s, "
           f"{args.j} at a time; skipped {sum(r[3] for r in results)}")
-    print("FAILED: " + ", ".join(failed) if failed else "OK")
-    return 1 if failed else 0
+    if reached:
+        print("FAILED: a test tried to write to the real Claude folder (refused): " + ", ".join(reached))
+    print("FAILED: " + ", ".join(failed) if failed else "" if reached else "OK")
+    return 1 if failed or reached else 0
 
 
 if __name__ == "__main__":

@@ -1,5 +1,6 @@
 """Pins, hides and comments given to /park and /close (v3.1): tracker.py note, the marks file, and that a hidden
 session leaves neither in a send, this hub's own block, the phone view nor the MCP answers."""
+import safe_home  # noqa: F401  first: no test reaches the real ~/.claude
 import io
 import json
 import os

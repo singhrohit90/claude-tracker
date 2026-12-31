@@ -7,6 +7,7 @@ Each test has its own temp TRACKER_HOME, temp stub state and temp working folder
 patched to office-laptop; no server is started. The classes skip off Windows, without powershell.exe and in an
 elevated window.
 """
+import safe_home  # noqa: F401  first: no test reaches the real ~/.claude
 import hashlib
 import json
 import os

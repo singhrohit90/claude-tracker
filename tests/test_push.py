@@ -6,6 +6,7 @@ the Bearer token, with time injected through the clock argument. TRACKER_HOME po
 module and again per test (the log tests read that folder's tracker.log), CLAUDE_CONFIG_DIR is removed. Nothing here
 reads or writes the real ~/.claude or ~/.claude-work, and no test talks to a real hub. Tokens are made up.
 """
+import safe_home  # noqa: F401  first: no test reaches the real ~/.claude
 import http.client
 import http.server
 import json

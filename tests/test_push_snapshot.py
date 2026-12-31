@@ -6,6 +6,7 @@ patched to it and CLAUDE_CONFIG_DIR is removed, and each test checks that the ma
 resolve inside it before it runs. The file reads only those temp folders, CHANGELOG.md and tracker_page.html; it
 never touches ~/.claude or ~/.claude-work and opens no network connection. Names in fixtures are made up.
 """
+import safe_home  # noqa: F401  first: no test reaches the real ~/.claude
 import hashlib
 import json
 import os

@@ -7,6 +7,7 @@ of its own. OverHttp uses a real hub process on 127.0.0.1, and Mixed runs the pr
 code in both directions. Every file is in a temp folder; no test binds 0.0.0.0, uses the default port or reads the
 real ~/.claude.
 """
+import safe_home  # noqa: F401  first: no test reaches the real ~/.claude
 import io
 import json
 import os

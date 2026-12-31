@@ -13,6 +13,7 @@ and every repo are checked to be inside it. git runs only against local bare rep
 (tracker.phone_png is replaced by a fake that writes made-up PNG bytes) and tracker.collect returns rows the test
 sets: no port, no network, nothing read from or written to the real ~/.claude.
 """
+import safe_home  # noqa: F401  first: no test reaches the real ~/.claude
 import datetime as dt
 import hashlib
 import json

@@ -10,6 +10,7 @@ Three kinds of checks:
 The file reads only tracker_page.html (and the pre-v2 copy through git) and writes only into a
 TemporaryDirectory; it never touches ~/.claude or ~/.claude-work. Labels in fixtures are made up.
 """
+import safe_home  # noqa: F401  first: no test reaches the real ~/.claude
 import json
 import os
 import re

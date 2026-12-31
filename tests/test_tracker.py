@@ -1,4 +1,5 @@
 """Unit tests for tracker.py. Run: python -m unittest discover -s tests"""
+import safe_home  # noqa: F401  first: no test reaches the real ~/.claude
 import datetime as dt
 import io
 import json

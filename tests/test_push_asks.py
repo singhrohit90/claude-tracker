@@ -6,6 +6,7 @@ works in its own temp folder: TRACKER_HOME is patched to it and CLAUDE_CONFIG_DI
 that the machine file and the shared config resolve inside it before it runs. The file never touches ~/.claude or
 ~/.claude-work and opens no network connection. Names in fixtures are made up.
 """
+import safe_home  # noqa: F401  first: no test reaches the real ~/.claude
 import copy
 import hashlib
 import json

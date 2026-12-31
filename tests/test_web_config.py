@@ -14,6 +14,7 @@ Harness copied from tests/test_web_timezone.py with these changes: _T_STATE adds
 and store paths inside the temp root (as tests/test_web_hub.py HubCase does) and sets tracker._prev to {};
 tmp_files() lists every .tmp file under the temp home; new helpers config, baks, events and conn.
 """
+import safe_home  # noqa: F401  first: no test reaches the real ~/.claude
 import datetime as dt
 import http.client
 import json
