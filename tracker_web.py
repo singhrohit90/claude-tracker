@@ -104,6 +104,7 @@ import contextlib
 import datetime as dt
 import io
 import ipaddress
+import itertools
 import json
 import os
 import pathlib
@@ -126,6 +127,7 @@ import tracker_history
 import tracker_move
 import tracker_moving
 import tracker_news
+import tracker_pagelist
 import tracker_push as tp
 import tracker_snapshot as ts
 import tracker_hub as th
@@ -215,6 +217,8 @@ MOVES_JOIN = 2          # seconds a closing server waits for the reader of the s
 MOVES = tracker_history.History()   # the lines that reader keeps; start_moves replaces it
 MOVING = tracker_moving.Jobs()      # the Move out and Take back jobs; start_moves replaces it
 NEWS = tracker_news.Poller()        # what the hubs tell about moves to this computer
+SLOW_NOTE = tracker_pagelist.SlowNote()
+_changes = itertools.count(1)       # numbers for Server.changed: something the page lists may be different now
 MOVE_BUSY = {"error": "a session is being moved: wait until that is done, then try again"}
 CHECK_WAIT = 15     # seconds "What happened?" waits for the synced folder
 CHECK_SLOW = "the synced folder is answering slowly: try again in a moment"
@@ -246,14 +250,16 @@ def _snapshot(show_all, wsl, local):
     configured (D-24)."""
     rows, legacy, bad = t.collect(show_all=True, wsl=wsl)
     by_id = {r["id"]: r for r in rows}
-    notes = read_comments()
+    with t.timed("comments"):
+        notes = read_comments()
     if local:
         cfg, memo, cmd, warns = t.wsl_config(), {}, diff_command(), diff_warnings()
     else:
         cfg, memo, cmd, warns = t.wsl_config(), {}, None, []
 
     def runs(local_dir_, rp):
-        return runs_of(local_dir_, rp, warns) if local else []
+        with t.timed("folders/Git"):
+            return runs_of(local_dir_, rp, warns) if local else []
 
     def repos(cwd, host):
         """Diff buttons for a folder, worked out once per distinct folder per refresh (WSL stats are slow);
@@ -261,23 +267,26 @@ def _snapshot(show_all, wsl, local):
         if not local:
             return []
         if (cwd, host) not in memo:
-            memo[(cwd, host)] = repos_cached(local_dir(cwd, host, cfg)) \
-                if cwd and diff_installed(host, cfg, cmd) else []
+            with t.timed("wsl" if host == "wsl" else "folders/Git"):
+                memo[(cwd, host)] = repos_cached(local_dir(cwd, host, cfg)) \
+                    if cwd and diff_installed(host, cfg, cmd) else []
         return memo[(cwd, host)]
     groups = {"running": [], "parked": [], "notparked": [], "done": []}
     for r in rows:
         if (r["hidden"] or r["entrypoint"] not in ("", "cli")) and not show_all:
             continue
         h = r.get("handoff") or {}
-        sources = t.artifact_sources(by_id, r)
-        typed = t.last_typed(sources)
+        with t.timed("transcripts"):
+            sources = t.artifact_sources(by_id, r)
+            typed = t.last_typed(sources)
+            links = t.artifacts_of(sources)
         item = {"kind": "session", "id": r["id"], "name": r["name"], "cwd": r["cwd"], "state": r["state"],
                 "start": iso(r["start"]), "end": iso(r["end"]), "marked": iso(r["intent_at"]),
                 "end_reason": r["end_reason"], "mark": r["intent"], "next": h.get("next", ""), "pending": h.get("pending"),
                 "handoff": h.get("file", ""), "resume": t.resume_cmd(r),
                 # RES-01: no transcript, so no resume command ("resume" is ""); the page shows t.NO_CONVERSATION
                 "no_conversation": bool(r.get("no_conversation")),
-                "artifacts": t.artifacts_of(sources),
+                "artifacts": links,
                 # never exited, and typed after /park or /close; "typed": when the user last typed
                 "aborted": bool(r.get("aborted")), "stale": t.is_stale(r, typed), "typed": iso(typed),
                 "nothing_yet": bool(r.get("nothing_yet")),
@@ -411,6 +420,37 @@ def own_offers(mid):
         t.log(f"web /api/moves: own offers failed: {type(e).__name__}")
         return []
     return [o for o in (doc or {}).get("moves", []) if o["to"] == mid]
+
+
+def page_list(server, show_all, wsl):
+    """The answer of GET /api/sessions, built in a thread of its own (tracker_pagelist.Lists)."""
+    steps, start = {}, time.monotonic()
+
+    def read(with_wsl):
+        with t.timing(steps):
+            with t.timed("comments"):
+                take_comments(with_wsl)
+            return snapshot(show_all, with_wsl)
+    if wsl and t.wsl_config() is not None:   # a WSL that is starting must not hold up the Windows rows
+        snap = server.wsl_lists.get(show_all, read)
+        if snap.get("wsl_slow"):
+            steps["wsl"] = max(steps.get("wsl", 0), server.wsl_lists.wait)
+    else:
+        snap = read(wsl)
+    if start_moves():   # only here: never in snapshot(), so never in the push, /all or the MCP tools
+        tracker_history.show(snap, MOVES)
+    if FIRST_RUN and t.setup_choice() is None:   # a new install's first run offers the setup choice once
+        snap["first_run"] = True
+    snap.update(region())   # the Region as stored and whether it was chosen (D-06, D-23): not in snapshot()
+    snap["notify"] = notify_state(t.read_config())   # per machine: not in snapshot(), so never in the push (D-02)
+    # this server's own reading and saved index: not in snapshot(), so never in the push either
+    reading, note = t.reading_progress(), t.index_notice()
+    if reading:
+        snap["reading"] = reading
+    if note:
+        snap["index_note"] = note
+    SLOW_NOTE(time.monotonic() - start, steps)
+    return snap
 
 
 def heard_here():
@@ -2011,6 +2051,8 @@ class Handler(BaseHTTPRequestHandler):
 
     def _send(self, code, body, ctype="application/json", headers=()):
         data = body if isinstance(body, bytes) else body.encode("utf-8")
+        if self.command == "POST" and getattr(self, "_bumps", False):
+            self.server.changed = next(_changes)
         self.send_response(code)
         self.send_header("Content-Type", ctype if ctype.startswith("image/") else ctype + "; charset=utf-8")
         self.send_header("Content-Length", str(len(data)))
@@ -2195,20 +2237,11 @@ class Handler(BaseHTTPRequestHandler):
         if route == "/api/sessions":
             if HUB_ON:
                 own_config()   # only to remember that rows are hidden from /all
-            take_comments(wsl)
-            snap = snapshot("all=1" in query.split("&"), wsl)
-            if start_moves():   # only here: never in snapshot(), so never in the push, /all or the MCP tools
-                tracker_history.show(snap, MOVES)
-            if FIRST_RUN and t.setup_choice() is None:   # a new install's first run offers the setup choice once
-                snap["first_run"] = True
-            snap.update(region())   # the Region as stored and whether it was chosen (D-06, D-23): not in snapshot()
-            snap["notify"] = notify_state(t.read_config())   # per machine: not in snapshot(), so never in the push (D-02)
-            # this server's own reading and saved index: not in snapshot(), so never in the push either
-            reading, note = t.reading_progress(), t.index_notice()
-            if reading:
-                snap["reading"] = reading
-            if note:
-                snap["index_note"] = note
+            server, show_all = self.server, "all=1" in query.split("&")
+            # what the page did, and a move job that went on by itself: no list from before it is given
+            gen = (server.changed, tuple((j["id"], j["state"]) for j in MOVING.view()))
+            have = urllib.parse.parse_qs(query).get("have", [""])[0]
+            snap = server.lists.get((show_all, wsl), gen, lambda: page_list(server, show_all, wsl), have)
             return self._send(200, json.dumps(snap, default=str))
         if route == "/api/status":
             status = t.live_status(wsl=wsl)
@@ -2840,6 +2873,7 @@ class Handler(BaseHTTPRequestHandler):
                                  else SETUP_JOINED.format(host=host, every=tp.PUSH_EVERY))}
 
     def do_POST(self):
+        self._bumps = False
         network = th.is_network(self._client_ip())
         if HUB_ON and self.path == tp.PROOF_PATH:
             return self._prove(network)
@@ -2858,6 +2892,9 @@ class Handler(BaseHTTPRequestHandler):
         raw = self.rfile.read(n) if n else b""
         if not self._host_ok() or self.headers.get("X-Tracker-Token") != TOKEN:
             return self._send(403, '{"error":"forbidden"}')
+        # before the action and again before its answer (_send): a list built meanwhile may not show it
+        self._bumps = True
+        self.server.changed = next(_changes)
         if self.path == "/api/restart":   # issue #25: _serve starts the new server once this one has closed its port
             code, answer = self._restart()
             return self._send(code, '{"ok":true,"message":"Restarting"}' if code == 200 else json.dumps(answer))
@@ -3660,6 +3697,11 @@ def icon_png(size):
 class Server(ThreadingHTTPServer):
     # SO_REUSEADDR on Windows would let a second server bind the port of a running one.
     allow_reuse_address = os.name != "nt"
+
+    def __init__(self, *args, **kwargs):
+        self.lists, self.wsl_lists = tracker_pagelist.Lists(), tracker_pagelist.Wsl()
+        self.changed = 0
+        super().__init__(*args, **kwargs)
 
     def server_bind(self):
         """Windows also lets one program bind 127.0.0.1 and another 0.0.0.0 on the same port: a server from before hub

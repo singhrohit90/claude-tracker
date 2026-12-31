@@ -106,7 +106,7 @@ background:var(--bg);color:var(--ink);border:1px solid var(--line);border-radius
 .dir{font-family:var(--mono);font-size:12px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .dirc{display:flex;align-items:center;gap:6px;min-width:0}.dirc .dir{flex:1;min-width:0}
 button.diff,button.stopdiff{padding:1px 7px;font-size:11px;flex:none}button.diff.warn,button.btn.warn{border-color:var(--warn);color:var(--warn);font-weight:600}
-#diffwarn{margin:0 24px}.dw{border:2px solid var(--warn);border-radius:8px;padding:8px 12px;margin-top:10px}
+#diffwarn{margin:0 24px}.reading{color:var(--muted);margin:12px 0 0}#main>.reading{padding:0 24px}.dw{border:2px solid var(--warn);border-radius:8px;padding:8px 12px;margin-top:10px}
 .dw h3{margin:0 0 4px;font-size:14px;color:var(--warn)}.dw pre{margin:4px 0;white-space:pre-wrap;font-family:var(--mono);font-size:12px}
 .repomenu{position:fixed;z-index:50;background:var(--card,#1c2128);border:1px solid var(--line,#444);border-radius:8px;padding:4px;box-shadow:0 6px 24px #0008;display:flex;flex-direction:column;min-width:160px}
 .repomenu .mline{display:flex;gap:4px}.repomenu .mline button:first-child{flex:1}button.btn.stopdiff{color:var(--warn)}button.btn.stopdiff.hint{color:var(--muted,#8b949e);border-style:dashed}.repomenu .hd{font-size:11px;opacity:.7;padding:4px 8px}.repomenu button{text-align:left;margin:1px 0}.line .dir.link{cursor:pointer}.dir.link:hover{color:var(--accent);text-decoration:underline}
@@ -617,6 +617,8 @@ async function showDiff(i,repo){const k=key(i)+"|"+repo;if(diffing.has(k))return
 // Warnings from a diff run (the repo changed while its viewer was open): shown at the top whatever the filters,
 // until dismissed, because they can mean lost work.
 function diffWarnings(){const box=$("#diffwarn");box.replaceChildren();
+ if(data.older)box.append(el("p","reading","From "+clock(data.older)+", refreshing…"));
+ if(data.wsl_slow)box.append(el("p","reading","WSL is slow to answer: its rows are from the last read."));
  if(data.marks_problem){const d=el("div","dw");d.append(el("h3",null,"⚠ Sessions are held back: some pins or hides cannot be read"),
   el("div","small","Until it is fixed nothing is sent (a WSL file: no WSL session), and hidden rows may show here."),el("pre",null,data.marks_problem));box.append(d)}
  for(const w of data.diff_warnings||[]){const d=el("div","dw");
@@ -1203,16 +1205,24 @@ let loadSeq=0,newestSeq=0;   // replies can overlap: an older one never replaces
 let loadFails=0;   // one failed load is retried after 1 s before the banner shows: a window brought back to the
                    // front can lose its first request
 let readTimer;   // while the first read runs, look again soon instead of after 30 s
-function readingSoon(d){clearTimeout(readTimer);if(d.reading)readTimer=setTimeout(()=>load(true),2000)}
-async function load(auto){if(stopped)return;const my=++loadSeq;try{const r=await fetch("/api/sessions"+q(),{cache:"no-store"});
+function readingSoon(d){clearTimeout(readTimer);have=d.older?d.generated:"";if(d.reading||d.older)readTimer=setTimeout(()=>load(true),2000)}
+// Before the first list the page says that it reads, and after 5 s for how long.
+let waitSince=0,waitTick=0,have="";   // have: "generated" of the older list shown, so the fresh one is given next
+function waiting(){if(data)return waited();if(!waitSince){waitSince=Date.now();waitTick=setInterval(waiting,1000)}
+ const s=Math.round((Date.now()-waitSince)/1000);
+ $("#main").replaceChildren(el("p","reading",s<5?"Reading your sessions…":"This is taking longer than usual ("+s+" s)…"))}
+function waited(){clearInterval(waitTick);waitSince=0}
+async function load(auto){if(stopped)return;const my=++loadSeq;if(!data&&!loadFails)waiting();
+ const more=have?(q()?"&":"?")+"have="+encodeURIComponent(have):"";try{const r=await fetch("/api/sessions"+q()+more,{cache:"no-store"});
  if(!r.ok)throw new Error(r.status);const d=await r.json();fixComments(d,my);if(regionFix&&my<=regionFix[0])d.timezone=regionFix[2];
  if(notifyFix&&my<=notifyFix[0]&&sObj(d))d.notify=JSON.parse(JSON.stringify(notifyFix[1]));loadFails=0;clearTimeout(retry);
- if(my<newestSeq){if(!auto&&pending)show();return}newestSeq=my;$("#banner").classList.remove("show");   // an older reply never replaces a newer one
+ if(my<newestSeq){if(!auto&&pending)show();return}newestSeq=my;waited();$("#banner").classList.remove("show");   // an older reply never replaces a newer one
  if(reloadFor(d.run))return;
  takeMarks(d,my);
  if(auto&&data&&holding()){readingSoon(d);pending=d;later();for(const id in leaving)fresh.add(id);data.backup=d.backup;showBackup();data.hub=d.hub;data.hubs=d.hubs;footRedraw();takeDiff(d);takeStatus(d);patch();pill();return}
  readingSoon(d);pending=null;apply(d);render();pill();if(restoredY){scrollTo(0,restoredY);restoredY=0}}
  catch(e){if(my<newestSeq)return;clearTimeout(retry);if(++loadFails<2){retry=setTimeout(()=>load(true),1000);return}
+  if(!data){waited();$("#main").replaceChildren(el("p","reading","Your sessions could not be read ("+String(e&&e.message||e)+"). This page tries again by itself."))}
   const b=$("#banner");b.title=String(e&&e.message||e);
   b.textContent="Page server not reachable ("+(e instanceof TypeError?"no connection":"error "+(e&&e.message||e))+") - showing the last list. Start it with the claude-session-tracker shortcut (Start menu); this page reconnects by itself.";
   b.classList.add("show");clearTimeout(retry);retry=setTimeout(()=>load(true),5000)}}

@@ -460,9 +460,9 @@ class Server(unittest.TestCase):
                 self.assertEqual([i["id"] for i in snap["groups"]["moved"]], [SID])
                 self.assertTrue(os.path.isfile(os.path.join(home, history.FILE)))
 
-                def get(path):
+                def get(path, timeout=2):
                     try:
-                        with urllib.request.urlopen(base + path, timeout=2) as r:
+                        with urllib.request.urlopen(base + path, timeout=timeout) as r:
                             return r.read().decode()
                     except OSError:
                         return ""
@@ -479,7 +479,7 @@ class Server(unittest.TestCase):
                         break
                     time.sleep(0.1)
                 self.assertNotIn(get("/ping"), ("", run), "no new run")
-                self.assertEqual([i["id"] for i in json.loads(get("/api/sessions?wsl=0"))["groups"]["moved"]], [SID])
+                self.assertEqual([i["id"] for i in json.loads(get("/api/sessions?wsl=0", 60))["groups"]["moved"]], [SID])
                 post("/api/stop")   # the server the restart started
                 for _ in range(100):
                     if not get("/ping"):

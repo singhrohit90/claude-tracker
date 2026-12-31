@@ -2064,6 +2064,7 @@ Check: `tracker.py hook` no longer appears in `settings.json`, and a new session
 | `tracker_history.py` | The page's history of moves and its **Moved out** rows: reads the records in the synced folder in the background |
 | `tracker_moving.py` | The page's **Move out**, **Take back** and **Move in**: the waiting jobs and the thread that runs them |
 | `tracker_move.py`, `tracker_pack.py` | [Moving a session](#move-a-session-to-another-computer): the records and packs in the synced folder; `move-out` and `session-pull` |
+| `tracker_pagelist.py` | How the page server gives the page its list: the last one at once while a new one is slow to build, the Windows rows while WSL is slow to answer, and a line in `tracker.log` for a build over 5 s |
 | `tracker_news.py` | The [news of a move](#how-sending-works) a hub carries: what is sent, asked and shown, and the rows of a moved session on **All machines** |
 | `tracker_cloud.py` | Whether Windows says a file is uploaded, for [Check now](#check-now); never opens the file |
 | `tracker_check.py` | [What happened?](#what-happened): the answer for a moved session, on the page and in `session-check`; only reads |

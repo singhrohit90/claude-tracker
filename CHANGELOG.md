@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Fix: the sessions page is no longer blank while the first list is read: it says so, and for how long. A list that
+  is slow to build no longer holds the page up: the last one is shown, marked with its time, until the new one is
+  ready. A WSL that is slow to answer no longer holds up the Windows rows. A build over 5 s is noted in `tracker.log`.
 - New: with a hub, a session moved out shows under **Moved in** on the other computer at once (**On its way from**),
   before the synced folder has it. **Move in** can be pressed right away: it waits for the files, and after 10 minutes
   says that the sync program may be paused. A hub now also receives, while a move waits, the offer's ID, the session's
