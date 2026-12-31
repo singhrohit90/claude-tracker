@@ -1044,13 +1044,20 @@ def _write_comments(c):
 
 def take_comments(wsl=True):
     """Copy the comments given to /park and /close (MARKS_FILE) into the comments file, each one once: a "taken"
-    line records it, so one you delete on the page does not come back. Never raises."""
+    line records it, so one you delete on the page does not come back. Never raises. WSL is read before the lock, as
+    it may not answer; "taken" is looked at again under it, in this computer's own files."""
+    def new_in(lines, taken):
+        return [v for v in lines if isinstance(v.get("comment"), str) and isinstance(v.get("id"), str)
+                and str(v.get("key")).startswith("session:") and v["id"] not in taken]
+
+    def taken_in(lines):
+        return {v["taken"] for v in lines if isinstance(v.get("taken"), str)}
     try:
+        lines = t.read_marks(wsl=wsl, bad=[])
+        if not new_in(lines, taken_in(lines)):
+            return
         with _comments_change:
-            lines = t.read_marks(wsl=wsl, bad=[])
-            taken = {v["taken"] for v in lines if isinstance(v.get("taken"), str)}
-            new = [v for v in lines if isinstance(v.get("comment"), str) and isinstance(v.get("id"), str)
-                   and str(v.get("key")).startswith("session:") and v["id"] not in taken]
+            new = new_in(lines, taken_in(t.read_marks(wsl=False, bad=[])))
             if not new:
                 return
             c = read_comments(strict=True)

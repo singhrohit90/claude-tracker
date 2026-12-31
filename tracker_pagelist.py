@@ -42,15 +42,27 @@ class Lists:
     def __init__(self, wait=WAIT):
         self.wait, self.lock = wait, threading.Lock()
         self._kept, self._running, self._seq = {}, {}, 0
+        self._failed, self._logged = {}, {}   # key -> the run whose build failed last, and the error type logged
 
     def get(self, key, gen, build, have=""):
         """The list for key. build() makes a new one (a dict with "generated"). gen: changes with everything the page
         does, so that no list from before it is given. have: "generated" of the older list the page shows: the list
-        that was built since is given without a new build."""
+        that was built since is given without a new build. While the newest finished build of key has failed, no older list
+        is given: the request waits for a build and raises its error."""
         def work(run):
             _local.gen = run.gen
             try:
                 data = build()
+            except Exception as e:
+                what = type(e).__name__   # the type only: a message may hold a path
+                with self.lock:
+                    kept = self._kept.get(key)
+                    if kept is None or kept.seq < run.seq:
+                        self._failed[key] = max(run.seq, self._failed.get(key, 0))
+                    said, self._logged[key] = self._logged.get(key), what
+                if said != what:
+                    t.log(f"web: the list could not be built: {what}")
+                raise
             finally:
                 with self.lock:
                     if self._running.get(key) is run:
@@ -60,10 +72,13 @@ class Lists:
                 if kept is None or kept.seq < run.seq:
                     run.data = data
                     self._kept[key] = run
+                if self._failed.get(key, 0) < run.seq:
+                    self._failed.pop(key, None)
+                    self._logged.pop(key, None)
             return data
         with self.lock:
             kept, run = self._kept.get(key), self._running.get(key)
-            usable = kept if kept is not None and kept.gen == gen else None
+            usable = kept if kept is not None and kept.gen == gen and key not in self._failed else None
             if have and usable and run is None and usable.data.get("generated") != have:
                 return dict(usable.data)
             if run is None or run.gen != gen:

@@ -2617,6 +2617,22 @@ def wsl_registered(distro):
     return False
 
 
+_wsl_roots = set()   # of every wsl_config() seen: what is below one is a file in WSL
+
+
+def under_wsl(p):
+    p = os.path.normcase(p) if p else ""
+    return any(p.startswith(r) for r in list(_wsl_roots))
+
+
+def at_path(p, step=None):
+    """timed("wsl") around a touch of p when p is in WSL, which may not answer (tracker_pagelist.Wsl); else
+    timed(step), if any. Put where a path is touched that may be on either side."""
+    if under_wsl(p):
+        return timed("wsl")
+    return timed(step) if step else contextlib.nullcontext()
+
+
 def wsl_config():
     """tracker-wsl.json (written by wsl-setup): {"distro": ..., "user": ...}, and "root" in tests only.
     None when there is none, so nothing reads WSL by default."""
@@ -2628,6 +2644,7 @@ def wsl_config():
     if not isinstance(c, dict) or not all(_WSL_NAME.match(str(c.get(k) or "")) for k in ("distro", "user")):
         return None
     root = c.get("root") or "\\\\wsl.localhost\\" + c["distro"]
+    _wsl_roots.add(os.path.normcase(os.path.join(root, "")))
     return {"distro": c["distro"], "user": c["user"], "root": root,
             "home": os.path.join(root, "home", c["user"], ".claude")}
 
@@ -4401,6 +4418,7 @@ _ask_text = {}                # transcript -> ((size, mtime), last ASK_PARAGRAPH
 _ask_files = {}               # (host, session ID) -> (transcript or "", when searched)
 _TURN_LINE = re.compile(rb'"type"\s*:\s*"(?:assistant|user)"')   # cheap test before parsing a line
 _ask_lock = threading.RLock()   # mark_asks runs in the notifier and in the page's request threads
+_ask_wsl_lock = threading.RLock()   # its calls that read WSL, which may not answer: they must not hold up the others
 _LOCAL_CMD = ("<command-name>", "<command-message>", "<command-args>", "<local-command-")
 
 
@@ -4555,7 +4573,7 @@ def mark_asks(entries, wsl=None, cfg=None):
     """Sets e["asks"] on live_sessions() entries: the paragraph of the reply that matches "ask_patterns" (among the
     last "ask_paragraphs") when the session is idle, else "". Bad patterns are skipped and named once in
     tracker.log."""
-    with _ask_lock:
+    with _ask_wsl_lock if wsl else _ask_lock:
         _mark_asks(entries, wsl, cfg)
 
 
@@ -4741,6 +4759,13 @@ _parsing, _awaited = {}, {}   # path -> its lock (one parse at a time), how many
 # session ID -> (transcript or "", when searched, the projects folders searched); a search looks in every one
 _found = {}
 _wsl_projects = []  # the WSL projects folder while WSL is read and that folder can be read (set by collect)
+_mine = threading.local()   # of this thread's last collect: .wsl_projects, .no_wsl (it was asked to leave WSL alone)
+
+
+def wsl_dirs():
+    """_wsl_projects as this thread's own last collect saw it: a build beside it cannot put WSL back into one that
+    leaves it alone."""
+    return getattr(_mine, "wsl_projects", _wsl_projects)
 FIND_AGAIN_SECONDS = 300
 
 
@@ -4755,7 +4780,7 @@ class TranscriptIndex:
     def _list(self, folder):
         names = {}
         try:
-            with os.scandir(folder) as projects:
+            with at_path(folder, "transcripts"), os.scandir(folder) as projects:
                 for d in projects:
                     if d.name.startswith("."):   # "*" skips hidden names
                         continue
@@ -4785,21 +4810,34 @@ def transcript_of(sid, known, dirs=None, index=None):
     """The transcript of a session: the path its start event gave, else found by ID in dirs (default: the projects
     folders the last collect saw; collect passes its own, so a concurrent collect cannot change them). A miss is
     looked up again after FIND_AGAIN_SECONDS, or at once when a projects folder is searched that was not then (WSL
-    back, RES-01)."""
-    if known and os.path.isfile(known):
-        return known
+    back, RES-01). In a thread whose last collect left WSL alone, a path in WSL is not touched and counts as not
+    found."""
+    if dirs is None:
+        dirs = [path("projects")] + _profile_projects + wsl_dirs()
+    off = getattr(_mine, "no_wsl", False) and not any(under_wsl(d) for d in dirs)
+    if known and not (off and under_wsl(known)):
+        with at_path(known, "transcripts"):
+            if os.path.isfile(known):
+                return known
     if not isinstance(sid, str) or not _SID.fullmatch(sid):
         return ""
-    if dirs is None:
-        dirs = [path("projects")] + _profile_projects + _wsl_projects
     e = _found.get(sid) or ("", None)
     f, when_found = e[0], e[1]
     searched = e[2] if len(e) > 2 else None
-    if when_found is None or (f and not os.path.isfile(f)) or \
+    if off and under_wsl(f):
+        return ""
+    with at_path(f, "transcripts"):
+        gone = bool(f) and not os.path.isfile(f)
+    if when_found is None or gone or \
             (not f and (time.monotonic() - when_found > FIND_AGAIN_SECONDS
                         or (searched is not None and any(d not in searched for d in dirs)))):
-        hits = index.hits(sid) if index else \
-            [h for p in dirs for h in glob.glob(os.path.join(glob.escape(p), "*", sid + ".jsonl"))]
+        if index:
+            hits = index.hits(sid)
+        else:
+            hits = []
+            for p in dirs:
+                with at_path(p, "transcripts"):
+                    hits += glob.glob(os.path.join(glob.escape(p), "*", sid + ".jsonl"))
         f = hits[0] if hits else ""
         _found[sid] = (f, time.monotonic(), tuple(dirs))
     return f
@@ -4832,6 +4870,11 @@ def resume_target(r, known, dirs, wsl_readable, index=None):
 
 
 def _transcript_state(file):
+    with at_path(file):
+        return _state_of(file)
+
+
+def _state_of(file):
     """The state of a transcript, read now as far as needed. Inside deferring(), with the background reader running,
     a file with much to read is queued instead and the state as it was returns (None: never read). Raises OSError."""
     st = os.stat(file)
@@ -5393,7 +5436,8 @@ def collect(show_all=False, wsl=True):
     wp = os.path.join(cfg["home"], "projects") if cfg else ""
     with timed("wsl"):
         wsl_projects = [wp] if wp and os.path.isdir(wp) else []
-    _wsl_projects = wsl_projects
+    _wsl_projects = _mine.wsl_projects = wsl_projects
+    _mine.no_wsl = not wsl
     if len(sources) == 1 and not sources[0]["label"]:   # no profiles configured: today's call
         live = live_sessions(wsl=cfg)
     else:
@@ -5460,7 +5504,7 @@ def _collect_source(folder, cfg, live, old, show_all, ignore, find=None, handoff
     read together with this folder, else None; find: (projects folders, WSL projects readable) of this collect, for
     the transcript lookups (default: the last collect's folders)."""
     if find is None:
-        find = ([path("projects")] + _profile_projects + _wsl_projects, bool(_wsl_projects))
+        find = ([path("projects")] + _profile_projects + wsl_dirs(), bool(wsl_dirs()))
     events, bad_e = read_jsonl(os.path.join(folder, "session-events.jsonl"))
     intents, bad_i = read_jsonl(os.path.join(folder, "session-intent.jsonl"))
     if cfg:
@@ -5570,7 +5614,7 @@ def legacy_resume(l):
         return cmd
     f = transcript_of(legacy_id(l), "")   # <folder>/projects/<project>/<id>.jsonl
     saved = os.path.dirname(os.path.dirname(os.path.dirname(f))) if f else default_home()
-    if norm(os.path.join(saved, "projects")) in [norm(p) for p in _wsl_projects]:
+    if norm(os.path.join(saved, "projects")) in [norm(p) for p in wsl_dirs()]:
         return cmd
     return profile_prefix(saved) + cmd
 

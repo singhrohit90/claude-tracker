@@ -98,6 +98,40 @@ class Lists(unittest.TestCase):
             self.lists.get("k", 0, broken)
         self.first()
 
+    def test_a_build_that_always_fails_late_is_logged_once_and_raised_by_the_next_request(self):
+        self.first()
+        error = [OSError("C:/a/private/folder")]
+
+        def broken():
+            self.assertTrue(self.build.go.acquire(timeout=10))
+            if error[0]:
+                raise error[0]
+            return {"generated": "9"}
+        log = []
+        with unittest.mock.patch.object(t, "log", log.append):
+            self.assertEqual(self.lists.get("k", 0, broken), {"generated": "1", "older": "1"}, "not known to fail yet")
+            self.build.go.release()
+            self.done()
+            self.assertEqual(log, ["web: the list could not be built: OSError"])
+            for _ in range(2):   # as before the list was kept: each request waits and raises
+                self.build.go.release()
+                with self.assertRaises(OSError):
+                    self.lists.get("k", 0, broken, have="1")
+            self.assertEqual(len(log), 1, "once until the error changes")
+            error[0] = ValueError("other")
+            self.build.go.release()
+            with self.assertRaises(ValueError):
+                self.lists.get("k", 0, broken)
+            self.assertEqual(log[1:], ["web: the list could not be built: ValueError"])
+            error[0] = None
+            self.build.go.release()
+            self.assertEqual(self.lists.get("k", 0, broken), {"generated": "9"})
+            self.assertEqual(self.lists.get("k", 0, broken), {"generated": "9", "older": "9"}, "all is normal again")
+            error[0] = OSError("again")
+            self.build.go.release()
+            self.done()
+            self.assertEqual(len(log), 3, "logged anew after a good build")
+
 
 class Slow(unittest.TestCase):
     def test_one_line_with_the_seconds_of_each_step_at_most_once_a_minute(self):
