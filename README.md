@@ -97,7 +97,8 @@ About 10 minutes.
    ```powershell
    python tracker.py selftest
    ```
-   No line may say `FAIL` (`INFO` lines are information). Then:
+   No line may say `FAIL`. Each line starts with `OK` (fine), `INFO` (information), `WARN` (worth a look, not a
+   failure) or `FAIL`, in green, yellow, amber and red in a terminal (set `NO_COLOR` to turn the colours off). Then:
    - In a new terminal, in an empty folder, start a test session (`-n` sets its name; accept the folder-trust
      question):
      ```powershell

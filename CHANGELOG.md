@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- New: in a terminal, `selftest` colours its status words: OK green, INFO yellow, WARN amber, FAIL red
+  (`NO_COLOR` turns this off). The last hook error is now a `WARN` line (before: `INFO`).
 - New: an aborted session (it never exited: crash, restart or closed window) has a red dot, also when it was parked or
   done, and **🔴 Aborted** under **Views** lists them from every group. Point at a dot to read what its colour means.
 - New: **Park (stale)** and **Done (stale)** say that you typed something after the last `/park` or `/close`.
