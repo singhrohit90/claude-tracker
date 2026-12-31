@@ -1571,6 +1571,9 @@ or a terminal.
 would trust with that. It is deleted when the session has arrived. A session you pinned or hid
 stays pinned or hidden; one you unhid on the other computer stays hidden here until you unhide it here too.
 
+A session keeps one name on both computers: the one you gave it (`/rename`, `--name`), else the title Claude Code made
+for it, else its folder's name.
+
 **Set up once on each computer** (PowerShell, in the clone). `--folder` must exist; `--projects` is where your clones are;
 `--personal` names a [profile](#profiles-optional) that is personal, every other one counts as work (`--personal none`: all of them).
 The same three settings can also be read and saved on the page, in **⚙ Settings** > **Session move**; there a new

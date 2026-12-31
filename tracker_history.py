@@ -208,6 +208,9 @@ def apply(snap, lines):
                                   "back": x["taken_back"] and not x["accepted_by"]} for x in found]
                 item["move_count"] = sum(bool(x["accepted_by"]) for x in found)
             if head:
+                folder = t.folder_name(item["cwd"], item["id"])
+                if item["name"] == folder:   # its conversation is not here and no name of it is known
+                    item["name"] = t.pick_name(offered=head["name"], folder=folder)
                 at = tracker_move.stamped(head["accepted_at"] or head["at"])
                 item.update(state="moved", resume="", no_conversation=False, aborted=False, stale=False,
                             moved={"to": name(head["accepted_by"] or head["to"]),

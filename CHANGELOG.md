@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Fix: a session keeps one name on its row, under **Moved out**, in the **Incoming** box, in `session-check` and on the
+  other computer: the name you gave it, else the title Claude Code made for it, else its folder's name. `/park` and
+  `/close` keep that title too.
 - New: in a terminal, `selftest` colours its status words: OK green, INFO yellow, WARN amber, FAIL red
   (`NO_COLOR` turns this off). The last hook error is now a `WARN` line (before: `INFO`).
 - New: an aborted session (it never exited: crash, restart or closed window) has a red dot, also when it was parked or

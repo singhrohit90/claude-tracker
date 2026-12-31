@@ -271,7 +271,7 @@ class Row(Cut):
         pack.move_out(SID)
         self.on("A")
         pack.pull()
-        self.assertEqual(self.row()["name"], "my fix")
+        self.assertEqual(self.row()["name"], "Done - my fix")   # what the row said on the other computer
 
     def test_a_name_that_is_not_in_the_conversation_comes_from_the_offer(self):
         for path in files(self.shared, "offer-"):

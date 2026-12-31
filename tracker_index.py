@@ -37,6 +37,7 @@ _TABLES = (
 # What each hub last accepted (tracker_push, send counts). Made when first saved, not by a higher SCHEMA: an older
 # tracker goes on using the file and never looks at this table.
 _TYPED = "CREATE TABLE IF NOT EXISTS typed (path TEXT PRIMARY KEY, at TEXT, pending TEXT)"
+_TITLED = "CREATE TABLE IF NOT EXISTS titled (path TEXT PRIMARY KEY, ai TEXT)"
 _SENT = "CREATE TABLE IF NOT EXISTS sent (hub TEXT PRIMARY KEY, at REAL, count INTEGER, sessions TEXT)"
 
 
@@ -156,6 +157,10 @@ class Index:
                 for path, at, pending in db.execute("SELECT path, at, pending FROM typed"):
                     if path in states:
                         states[path].update(typed=at or "", pending=pending or "")
+            if db.execute("SELECT 1 FROM sqlite_master WHERE name = 'titled'").fetchone():
+                for path, ai in db.execute("SELECT path, ai FROM titled"):
+                    if path in states:
+                        states[path]["ai"] = ai or ""
         finally:
             db.close()
         self.usable, self.created, self._states = True, new, states
@@ -295,6 +300,8 @@ class Index:
         db.execute(_TYPED)
         db.execute("INSERT OR REPLACE INTO typed VALUES (?,?,?)",
                    (key, _text(s.get("typed")), _text(s.get("pending"))))
+        db.execute(_TITLED)
+        db.execute("INSERT OR REPLACE INTO titled VALUES (?,?)", (key, _text(s.get("ai"))))
         db.execute("DELETE FROM artifact WHERE path = ?", (key,))
         db.executemany("INSERT INTO artifact VALUES (?,?,?,?,?,?,?,?,?)",
                        [(key, n, sid, _text(a.get("url")), _text(a.get("slug")), _text(a.get("title")),
@@ -314,16 +321,16 @@ def entries(states):
     out = {}
     for sid, got in by_sid.items():
         real = [s for copied, s in got if not copied] or [s for _, s in got]
-        title, links, seen = "", [], set()
+        title, ai, links, seen = "", "", [], set()
         for s in real:
-            title = s.get("title") or title
+            title, ai = s.get("title") or title, s.get("ai") or ai
             for a in s.get("found") or []:
                 key = json.dumps(a, sort_keys=True)
                 if key not in seen:
                     seen.add(key)
                     links.append(a)
-        if title or links:
-            out[sid] = {"title": title, "links": links}
+        if title or ai or links:
+            out[sid] = {"title": title or ai, "links": links}
     return out
 
 

@@ -808,7 +808,7 @@ def move_out(sid, folder="", to="", to_label=""):
     shared = [(f"memory/{r}", p) for r, p in _files(memory)] + [(f"repo/{r}", p) for r, p in notes]
     items += shared
     _check_names([n for n, _ in items], sid)
-    name = _clean(t.session_name(transcript)[0], 200)
+    name = _clean(t.shown_name(claude, sid, transcript, cwd), 200)
     kind = "personal" if source["label"].casefold() in s["personal"] else "work"
     manifest = {"format": FORMAT, "packed": _pack_time(), "id": sid, "name": name, "kind": kind,
                 "label": source["label"],
@@ -1095,7 +1095,10 @@ def _list_here(claude, transcript, cwd, record, since):
         return
     line = {"at": t.stamp(), "session_id": sid, "cwd": cwd, "pid": 0, "offer": record["id"]}
     start = dict(line, event="start", source="moved", entrypoint="cli", transcript=transcript)
-    title = t.strip_done(t.transcript_facts(transcript)[0] or _clean(record["name"], 200))
+    own, _, _, made = t.transcript_facts(transcript)
+    offered = t.strip_done(_clean(record["name"], 200))
+    # the offered name only when the conversation does not say it: as a start name it would outlast a later title
+    title = t.strip_done(own) or ("" if offered in (made, t.folder_name(cwd, sid)) else offered)
     if title:
         start["name"] = title
     end = dict(line, event="end", reason="moved_in")
