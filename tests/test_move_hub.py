@@ -49,7 +49,7 @@ def line(n=1, ids=(SID,), at=AT, parent=""):
 class News(unittest.TestCase):
     def test_what_is_not_a_whole_offer_to_me_is_left_out(self):
         bad = [offer(to="c" * 32), offer(offer="x"), offer(ids=()), offer(ids=("../x",)), offer(ids=(SID,) * 21),
-               offer(name=1), offer(**{"from": None}),
+               offer(name=1), offer(**{"from": "f" * 101}),
                offer(at="yesterday"), offer(at=None), "text", None]
         for v in bad:
             with self.subTest(v=v):
@@ -64,8 +64,7 @@ class News(unittest.TestCase):
         joined = "x \U0001f469\u200d\U0001f4bb"
         for name, want in (("a\nb", "a b"), ("n" * 201, "n" * 200), (joined, "x \U0001f469 \U0001f4bb")):
             with self.subTest(name=name):
-                got = news.clean([offer(name=name, **{"from": "f" * 101})], ME)
-                self.assertEqual([(o["name"], o["from"]) for o in got], [(want, "f" * 100)])
+                self.assertEqual([o["name"] for o in news.clean([offer(name=name)], ME)], [want])
 
     def test_the_sender_cleans_and_cuts_the_names(self):
         rows = {"parked": [{"id": SID, "name": "a\u200db" + "n" * 300}]}

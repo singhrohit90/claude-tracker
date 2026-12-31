@@ -144,7 +144,6 @@ class Hang(unittest.TestCase):
         self.text(os.path.join(self.root, "proc", "7", "stat"),
                   "7 (claude) " + " ".join(["S"] + ["0"] * 18 + ["99"]) + "\n")
         for p in (unittest.mock.patch.object(web, "MOVES", tracker_history.History()),
-                  unittest.mock.patch.object(web, "start_moves", lambda: True),
                   unittest.mock.patch.object(web, "diff_command", lambda: "git pushdiff")):
             p.start()
             self.addCleanup(p.stop)
@@ -216,8 +215,9 @@ class Hang(unittest.TestCase):
 
     def others(self):
         """What a send and the page's POSTs do, none of which reads WSL here."""
-        row, ids = web.Handler._move_row(None, {"id": uid(1)})   # Move out and Take back
-        refused = web.Handler._move_row(None, {"id": uid(3)})[1]   # a WSL session
+        with unittest.mock.patch.object(web, "start_moves", lambda: True):   # Move out and Take back
+            row, ids = web.Handler._move_row(None, {"id": uid(1)})
+            refused = web.Handler._move_row(None, {"id": uid(3)})[1]   # a WSL session
         self.assertEqual((row["id"], ids[0], refused[0]), (uid(1), uid(1), 400))
         self.assertIn("only a Windows session", refused[1]["message"])
         web.take_comments(wsl=False)
