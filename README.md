@@ -394,8 +394,17 @@ python tracker.py uninstall            # remove the hook and the session command
 - **Mute (🔕).** Point at a session row and click the 🔕 after its name (tooltip **No notifications for this
   session**) to stop its Windows notifications; click it again to unmute. See
   [Notifications](#notifications-and-the-taskbar-app-windows).
-- **Comments (💬).** Notes of your own on a session, for example what you were testing in it. Expand the row (click it) and
-  click **💬 Add comment** (or **💬 Comments (N)**): type in the box and press Enter (Shift+Enter for a new line) or click **Add comment**;
+- **The opened row.** Click a row to open it. The first line says what matters, with the buttons beside it (under it in
+  a narrow window): the next step, or for a session that just moved in what was known of it on the other computer
+  (**Was parked on** / **done on**), or else its state; under it when it started, ended and was parked. One button is
+  filled (**Copy resume command**, or **Copy rename to Done** for a running one); **🙈 Hide** and **Dismiss** are plain.
+  Then, where there are any: the **Move in note**, comments, artifact links, and a move that nobody has accepted yet.
+  Two folded lines hold the rest: **Moved N times, last …** (the moves, newest first, and **What happened?**) and
+  **Folder, session ID and times** (folder, HANDOFF, resume command, session ID with a small copy button, and the full
+  times). A fold you opened stays open while the page refreshes.
+- **Comments (💬).** Notes of your own on a session, for example what you were testing in it. Expand the row (click it):
+  its comments are there; on a row without any, click **💬 Add comment**. Then type in the box (one line until you use it) and press Enter (Shift+Enter for a
+  new line) or click **Add comment**;
   each comment shows when it was added, with small **edit** and **delete** links: edit changes the text in
   place (save with Enter, cancel with Esc; the comment then says "edited"), delete asks first and removes
   it for good, also in your other windows and tabs. A row with comments shows a

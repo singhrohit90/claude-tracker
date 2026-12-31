@@ -71,7 +71,7 @@ section h2 button:hover{color:var(--ink)}section h2 button:focus-visible{outline
 section h2 .caret{transform:rotate(90deg)}section.shut h2 .caret{transform:none}section.shut>:not(h2){display:none}
 .list{background:var(--card);border:1px solid var(--line);border-radius:10px;overflow:hidden}
 .row{border-top:1px solid var(--line)}.row:first-child{border-top:0}
-.line{display:grid;grid-template-columns:16px 14px minmax(160px,1.2fr) 112px 130px minmax(160px,2fr) 170px 44px 80px 64px 80px;
+.line{display:grid;grid-template-columns:16px 14px minmax(204px,2fr) 112px 130px minmax(150px,1.4fr) 160px 44px 64px 60px 76px;
 gap:10px;align-items:center;padding:8px 12px;cursor:pointer}.line .name,.line .dir{cursor:text}.caret,.dot{user-select:none}
 .sig{font-size:12px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .sig.waiting{color:var(--park);font-weight:600}.sig.fresh{color:var(--accent);font-weight:600}
@@ -103,6 +103,8 @@ button.lnk:hover{text-decoration:underline}button.lnk:focus-visible{outline:2px 
 .cwrap{display:grid;grid-template-rows:0fr;opacity:0;visibility:hidden;transition:grid-template-rows .22s var(--ease),opacity .18s,visibility 0s .22s}
 .cwrap.on{grid-template-rows:1fr;opacity:1;visibility:visible;transition-delay:0s}.cwrap>.cmts{min-height:0;overflow:hidden;padding:2px}textarea.cmtin{display:block;width:100%;box-sizing:border-box;font:inherit;font-size:13px;line-height:1.4;
 background:var(--bg);color:var(--ink);border:1px solid var(--line);border-radius:6px;padding:6px;resize:vertical}
+.cmts>textarea.cmtin{height:32px}.cmts>textarea.cmtin:focus,.cmts>textarea.cmtin:not(:placeholder-shown){height:52px}
+.cmts>.cadd{display:none}.cmts>textarea.cmtin:focus+.cadd,.cmts>textarea.cmtin:not(:placeholder-shown)+.cadd,.cmts>.cadd:focus-within{display:flex}
 .dir{font-family:var(--mono);font-size:12px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .dirc{display:flex;align-items:center;gap:6px;min-width:0}.dirc .dir{flex:1;min-width:0}
 button.diff,button.stopdiff{padding:1px 7px;font-size:11px;flex:none}button.diff.warn,button.btn.warn{border-color:var(--warn);color:var(--warn);font-weight:600}
@@ -134,6 +136,22 @@ button.mutebtn{all:unset;cursor:pointer;flex:none;width:18px;text-align:center;f
 .kv{display:grid;grid-template-columns:110px 1fr;gap:4px 12px;font-size:13px}
 .kv .k{color:var(--muted)}.kv .v{overflow-wrap:anywhere}.mono{font-family:var(--mono);font-size:12px}
 .actions{display:flex;gap:8px;flex-wrap:wrap;margin-top:4px}
+/* The details: the headline and the buttons on one line (the buttons wrap under the text when there is no room),
+   then the move note, comments, artifacts and two folds. */
+.dhead{display:flex;flex-wrap:wrap;align-items:center;gap:8px 16px;min-width:0}.dht{flex:1 1 280px;min-width:0;overflow-wrap:anywhere}
+.dh1{font-size:14px;font-weight:600}.dh2{font-size:13px}.dwhen{font-size:12px;color:var(--muted)}
+.dhead>.actions{margin:0 0 0 auto;max-width:100%;justify-content:flex-end;align-items:center}
+button.btn.quiet{border-color:transparent;background:none;color:var(--muted)}button.btn.quiet:hover{border-color:var(--accent)}
+.dnote{display:flex;flex-wrap:wrap;align-items:flex-start;gap:6px 12px;background:var(--hover);border-radius:8px;padding:8px 12px;font-size:13px}
+.dnote>div{flex:1 1 260px;min-width:0;overflow-wrap:anywhere}.dnote .dnh{font-size:12px;color:var(--muted)}
+.dwait{display:flex;flex-direction:column;gap:6px;min-width:0;font-size:13px;overflow-wrap:anywhere}
+.tfold{min-width:0;font-size:13px}button.tfb{all:unset;cursor:pointer;display:inline-flex;gap:6px;align-items:center;max-width:100%;color:var(--muted);border-radius:4px}
+button.tfb:hover{color:var(--ink)}button.tfb:focus-visible{outline:2px solid var(--accent)}
+.row.open button.tfb .caret{transform:none;color:inherit}.row.open button.tfb[aria-expanded=true] .caret{transform:rotate(90deg)}
+.mv .paused:empty{display:none}
+.tfbody{display:flex;flex-direction:column;gap:6px;padding:6px 0 2px 18px;min-width:0;overflow-wrap:anywhere}.tfbody[hidden]{display:none}
+.tfbody .kv{grid-template-columns:96px minmax(0,1fr)}
+@media (max-width:600px){.tfbody .kv,.detin>.kv{grid-template-columns:minmax(0,1fr);gap:0}.tfbody .v,.detin>.kv .v{margin-bottom:6px}}
 /* Move out: what a row's job says (always shown), and the choice of computers (in the details) */
 .mv,.mvpick{display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px;min-width:0;font-size:13px;overflow-wrap:anywhere}
 .mv{padding:0 16px 8px 62px}.mvdo{display:inline-block;font-weight:700;color:var(--doink);background:var(--dobg);border-radius:4px;padding:1px 7px}
@@ -190,7 +208,7 @@ padding:8px 14px;border-radius:8px;opacity:0;transition:opacity .2s;pointer-even
 /* With the 244px sidebar beside the list the full grid needs a window of about 1465px (measured in Chrome).
    1253-1464px (most laptops): Where and Tasks drop out so Project, Cost and Artifacts still fit; below that the
    narrow grid (no Project), and below 1236px the sidebar goes above the list, giving the grid the full width. */
-@media (min-width:1253px) and (max-width:1464px){.line{grid-template-columns:16px 14px minmax(160px,1.2fr) 130px minmax(160px,2fr) 170px 44px 64px 80px}.line>.env,.line>.pend{display:none}}
+@media (min-width:1253px) and (max-width:1464px){.line{grid-template-columns:16px 14px minmax(214px,2fr) 130px minmax(150px,1.4fr) 160px 40px 52px 62px}.line>.env,.line>.pend{display:none}}
 /* A-03: at these widths the Machine · profile cell is hidden, so the profile shows as a tag under the session name */@media (min-width:1253px) and (max-width:1464px){.ptag{display:block}}
 @media (max-width:1252px){.line{grid-template-columns:16px 14px minmax(140px,1fr) 118px 120px 150px 40px 75px 60px 75px}.dirc{display:none}}
 @media (max-width:1235px){#shell{display:block}#side{position:static;width:auto;height:auto;overflow:visible;
@@ -319,11 +337,11 @@ function reloadFor(run){if(!run||run===RUN)return false;const b=$("#banner");sta
  location.reload();return true}
 function savePageState(){try{sessionStorage.setItem("pageState",JSON.stringify({q:$("#q").value,
   done:$("#done").checked,moved:$("#moved").checked,headless:$("#headless").checked,only:[...only],onlyArea:[...onlyArea],onlyEnv:[...onlyEnv],
-  onlyMachine:[...onlyMachine],onlyProfile:[...onlyProfile],open:[...open],waiting:onlyWaiting,aborted:onlyAborted,pinned:onlyPinned,openCmt:[...openCmt],drafts,edits,y:scrollY,ask:$("#askpanel").hidden?null:$("#asktext").value,setup:setupOpen&&setSec==="hubs"}))}catch(e){}}
+  onlyMachine:[...onlyMachine],onlyProfile:[...onlyProfile],open:[...open],waiting:onlyWaiting,aborted:onlyAborted,pinned:onlyPinned,openCmt:[...openCmt],drafts,edits,openFold:[...openFold],y:scrollY,ask:$("#askpanel").hidden?null:$("#asktext").value,setup:setupOpen&&setSec==="hubs"}))}catch(e){}}
 function restoreState(){let s=null;try{s=JSON.parse(sessionStorage.getItem("pageState")||"null");
  sessionStorage.removeItem("pageState")}catch(e){}if(!s)return;$("#q").value=s.q||"";$("#done").checked=!!s.done;$("#moved").checked=!!s.moved;
  $("#headless").checked=!!s.headless;for(const[set,v]of[[only,s.only],[onlyArea,s.onlyArea],[onlyEnv,s.onlyEnv],[onlyMachine,s.onlyMachine],[onlyProfile,s.onlyProfile],[open,s.open]])
-  for(const k of v||[])set.add(k);onlyWaiting=!!s.waiting;onlyAborted=!!s.aborted;onlyPinned=!!s.pinned;for(const k of s.openCmt||[])openCmt.add(k);Object.assign(drafts,s.drafts||{});Object.assign(edits,s.edits||{});
+  for(const k of v||[])set.add(k);onlyWaiting=!!s.waiting;onlyAborted=!!s.aborted;onlyPinned=!!s.pinned;for(const k of s.openCmt||[])openCmt.add(k);for(const k of s.openFold||[])openFold.add(k);Object.assign(drafts,s.drafts||{});Object.assign(edits,s.edits||{});
  if(typeof s.ask==="string"){$("#askpanel").hidden=false;$("#asktext").value=s.ask;askTest(false)}   // the ❓ patterns panel was open
  if(s.setup===true)openSetup()   // Hub setup was open (also after Create hub / Stop being a hub restarted the server)
  restoredY=s.y||0}
@@ -352,6 +370,7 @@ function area(i){const p=(i.cwd||"").replace(/\\/g,"/").toLowerCase(),e=env(i);
  const a=AREAS.find(a=>a[3]===e&&a[2]&&a[2].test(p));return a?a[0]:e==="wsl"?"wother":"other"}
 let data=null, stopped=false; let retry=0;const only=new Set(), onlyArea=new Set(), onlyEnv=new Set();  // empty = All
  const open=new Set();
+const openFold=new Set();   // folds of the details the person opened: rowKey + "|" + the fold's name
 // Profiles (v2, D-12/D-13): the snapshot's "profiles" (config order, shown with two or more) and each item's
 // "profile"; chip keys are "p:" + label ("w:" and "p:" for rows without one), so none is All's "". Labels go in as text only.
 const onlyProfile=new Set(), onlyMachine=new Set();   // empty = All
@@ -478,7 +497,7 @@ function lnk(text,title,fn){const b=el("button","lnk",text);b.type="button";b.ti
 async function delComment(i,x){if(!sure("Delete this comment?\n\n"+(x.text.length>200?x.text.slice(0,200)+"…":x.text)))return;
  const j=await sendComment(i,{delete:x.id});if(j)setComments(i,j.comments)}
 // The comments panel, in a wrapper that slides open and shut (class "on") like a row's details.
-function cmtPanel(i){const k=key(i),w=el("div","cwrap"+(openCmt.has(rowKey(i))?" on":"")),p=el("div","cmts");w.append(p);
+function cmtPanel(i){const k=key(i),w=el("div","cwrap"+(openCmt.has(rowKey(i))||cmtCount(i)?" on":"")),p=el("div","cmts");w.append(p);
  for(const x of i.comments||[]){const c=el("div","c"),at=el("span","at",ago(x.at));
   at.title=full(x.at)+(x.edited?"\nedited "+full(x.edited):"");if(x.edited)at.append(el("div","ed","edited"));const ln=el("span","ln");
   if(edits[x.id]!=null){const ta=el("textarea","cmtin");ta.rows=2;ta.maxLength=MAX_COMMENT;ta.value=edits[x.id];ta.dataset.cid=x.id;
@@ -489,10 +508,10 @@ function cmtPanel(i){const k=key(i),w=el("div","cwrap"+(openCmt.has(rowKey(i))?"
   else{ln.append(lnk("edit","Change this comment",()=>{edits[x.id]=x.text;editFocus=x.id;redrawRow(i)})," · ",lnk("delete","Delete this comment (asks first)",()=>delComment(i,x)));
    c.append(at,el("div","tx",x.text),ln)}
   p.append(c)}
- const ta=el("textarea","cmtin");ta.rows=2;ta.maxLength=MAX_COMMENT;ta.placeholder="Add a comment (Enter to add, Shift+Enter for a new line)";ta.value=drafts[k]||"";
+ const ta=el("textarea","cmtin");ta.rows=1;ta.maxLength=MAX_COMMENT;ta.placeholder="Add a comment (Enter to add, Shift+Enter for a new line)";ta.value=drafts[k]||"";
  ta.oninput=()=>{if(ta.value)drafts[k]=ta.value;else delete drafts[k]};
  ta.onkeydown=e=>{if(sendKey(e)){e.preventDefault();addComment(i,ta)}};
- const add=el("button","btn primary","Add comment");add.onclick=()=>addComment(i,ta);const line=el("div","actions");line.append(add);p.append(ta,line);return w}
+ const add=el("button","btn primary","Add comment");add.onclick=()=>addComment(i,ta);const line=el("div","actions cadd");line.append(add);p.append(ta,line);return w}
 function abortChip(n){const box=$("#aborts");if(!box.firstChild){const ch=el("label","chip"),c=el("input");c.type="checkbox";
   ch.title="Show only aborted sessions (never exited: crash, restart or closed window) of every group, Done too";
   c.onchange=()=>{onlyAborted=c.checked;redraw()};ch.append(c,"🔴 Aborted",el("b",null,0));box.append(ch)}
@@ -534,11 +553,12 @@ function setTimeFmt(f){timeFmt=f;try{f==="ago"?localStorage.removeItem("timefmt"
 let toastT;function toast(m){const t=$("#toast");t.textContent=m;t.classList.add("show");clearTimeout(toastT);toastT=setTimeout(()=>t.classList.remove("show"),Math.max(1800,Math.min(12000,m.length*70)))}
 async function copy(text,where){try{await navigator.clipboard.writeText(text)}catch(e){const a=el("textarea");a.value=text;
  document.body.append(a);a.select();document.execCommand("copy");a.remove()}toast("Copied - paste it in "+(where||"PowerShell"))}
-function copyLink(url){  // a small copy button beside an artifact link (two overlapping squares)
- const b=el("button","cp");b.type="button";b.title="Copy link";b.setAttribute("aria-label","Copy link");
+function copyIcon(label){  // a small copy button (two overlapping squares)
+ const b=el("button","cp");b.type="button";b.title=label;b.setAttribute("aria-label",label);
  b.innerHTML='<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true">'
   +'<rect x="5.5" y="5.5" width="8" height="8" rx="1.5"/><path d="M10.5 3.5v-.5A1.5 1.5 0 0 0 9 1.5H4A1.5 1.5 0 0 0 2.5 3v5A1.5 1.5 0 0 0 4 9.5h.5"/></svg>';
- b.onclick=()=>copy(url,"a browser or a chat");return b}
+ return b}
+function copyLink(url){const b=copyIcon("Copy link");b.onclick=()=>copy(url,"a browser or a chat");return b}
 // Dismiss is not Hide: a session is marked done (listed again under "done"); an old Notion row or a batch row is
 // marked dismissed in tracker-legacy.json, and no tick shows it again.
 function dismissAsk(body,label){
@@ -921,9 +941,9 @@ function moveLine(i){const x=entryFor(i);if(x&&(i.state==="incoming"||!x.job||x.
  if(waits)lookParts(i.id,box);
  return box}
 // In the details of a session that moved in and was not started here yet: what the move in had to say, until Close.
-function movedInNote(i,box){const x=i.arrived&&entryFor(i);if(!x||!x.job||x.job.state!=="note"||!x.job.problems.length)return;
- const v=el("div","v");for(const p of x.job.problems)v.append(el("div",null,p));
- v.append(moveBtn("Close",()=>postMove("/api/session-move-stop",{id:x.id})));box.append(el("div","k","Move in note"),v)}
+function movedInNote(i,det){const x=i.arrived&&entryFor(i);if(!x||!x.job||x.job.state!=="note"||!x.job.problems.length)return;
+ const box=el("div","dnote"),v=el("div");v.append(el("div","dnh","Move in note"));for(const p of x.job.problems)v.append(el("div",null,p));
+ box.append(v,moveBtn("Close",()=>postMove("/api/session-move-stop",{id:x.id})));det.append(box)}
 // In the details: Move out with the computers to choose from, or Take back.
 function moveActions(i,a,det){if(canMove(i)){const k=rowKey(i),on=moveOpen.has(k);
   const b=moveBtn("Move out",()=>{moveOpen.has(k)?moveOpen.delete(k):moveOpen.add(k);redrawMoves()},"Move this session to another computer");
@@ -938,9 +958,9 @@ function moveSig(i){const j=jobFor(i),x=entryFor(i),ids=[i.id,j&&j.id,x&&x.id];
 function redrawMoves(){inStep("moves",drawMoves)}
 function drawMoves(){const newest=new Map(data?rowsOf(pending||data).map(i=>[rowKey(i),i]):[]);
  for(const old of document.querySelectorAll("#main .row[data-k]")){if(!old.item||old.mvSig===moveSig(old.item))continue;
-  const a=document.activeElement,had=old.contains(a),text=had&&a.tagName==="BUTTON"?a.textContent:null,cid=had&&a.tagName==="TEXTAREA"?a.dataset.cid||"":null;
+  const a=document.activeElement,had=old.contains(a),text=had&&a.tagName==="BUTTON"?a.textContent:null,f=had&&a.dataset.f,cid=had&&a.tagName==="TEXTAREA"?a.dataset.cid||"":null;
   const x=old.item.incoming&&entryFor(old.item),n=row(x?offerRow(x,old.item):old.item.incoming?old.item:newest.get(old.rk)||old.item);old.replaceWith(n);
-  if(text!=null){const b=[...n.querySelectorAll("button")].find(x=>x.textContent===text);if(b)b.focus({preventScroll:true})}
+  if(text!=null){const all=[...n.querySelectorAll("button")],b=f&&all.find(x=>x.dataset.f===f)||all.find(x=>x.textContent===text);if(b)b.focus({preventScroll:true})}
   if(cid!=null){const t=n.querySelector(cid?`textarea.cmtin[data-cid="${CSS.escape(cid)}"]`:".cmts>textarea");if(t)t.focus({preventScroll:true})}}}
 // "Moved in", the first section: what another computer moved out to this one (mv.incoming), with Move in and its jobs
 // (kind "in"), and the rows that arrived and were never started here ("arrived").
@@ -1022,43 +1042,75 @@ function row(i){const r=el("div","row "+(i.state||"legacy")+(i.aborted?" aborted
  l.onclick=e=>{if(!selecting()&&i.id)look(i.id);if(e.detail===2){if(l.flipped)flip();l.flipped=false}
   else if(e.detail<2){l.flipped=!selecting();if(l.flipped)flip()}};r.append(l);
  {const m=moveLine(i);if(m)r.append(m)}
- const det=el("div","detin");const box=el("div","kv");
- kv(box,"Next step",i.next);kv(box,"Folder",i.cwd,true);if(i.cwd){const v=box.lastChild;v.prepend(folderIcon(i,true))}kv(box,"Resume",i.no_conversation&&!i.resume?NO_CONVO:i.nothing_yet?NOTHING_YET:i.resume,!!i.resume);kv(box,"Session id",i.id,true);
- kv(box,"HANDOFF",i.handoff,true);kv(box,"Started",i.arrived?"":full(i.start));
- // the arrival of a moved session is not an end: nothing ended here
- if(i.end_reason==="moved_in")kv(box,"Moved in",full(i.end));else kv(box,"Ended",i.end?full(i.end)+(i.end_reason?" ("+i.end_reason+")":""):"");
- movedInNote(i,box);
- kv(box,"Marked",i.marked?(i.state==="done"?"done ":"parked ")+full(i.marked):"");
- if(i.arrived&&(i.mark==="park"||i.mark==="done")){const c=(i.comments||[]).filter(x=>Date.parse(x.at)>=Date.parse(i.marked)-60000).pop();
-  kv(box,"Before the move","Was "+(i.mark==="park"?"parked":"done")+" on "+(i.arrived.from||"another computer")+(c?": "+c.text:""))}
- if(arts.length){box.append(el("div","k",arts.length>1?"Artifacts":"Artifact"));const v=el("div","v links");
-  for(const x of arts){const d=el("div"),n=el("a",null,x.title);n.href=x.url;n.target="_blank";n.rel="noopener noreferrer";
-   d.append(n,copyLink(x.url),el("span",null," "+ago(x.at)));v.append(d)}box.append(v)}
- if(i.moves&&i.moves.length){const v=el("div","v"),n=i.move_count;box.append(el("div","k","Moved"));
-  if(n)v.append(el("div",null,n===1?"once":n+" times"));
-  for(const m of i.moves)v.append(el("div",null,m.from+" → "+(m.to||"another computer")+(m.at?", "+full(m.at):"")+(m.back?" (taken back)":m.accepted?"":" (waiting)")));
-  const j=jobFor(i);if(!(j&&j.state==="refused"))v.append(whatBox(i.id,i.profile));box.append(v)}
- det.append(box);
- const a=el("div","actions");
+ const det=el("div","detin");
+ const a=el("div","actions");detailHead(i,det,a);
  if(i.state!=="running"&&i.state!=="moved"&&i.state!=="incoming"&&!(i.no_conversation&&!i.resume)){const b=el("button","btn primary","Copy resume command");b.onclick=()=>copy(i.resume);a.append(b)}
  if(i.state==="running"&&i.name&&!/^done - /i.test(i.name)){const b=el("button","btn primary","Copy rename to Done");
   b.title="Paste in the session's window, then /close and /exit";b.onclick=()=>copy("/rename Done - "+i.name,"the session's window");a.append(b)}
- if(i.id){const b=el("button","btn","Copy session id");b.onclick=()=>copy(i.id);a.append(b)}
+ moveActions(i,a,det);
  {const rs=i.repos||[];if(rs.length>1){const b=el("button","btn");b.dataset.diff="";
   b.upd=()=>{const busy=rs.some(r=>diffing.has(key(i)+"|"+r)),warn=rs.some(r=>diffState(i,r)==="warn");
    b.classList.toggle("warn",warn);b.textContent=(warn?"⚠ ":"")+"Show diff ▾ "+rs.length+(busy?"…":"")};b.upd();
   b.title="Show diff: "+rs.length+" repos in this folder ("+rs.join(", ")+")";b.onclick=e=>{e.stopPropagation();repoMenu(i,b)};a.append(b)}
   else for(const repo of rs){const b=diffBtn(i,repo,"Show diff");b.classList.remove("diff");a.append(b)}}
- {const b=el("button","btn",isHidden(i)?"👁 Unhide":"🙈 Hide");b.title=isHidden(i)?"Show this row again":"Hide this row from the list on this screen (🙈 Hidden shows it)";
-  b.onclick=()=>setHidden(i,!isHidden(i));a.append(b)}
- if(i.state!=="running"&&i.state!=="done"&&i.state!=="moved"&&i.state!=="incoming"){const b=el("button","btn","Dismiss");
-  b.onclick=()=>dismiss(i.kind==="legacy"?{kind:"legacy",name:i.name,id:i.id}:{kind:"session",id:i.id,profile:i.profile},i.name);a.append(b)}
- let cp=null;if(i.kind==="session"&&i.id){const n=cmtCount(i),k=rowKey(i);cp=cmtPanel(i);
-  const b=el("button","btn",(openCmt.has(k)?"Hide comments":"💬 "+(n?"Comments ("+n+")":"Add comment")));
+ // comments are in sight where there are some; a row without any has the button that opens the box
+ let cp=null;if(i.kind==="session"&&i.id){const k=rowKey(i);cp=cmtPanel(i);if(!cmtCount(i)){
+  const b=el("button","btn",openCmt.has(k)?"Hide comments":"💬 Add comment");
   b.title="Notes on this session, kept in ~/.claude/tracker-comments.json; the backup (if set up) also copies them to your private backup repo";
   b.onclick=()=>{openCmt.has(k)?openCmt.delete(k):openCmt.add(k);const on=openCmt.has(k);cp.classList.toggle("on",on);
-   b.textContent=on?"Hide comments":"💬 "+(n?"Comments ("+n+")":"Add comment");if(on)cp.querySelector(".cmts>textarea").focus({preventScroll:true})};a.append(b)}
- det.append(a);moveActions(i,a,det);if(cp)det.append(cp);{const w=el("div","detail");w.append(det);r.append(w)}if(i.kind==="session"){r.dataset.sid=i.id;paint(r)}return r}
+   b.textContent=on?"Hide comments":"💬 Add comment";if(on)cp.querySelector(".cmts>textarea").focus({preventScroll:true})};a.append(b)}}
+ {const b=el("button","btn quiet",isHidden(i)?"👁 Unhide":"🙈 Hide");b.title=isHidden(i)?"Show this row again":"Hide this row from the list on this screen (🙈 Hidden shows it)";
+  b.onclick=()=>setHidden(i,!isHidden(i));a.append(b)}
+ if(i.state!=="running"&&i.state!=="done"&&i.state!=="moved"&&i.state!=="incoming"){const b=el("button","btn quiet","Dismiss");
+  b.onclick=()=>dismiss(i.kind==="legacy"?{kind:"legacy",name:i.name,id:i.id}:{kind:"session",id:i.id,profile:i.profile},i.name);a.append(b)}
+ movedInNote(i,det);if(cp)det.append(cp);
+ if(arts.length){const box=el("div","kv"),v=el("div","v links");box.append(el("div","k",arts.length>1?"Artifacts":"Artifact"));
+  for(const x of arts){const d=el("div"),n=el("a",null,x.title);n.href=x.url;n.target="_blank";n.rel="noopener noreferrer";
+   d.append(n,copyLink(x.url),el("span",null," "+ago(x.at)));v.append(d)}box.append(v);det.append(box)}
+ detailMoves(i,det);detailFacts(i,det);
+ {const w=el("div","detail");w.append(det);r.append(w)}if(i.kind==="session"){r.dataset.sid=i.id;paint(r)}return r}
+// A fold of the details. It stays as the person left it: openFold is read on every build of the row.
+function fold(i,name,label,det){const k=rowKey(i)+"|"+name,box=el("div","tfold"),b=el("button","tfb"),body=el("div","tfbody");
+ b.type="button";b.dataset.f=k;b.append(caret(),el("span",null,label));
+ const put=()=>{const on=openFold.has(k);b.setAttribute("aria-expanded",String(on));body.hidden=!on};put();
+ b.onclick=e=>{e.stopPropagation();openFold.has(k)?openFold.delete(k):openFold.add(k);put()};
+ box.append(b,body);det.append(box);return body}
+// A time in the page's own format, on one line; "" for none or one that cannot be read.
+function atTime(iso){return typeof iso==="string"&&!isNaN(Date.parse(iso))?when(iso).replace("\n",", "):""}
+// The headline: what is known of the move for a session that just arrived, else the next step, else a plain state
+// the row already has; under it when it started, ended and was parked. The buttons (a) share its line.
+function detailHead(i,det,a){const h=el("div","dhead"),t=el("div","dht"),lines=[];
+ if(i.arrived&&(i.mark==="park"||i.mark==="done")){const c=(i.comments||[]).filter(x=>Date.parse(x.at)>=Date.parse(i.marked)-60000).pop();
+  lines.push("Was "+(i.mark==="park"?"parked":"done")+" on "+(i.arrived.from||"another computer")+(c?": "+c.text:""))}
+ if(i.next)lines.push("Next: "+i.next);
+ if(!lines.length){const s=i.no_conversation&&!i.resume?NO_CONVO:i.nothing_yet?NOTHING_YET:stateText(i)||dotTitle(i);if(s)lines.push(s)}
+ lines.forEach((x,n)=>t.append(el("div",n?"dh2":"dh1",x)));
+ const times=[],add=(word,iso)=>{const v=atTime(iso);if(v)times.push(word+" "+v)};
+ if(!i.arrived)add("Started",i.start);
+ // the arrival of a moved session is not an end: nothing ended here
+ add(i.end_reason==="moved_in"?"Moved in":"Ended",i.end);add(i.state==="done"?"Done":"Parked",i.marked);
+ if(times.length)t.append(el("div","dwhen",times.join(" · ")));
+ if(t.firstChild)h.append(t);h.append(a);det.append(h)}
+// Where the session has been. A move nobody has accepted stays in sight; the others are in a fold, newest first.
+function detailMoves(i,det){if(!(i.moves&&i.moves.length))return;
+ const line=m=>el("div",null,m.from+" → "+(m.to||"another computer")+(m.at?", "+full(m.at):"")+(m.back?" (taken back)":m.accepted?"":" (waiting)"));
+ const waiting=i.moves.filter(m=>!m.accepted&&!m.back),past=i.moves.filter(m=>m.accepted||m.back).reverse(),n=i.move_count,j=jobFor(i);
+ const what=j&&j.state==="refused"?null:whatBox(i.id,i.profile);   // a refused job has its own, under the row line
+ if(waiting.length){const w=el("div","dwait");for(const m of waiting)w.append(line(m));if(what)w.append(what);det.append(w)}
+ if(waiting.length&&!past.length&&!n)return;
+ const last=atTime((past.find(m=>m.accepted&&m.at)||{}).at);
+ const body=fold(i,"moves",n?"Moved "+(n===1?"once":n+" times")+(last?", last "+last:""):"Move history",det);
+ for(const m of past)body.append(line(m));if(what&&!waiting.length)body.append(what)}
+// The technical facts, folded away.
+function detailFacts(i,det){const box=el("div","kv");
+ kv(box,"Folder",i.cwd,true);if(i.cwd){const v=box.lastChild;v.prepend(folderIcon(i,true))}
+ kv(box,"HANDOFF",i.handoff,true);
+ kv(box,"Resume",i.no_conversation&&!i.resume?NO_CONVO:i.nothing_yet?NOTHING_YET:i.resume,!!i.resume);
+ kv(box,"Session id",i.id,true);if(i.id){const b=copyIcon("Copy session id");b.dataset.f=rowKey(i)+"|copyid";b.onclick=()=>copy(i.id);box.lastChild.append(b)}
+ kv(box,"Started",i.arrived?"":full(i.start));
+ if(i.end_reason==="moved_in")kv(box,"Moved in",full(i.end));else kv(box,"Ended",i.end?full(i.end)+(i.end_reason?" ("+i.end_reason+")":""):"");
+ kv(box,"Marked",i.marked?(i.state==="done"?"done ":"parked ")+full(i.marked):"");
+ if(box.firstChild)fold(i,"facts","Folder, session ID and times",det).append(box)}
 // The sidebar's groups. skip names one that is left out, for that group's own counts: every count is of the rows that
 // pass all the OTHER groups' ticks ("state", "view", "env", "area", "prof", "mach"). The search text counts for none.
 function inArea(i,skip){return(skip==="env"||!onlyEnv.size||onlyEnv.has(env(i)))&&(skip==="area"||!onlyArea.size||onlyArea.has(area(i)))&&(skip==="prof"||!onlyProfile.size||onlyProfile.has(prof(i)))&&(skip==="mach"||!onlyMachine.size||onlyMachine.has(mach(i)))}

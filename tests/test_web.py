@@ -484,7 +484,7 @@ class Web(unittest.TestCase):
         page = self.get("/")
         self.assertIn("d.append(n,copyLink(x.url),", page)                # beside each artifact link
         self.assertIn('b.onclick=()=>copy(url,"a browser or a chat")', page)
-        self.assertIn('b.title="Copy link"', page)
+        self.assertIn('copyIcon("Copy link")', page)
 
     def test_page_theme_switch(self):
         page = self.get("/")
