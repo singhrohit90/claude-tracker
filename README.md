@@ -2170,6 +2170,20 @@ opening a browser.
   tabs in VS Code or IntelliJ, or press **■ stop** next to it (Windows) to open no more files.
 - **diff says "nothing opened" or "diff failed":** read the message; details are in `tracker.log` (`web diff:`
   lines). Check `git pushdiff --plan` works in that folder.
+- **The page is blank or stuck:** read `~/.claude/tracker.log` (`python tracker.py selftest` shows the newest of
+  these lines from the last 7 days). The page writes them itself, so look there before reloading again.
+
+| The log says | What it was | What to do |
+|---|---|---|
+| `page: froze for 14 s so far while drawing the list (the server is fine: this was the page)` | The page's own code held the browser up | Note the step named; if it comes back, report it with this line |
+| `page: answers again after 23 s` | The freeze above ended by itself | Nothing |
+| `page: error TypeError at 1204:17` | The page's script failed at that line and column of the page | Press F5; report it with this line and the tracker version |
+| `page: an open page stopped asking 3 minutes ago without being closed: ...` | The browser froze, crashed or was ended, or the computer slept | Close the tab or the browser and open the page again |
+| `web: the list took 9 s: ...` | The server was slow to build the list (not the page) | See which part took long in that line |
+| `Page server not reachable` on the page, none of the above in the log | The server is not running or not answering | See "Page not reachable, or `sessions.cmd` opens nothing" above |
+
+  The log holds no session names, folders or addresses in these lines. A page paused at a breakpoint in the browser's
+  developer tools for over 10 seconds may be noted as a freeze.
 
 ## Develop
 

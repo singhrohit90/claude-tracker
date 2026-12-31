@@ -255,6 +255,51 @@ border-right:0;border-bottom:1px solid var(--line);flex-flow:row wrap;gap:8px 24
 <div id="toast"></div><button id="pill" class="btn" hidden title="Rows are kept in place while you point at the list; click to show the newer list now"></button>
 <script>
 const TOKEN="__TOKEN__", RUN="__RUN__";
+// ---- The page's own trouble goes to tracker.log (POST /api/page-trouble): a freeze, an error of this script, or, seen
+// by the server, a visible page that stopped asking. PAGEID tells open pages apart.
+const newId=()=>Math.random().toString(36).slice(2,10)||"0";let PAGEID=newId(),watch=null,stepNow="start";
+function trouble(body){try{fetch("/api/page-trouble",{method:"POST",keepalive:true,
+ headers:{"Content-Type":"application/json","X-Tracker-Token":TOKEN},body:JSON.stringify(Object.assign({page:PAGEID},body))}).catch(()=>{})}catch(e){}}
+function tell(m){if(watch)try{watch.postMessage(m)}catch(e){}}
+// The watcher. It runs in a worker made from this function's own text, so it uses nothing from outside it. It pings
+// every 2 s; no answer for 10 s is a freeze, reported by the worker itself, and once more when the page answers.
+// hold: a box is open, or the page is put away or frozen by the browser. leave: the "leave this page?" box, which has
+// no "after", so the answer to a later ping ends it. A late tick of its own (this worker was held up, or the computer
+// slept) starts again.
+function pageWatch(io){let at="",token="",page="",step="start",last=Date.now(),n=0,sent=0,told=false,held=false,leaving=0;
+ const report=b=>{try{io.fetch(at,{method:"POST",headers:{"Content-Type":"application/json","X-Tracker-Token":token},
+   body:JSON.stringify(Object.assign({page},b))}).catch(()=>{})}catch(e){}};
+ const again=()=>{sent=0;told=false},late=()=>Date.now()-last>5000,secs=()=>Math.round((Date.now()-sent)/1000);
+ io.onmessage=e=>{const m=e.data||{};if(m.url){at=m.url;token=m.token}if(m.page)page=m.page;if(m.step)step=m.step;
+  if("hold"in m){held=m.hold;leaving=0;again()}if(m.leave){leaving=n+1;again()}
+  if(m.pong&&m.pong===n&&sent){if(told&&!late())report({kind:"again",seconds:secs()});if(n>=leaving)leaving=0;again()}};
+ io.setInterval(()=>{const was=late();last=Date.now();if(was){again();return}if(held)return;
+  if(!sent){sent=last;io.postMessage({ping:++n})}
+  else if(!told&&!leaving&&secs()>=10){told=true;report({kind:"froze",seconds:secs(),step})}},2000)}
+// No worker possible: the page works as before.
+try{const w=new Worker(URL.createObjectURL(new Blob(["("+pageWatch+")(self)"],{type:"text/javascript"})));
+ w.onmessage=e=>{if(e.data&&e.data.ping)w.postMessage({pong:e.data.ping})};watch=w;
+ tell({url:location.origin+"/api/page-trouble",token:TOKEN,page:PAGEID})}catch(e){watch=null}
+// The word for what the page is doing, told before a heavy part (the message leaves even if the page then blocks).
+// Only around code without an await. A search stays a search while it draws.
+function inStep(name,fn){if(stepNow==="search")return fn();const was=stepNow;stepNow=name;tell({step:name});
+ try{return fn()}finally{stepNow=was;tell({step:was})}}
+// Every yes/no box goes through here: an open box blocks the page for as long as the person thinks, which is no freeze.
+function sure(text){tell({hold:true});trouble({kind:"hidden"});try{return confirm(text)}finally{tell({hold:false})}}
+// Errors of this page's own script only (not a browser extension's): the type and line:column, never the message.
+const ERRS=["Error","TypeError","RangeError","ReferenceError","SyntaxError","URIError","AbortError","SecurityError",
+ "QuotaExceededError","InvalidStateError","NotFoundError","NotAllowedError","DataCloneError"],errSaid=new Set();
+const ownFile=u=>!!u&&!!location.href&&u.split(/[?#]/)[0]===location.href.split(/[?#]/)[0];
+function sayError(name,line,col){const type=ERRS.includes(name)?name:"Error",k=type+" "+line+":"+col;
+ if(errSaid.has(k)||errSaid.size>=20)return;errSaid.add(k);trouble({kind:"error",type,line,col})}
+// An error known only by itself: its first stack frame that names a file says whose it is and where.
+function stackError(err){try{for(const l of String(err.stack).split("\n")){if(!/^\s*at |@[a-z-]+:\/\//.test(l))continue;
+  const m=/([a-z-]+:\/\/[^\s()@]+):(\d+):(\d+)/.exec(l);if(!m)continue;if(ownFile(m[1]))sayError(err.name,+m[2],+m[3]);return}}catch(e){}}
+addEventListener("error",e=>{if(e&&ownFile(e.filename)&&e.lineno)sayError(e.error&&e.error.name,e.lineno,e.colno||0)});
+addEventListener("unhandledrejection",e=>{if(e&&e.reason)stackError(e.reason)});
+addEventListener("pagehide",()=>{tell({hold:true});trouble({kind:"bye"})});
+addEventListener("pageshow",e=>{if(e&&e.persisted){PAGEID=newId();tell({hold:false,page:PAGEID})}});   // back/forward cache
+document.addEventListener("freeze",()=>tell({hold:true}));document.addEventListener("resume",()=>tell({hold:false}));
 // The server was restarted: this page's token is stale, so reload it, keeping the filters, search text, expanded
 // rows and scroll position (sessionStorage "pageState"). Not while the list is held (a press, a selection, a menu)
 // or the search box has focus: then the banner says so and the next load tries again. Once per new run, in case
@@ -371,7 +416,7 @@ function isHidden(i){return hideKeys(i).some(k=>hidden.includes(k))}
 function setHidden(i,on){const ks=hideKeys(i),off=on?[]:hidden.filter(x=>ks.includes(x));
  // a hide on an earlier ID can hide another row too: that one must not come back, and be sent, unseen
  const more=[...new Set(rowsOf(data).filter(x=>key(x)!==key(i)&&isHidden(x)&&!hideKeys(x).some(k=>hidden.includes(k)&&!off.includes(k))).map(x=>x.name||"row"))];
- if(!on&&more.length&&!confirm("This also shows "+more.join(", ")+" again: the same hide covers both."))return;
+ if(!on&&more.length&&!sure("This also shows "+more.join(", ")+" again: the same hide covers both."))return;
  hidden=hidden.filter(x=>!off.includes(x)&&x!==key(i));if(on)hidden.push(key(i));
  setMarks([...off.map(k=>({key:k,mark:"hide",on:false})),...(on?[{key:key(i),mark:"hide",on:true}]:[])]);
  const was=onScreen();redraw();if(onScreen()!==was){movedAt=Date.now();needMove=true}
@@ -380,7 +425,7 @@ function hidChip(n){const box=$("#hids");if(!box.firstChild){const ch=el("label"
   ch.title="Show only the rows you hid (🙈). Hide a row with the 🙈 after its name, or Hide in its details";c.onchange=()=>{showHidden=c.checked;redraw()};
   ch.append(c,"🙈 Hidden",el("b",null,0));const u=el("button","btn","Unhide all");u.id="unhideall";
   u.title="Show every hidden row again";
-  u.onclick=()=>{if(!confirm("Show all "+hidden.length+" hidden rows again?"))return;setMarks(hidden.map(k=>({key:k,mark:"hide",on:false})));hidden=[];showHidden=false;redraw()};box.append(ch);$("#viewbtns").append(u)}
+  u.onclick=()=>{if(!sure("Show all "+hidden.length+" hidden rows again?"))return;setMarks(hidden.map(k=>({key:k,mark:"hide",on:false})));hidden=[];showHidden=false;redraw()};box.append(ch);$("#viewbtns").append(u)}
  const ch=box.firstChild;ch.querySelector("b").textContent=n;ch.classList.toggle("on",showHidden);ch.classList.toggle("zero",!n&&!showHidden);
  ch.querySelector("input").checked=showHidden;$("#unhideall").hidden=!hidden.length}
 // Comments (💬): notes on a session row, kept by the server in ~/.claude/tracker-comments.json (POST /api/comment).
@@ -430,7 +475,7 @@ async function saveEdit(i,x,ta){const text=ta.value.trim();if(!text)return toast
 // picks the characters).
 function sendKey(e){return e.key==="Enter"&&!e.shiftKey&&!e.isComposing&&e.keyCode!==229&&!e.repeat}
 function lnk(text,title,fn){const b=el("button","lnk",text);b.type="button";b.title=title;b.onclick=e=>{e.stopPropagation();fn()};return b}
-async function delComment(i,x){if(!confirm("Delete this comment?\n\n"+(x.text.length>200?x.text.slice(0,200)+"…":x.text)))return;
+async function delComment(i,x){if(!sure("Delete this comment?\n\n"+(x.text.length>200?x.text.slice(0,200)+"…":x.text)))return;
  const j=await sendComment(i,{delete:x.id});if(j)setComments(i,j.comments)}
 // The comments panel, in a wrapper that slides open and shut (class "on") like a row's details.
 function cmtPanel(i){const k=key(i),w=el("div","cwrap"+(openCmt.has(rowKey(i))?" on":"")),p=el("div","cmts");w.append(p);
@@ -457,7 +502,7 @@ function pinChip(n){const box=$("#pins");if(!box.firstChild){const ch=el("label"
   ch.title="Show only pinned rows (📌). Pin a row with the 📌 before its name";c.onchange=()=>{onlyPinned=c.checked;redraw()};
   ch.append(c,"📌 Pinned",el("b",null,0));const u=el("button","btn","Unpin all");u.id="unpinall";
   u.title="Unpin every pinned row";
-  u.onclick=()=>{if(!confirm("Unpin all "+pins.length+" pinned rows?"))return;setMarks(pins.map(k=>({key:k,mark:"pin",on:false})));pins=[];onlyPinned=false;redraw()};box.append(ch);$("#viewbtns").append(u)}
+  u.onclick=()=>{if(!sure("Unpin all "+pins.length+" pinned rows?"))return;setMarks(pins.map(k=>({key:k,mark:"pin",on:false})));pins=[];onlyPinned=false;redraw()};box.append(ch);$("#viewbtns").append(u)}
  const ch=box.firstChild;ch.querySelector("b").textContent=n;ch.classList.toggle("on",onlyPinned);ch.classList.toggle("zero",!n&&!onlyPinned);
  ch.querySelector("input").checked=onlyPinned;$("#unpinall").hidden=!pins.length}
 const $=s=>document.querySelector(s);
@@ -500,7 +545,7 @@ function dismissAsk(body,label){
  if(body.kind==="session")return"Dismiss "+label+"?\nThis marks it done: it is listed again when \"done\" is ticked.\n(Undo: resume it and /park.)";
  const all=body.kind==="batch";
  return"Dismiss "+(all?label:"the old Notion row "+label)+"?\nThis removes "+(all?"them":"it")+" for good: not listed under \"done\".\n(To track "+(all?"one":"it")+" again: resume it and /park.)"}
-async function dismiss(body,label){if(!confirm(dismissAsk(body,label)))return;
+async function dismiss(body,label){if(!sure(dismissAsk(body,label)))return;
  try{const r=await fetch("/api/dismiss",{method:"POST",headers:{"Content-Type":"application/json","X-Tracker-Token":TOKEN},
  body:JSON.stringify(body)});if(r.status===403)return toast("Server was restarted: reload this page first");const j=await r.json();toast(j.message||"done")}catch(e){toast("Page server not reachable")}load()}
 // profile: the row's label (v2), so the server finds the right row; undefined drops out of the JSON (today's body)
@@ -695,7 +740,8 @@ function paint(r){const w=!live[r.dataset.sid]&&stateText(r.item);
  const g=sigOf(r.dataset.sid);if(!g)return;const[c,t]=g,e=r.querySelector(".sig"),q=(live[r.dataset.sid]||{}).asks;
  if(e.textContent!==t)e.textContent=t;e.className="sig "+c;r.classList.toggle("hand",c==="waiting");
  e.title=q&&(live[r.dataset.sid]||{}).status==="idle"?q+(c==="waiting"?"\n(click the row once seen)":""):c==="waiting"?"Blocked: answer in its window":c==="fresh"?"Click the row to mark as seen":c==="unmarked"?"Closing without /park or /close":""}
-function patch(){document.querySelectorAll(".row[data-sid]").forEach(paint);waitChip();
+function patch(){inStep("status",paintAll)}
+function paintAll(){document.querySelectorAll(".row[data-sid]").forEach(paint);waitChip();
  const n=waitingCount();document.title=(n?"("+n+") ":"")+"Claude sessions"+(data&&data.machine?" - "+data.machine:"");badge(n)}
 function waitingCount(){return Object.keys(live).filter(needsMe).length}
 // The chip's count follows the other groups' ticks like every count; the title and the badge count all of them.
@@ -707,8 +753,9 @@ function waitChip(){const n=waitingShown(),box=$("#waits");if(!box.firstChild){c
  ch.querySelector("input").checked=onlyWaiting}
 function setNote(t){liveNote=t;const f=$("#livenote");if(f)f.textContent=t}
 let pollTimer=0,polling=false;
-async function poll(){clearTimeout(pollTimer);if(stopped||polling)return;polling=true;try{const r=await fetch("/api/status"+($("#wsl").checked?"":"?wsl=0"),{cache:"no-store"});if(!r.ok)throw new Error(r.status);
-  const d=await r.json();if(stopped){polling=false;return}
+async function poll(){clearTimeout(pollTimer);if(stopped||polling)return;polling=true;let got=false;
+ try{const r=await fetch("/api/status"+($("#wsl").checked?"":"?wsl=0"),{cache:"no-store",headers:{"X-Tracker-Token":TOKEN,"X-Tracker-Page":PAGEID+(document.hidden?" h":" v")}});if(!r.ok)throw new Error(r.status);
+  const d=await r.json();got=true;if(stopped){polling=false;return}
   for(const id in live)if(d.available&&!d.sessions[id]){leaving[id]=Date.now();fresh.delete(id);setTimeout(rebuild,HOLD+50)}
   live=d.sessions;for(const id in leaving)if(live[id]||Date.now()-leaving[id]>30000)delete leaving[id];
   await takeMoves(d.moves);
@@ -730,7 +777,7 @@ async function poll(){clearTimeout(pollTimer);if(stopped||polling)return;polling
   // wait for the reload, so the ending label uses the newest mark
   const moved=idKey!==null&&k!==idKey;idKey=k;if(late||moved)await load(true);
   if(wk!==waitKey&&data){waitKey=wk;if(onlyWaiting)waitDue=true;else{rebuild();patch()}}else patch();
- }catch(e){live={};waitKey="";setNote(" · live status not reachable");patch()}
+ }catch(e){if(got)stackError(e);live={};waitKey="";setNote(" · live status not reachable");patch()}
  polling=false;clearTimeout(pollTimer);if(!stopped)pollTimer=setTimeout(poll,2000)}
 window.addEventListener("storage",e=>{if(e.key==="seen"||e.key==="seenAsk"){try{const v=JSON.parse(e.newValue||"{}")||{};
  if(e.key==="seen")seen=v;else seenAsk=v}catch(x){}patch()}
@@ -888,7 +935,8 @@ function moveSig(i){const j=jobFor(i),x=entryFor(i),ids=[i.id,j&&j.id,x&&x.id];
  return JSON.stringify([!!mv,j,x,moveOpen.has(rowKey(i))&&mv&&mv.computers,ids.map(x=>asked.has(x)&&[asked.get(x)]),
   ids.map(x=>looked.has(x)&&[looked.get(x)])])}
 // Only the rows whose move part changed are built again, in place, so it shows also while the list is held.
-function redrawMoves(){const newest=new Map(data?rowsOf(pending||data).map(i=>[rowKey(i),i]):[]);
+function redrawMoves(){inStep("moves",drawMoves)}
+function drawMoves(){const newest=new Map(data?rowsOf(pending||data).map(i=>[rowKey(i),i]):[]);
  for(const old of document.querySelectorAll("#main .row[data-k]")){if(!old.item||old.mvSig===moveSig(old.item))continue;
   const a=document.activeElement,had=old.contains(a),text=had&&a.tagName==="BUTTON"?a.textContent:null,cid=had&&a.tagName==="TEXTAREA"?a.dataset.cid||"":null;
   const x=old.item.incoming&&entryFor(old.item),n=row(x?offerRow(x,old.item):old.item.incoming?old.item:newest.get(old.rk)||old.item);old.replaceWith(n);
@@ -1046,7 +1094,8 @@ function sets(every){const showDone=$("#done").checked||onlyAborted&&!every,show
   [...data.groups.running,...Object.values(data.groups).flat().filter(held).map(i=>({...i,state:"running",aborted:false}))];
  return[g,(every?[...items]:[...items].filter(notHiddenAway)).sort((a,b)=>onlyAborted&&!every?lastDid(b)-lastDid(a):isPinned(b)-isPinned(a)||(g[0]==="running"?isWaiting(b)-isWaiting(a):0))]})
  .filter(([g,items])=>g[0]==="moved"?!!data.moves&&(showMoved||items.length>0):(g[0]!=="batch"&&g[0]!=="legacy"&&g[0]!=="movedin")||items.length||only.has(g[0]))}
-function render(){if(!data)return;stale=false;const fa=document.activeElement,fr=fa&&fa.closest&&fa.closest("#main .row[data-k]"),
+function render(){inStep("draw",renderList)}
+function renderList(){if(!data)return;stale=false;const fa=document.activeElement,fr=fa&&fa.closest&&fa.closest("#main .row[data-k]"),
   fk=fr&&(fa.matches(":focus-visible")||fa.dataset.f)?[fr.dataset.k,fr.rk,[...fr.querySelectorAll("button")].indexOf(fa),fa.dataset.f]:null;
   queueMicrotask(()=>{if(!fk)return;const r=twin(fk[0],fk[1]),all=r?[...r.querySelectorAll("button")]:[],
   b=fk[3]&&all.find(x=>x.dataset.f===fk[3])||all[fk[2]];if(b)b.focus({preventScroll:true})});
@@ -1216,19 +1265,23 @@ function waiting(){if(data)return waited();if(!waitSince){waitSince=Date.now();w
  $("#main").replaceChildren(el("p","reading",s<5?"Reading your sessions…":"This is taking longer than usual ("+s+" s)…"))}
 function waited(){clearInterval(waitTick);waitSince=0}
 async function load(auto){if(stopped)return;const my=++loadSeq;if(!data&&!loadFails)waiting();
- const more=have?(q()?"&":"?")+"have="+encodeURIComponent(have):"";try{const r=await fetch("/api/sessions"+q()+more,{cache:"no-store"});
- if(!r.ok)throw new Error(r.status);const d=await r.json();fixComments(d,my);if(regionFix&&my<=regionFix[0])d.timezone=regionFix[2];
+ const more=have?(q()?"&":"?")+"have="+encodeURIComponent(have):"";let got=false;
+ try{const r=await fetch("/api/sessions"+q()+more,{cache:"no-store",
+  headers:{"X-Tracker-Token":TOKEN,"X-Tracker-Page":PAGEID+(document.hidden?" h":" v")}});
+ if(!r.ok)throw new Error(r.status);const d=await r.json();got=true;inStep("list",()=>takeList(d,my,auto))}
+ catch(e){if(got)stackError(e);loadFailed(e,my)}}
+function takeList(d,my,auto){fixComments(d,my);if(regionFix&&my<=regionFix[0])d.timezone=regionFix[2];
  if(notifyFix&&my<=notifyFix[0]&&sObj(d))d.notify=JSON.parse(JSON.stringify(notifyFix[1]));loadFails=0;clearTimeout(retry);
  if(my<newestSeq){if(!auto&&pending)show();return}newestSeq=my;waited();$("#banner").classList.remove("show");   // an older reply never replaces a newer one
  if(reloadFor(d.run))return;
  takeMarks(d,my);
  if(auto&&data&&holding()){readingSoon(d);pending=d;later();for(const id in leaving)fresh.add(id);data.backup=d.backup;showBackup();data.hub=d.hub;data.hubs=d.hubs;footRedraw();takeDiff(d);takeStatus(d);patch();pill();return}
  readingSoon(d);pending=null;apply(d);render();pill();if(restoredY){scrollTo(0,restoredY);restoredY=0}}
- catch(e){if(my<newestSeq)return;clearTimeout(retry);if(++loadFails<2){retry=setTimeout(()=>load(true),1000);return}
+function loadFailed(e,my){if(my<newestSeq)return;clearTimeout(retry);if(++loadFails<2){retry=setTimeout(()=>load(true),1000);return}
   if(!data){waited();$("#main").replaceChildren(el("p","reading","Your sessions could not be read ("+String(e&&e.message||e)+"). This page tries again by itself."))}
   const b=$("#banner");b.title=String(e&&e.message||e);
   b.textContent="Page server not reachable ("+(e instanceof TypeError?"no connection":"error "+(e&&e.message||e))+") - showing the last list. Start it with the claude-session-tracker shortcut (Start menu); this page reconnects by itself.";
-  b.classList.add("show");clearTimeout(retry);retry=setTimeout(()=>load(true),5000)}}
+  b.classList.add("show");clearTimeout(retry);retry=setTimeout(()=>load(true),5000)}
 // Server items of Settings (issue #25): Restart server, or Stop server.
 const STOPPED="Server stopped. Start it again with the claude-session-tracker shortcut (Start menu); this page reloads by itself when it is back.";
 // After a stop or a restart: halt load()/poll(), show the banner, and ask /ping every second until another run
@@ -1242,7 +1295,7 @@ async function serverPost(path,verb){try{const r=await fetch(path,{method:"POST"
   toast(r.status===403?"Not "+verb+". Server was restarted: reload this page first":r.status===409&&why?"Not "+verb+": "+why:
    path==="/api/restart"?"Not restarted: error "+r.status+". Use Stop server, then double-click sessions.cmd.":"Not "+verb+": error "+r.status)}
  catch(e){toast("Page server not reachable")}return false}
-async function stopServer(){if(!confirm("Stop the sessions page server?\nStart it again with sessions.cmd in the clone (or the claude-session-tracker Start-menu shortcut)."))return;
+async function stopServer(){if(!sure("Stop the sessions page server?\nStart it again with sessions.cmd in the clone (or the claude-session-tracker Start-menu shortcut)."))return;
  if(await serverPost("/api/stop","stopped"))waitForNewRun(STOPPED,0)}
 async function restartServer(){if(await serverPost("/api/restart","restarted"))waitForNewRun("Restarting the server… this page reloads when it is back.",20000)}
 const SERVER_ITEMS=[["Restart server",restartServer,"Stop the server and start it again from this clone's current code; this page reloads"],
@@ -1291,7 +1344,7 @@ async function askTest(test,again){const my=++askSeq,res=$("#askres");if(test)re
  catch(e){if(my===askSeq)res.textContent="request failed"}}
 $("#asktest").onclick=()=>askTest(true);
 $("#asktext").onkeydown=e=>{if(e.key==="Enter"&&(e.ctrlKey||e.metaKey)){e.preventDefault();askTest(true)}};
-$("#q").oninput=redraw;$("#done").onchange=redraw;$("#moved").onchange=redraw;$("#headless").onchange=()=>load();
+$("#q").oninput=()=>inStep("search",redraw);$("#done").onchange=redraw;$("#moved").onchange=redraw;$("#headless").onchange=()=>load();
 // Hub setup (plan 04.1-07): a panel above the list, built only with el() / textContent / value (server and typed text is
 // never HTML). The state comes from GET /api/setup, re-read every SETUP_POLL ms while the panel is open; every action is a
 // POST with the page token. setupOpen is kept in pageState, so the reload after a restart reopens the panel.
@@ -1364,7 +1417,8 @@ const sl=(t,err)=>el("div","sl"+(err?" err":""),t);
 function sb(...xs){const r=el("div","sb");r.append(...xs);return r}
 function codeBox(label,value,where,rows){const t=el("textarea");t.setAttribute("aria-label",label);t.readOnly=true;t.rows=rows||3;t.value=value;
  return sb(skey(t,"box:"+label),skey(sbtn("Copy",()=>copy(value,where)),"copy:"+label))}
-function renderSetup(){if(!setupOpen)return;keepInputs();const p=$("#setup");p.replaceChildren();
+function renderSetup(){inStep("settings",drawSetup)}
+function drawSetup(){if(!setupOpen)return;keepInputs();const p=$("#setup");p.replaceChildren();
  const d=sObj(setupData)?setupData:{},h=sObj(d.hub)?d.hub:{},on=h.on===true,flag=h.flag===true,
   ms=Array.isArray(h.machines)?h.machines:[],codes=Array.isArray(d.codes)?d.codes:[];
  p.append(el("div","sh","Hub setup"),sl(on?"Hub with "+ms.length+(ms.length===1?" machine":" machines"):"Not a hub"));
@@ -1452,7 +1506,7 @@ async function joinHub(address,codeText,fromBox){address=String(address||"").tri
   if(typeof a.j.code==="string")joinCode={address:a.j.address,host:a.j.host,code:a.j.code,msg:String(a.j.message||"")};
   else if(fromBox){for(const k of["address","jcode"]){if(setupIn[k])setupIn[k].value="";setupVals[k]=""}}}
  setupDone(a)}
-async function leaveHub(address,host){if(!confirm("Leave "+host+"?\nThis machine stops sending its sessions there."))return;
+async function leaveHub(address,host){if(!sure("Leave "+host+"?\nThis machine stops sending its sessions there."))return;
  const a=await setupAct("leave","/api/hub/leave",{address});if(a&&a.status===200)syncRes=checkRes=null;
  if(a&&a.status===200&&joinCode&&joinCode.address===address)joinCode=null;
  setupDone(a)}
@@ -1477,9 +1531,9 @@ async function acceptCode(){const i=setupIn.pair,code=((i?i.value:setupVals.pair
  const a=await setupAct("accept","/api/hub/accept",{code});
  if(setupSay(a)&&a.j.ok===true){if(setupIn.pair)setupIn.pair.value="";setupVals.pair=""}
  renderSetup();loadSetup()}
-async function removeMachine(label){if(!confirm('Remove "'+label+'" from this hub?\nIts token stops working at once.'))return;
+async function removeMachine(label){if(!sure('Remove "'+label+'" from this hub?\nIts token stops working at once.'))return;
  setupDone(await setupAct("remove","/api/hub/remove",{label}))}
-async function stopHub(){if(setupBusy.has("stop")||!confirm("Stop being a hub?\nThe page server restarts; machines stay listed until you remove them."))return;
+async function stopHub(){if(setupBusy.has("stop")||!sure("Stop being a hub?\nThe page server restarts; machines stay listed until you remove them."))return;
  setupMsg=null;const a=await setupAct("stop","/api/hub/stop",{});
  if(a&&a.status===200&&a.j.restart===true){clearTimeout(setupTimer);waitForNewRun("Restarting the server… this page reloads when it is back.",20000);return}
  setupDone(a)}
@@ -1629,10 +1683,10 @@ function typedUnsaved(){if(!settingsOpen)return false;
  return unsaved()||regionText!=null&&regionText.trim()!==region||["pair","label","jcode"].some(k=>!!boxText(k))||/^cthub-/.test(boxText("address"))}
 // Also the codes shown only once. A closed Settings screen holds neither, so it never holds a reload.
 function atRisk(){return settingsOpen&&!!(typedUnsaved()||joinMade||joinCode)}
-addEventListener("beforeunload",e=>{if(atRisk()){e.preventDefault();e.returnValue=true}});
+addEventListener("beforeunload",e=>{if(atRisk()){tell({leave:true});trouble({kind:"hidden"});e.preventDefault();e.returnValue=true}});
 addEventListener("pagehide",()=>{if(staleRun)savePageState()});   // the person's own F5 keeps drafts and filters too
 function closeSettings(){if(!settingsOpen)return;
- if(atRisk()&&!confirm(typedUnsaved()?"Close Settings without saving what you typed?":
+ if(atRisk()&&!sure(typedUnsaved()?"Close Settings without saving what you typed?":
   "Close Settings? The code on screen is not shown again."))return;
  for(const k in setupIn)setupIn[k]=null;for(const k in setupVals)delete setupVals[k];
  settingsOpen=false;for(const m of[cfgMsg,cfgDrafts,connMsg,connDrafts,areaDrafts,profDrafts,openCards])m.clear();closeSetup();closeRegion();
@@ -1688,7 +1742,8 @@ function keyControls(root,ctx,n){for(const c of root.children){if(typeof c==="st
 function findControl(root,fk){for(const c of root.children){if(typeof c==="string"||!c.dataset)continue;
   if(c.dataset.fk===fk)return c;const x=findControl(c,fk);if(x)return x}return null}
 function settingsSigOf(){return JSON.stringify([notifyOf(data),data&&data.areas||null,region,ZONE,timeFmt,theme])}
-function renderSettings(){if(!settingsOpen)return;const head=$("#sethead"),main=$("#setmain"),raw=$("#setraw"),fa=document.activeElement;
+function renderSettings(){inStep("settings",drawSettings)}
+function drawSettings(){if(!settingsOpen)return;const head=$("#sethead"),main=$("#setmain"),raw=$("#setraw"),fa=document.activeElement;
  // a disabled button (a write on its way) loses the focus: the key is kept until the control is back
  if(fa&&fa.dataset&&fa.dataset.fk){setFocusKey=fa.dataset.fk;var sel=null;try{sel=[fa.selectionStart,fa.selectionEnd]}catch(e){}}
  else if(fa&&fa!==document.body)setFocusKey="";
@@ -1871,7 +1926,7 @@ async function shareSave(k,body){if(cfgBusy)return;const no=m=>{cfgMsg.set(k,[m,
  cfgBusy=true;renderSettings();let j;try{j=await freshConfig(no)}finally{cfgBusy=false}
  renderSettings();   // on again, also when nothing is saved
  if(!j)return;const risk=sObj(j.config)?shareRisk(k,j.config,body.value):"";
- if(risk&&!confirm(risk))return;
+ if(risk&&!sure(risk))return;
  return cfgPost("/api/config",body,k)}
 // What the change (value; undefined = the key is removed) would newly let out, or "".
 function shareRisk(k,cfg,value){const cur=own(cfg,k)?cfg[k]:null,now=Array.isArray(value)?value:[];
@@ -1937,7 +1992,7 @@ function resetText(to,s){if(to==="last")return"Put back the settings from before
   (keep?"areas, exclude_areas and ignore are kept, so the projects and folders they exclude are still not sent to a hub. ":"")+
   (own(s.config,"diff")?"diff stays as it is. ":"")+kept}
 async function resetTo(to){const s=sObj(cfgState)?cfgState:null;if(cfgBusy||!s||(to==="last"&&s.has_last!==true))return;
- if(!confirm(resetText(to,s)))return;
+ if(!sure(resetText(to,s)))return;
  const a=await cfgPost("/api/config/reset",{to},"reset");
  if(a&&a.status===200&&a.j.ok===true){cfgDrafts.clear();areaDrafts.clear();renderSettings();load()}}
 // Projects (cards) and Profiles (rows): editors over the same values the text boxes under Advanced hold, saved through
@@ -2032,8 +2087,8 @@ async function saveArea(id,draftKey,msgKey,remove){if(cfgBusy)return;const d=are
   next={...(old||{}),name,env:v.env,folders}}
  else{if(want&&!areas.some((e,i)=>i!==at&&areaKey(e.name)===areaKey(old.name)))
    return no("This project is not sent to hubs. To remove it, untick Don’t send to hubs and Save first.");
-  if(!confirm("Remove the project “"+old.name+"”? Its sessions move to Others. No folder is deleted."))return}
- const risk=areaRisk(areas,ex,old,at,next,want);if(risk&&!confirm(risk))return;
+  if(!sure("Remove the project “"+old.name+"”? Its sessions move to Others. No folder is deleted."))return}
+ const risk=areaRisk(areas,ex,old,at,next,want);if(risk&&!sure(risk))return;
  const steps=areaPlan(areas,ex,old,at,next,want);
  // a mute follows a new name: added before the save, the old one dropped after it
  if(old&&next&&(old.env!==next.env||areaKey(old.name)!==areaKey(next.name))&&isMutedArea(old.env,old.name)){
@@ -2093,7 +2148,7 @@ async function saveProfile(id,draftKey,msgKey,remove){if(cfgBusy)return;const d=
  const list=c.profiles||[],at=id===null?-1:entryIds(list).indexOf(id);
  if(id!==null&&at<0){cfgState=j;return no("This profile changed elsewhere; nothing saved.")}
  const old=at<0?null:list[at],value=list.slice();
- if(remove){if(!confirm("Remove the profile “"+old.label+"”? Its sessions are no longer listed. The folder is not deleted."))return;value.splice(at,1)}
+ if(remove){if(!sure("Remove the profile “"+old.label+"”? Its sessions are no longer listed. The folder is not deleted."))return;value.splice(at,1)}
  else{const v=profValues(old,d),dir=old&&v.dir===old.dir?old.dir:v.dir.trim(),label=old&&v.label===old.label?old.label:v.label.trim();
   if(!dir||!label)return no("Type a folder and a label first.");
   if(at<0)value.push({dir,label});else value[at]={...old,dir,label}}
@@ -2136,5 +2191,6 @@ try{$("#wsl").checked=localStorage.getItem("wsl")!=="0"}catch(e){$("#wsl").check
 $("#wsl").onchange=()=>{try{localStorage.setItem("wsl",$("#wsl").checked?"1":"0")}catch(e){}load();poll()};restoreState();load();poll();setInterval(()=>load(true),30000);
 // "Settings" on the All machines page opens this page at #settings; the mark goes, so a reload does not open it again.
 if(location.hash==="#settings"){history.replaceState(null,"",location.pathname+location.search);openSettings()}
-document.addEventListener("visibilitychange",()=>{pressAt=0;if(document.hidden)closeMenu();else{load(true);poll()}});
+document.addEventListener("visibilitychange",()=>{pressAt=0;if(document.hidden){trouble({kind:"hidden"});closeMenu()}else{load(true);poll()}});
+stepNow="idle";tell({step:stepNow});
 </script></body></html>
