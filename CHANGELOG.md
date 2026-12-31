@@ -1,6 +1,9 @@
 # Changelog
 
-## Unreleased
+## v3.3.0 (2027-01-01)
+
+Tested on Windows 11; test suite also run in WSL (Ubuntu 24.04). Moving a session was tested in both directions between two
+real laptops.
 
 - Changed: an opened row on the sessions page is shorter. The next step (or what a move did, or the state) and the
   buttons share the first line; the moves and the folder, session ID and times are folded; **Copy session id** is a
