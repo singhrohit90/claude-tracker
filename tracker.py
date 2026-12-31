@@ -31,7 +31,7 @@ Commands:
                                     carry a session to another computer through a synced folder (README "Move a
                                     session to another computer"; tracker_pack.py)
   python tracker.py status | mark park|done | intents | exclude <file>...
-                                    used by the session commands /park, /close, /done, /can-close, /handoff
+                                    used by the session commands /park, /close, /can-close, /handoff
 
 Data (all in ~/.claude, override the folder with env TRACKER_HOME):
   session-events.jsonl   start/end lines, written by the hook
@@ -2655,8 +2655,9 @@ def wsl_alive(cfg, pid, proc_start):
     return comm.startswith("claude") and len(fields) > 19 and fields[19] == str(proc_start)
 
 
-COMMANDS = ("park.md", "close.md", "done.md", "can-close.md", "handoff.md", "sessions.md")
+COMMANDS = ("park.md", "close.md", "can-close.md", "handoff.md", "sessions.md")
 WSL_COMMANDS = COMMANDS[:-1]  # WSL has no page to open: no /sessions
+RETIRED = ("done.md",)  # earlier versions wrote these: install, wsl-setup and uninstall remove them
 RESUME_WIN = 'cd "<folder>"; claude --resume "<session id>"'
 
 
@@ -2767,12 +2768,12 @@ def load_templates(folder=""):
 
 # python or py (with any flags) running a tracker.py by path, quoted or not: not prose that only names a file
 FIXED_PATH = re.compile(r"\bpy(?:thon[\w.]*)?(?:\.exe)?[\"']?(?:\s+-[\w.]+)*\s+(?:\"[^\"\n]*|'[^'\n]*|\S*)[\\/]tracker\.py")
-MARK_CALLS = {"park.md": "park", "close.md": "done", "done.md": "done"}
+MARK_CALLS = {"park.md": "park", "close.md": "done"}
 
 
 def rules_warnings(texts, own):
     """What in the replacement files would stop sessions being tracked: a rules file without the contract's words,
-    a park / close / done file that records nothing, a fixed path to tracker.py (a copy of an installed file)."""
+    a park or close file that records nothing, a fixed path to tracker.py (a copy of an installed file)."""
     out = []
     if RULES_FILE in own:
         low = texts[RULES_FILE].lower()
@@ -2836,6 +2837,19 @@ def command_files(texts, home_dir, run, rules_path, resume, names):
 def install_commands(texts, home_dir, run, rules_path, resume, names):
     """The session commands and the rules they read, filled in for one machine (Windows or a WSL user)."""
     return write_owned(command_files(texts, home_dir, run, rules_path, resume, names))
+
+
+def remove_retired(home_dir):
+    """Delete the commands an earlier version installed and this one no longer has. A file without our MARK is the
+    user's own and stays. Returns what to print, "" when there was nothing."""
+    gone = []
+    for n in RETIRED:
+        f = os.path.join(home_dir, "commands", n)
+        lines = _read_lines(f)
+        if lines is not None and (MARK in lines or MARK_V2 in lines):
+            os.remove(f)
+            gone.append(n)
+    return f"Removed {', '.join(gone)} (use /close). " if gone else ""
 
 
 def differing(files):
@@ -2970,7 +2984,7 @@ def _save_command_source(folder):
 
 def cmd_install(args):
     """install [--profile <label>] [--from <folder>|off]: set this Windows machine up: the start/end hook in
-    settings.json and the session commands (/park, /close, /done, /can-close, /handoff, /sessions) in commands/,
+    settings.json and the session commands (/park, /close, /can-close, /handoff, /sessions) in commands/,
     filled in with this clone's path, in ~/.claude, or in every profile folder of "profiles" (or the one named). Also
     creates tracker-machine.json and moves "hubs" and "profiles" from tracker-config.json into it once
     (migrate_connections; a move problem is printed and keeps the exit code). --from saves a folder whose files
@@ -3036,10 +3050,12 @@ def cmd_install(args):
         resume = profile_prefix(cd) + RESUME_WIN if with_profiles else RESUME_WIN
         was_v2 = not from_dir and has_v2_files(cd, COMMANDS)
         written = install_commands(texts, cd, f"python {repo}/tracker.py", rules, resume, COMMANDS)
+        retired = remove_retired(cd)
         if was_v2:
             print(pre + V2_NOTE)
         print(pre + (f"Wrote {', '.join(written)} to {os.path.join(cd, 'commands')} and {os.path.join(cd, 'tracker')}. "
                      if written else "Session commands already up to date. ")
+              + retired
               + (f"Set the hook for {', '.join(added)} in {settings} (backup next to it). " if added
                  else "The hook was already there. ")
               + ("" if with_profiles else
@@ -3155,7 +3171,7 @@ def cmd_uninstall(args):
         print(f"{pre}removed the tracker hook from {settings}" if removed
               else f"{pre}no tracker hook in {settings}")
         gone = 0
-        cmds = [os.path.join(cd, "commands", n) for n in COMMANDS]
+        cmds = [os.path.join(cd, "commands", n) for n in COMMANDS + RETIRED]
         for f in cmds + [os.path.join(cd, "tracker", "session-rules.md")]:
             lines = _read_lines(f)
             if lines is not None and (MARK in lines or MARK_V2 in lines):
@@ -3284,11 +3300,13 @@ def cmd_wsl_setup(args):
     cost_note = wsl_cost_dir(distro, user, home_w)
     was_v2 = not from_dir and has_v2_files(home_w, WSL_COMMANDS)
     commands = install_commands(texts, home_w, run, rules, resume, WSL_COMMANDS)
+    retired = remove_retired(home_w)
     for line in ([V2_NOTE] if was_v2 else []) + source_lines(from_dir, own, WSL_COMMANDS) + rules_warnings(texts, own):
         print(line)
     print(f"Copied tracker.py to {home_w}\\tracker\\. "
-          + (f"Wrote {', '.join(commands)} (/park, /close, /done, /can-close, /handoff for WSL). " if commands
+          + (f"Wrote {', '.join(commands)} (/park, /close, /can-close, /handoff for WSL). " if commands
              else "WSL session commands already up to date. ")
+          + retired
           + (f"Set the hook for {', '.join(added)} in {settings} (backup next to it). " if added
              else "The hook was already there. ")
           + cost_note
@@ -3412,7 +3430,7 @@ def cmd_areas(args):
 
 
 # ---------------------------------------------------------------- session commands
-# status, mark, intents and exclude: what /park, /close, /done, /can-close and /handoff run (commands/*.md,
+# status, mark, intents and exclude: what /park, /close, /can-close and /handoff run (commands/*.md,
 # docs/session-rules.md), on Windows and in WSL alike.
 
 _OWNER_ANY = re.compile(r"^Owner: ([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}) "
@@ -4617,7 +4635,7 @@ _SID = re.compile(r"[0-9a-fA-F-]{36}")
 _NOT_TYPED = ("<task-notification", "<agent-message", "<teammate-message", "<bash-stdout", "<bash-stderr",
               "[Request interrupted")
 _COMMAND_NAME = re.compile(r"<command-name>/?([^<\s]+)</command-name>")
-_OWN_COMMANDS = {c[:-3] for c in COMMANDS}   # /park, /close and the tracker's other commands
+_OWN_COMMANDS = {c[:-3] for c in COMMANDS + RETIRED}   # /park, /close and the tracker's other commands
 _USER_ENTRY = re.compile(rb'"type":\s*"(?:user|queued_command)"')
 
 

@@ -653,6 +653,21 @@ class Uninstall(ProfileFolders):
         self.assertEqual(self.main("uninstall")[0], 0)
         self.assertEqual(self.read(self.personal, "commands", "park.md"), "my own park")
 
+    def test_install_and_uninstall_remove_the_old_done_command_but_not_a_users_own(self):
+        old = os.path.join(self.personal, "commands", "done.md")
+        for command in ("install", "uninstall"):
+            for mark in (tracker.MARK, tracker.MARK_V2):
+                write_text(old, "old text\n\n" + mark + "\n")
+                code, out = self.main(command)
+                self.assertEqual(code, 0, out)
+                self.assertFalse(os.path.exists(old), (command, mark))
+                if command == "install":
+                    self.assertIn("Removed done.md (use /close).", out)
+            write_text(old, "my own done")
+            code, out = self.main(command)
+            self.assertNotIn("Removed done.md", out)
+            self.assertEqual(self.read(self.personal, "commands", "done.md"), "my own done")
+
     def test_a_second_uninstall_changes_nothing(self):
         self.assertEqual(self.main("install")[0], 0)
         self.assertEqual(self.main("uninstall")[0], 0)
@@ -937,6 +952,8 @@ class SelftestGolden(unittest.TestCase):
                     for d in (os.path.join(tmp, "old"), ROOT)]
             self.assertFalse(os.path.exists(os.path.join(data, tracker.MACHINE_FILE)))
         old_lines, new_lines = (r.stdout.splitlines() for r in runs)
+        for name in tracker.RETIRED:   # commands removed since the baseline
+            old_lines = [x.replace(name + ", ", "") for x in old_lines]
         self.assertFalse([x for x in old_lines if "machine" in x])
         kept = [x for x in new_lines if "machine" not in x]
         self.assertEqual(kept, old_lines)

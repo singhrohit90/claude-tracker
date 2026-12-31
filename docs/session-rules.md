@@ -1,4 +1,4 @@
-# Session rules for /park, /can-close, /close, /done, /handoff
+# Session rules for /park, /can-close, /close, /handoff
 
 These are the basic rules built into claude-tracker. To use your own, see the README, "Your own commands". The
 section letters are what the commands ask for.
