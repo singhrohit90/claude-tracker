@@ -70,7 +70,7 @@ class Names(mh.Moved):
         self.restarted()
         seen["after a server restart"] = self.row()[1]["name"]
         self.on("B")
-        [seen["Incoming box"]] = self.incoming()
+        [seen["waiting under Moved in"]] = self.incoming()
         seen["session-check here"] = self.told()
         seen["moved in"] = pack.pull()[0][len("Moved in: "):].split(" from ")[0]
         seen["row after it arrived"] = self.row()[1]["name"]
@@ -79,11 +79,15 @@ class Names(mh.Moved):
         self.assertEqual(group, "moved")
         seen["moved out, accepted"] = item["name"]
         self.on("B")
-        os.utime(self.transcript(), (os.path.getmtime(self.transcript()) - 600,) * 2)
-        pack.move_out(SID, self.proj())
+        pack.move_out(SID)
         seen["moved out again"] = self.row()[1]["name"]
         pack.cancel(SID)
         seen["after Take back"] = self.row()[1]["name"]
+        self.on("B")
+        t.append_json(os.path.join(self.home("B"), "session-events.jsonl"),
+                      {"at": t.stamp(), "session_id": SID, "pid": 0, "event": "start", "source": "resume",
+                       "cwd": self.proj(), "transcript": self.transcript()})
+        seen["moved in and started"] = self.running("proj-12", "derived")
         self.assertEqual(seen, dict.fromkeys(seen, shown))
 
     def setUp(self):

@@ -141,11 +141,10 @@ button.mutebtn{all:unset;cursor:pointer;flex:none;width:18px;text-align:center;f
 .mv li{white-space:pre-wrap}.mv button.btn,.mvpick button.btn{max-width:100%;text-align:left;overflow-wrap:anywhere}
 .what{flex-basis:100%;display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px;min-width:0;font-size:13px;overflow-wrap:anywhere}
 .what p{flex-basis:100%;margin:0}.what code{font-family:var(--mono);font-size:12px;min-width:0;overflow-wrap:anywhere}
-/* Incoming: names and labels come from another computer, so a long one breaks instead of widening the page */
-#incoming{padding:0 24px;max-width:1600px}.inc{display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px;min-width:0;padding:8px 12px;
-border-top:1px solid var(--line);font-size:13px;overflow-wrap:anywhere}.inc:first-child{border-top:0}.inc>*{min-width:0;max-width:100%}
-.inc .from,.inc .arr{color:var(--muted)}.inc.bad .mvtx{color:var(--warn);font-weight:600}.inc ul{flex-basis:100%;margin:0;padding-left:18px}
-.inc li{white-space:pre-wrap}.inc code{flex-basis:100%;font-family:var(--mono);font-size:12px}.inc button.btn{text-align:left;overflow-wrap:anywhere}
+/* Move in, under a row of "Moved in": names and labels come from another computer, so a long one breaks */
+.mv.inc>*{min-width:0;max-width:100%}.mv.inc .arr{color:var(--muted)}.mv.inc code{flex-basis:100%;font-family:var(--mono);font-size:12px}
+/* Where a moved session is, in the State column: said in full, on more lines when the column is narrow */
+.sig.where{white-space:normal;overflow-wrap:anywhere;overflow:visible;line-height:1.35}
 .empty{color:var(--muted);font-size:13px;padding:8px 12px}
 .foot{color:var(--muted);font-size:12px;margin-top:24px}
 .zonenote{overflow-wrap:anywhere}
@@ -251,7 +250,6 @@ border-right:0;border-bottom:1px solid var(--line);flex-flow:row wrap;gap:8px 24
 </div></div></div>
 <div id="banner"></div>
 <div id="diffwarn"></div>
-<div id="incoming" hidden></div>
 <main id="main"></main>
 </div></div>
 <div id="toast"></div><button id="pill" class="btn" hidden title="Rows are kept in place while you point at the list; click to show the newer list now"></button>
@@ -289,7 +287,7 @@ let restoredY=0;
 // window is open, also minimised) is the same count as the title's (n).
 if("serviceWorker" in navigator)navigator.serviceWorker.register("/sw.js").catch(()=>{});
 let badged=-1;function badge(n){if(n===badged||!navigator.setAppBadge)return;badged=n;(n?navigator.setAppBadge(n):navigator.clearAppBadge()).catch(()=>{})}
-const GROUPS=[["running","Running"],["parked","Parked"],["notparked","Ended without /park or /close"],["moved","Moved out"],["done","Done"],
+const GROUPS=[["movedin","Moved in"],["running","Running"],["parked","Parked"],["notparked","Ended without /park or /close"],["moved","Moved out"],["done","Done"],
  ["legacy","Old Notion rows"],["batch","Skill batch sessions (v4.x)"]];
 // Where a session runs: Windows, or WSL (host "wsl").
 const ENVS=[["win","Windows"],["wsl","WSL"]];
@@ -584,8 +582,9 @@ function takeStatus(d){const m=new Map(rowsOf(d).map(i=>[key(i),i])),own=new Map
  // so search and the row's buttons use it. Legacy rows are keyed by name and are left to the next rebuild.
  if(data&&d!==data)for(const o of rowsOf(data)){const n=o.id&&m.get(key(o));if(n&&n.name!==o.name)o.name=n.name}
  document.querySelectorAll("#main .row[data-k]").forEach(r=>{const n=own.get(r.rk)||m.get(r.dataset.k),e=r.querySelector(".line .name");
-  if(n&&n.id&&e&&e.textContent!==(n.name||"(no name)"))e.textContent=n.name||"(no name)"});
- document.querySelectorAll("#main .row[data-k]").forEach(r=>{const n=own.get(r.rk)||m.get(r.dataset.k);if(!n)return;
+  if(n&&n.id&&!(r.item&&r.item.incoming)&&e&&e.textContent!==(n.name||"(no name)"))e.textContent=n.name||"(no name)"});
+ document.querySelectorAll("#main .row[data-k]").forEach(r=>{const n=own.get(r.rk)||m.get(r.dataset.k);if(!n||r.item&&r.item.incoming)return;   // made from the offer
+  if(r.item&&r.item!==n){r.item.moved=n.moved;r.item.arrived=n.arrived}
   const st=n.state||"legacy",w=r.querySelector(".line .when"),p=r.querySelector(".line .pend"),t=status(n),pt=n.pending!=null?n.pending+" pending":"";
   if(w&&w.textContent!==t)w.textContent=t;if(p&&p.textContent!==pt)p.textContent=pt;
   const c=r.querySelector(".line .cost"),ct=usd(n.cost);if(c&&c.textContent!==ct)c.textContent=ct;
@@ -629,15 +628,20 @@ function diffWarnings(){const box=$("#diffwarn");box.replaceChildren();
    if(r.status===403)return toast("Server was restarted: reload this page first");const j=await r.json();toast(j.message||"done")}
    catch(e){toast("Page server not reachable")}load()};
   d.append(b);box.append(d)}}
-// A row whose session is on another computer now (state "moved", from the server's "moved": {to, at, accepted}).
-function movedText(i){const m=i.moved||{},to=m.to||"another computer";
- return m.accepted?"Moved to "+to+(m.at?", "+when(m.at):""):"Moved out, waiting for "+to}
-function status(i){if(i.kind==="legacy")return"old Notion row";switch(i.state){case"moved":return movedText(i);case"running":return"running, "+when(i.start);
+// What the State column says of a session on its way, "" for any other row: on another computer now (state "moved",
+// from the server's "moved": {to, at, accepted}), waiting to be moved in here (state "incoming"), or moved in and never
+// started here ("arrived": {from, at}). Last active then shows when that happened.
+function stateText(i){if(!i)return"";
+ if(i.state==="incoming")return(i.incoming.done?"Moved in from ":"Waiting: move in from ")+i.incoming.from;
+ if(i.state==="moved"){const m=i.moved||{},to=m.to||"another computer";return(m.accepted?"Moved to ":"Waiting for ")+to}
+ return i.arrived?"Moved in from "+(i.arrived.from||"another computer"):""}
+function status(i){if(i.kind==="legacy")return"old Notion row";if(i.state==="incoming")return when(i.incoming.at);
+ if(i.state==="moved")return when((i.moved||{}).at);if(i.arrived)return when(i.arrived.at);switch(i.state){case"running":return"running, "+when(i.start);
  case"parked":return(i.stale?"Park (stale) ":"parked ")+when(i.marked);
  case"done":return(i.stale?"Done (stale) ":"done ")+when(i.marked);
  case"exited":return(i.end_reason==="moved_in"?"moved in ":"exited ")+when(i.end);default:return"no exit (crash/reboot)"}}
 // What the colour of a row's dot means. Red: aborted, in whatever group the row is.
-function dotTitle(i){if(i.aborted)return"Aborted: never exited (crash, restart or closed window)";
+function dotTitle(i){if(i.state==="incoming")return"Waiting to be moved in here";if(i.aborted)return"Aborted: never exited (crash, restart or closed window)";
  if(i.state==="exited"&&i.end_reason==="moved_in")return"Moved in from another computer, not resumed here yet";
  return{running:"Running",parked:"Parked with /park",done:"Closed with /close or dismissed",moved:"Moved to another computer",
   exited:"Ended with /exit, without /park or /close",crashed:"No exit recorded",legacy:"Old Notion row"}[i.state||"legacy"]||""}
@@ -670,7 +674,7 @@ function look(id){if(live[id]){seen[id]=Date.now();if(live[id].asks){delete seen
 // Needs me: blocked on a permission prompt, or idle after a reply that asks something (until its row is clicked).
 function asksNew(id){const v=live[id]||{};return v.status==="idle"&&!!v.asks&&seenAsk[id]!==v.asks}
 function needsMe(id){return(live[id]||{}).status==="waiting"||asksNew(id)}
-function isWaiting(i){return i.kind==="session"&&i.state!=="moved"&&(needsMe(i.id)||opened.has(i.id))}
+function isWaiting(i){return i.kind==="session"&&i.state!=="moved"&&i.state!=="incoming"&&(needsMe(i.id)||opened.has(i.id))}
 // A session that just ended stays in Running for a few seconds, so its closing label can be read: its end line is
 // often written before its status goes away, and then the row would leave Running without any label.
 const HOLD=4000;
@@ -684,7 +688,9 @@ function sigOf(id){const v=live[id];if(!v)return endingSig(id);switch(v.status){
  case"waiting":return["waiting","✋ "+(v.waitingFor||"waiting")];case"busy":return["working","working"];
  case"idle":if(v.asks)return asksNew(id)?["waiting","❓ asks you"]:["","❓ asked"];
   return sinceMs(v)>(seen[id]||0)?["fresh","● new reply"]:["","idle"];default:return["",""]}}
-function paint(r){const g=sigOf(r.dataset.sid);if(!g)return;const[c,t]=g,e=r.querySelector(".sig"),q=(live[r.dataset.sid]||{}).asks;
+function paint(r){const w=!live[r.dataset.sid]&&stateText(r.item);
+ if(w){const s=r.querySelector(".sig");if(s.textContent!==w)s.textContent=w;s.className="sig where";s.title=w;r.classList.remove("hand");return}
+ const g=sigOf(r.dataset.sid);if(!g)return;const[c,t]=g,e=r.querySelector(".sig"),q=(live[r.dataset.sid]||{}).asks;
  if(e.textContent!==t)e.textContent=t;e.className="sig "+c;r.classList.toggle("hand",c==="waiting");
  e.title=q&&(live[r.dataset.sid]||{}).status==="idle"?q+(c==="waiting"?"\n(click the row once seen)":""):c==="waiting"?"Blocked: answer in its window":c==="fresh"?"Click the row to mark as seen":c==="unmarked"?"Closing without /park or /close":""}
 function patch(){document.querySelectorAll(".row[data-sid]").forEach(paint);waitChip();
@@ -746,7 +752,7 @@ for(const ev of["pointermove","wheel","keydown"])addEventListener(ev,e=>{if(move
 addEventListener("scroll",()=>{lastMove=Date.now()},{capture:true,passive:true});
 addEventListener("blur",()=>{pressAt=0;closeMenu()});
 function pressing(){return pressAt&&Date.now()-pressAt<10000}   // a press with no release (scrollbar) ends after 10 s
-function over(){return!!document.querySelector("#main :is(.row,h2,button):hover,#incoming:hover,#diffwarn:hover,header:hover,#side:hover")}
+function over(){return!!document.querySelector("#main :is(.row,h2,button):hover,#diffwarn:hover,header:hover,#side:hover")}
 function away(){return document.hidden}
 // typing(): a comment box has the cursor and a key, the pointer or the wheel moved in the last STILL ms; a box
 // merely left focused does not hold the list (a rebuild puts the cursor back, see render()).
@@ -756,10 +762,10 @@ function holding(){return pressing()||selecting()||typing()||!!document.querySel
 function later(){stale=true}
 // The running version, as the server worked it out at its start; nothing for an answer without one.
 function showVersion(v){const e=$("#ver");e.textContent=typeof v==="string"?v:"";e.hidden=!e.textContent}
-function apply(d){keepStarted(d);data=d;showVersion(d.version);const h=$("#heading");h.textContent=h.title=typeof d.machine==="string"?d.machine:"";if(setRegion(d.timezone)){if(setupOpen)renderSetup();if(regionOpen)renderRegion();drawIncoming()}maybeSeed(d);setAreas(d.areas);$("#wslbox").hidden=!d.wsl;$("#movedbox").hidden=!d.moves;for(const id in leaving)fresh.add(id);
+function apply(d){keepStarted(d);data=d;showVersion(d.version);const h=$("#heading");h.textContent=h.title=typeof d.machine==="string"?d.machine:"";if(setRegion(d.timezone)){if(setupOpen)renderSetup();if(regionOpen)renderRegion()}maybeSeed(d);setAreas(d.areas);$("#wslbox").hidden=!d.wsl;$("#movedbox").hidden=!d.moves;for(const id in leaving)fresh.add(id);
  if(settingsOpen&&settingsSigOf()!==settingsSig)renderSettings()}   // the Settings panel follows notify, areas and the zone
 // Rows on screen, as [key, top] pairs: compared before and after a rebuild to see whether anything moved.
-function onScreen(){const out=[];let n=0;for(const r of document.querySelectorAll("#main .row[data-k],#incoming .inc[data-k],#diffwarn .dw h3,header :is(label,button),#side :is(label,button)")){
+function onScreen(){const out=[];let n=0;for(const r of document.querySelectorAll("#main .row[data-k],#diffwarn .dw h3,header :is(label,button),#side :is(label,button)")){
  const b=r.getBoundingClientRect(),id=r.dataset.k||(r.tagName==="H3"?r.textContent:"h"+n++);   // header items by place: their counts change
  if(b.top>-40&&b.top<innerHeight)out.push(id+"@"+Math.round(b.left)+","+Math.round(b.top))}return out.join("|")}
 let needMove=false;   // rows moved under a pointer that was on them: its next click waits for a move
@@ -770,7 +776,7 @@ function show(){for(const r of document.querySelectorAll("#main .row.slide"))r.c
 // Redraw for the user's own action (search, filters, expand): newer held data shows first, so nothing in place goes back.
 function redraw(){if(pending){apply(pending);pending=null}render();pill()}
 // Clicks right after rows moved under the pointer may have been aimed at another row.
-document.addEventListener("click",e=>{const t=e.target;if(!($("#main").contains(t)||$("#incoming").contains(t)||$("#diffwarn").contains(t)||$("header").contains(t)||$("#side").contains(t)))return;
+document.addEventListener("click",e=>{const t=e.target;if(!($("#main").contains(t)||$("#diffwarn").contains(t)||$("header").contains(t)||$("#side").contains(t)))return;
  if(Date.now()-movedAt<GUARD||needMove){needMove=false;e.preventDefault();e.stopPropagation();
   toast("The list just changed under the pointer: nothing was clicked. Click again")}},true);
 // The pill: how many shown rows would move (to another group, in or out of the list) if the held data showed now.
@@ -788,7 +794,7 @@ function rebuild(){if(data&&holding())later();else show()}   // every automatic 
 // the 2 s poll says (mv: {computers:[{id,label}], jobs:[...], incoming:[...]}, null while session move is not set up).
 let mv=null,mvSig="null";const moveOpen=new Set();   // rows whose choice of computers is shown
 function jobFor(i){return mv&&i.kind==="session"&&i.id&&env(i)!=="wsl"&&mv.jobs.find(j=>j.kind!=="in"&&(j.id===i.id||(i.prev||[]).includes(j.id)))||null}
-function canMove(i){return!!mv&&i.kind==="session"&&!!i.id&&env(i)!=="wsl"&&!i.headless&&i.state!=="moved"&&!i.no_conversation&&!jobFor(i)}
+function canMove(i){return!!mv&&i.kind==="session"&&!!i.id&&env(i)!=="wsl"&&!i.headless&&i.state!=="moved"&&i.state!=="incoming"&&!i.no_conversation&&!jobFor(i)}
 function moveText(j){if(j.kind==="back")return j.state==="lost"?"Taking back: the server restarted during it, looking at the synced folder…":"Taking back…";
  const head=moveHead(j);switch(j.state){case"checking":return head+": checking…";
  case"lost":return head+": the server restarted during it, looking at the synced folder…";default:return head+" now"}}
@@ -810,7 +816,7 @@ const takeBack=i=>postMove("/api/session-move-back",{id:i.id,profile:i.profile})
 function moveBtn(text,fn,title){const b=el("button","btn",text);b.type="button";if(title)b.title=title;b.onclick=e=>{e.stopPropagation();fn()};return b}
 // "What happened?": the answers the owner has open, by session ID: null while looking, {answer} or {error}.
 const asked=new Map();
-function redrawAsked(){redrawMoves();incSig="";drawIncoming()}
+function redrawAsked(){redrawMoves()}
 async function ask(id,profile){asked.set(id,null);redrawAsked();let got;
  try{const r=await fetch("/api/session-move-check",{method:"POST",headers:{"Content-Type":"application/json","X-Tracker-Token":TOKEN},body:JSON.stringify(profile?{id,profile}:{id})});
   if(r.status===403)got={error:"Server was restarted: reload this page first"};
@@ -828,8 +834,10 @@ function whatBox(id,profile){const box=el("div","what"),open=asked.has(id),got=a
   (a.commands||[]).forEach((c,n)=>{const line=el("p");line.append(el("code",null,c)," ");
    const b=moveBtn(n?"Copy second command":"Copy command",()=>copy(c));b.dataset.f=id+"|copy"+n;line.append(b);box.append(line)})}
  return box}
-// The line under a row that has a job: what it is waiting for, or every reason why it was refused.
-function moveLine(i){const j=jobFor(i);if(!j)return null;const done=j.state==="refused"||j.state==="note",back=j.kind==="back",
+// The line under a row: Move in for one that waits here, else a job's: what it is waiting for, or every reason why it
+// was refused.
+// A move in that is done has no line under the session's own row: its note is in the opened details (movedInNote).
+function moveLine(i){const x=entryFor(i);if(x&&(i.state==="incoming"||!x.job||x.job.state!=="note"))return inLine(x);const j=jobFor(i);if(!j)return null;const done=j.state==="refused"||j.state==="note",back=j.kind==="back",
   box=el("div","mv"+(j.state==="refused"?" bad":""));
  const t=el("span","mvtx",!done?"":j.state==="note"?(back?"Taken back, but:":"Moved out to "+j.to+", but:"):back?"Not taken back:":"Not moved out to "+j.to+":");
  if(!done)moveWait(t,j);
@@ -841,6 +849,10 @@ function moveLine(i){const j=jobFor(i);if(!j)return null;const done=j.state==="r
  if(j.state!=="work"&&j.state!=="lost")box.append(moveBtn(done?"Close":"Stop",()=>postMove("/api/session-move-stop",{id:j.id})));
  if(j.state==="refused")box.append(whatBox(j.id,i.profile));
  return box}
+// In the details of a session that moved in and was not started here yet: what the move in had to say, until Close.
+function movedInNote(i,box){const x=i.arrived&&entryFor(i);if(!x||!x.job||x.job.state!=="note"||!x.job.problems.length)return;
+ const v=el("div","v");for(const p of x.job.problems)v.append(el("div",null,p));
+ v.append(moveBtn("Close",()=>postMove("/api/session-move-stop",{id:x.id})));box.append(el("div","k","Move in note"),v)}
 // In the details: Move out with the computers to choose from, or Take back.
 function moveActions(i,a,det){if(canMove(i)){const k=rowKey(i),on=moveOpen.has(k);
   const b=moveBtn("Move out",()=>{moveOpen.has(k)?moveOpen.delete(k):moveOpen.add(k);redrawMoves()},"Move this session to another computer");
@@ -848,25 +860,39 @@ function moveActions(i,a,det){if(canMove(i)){const k=rowKey(i),on=moveOpen.has(k
   if(on){const c=el("div","mvpick");if(!mv.computers.length)c.append(el("span",null,"No other computer yet: update the tracker there and open its page once"));
    else{c.append(el("span",null,"Move out to:"));for(const x of mv.computers)c.append(moveBtn(x.label,()=>moveOut(i,x.id)))}det.append(c)}}
  else if(mv&&i.state==="moved"&&i.moved&&!i.moved.accepted&&env(i)!=="wsl"&&!jobFor(i))a.append(moveBtn("Take back",()=>takeBack(i),"No other computer has accepted it yet: bring it back here"))}
-function moveSig(i){const j=jobFor(i),ids=[i.id,j&&j.id];
- return JSON.stringify([!!mv,j,moveOpen.has(rowKey(i))&&mv&&mv.computers,ids.map(x=>asked.has(x)&&[asked.get(x)])])}
+function moveSig(i){const j=jobFor(i),x=entryFor(i),ids=[i.id,j&&j.id,x&&x.id];
+ return JSON.stringify([!!mv,j,x,moveOpen.has(rowKey(i))&&mv&&mv.computers,ids.map(x=>asked.has(x)&&[asked.get(x)])])}
 // Only the rows whose move part changed are built again, in place, so it shows also while the list is held.
 function redrawMoves(){const newest=new Map(data?rowsOf(pending||data).map(i=>[rowKey(i),i]):[]);
  for(const old of document.querySelectorAll("#main .row[data-k]")){if(!old.item||old.mvSig===moveSig(old.item))continue;
   const a=document.activeElement,had=old.contains(a),text=had&&a.tagName==="BUTTON"?a.textContent:null,cid=had&&a.tagName==="TEXTAREA"?a.dataset.cid||"":null;
-  const n=row(newest.get(old.rk)||old.item);old.replaceWith(n);
+  const n=row(old.item.incoming?old.item:newest.get(old.rk)||old.item);old.replaceWith(n);
   if(text!=null){const b=[...n.querySelectorAll("button")].find(x=>x.textContent===text);if(b)b.focus({preventScroll:true})}
   if(cid!=null){const t=n.querySelector(cid?`textarea.cmtin[data-cid="${CSS.escape(cid)}"]`:".cmts>textarea");if(t)t.focus({preventScroll:true})}}}
-// The Incoming box: what another computer moved out to this one, with Move in and its jobs (kind "in", never in a row).
-// It is above the list and outside #main, which render() empties, and is built again only when it changes.
-let incSig="";
+// "Moved in", the first section: what another computer moved out to this one (mv.incoming), with Move in and its jobs
+// (kind "in"), and the rows that arrived and were never started here ("arrived").
 function incomingList(){if(!mv)return[];const m=new Map((mv.incoming||[]).map(e=>[e.id,{...e,listed:true}]));
  for(const j of mv.jobs)if(j.kind==="in")m.set(j.id,{...(m.get(j.id)||{id:j.id,name:j.name,from:j.to,at:j.at}),job:j});
  return[...m.values()].sort((a,b)=>String(a.at).localeCompare(String(b.at))||a.id.localeCompare(b.id))}
+const isOf=(x,i)=>i.kind==="session"&&env(i)!=="wsl"&&idsOf(i).some(k=>k===x.id||(x.ids||[]).includes(k));
+function entryFor(i){return incomingList().find(x=>isOf(x,i))||null}
+// Still to be moved in; a job that is done, or a refusal of an offer that is gone, is only a line under the row.
+const toCome=x=>!x.job||x.job.state!=="note"&&(!!x.listed||x.job.state!=="refused");
+// The row of an offer, from the session's own row here when it has one (it was here before).
+function offerRow(x,i){return{...(i||{kind:"session",id:x.id,host:"",cwd:"",prev:[],machine:"",profile:"",comments:[],artifacts:[]}),
+ name:x.name||i&&i.name,state:"incoming",incoming:{from:x.from||"another computer",at:x.at,done:!!x.job&&x.job.state==="note"},resume:"",aborted:false,stale:false,
+ no_conversation:false,pending:null,arrived:undefined,moved:undefined}}
+// {rows of the section, the listed rows it takes from the other sections}: a session is in one place only.
+function movedIn(){const rows=[],used=new Set();if(!data)return{rows,used};
+ const all=Object.entries(data.groups).flatMap(([g,items])=>g==="running"?[]:items);
+ for(const x of incomingList()){const here=all.filter(i=>isOf(x,i));
+  if(data.groups.running.some(i=>isOf(x,i))||here.length&&!toCome(x))continue;
+  for(const i of here)used.add(i);rows.push(offerRow(x,here[0]))}
+ for(const i of all)if(i.arrived&&!used.has(i)&&!held(i)){used.add(i);rows.push(i)}
+ return{rows,used}}
+let shownIn="";const inSig=()=>JSON.stringify(movedIn().rows.map(i=>[rowKey(i),!!i.incoming,!!(i.incoming&&i.incoming.done)]));
 const moveIn=(id,profile)=>postMove("/api/session-move-in",{id,profile});
-function incomingRow(x){const j=x.job,r=el("div","inc"+(j&&j.state==="refused"?" bad":"")),from=x.from||"another computer";
- r.dataset.k="in:"+x.id;
- r.append(el("b",null,x.name||x.id.slice(0,8)),el("span","from","from "+from+(x.at?", moved out "+full(x.at):"")));
+function inLine(x){const j=x.job,r=el("div","mv inc"+(j&&j.state==="refused"?" bad":"")),from=x.from||"another computer";
  const btn=(text,fn,primary)=>{const b=moveBtn(text,fn);b.dataset.f=x.id+"|"+text;if(primary)b.classList.add("primary");r.append(b)};
  const say=t=>r.append(el("span","mvtx",t)),list=a=>{const u=el("ul");for(const p of a)u.append(el("li",null,p));r.append(u)};
  const stop=text=>btn(text,()=>postMove("/api/session-move-stop",{id:x.id}));
@@ -882,18 +908,13 @@ function incomingRow(x){const j=x.job,r=el("div","inc"+(j&&j.state==="refused"?"
    else{r.append(el("span",null,"Move in to:"));for(const c of j.choices)btn(c,()=>moveIn(x.id,c))}}
   stop("Close");r.append(whatBox(x.id))}
  return r}
-function drawIncoming(){const all=incomingList(),sig=JSON.stringify([ZONE,all,[...asked]]);if(sig===incSig)return;incSig=sig;
- const box=$("#incoming"),a=document.activeElement,f=a&&box.contains(a)?a.dataset.f:null;
- box.replaceChildren();box.hidden=!all.length;if(!all.length)return;
- const s=el("section"),l=el("div","list");for(const x of all)l.append(incomingRow(x));
- s.append(el("h2",null,"Incoming ("+all.length+")"),l);box.append(s);
- if(f){const b=[...box.querySelectorAll("button")].find(b=>b.dataset.f===f);if(b)b.focus({preventScroll:true})}}
 async function takeMoves(m){m=m&&Array.isArray(m.jobs)?m:null;const sig=JSON.stringify(m);if(sig===mvSig)return;
  const was=mv?mv.jobs:[];mv=m;mvSig=sig;
  // a job that is gone, or has only a note left, has moved the session or taken it back: read the rows first
  if(was.some(j=>j.state!=="refused"&&j.state!=="note"&&!(m&&m.jobs.some(n=>n.id===j.id&&n.state!=="note"))))await load(true);
- const before=onScreen(),wasOver=over();redrawMoves();drawIncoming();
- if(onScreen()!==before){movedAt=Date.now();if(wasOver)needMove=true}}
+ const before=onScreen(),wasOver=over();redrawMoves();
+ if(onScreen()!==before){movedAt=Date.now();if(wasOver)needMove=true}
+ if(data&&inSig()!==shownIn)rebuild()}
 setInterval(()=>{for(const t of document.querySelectorAll("#main .mvtx"))if(t.clock){const left=moveClock(t.job);
  if(left)t.clock.textContent=left;else moveWait(t,t.job)}},1000);
 function row(i){const r=el("div","row "+(i.state||"legacy")+(i.aborted?" aborted":"")+(open.has(rowKey(i))?" open":"")+(isPinned(i)?" pinned":"")+(isHidden(i)?" hid":""));r.dataset.k=key(i);r.rk=rowKey(i);r.dataset.state=i.state||"legacy";r.item=i;r.mvSig=moveSig(i);
@@ -927,8 +948,12 @@ function row(i){const r=el("div","row "+(i.state||"legacy")+(i.aborted?" aborted
  const det=el("div","detin");const box=el("div","kv");
  kv(box,"Next step",i.next);kv(box,"Folder",i.cwd,true);if(i.cwd){const v=box.lastChild;v.prepend(folderIcon(i,true))}kv(box,"Resume",i.no_conversation&&!i.resume?NO_CONVO:i.nothing_yet?NOTHING_YET:i.resume,!!i.resume);kv(box,"Session id",i.id,true);
  kv(box,"HANDOFF",i.handoff,true);kv(box,"Started",full(i.start));
- kv(box,"Ended",i.end?full(i.end)+(i.end_reason?" ("+i.end_reason+")":""):"");
+ // the arrival of a moved session is not an end: nothing ended here
+ if(i.end_reason==="moved_in")kv(box,"Moved in",full(i.end));else kv(box,"Ended",i.end?full(i.end)+(i.end_reason?" ("+i.end_reason+")":""):"");
+ movedInNote(i,box);
  kv(box,"Marked",i.marked?(i.state==="done"?"done ":"parked ")+full(i.marked):"");
+ if(i.arrived&&(i.mark==="park"||i.mark==="done")){const c=(i.comments||[]).filter(x=>Date.parse(x.at)>=Date.parse(i.marked)-60000).pop();
+  kv(box,"Before the move","Was "+(i.mark==="park"?"parked":"done")+" on "+(i.arrived.from||"another computer")+(c?": "+c.text:""))}
  if(arts.length){box.append(el("div","k",arts.length>1?"Artifacts":"Artifact"));const v=el("div","v links");
   for(const x of arts){const d=el("div"),n=el("a",null,x.title);n.href=x.url;n.target="_blank";n.rel="noopener noreferrer";
    d.append(n,copyLink(x.url),el("span",null," "+ago(x.at)));v.append(d)}box.append(v)}
@@ -938,7 +963,7 @@ function row(i){const r=el("div","row "+(i.state||"legacy")+(i.aborted?" aborted
   const j=jobFor(i);if(!(j&&j.state==="refused"))v.append(whatBox(i.id,i.profile));box.append(v)}
  det.append(box);
  const a=el("div","actions");
- if(i.state!=="running"&&i.state!=="moved"&&!(i.no_conversation&&!i.resume)){const b=el("button","btn primary","Copy resume command");b.onclick=()=>copy(i.resume);a.append(b)}
+ if(i.state!=="running"&&i.state!=="moved"&&i.state!=="incoming"&&!(i.no_conversation&&!i.resume)){const b=el("button","btn primary","Copy resume command");b.onclick=()=>copy(i.resume);a.append(b)}
  if(i.state==="running"&&i.name&&!/^done - /i.test(i.name)){const b=el("button","btn primary","Copy rename to Done");
   b.title="Paste in the session's window, then /close and /exit";b.onclick=()=>copy("/rename Done - "+i.name,"the session's window");a.append(b)}
  if(i.id){const b=el("button","btn","Copy session id");b.onclick=()=>copy(i.id);a.append(b)}
@@ -949,7 +974,7 @@ function row(i){const r=el("div","row "+(i.state||"legacy")+(i.aborted?" aborted
   else for(const repo of rs){const b=diffBtn(i,repo,"Show diff");b.classList.remove("diff");a.append(b)}}
  {const b=el("button","btn",isHidden(i)?"👁 Unhide":"🙈 Hide");b.title=isHidden(i)?"Show this row again":"Hide this row from the list on this screen (🙈 Hidden shows it)";
   b.onclick=()=>setHidden(i,!isHidden(i));a.append(b)}
- if(i.state!=="running"&&i.state!=="done"&&i.state!=="moved"){const b=el("button","btn","Dismiss");
+ if(i.state!=="running"&&i.state!=="done"&&i.state!=="moved"&&i.state!=="incoming"){const b=el("button","btn","Dismiss");
   b.onclick=()=>dismiss(i.kind==="legacy"?{kind:"legacy",name:i.name,id:i.id}:{kind:"session",id:i.id,profile:i.profile},i.name);a.append(b)}
  let cp=null;if(i.kind==="session"&&i.id){const n=cmtCount(i),k=rowKey(i);cp=cmtPanel(i);
   const b=el("button","btn",(openCmt.has(k)?"Hide comments":"💬 "+(n?"Comments ("+n+")":"Add comment")));
@@ -986,20 +1011,22 @@ function notHiddenAway(i){return showHidden?isHidden(i):!isHidden(i)||onlyWaitin
 // every: all rows, whatever Hidden says, for the views' own counts and which filters there are
 // "Moved out" is there only while the server reads the moves; unticked it lists the moves nobody has accepted yet.
 // "Aborted" ticked lists Done too, whatever its box says; every (the views' own counts) does not follow that.
-function sets(every){const showDone=$("#done").checked||onlyAborted&&!every,showMoved=$("#moved").checked;return GROUPS.filter(g=>g[0]!=="done"||showDone).map(g=>{
- const items=g[0]==="legacy"?data.legacy:g[0]==="batch"?data.batch:g[0]==="moved"?(data.groups.moved||[]).filter(i=>!held(i)&&(showMoved||!(i.moved||{}).accepted)):g[0]!=="running"?data.groups[g[0]].filter(i=>!held(i)):
+function sets(every){const showDone=$("#done").checked||onlyAborted&&!every,showMoved=$("#moved").checked,mi=movedIn(),
+ rest=a=>(a||[]).filter(i=>!held(i)&&!mi.used.has(i));return GROUPS.filter(g=>g[0]!=="done"||showDone).map(g=>{
+ const items=g[0]==="movedin"?mi.rows:g[0]==="legacy"?data.legacy:g[0]==="batch"?data.batch:g[0]==="moved"?rest(data.groups.moved).filter(i=>showMoved||!(i.moved||{}).accepted):g[0]!=="running"?rest(data.groups[g[0]]):
   [...data.groups.running,...Object.values(data.groups).flat().filter(held).map(i=>({...i,state:"running",aborted:false}))];
  return[g,(every?[...items]:[...items].filter(notHiddenAway)).sort((a,b)=>onlyAborted&&!every?lastDid(b)-lastDid(a):isPinned(b)-isPinned(a)||(g[0]==="running"?isWaiting(b)-isWaiting(a):0))]})
- .filter(([g,items])=>g[0]==="moved"?!!data.moves&&(showMoved||items.length>0):(g[0]!=="batch"&&g[0]!=="legacy")||items.length||only.has(g[0]))}
+ .filter(([g,items])=>g[0]==="moved"?!!data.moves&&(showMoved||items.length>0):(g[0]!=="batch"&&g[0]!=="legacy"&&g[0]!=="movedin")||items.length||only.has(g[0]))}
 function render(){if(!data)return;stale=false;const fa=document.activeElement,fr=fa&&fa.closest&&fa.closest("#main .row[data-k]"),
-  fk=fr&&fa.matches(":focus-visible")?[fr.dataset.k,fr.rk,[...fr.querySelectorAll("button")].indexOf(fa)]:null;queueMicrotask(()=>{if(!fk)return;
-  const r=twin(fk[0],fk[1]),b=r&&r.querySelectorAll("button")[fk[2]];if(b)b.focus({preventScroll:true})});
+  fk=fr&&(fa.matches(":focus-visible")||fa.dataset.f)?[fr.dataset.k,fr.rk,[...fr.querySelectorAll("button")].indexOf(fa),fa.dataset.f]:null;
+  queueMicrotask(()=>{if(!fk)return;const r=twin(fk[0],fk[1]),all=r?[...r.querySelectorAll("button")]:[],
+  b=fk[3]&&all.find(x=>x.dataset.f===fk[3])||all[fk[2]];if(b)b.focus({preventScroll:true})});
  // a comment box that had the cursor gets it back, at the same place (its text is kept in drafts / edits)
  const ct=fa&&fa.matches&&fa.matches("#main textarea.cmtin")?[fr.dataset.k,fa.dataset.cid||"",fa.selectionStart,fa.selectionEnd,fr.rk]:null;
  if(ct)queueMicrotask(()=>{const r=twin(ct[0],ct[4]);
   const t=r&&(ct[1]?r.querySelector(`textarea.cmtin[data-cid="${CSS.escape(ct[1])}"]`):r.querySelector(".cmts>textarea"));
   if(t){t.focus({preventScroll:true});try{t.setSelectionRange(ct[2],ct[3])}catch(e){}}});
- shownRunning=new Set([...data.groups.running,...Object.values(data.groups).flat().filter(held)].map(i=>i.id));const m=$("#main");m.replaceChildren();diffWarnings();
+ shownIn=inSig();shownRunning=new Set([...data.groups.running,...Object.values(data.groups).flat().filter(held)].map(i=>i.id));const m=$("#main");m.replaceChildren();diffWarnings();
  // a profile or machine tick the snapshot no longer offers (config changed, restored page state) goes before the
  // State counts are built, so they match the list on this render
  for(const[set,opts]of[[onlyProfile,profOpts(data,[])],[onlyMachine,machOpts(data,[])]]){const ok=new Set(opts.map(o=>o[0]));for(const k of[...set])if(!ok.has(k))set.delete(k)}
@@ -1008,7 +1035,7 @@ function render(){if(!data)return;stale=false;const fa=document.activeElement,fr
  const last=shown.filter(([g])=>g[0]==="done");
  chips($("#counts"),only,[...shown.filter(([g])=>g[0]!=="done"),...last].map(([g,items])=>[g[0],g[1],items.filter(i=>inArea(i)&&inViews(i)).length]));
  if(!last.length){const r=el("span","chip room"),c=el("input");c.type="checkbox";c.disabled=true;
-  r.append(c,"Done",el("b",null,data.groups.done.filter(i=>notHiddenAway(i)&&inArea(i)&&inViews(i)).length));$("#counts").append(r)}
+  r.append(c,"Done",el("b",null,data.groups.done.filter(i=>!movedIn().used.has(i)&&notHiddenAway(i)&&inArea(i)&&inViews(i)).length));$("#counts").append(r)}
  // Which boxes and options there are follows every listed row, never the other ticks, and a tick that is no longer
  // offered goes before anything is counted.
  const hasWsl=data.wsl||sets(true).some(([g,items])=>items.some(i=>env(i)==="wsl"));if(!hasWsl)onlyEnv.clear();

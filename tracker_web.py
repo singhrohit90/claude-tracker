@@ -40,7 +40,7 @@ through tracker_hub the latest snapshot of each machine (tracker-hub-snapshots.j
 restart), while session move is set up a thread that reads the synced folder every 5 s for the page's "Moved out" rows
 and keeps the history in session-moves.jsonl (tracker_history), where Move out, Take back and Move in are jobs of a
 worker thread (tracker_moving; POST /api/session-move-out, -stop, -back and -in; GET /api/status carries them and
-the Incoming list), the hub file
+what waits to be moved in), the hub file
 tracker-hub.json (the hub flag, machines added or removed on the page, join codes, and the machine
 a token belongs to: machine_id, through tracker_hub under the lock file tracker-hub.lock) and the
 note that tracker-config.json hides rows from /all (tracker-hub-exclude.txt, own_config), and Back up now (POST
@@ -288,6 +288,9 @@ def _snapshot(show_all, wsl, local):
                 # this machine's label and the row's profile label ("" with one source and for WSL rows); the
                 # row's folder (source_dir) never leaves the server
                 "machine": r.get("machine", ""), "profile": r.get("profile", "")}
+        arrived = r.get("arrived")   # moved in and never started here: only then, as a hub a version behind expects
+        if arrived and r["state"] != "running" and r["host"] != "wsl":
+            item["arrived"] = {"from": arrived["from"], "at": iso(arrived["at"])}
         key ={"running": "running", "parked": "parked", "done": "done"}.get(r["state"], "notparked")
         groups[key].append(item)
     _sort_groups(groups)
@@ -2118,7 +2121,7 @@ class Handler(BaseHTTPRequestHandler):
             except Exception as e:
                 t.log(f"web /api/status error: {type(e).__name__}")
             if start_moves():   # only on this route: never in the push, /all or the MCP tools
-                incoming = [{k: x[k] for k in ("id", "name", "from", "at", "here")} for x in MOVES.incoming]
+                incoming = [{k: x[k] for k in ("id", "ids", "name", "from", "at", "here")} for x in MOVES.incoming]
                 status = dict(status, moves={"computers": MOVES.computers, "jobs": MOVING.view(),
                                              "incoming": incoming})
             return self._send(200, json.dumps(status))

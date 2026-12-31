@@ -59,9 +59,6 @@ class Marks(mp.Laptops):
         self.on("B")
         pack.pull()
 
-    def age(self):
-        os.utime(self.transcript(), (os.path.getmtime(self.transcript()) - 600,) * 2)
-
     def manifest(self, change):
         """Change what the pack's list says, on the way."""
         real = pack._build
@@ -104,8 +101,7 @@ class Marks(mp.Laptops):
         self.mark(comment="first")
         self.send()
         self.comments()
-        self.age()
-        pack.move_out(SID, self.proj())
+        pack.move_out(SID)
         self.on("A")
         pack.pull()
         self.assertEqual((self.row()["state"], self.comments()), ("parked", ["first"]))
@@ -114,8 +110,7 @@ class Marks(mp.Laptops):
         self.on("B")
         pack.pull()
         self.mark("done", T2, "second", "1234567812345678")
-        self.age()
-        pack.move_out(SID, self.proj())
+        pack.move_out(SID)
         self.on("A")
         pack.pull()
         r = self.row()

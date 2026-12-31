@@ -4021,7 +4021,7 @@ def blank_rec(sid):
     return {"id": sid, "cwd": "", "pid": 0, "entrypoint": "", "name": "", "transcript": "", "first": None,
             "start": None, "end": None, "end_reason": "", "intent": "", "intent_at": None,
             "intent_name": "", "name_at": None, "names": [], "prev": [], "hidden": False,
-            "marks": [], "starts": [], "links": [], "host": "", "hooked": False}
+            "marks": [], "starts": [], "links": [], "host": "", "hooked": False, "arrived": None}
 
 
 def fold(events, intents, alive=claude_alive, now=None, titles=transcript_title):
@@ -4055,6 +4055,11 @@ def fold(events, intents, alive=claude_alive, now=None, titles=transcript_title)
             if e.get("name"):
                 r["name"], r["name_at"] = e["name"], t
                 r["names"].append(e["name"])
+            # moved in and not started here since: {"at", "from"}, else None
+            if e.get("source") == "moved":
+                r["arrived"] = {"at": t, "from": str(e.get("from") or "")[:100]}
+            elif e.get("source") in ("startup", "resume", "clear"):
+                r["arrived"] = None
             if e.get("source") == "clear":
                 link_clear(s, r, t)
             elif e.get("source") == "moved":   # session move's arrival line (tracker_pack._list_here)
@@ -4072,6 +4077,8 @@ def fold(events, intents, alive=claude_alive, now=None, titles=transcript_title)
             continue
         r = rec(sid)
         r["marks"].append((t, i["intent"], i.get("name") or ""))
+        if i.get("by") == "dismiss" and r["arrived"] and t >= r["arrived"]["at"]:
+            r["arrived"] = None   # dealt with here
         if r["intent_at"] is None or t >= r["intent_at"]:
             r["intent"], r["intent_at"] = i["intent"], t
             r["intent_name"] = i.get("name") or ""

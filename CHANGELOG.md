@@ -5,7 +5,7 @@
 - Fix: a session that was parked or closed arrives on the other computer with that mark, its time and the comment given
   to `/park` or `/close`.
 - New: on a row that is moving out, **type /exit in its window** and the countdown stand out in colour.
-- Fix: a session keeps one name on its row, under **Moved out**, in the **Incoming** box, in `session-check` and on the
+- Fix: a session keeps one name on its row, under **Moved out**, under **Moved in**, in `session-check` and on the
   other computer: the name you gave it, else the title Claude Code made for it, else its folder's name. `/park` and
   `/close` keep that title too.
 - New: in a terminal, `selftest` colours its status words: OK green, INFO yellow, WARN amber, FAIL red
@@ -19,13 +19,14 @@
 - New, Windows: the session move settings (synced folder, projects folder, personal profiles) can be read and saved
   in **⚙ Settings** > **Session move**.
 - New, Windows: a session moved to another computer is listed under **Moved out** (tick **moved out** for the accepted
-  ones) with where it went, and an opened row shows its moves. The history is kept in `session-moves.jsonl`.
+  ones) with where it went under **State** and when under **Last active**, and an opened row shows its moves. The history is kept in `session-moves.jsonl`.
 - New, Windows: **Move out** on a row moves the session to the computer you choose: the page server waits for `/exit`
   and two quiet minutes, then packs it, or lists every reason why not. **Take back** undoes a move nobody has accepted.
   Update the tracker on the receiving computer and open its page once, so that it can be chosen.
-- New, Windows: an **Incoming** box at the top of the list shows the sessions moved out to this computer. **Move in**
-  waits for the files to sync, moves the session in and gives the resume command, or lists every reason why not.
-- New, Windows: a session that arrived is in the list at once, with its resume command.
+- New, Windows: a **Moved in** section, first in the list, shows the sessions moved out to this computer. **Move in** on
+  the row waits for the files to sync, moves the session in and gives the resume command, or lists every reason why not.
+- New, Windows: a session that arrived is in the list at once, with its resume command, and stays under **Moved in**
+  until you start it here. Until then you can move it out again at once.
 - New, Windows: **What happened?** on a moved row or a refused move, and `python tracker.py session-check`, say where
   the session is, what happened last and what to do, with the command to copy.
 - Fix: a move in that was stopped after the conversation was put in place is finished by the next `session-pull`,

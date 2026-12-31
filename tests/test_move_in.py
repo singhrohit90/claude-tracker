@@ -1,4 +1,4 @@
-"""The page's Incoming box and Move in: what waits for this computer (tracker_history), the jobs (tracker_moving) and
+"""Move in on the page: what waits for this computer (tracker_history), the jobs (tracker_moving) and
 the server's route. Two fake laptops as in test_move_pack.py; the waiting is done on a fake clock."""
 import json
 import os
@@ -530,7 +530,7 @@ class Routes(Base):
         self.serve("B")
         self.until(lambda: self.moves()["incoming"])
         [x] = self.moves()["incoming"]
-        self.assertEqual(sorted(x), ["at", "from", "here", "id", "name"])
+        self.assertEqual(sorted(x), ["at", "from", "here", "id", "ids", "name"])
         self.move_in()
         self.assertEqual(self.call("/api/session-move-stop", {"id": SID})[0], 200)   # Close
         self.say("two")

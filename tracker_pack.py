@@ -753,6 +753,17 @@ def _build(zip_path, items, manifest):
 
 # ---------------------------------------------------------------- move-out
 
+def _never_ran(claude, sid, transcript):
+    """(whether it moved in and nothing has run it here since, the folder it was listed in)."""
+    r = t.row_of(claude, sid)
+    arrived = r and r["arrived"]
+    try:   # the arrival's line is written after the conversation is in place, and its time is cut to whole seconds
+        still = bool(arrived) and os.path.getmtime(transcript) <= arrived["at"].timestamp() + 2
+    except OSError:
+        still = False
+    return still, r["cwd"] if arrived else ""
+
+
 def _in_use(changed, every, sources):
     """("open", 0), ("quiet", when it will have been quiet) or ("", 0): whether the session whose transcript changed
     at `changed` may still be running here."""
@@ -770,7 +781,11 @@ def in_use(sid, every):
         changed = os.stat(found[0][1]).st_mtime if len(found) == 1 else None
     except OSError:
         changed = None
-    return ("", 0) if changed is None else _in_use(changed, every, sources)
+    if changed is None:
+        return "", 0
+    if _never_ran(found[0][0]["dir"], sid, found[0][1])[0]:
+        changed = 0   # only its files were written just now
+    return _in_use(changed, every, sources)
 
 
 def continued_by(sid):
@@ -797,7 +812,8 @@ def _look(s, sid, folder):
         raise Refused("there are several copies of this session: " + ", ".join(f for _, f in found))
     source, transcript = found[0]
     claude, project = source["dir"], os.path.dirname(transcript)
-    cwd = os.path.abspath(folder) if folder else _session_folder(transcript)
+    # one that never ran here: its conversation names only the other computer's folder
+    cwd = os.path.abspath(folder) if folder else _session_folder(transcript) or _never_ran(claude, sid, transcript)[1]
     if not cwd or not os.path.isdir(cwd):
         why = f"the session's folder {cwd or 'is not known'}{' is not there' if cwd else ''}"
         raise Refused(why + "; name it with --folder", [why])
@@ -859,7 +875,7 @@ def move_out(sid, folder="", to="", to_label=""):
         return (now.st_size, now.st_mtime_ns) != (before.st_size, before.st_mtime_ns) \
             or any(i in every for i, _ in running(sources))
 
-    busy = _in_use(before.st_mtime, every, sources)[0]
+    busy = _in_use(0 if _never_ran(claude, sid, transcript)[0] else before.st_mtime, every, sources)[0]
     top, facts, ignored, repo, marks, unread = _repo_and_marks(x)
     if busy:
         first, shown = (("the session is open here: type /exit there",) * 2 if busy == "open" else
@@ -1171,7 +1187,8 @@ def _list_here(claude, transcript, cwd, record, since):
     if any(i == sid for i, _ in running(t.profiles()[0])):
         return
     line = {"at": t.stamp(), "session_id": sid, "cwd": cwd, "pid": 0, "offer": record["id"]}
-    start = dict(line, event="start", source="moved", entrypoint="cli", transcript=transcript)
+    start = dict(line, event="start", source="moved", entrypoint="cli", transcript=transcript,
+                 **{"from": _clean(record["from_label"], 100)})
     own, _, _, made = t.transcript_facts(transcript)
     offered = t.strip_done(_clean(record["name"], 200))
     # the offered name only when the conversation does not say it: as a start name it would outlast a later title
