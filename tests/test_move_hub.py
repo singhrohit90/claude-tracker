@@ -386,6 +386,16 @@ class Laptops(mp.Laptops):
         again.load()
         self.assertEqual([j["id"] for j in again.view()], [SID])
 
+    def test_a_hub_that_names_the_offer_of_another_session_moves_nothing_in(self):
+        self.move_out()
+        sent = self.doc()["moves"]
+        self.on("B")
+        jobs = moving.Jobs(history.History(), clock=lambda: self.now)
+        jobs.press_in(news.incoming([], [], [dict(sent[0], ids=[OTHER_SID])])[0])
+        jobs.step()
+        self.assertEqual(jobs.view()[0]["state"], "refused", jobs.view())
+        self.assertFalse(os.path.exists(self.transcript("B")))
+
     def test_taken_back_meanwhile_ends_the_waiting_move_in(self):
         self.move_out()
         sent = self.doc()["moves"]

@@ -366,6 +366,9 @@ class Jobs:
             line = next((x for x in store.table() if x["offer"] == job["offer"]), None)
             if not line:
                 return self._not_yet(job)
+            if job["id"] not in line["ids"]:   # the hub named another session's move: nothing of it is taken
+                return self._refuse(job, ["what you pressed Move in for is not waiting for this computer any more"],
+                                    again=False)
             ids = line["ids"][:200]
             self._set(job, heard=False, name=line["name"], to_label=line["from_label"], at=line["at"], ids=ids)
             h = store.holder(ids)
