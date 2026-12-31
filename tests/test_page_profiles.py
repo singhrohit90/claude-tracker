@@ -198,6 +198,24 @@ def session_rows(node):
     return n + sum(session_rows(c) for c in node.get("kids", []))
 
 
+def drop_details(node):
+    """(the tree without the rows' opened details, the rows it has). The details were laid out anew after v2 and are
+    checked by test_page_details.py; here every row must have had exactly one of them."""
+    rows = []
+
+    def walk(n):
+        if not isinstance(n, dict):
+            return n
+        kids = n.get("kids", [])
+        kept = [c for c in kids if not (isinstance(c, dict) and str(c.get("cls") or "").split()[:1] == ["detail"])]
+        if str(n.get("cls") or "").split()[:1] == ["row"]:
+            assert len(kids) - len(kept) == 1, "a row without exactly one details block: %r" % n.get("cls")
+            rows.append(n)
+        return dict(n, kids=[walk(c) for c in kept])
+
+    return walk(node), len(rows)
+
+
 def merge_base():
     """The commit before v2 (8a54348) as seen from HEAD; None when git or that commit is missing, or when it is HEAD
     itself (then the page would be compared with itself)."""
@@ -254,6 +272,9 @@ class PageGolden(unittest.TestCase):
         new_dump[0], removed = drop_row_mute(new_dump[0])
         self.assertGreater(removed, 0, "the row mute control is not on every session row exactly once")
         self.assertEqual(removed, session_rows(new_dump[0]), "the row mute control is not on every session row exactly once")
+        (new_dump[0], rows), (old_dump[0], old_rows) = drop_details(new_dump[0]), drop_details(old_dump[0])
+        self.assertEqual(rows, old_rows)
+        self.assertGreater(rows, 0)
         for n, name in enumerate(("#main", "#counts", "#envs", "#areas")):
             self.assertEqual(new_dump[n], old_dump[n], name + " differs from the pre-v2 page")
         self.assertEqual(new_dump[4]["kids"], [])          # #profiles stays empty

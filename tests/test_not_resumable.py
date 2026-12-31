@@ -218,7 +218,7 @@ class Page(unittest.TestCase):
         self.assertNotIn("--resume", joined)
         self.assertIn("Session id|", joined)                                # the session id still shows
         self.assertNotIn("Copy resume command", out["aButtons"])
-        self.assertIn("Copy session id", out["aButtons"])
+        self.assertIn("|Copy session id", out["a"])                          # the copy icon beside the id
         self.assertFalse(out["aRcp"])
         self.assertIn("Copy resume command", out["bButtons"])               # a normal row is unchanged
         self.assertTrue(out["bRcp"])

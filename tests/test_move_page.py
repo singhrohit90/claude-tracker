@@ -22,6 +22,12 @@ const text = () => box("main").textContent;
 const titles = () => [...box("main").walk()].filter(e => e.tagName === "H2").map(e => e.textContent);
 const buttonsOf = id => [...rowOf(id).walk()].filter(e => e.tagName === "BUTTON").map(e => e.textContent);
 const stateOf = id => [...rowOf(id).walk()].find(e => e.className.split(" ").includes("sig")).textContent;
+const classed = (id, c) => [...rowOf(id).walk()].filter(e => e.className.split(" ").includes(c));
+// the move history of the opened row: the fold's label and lines, and what stays outside it
+const movedOf = id => classed(id, "tfold").concat(classed(id, "dwait")).map(e => e.textContent)
+  .filter(t => t.includes("→") || t.startsWith("Moved") || t.startsWith("Move history")).join();
+const headOf = id => classed(id, "dh1").map(e => e.textContent).join();
+const noteOf = id => classed(id, "dnote").length > 0;
 """
 
 
@@ -45,7 +51,7 @@ return [box("movedbox").hidden, titles().filter(x => x.startsWith("Moved")), !!r
         got = self.run_page("""showSnap(snap()); box("moved").checked = true; render();
 const html = htmls(box("main")).join("");
 return [titles().filter(x => x.startsWith("Moved")), [stateOf("acc"), whenOf("acc") === when(T1)],
-  kvOf("acc", "Moved"), kvOf("acc", "Resume"),
+  movedOf("acc"), kvOf("acc", "Resume"),
   buttonsOf("acc").filter(x => ["Copy resume command", "Dismiss"].includes(x)), text().includes("no saved conversation"),
   html.includes("<i>two") || html.includes("<b>one"), buttonsOf("here").includes("Dismiss")];""")
         titles, when, moved, resume, buttons, no_conversation, as_html, other = got
@@ -315,8 +321,8 @@ return seen;})();""")
 const d = snap(); d.groups.parked = [arrived("p", { state: "parked", mark: "park", marked: T0,
   comments: [{ id: "c", at: T0, text: "<go> on" }] })]; d.groups.done = [arrived("d", { state: "done", mark: "done",
   marked: T0 })]; showSnap(d); await show(movesOf());
-const out = [sections(), rowsIn(), stateOf("p"), whenOf("p") === when(T1), kvOf("p", "Before the move"),
-  kvOf("d", "Before the move"), buttonsOf("p").includes("Move out"), buttonsOf("p").includes("Copy resume command"),
+const out = [sections(), rowsIn(), stateOf("p"), whenOf("p") === when(T1), headOf("p"),
+  headOf("d"), buttonsOf("p").includes("Move out"), buttonsOf("p").includes("Copy resume command"),
   isAborted(d.groups.parked[0]), isWaiting(d.groups.parked[0]), titles().filter(x => x.startsWith("Parked")),
   htmls(box("main")).join("").includes("<go>")];
 box("q").value = "session d"; render(); out.push(rowsIn()); box("q").value = "";
@@ -332,7 +338,7 @@ showSnap(d); out.push(rowsIn()); return out;})();""")
 const note = inJob("note", { resume: "claude -r in1", problems: ["only <the> notes came along"] });
 const count = () => [...box("main").walk()].filter(e => e.className.split(" ").includes("row")
   && e.dataset.k === "session:in1").length;
-const look = () => [count(), rowsIn(), lines().length, kvOf("in1", "Move in note") !== null, kvOf("in1", "Ended")];
+const look = () => [count(), rowsIn(), lines().length, noteOf("in1"), kvOf("in1", "Ended")];
 const d = snap(); d.groups.notparked.push(arrived("in1", { end_reason: "moved_in" })); showSnap(d);
 const out = [];
 await inc([], [note]); out.push([...look(), kvOf("in1", "Moved in") !== null, buttonsOf("in1").includes("Close"),

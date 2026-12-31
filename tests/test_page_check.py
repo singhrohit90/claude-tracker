@@ -794,6 +794,24 @@ return { htmls: [...htmls(box("hubnote")), ...htmls(box("alllink"))], href: "hre
 
 # ---------------------------------------------------------------- no hub data: no new DOM (D-36)
 # Copied from tests/test_page_hubs.py (no shared helper module).
+def drop_details(node):
+    """(the tree without the rows' opened details, the rows it has). The details were laid out anew after v2 and are
+    checked by test_page_details.py; here every row must have had exactly one of them."""
+    rows = []
+
+    def walk(n):
+        if not isinstance(n, dict):
+            return n
+        kids = n.get("kids", [])
+        kept = [c for c in kids if not (isinstance(c, dict) and str(c.get("cls") or "").split()[:1] == ["detail"])]
+        if str(n.get("cls") or "").split()[:1] == ["row"]:
+            assert len(kids) - len(kept) == 1, "a row without exactly one details block: %r" % n.get("cls")
+            rows.append(n)
+        return dict(n, kids=[walk(c) for c in kept])
+
+    return walk(node), len(rows)
+
+
 def merge_base():
     """The commit before v2 (8a54348) as seen from HEAD; None when git or that commit is missing, or when it is HEAD
     itself (then the page would be compared with itself)."""
@@ -867,6 +885,9 @@ class NoHubGolden(unittest.TestCase):
         self.assertEqual(hid["title"], "Show only the rows you hid (\U0001F648). Hide a row with the \U0001F648 after "
                                        "its name, or Hide in its details")
         hid["title"] = was["#hids"]["kids"][0]["title"]
+        (new["#main"], rows), (was["#main"], old_rows) = drop_details(new["#main"]), drop_details(was["#main"])
+        self.assertEqual(rows, old_rows)
+        self.assertGreater(rows, 0)
         self.assertIn("#bkinfo", was)
         self.assertIn("#main", was)
         for k, v in was.items():

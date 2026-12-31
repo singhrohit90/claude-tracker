@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Changed: an opened row on the sessions page is shorter. The next step (or what a move did, or the state) and the
+  buttons share the first line; the moves and the folder, session ID and times are folded; **Copy session id** is a
+  small copy button beside the ID; a row's comments show when it is opened, and the comment box is one line until used.
+  The session name gets more room in the list.
 - New: the sessions page notes its own trouble in `tracker.log`: a freeze (with the step it was in), an error of its
   script (type and line:column only) and a page that stopped asking without being closed. `selftest` shows the newest
   of the last 7 days. See README, Troubleshooting, "The page is blank or stuck".
