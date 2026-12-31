@@ -381,6 +381,8 @@ def look(ids, offer):
     if record:
         size = packs.size(record["pack"])
         out.append("The files have not arrived" if size is None
+                   else "The files are in the cloud, not yet on this computer: Move in downloads them"
+                   if tracker_cloud.cloud_only(packs._path(record["pack"]))
                    else "The files are complete" if size == record["size"]
                    else f"The files are not complete: {_size(size)} of {_size(record['size'])}")
     return out

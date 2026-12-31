@@ -8,6 +8,7 @@ import json
 import os
 import sys
 import threading
+import time
 import unittest
 import unittest.mock
 import urllib.error
@@ -123,43 +124,80 @@ class Slow(unittest.TestCase):
 
 
 class Wsl(unittest.TestCase):
-    """WSL is slow to answer: the Windows rows do not wait for it."""
+    """WSL is slow to answer: the Windows rows do not wait for it. Only a WSL step (tracker.timed) counts."""
+
+    def setUp(self):
+        self.gate, self.in_wsl, self.calls = threading.Event(), threading.Semaphore(0), []
+        self.gate.set()
+        self.addCleanup(self.join)
+        self.addCleanup(self.gate.set)
+
+    def join(self):
+        for thread in threading.enumerate():
+            if thread.name == "tracker-wsl-list":
+                thread.join(10)
 
     def snap(self, wsl):
         rows = [{"id": "win", "host": "", "start": "2"}] + ([{"id": "lin", "host": "wsl", "start": "1"}] if wsl else [])
         return {"generated": "g", "groups": {"parked": rows}}
 
-    def test_the_rows_of_the_last_read_and_a_note(self):
-        gate = threading.Event()
-        gate.set()
+    def build(self, wsl):
+        self.calls.append(wsl)
+        if wsl:
+            with t.timed("wsl"):
+                self.in_wsl.release()
+                self.assertTrue(self.gate.wait(10))
+        return self.snap(wsl)
 
-        def build(wsl):
-            if wsl:
-                self.assertTrue(gate.wait(10))
-            return self.snap(wsl)
+    def ids(self, got):
+        return [r["id"] for r in got["groups"]["parked"]]
+
+    def test_the_rows_of_the_last_read_and_a_note(self):
         wsl = pagelist.Wsl(wait=0.05)
-        first = wsl.get("k", build)
-        self.assertEqual(([r["id"] for r in first["groups"]["parked"]], "wsl_slow" in first), (["win", "lin"], False))
-        gate.clear()
-        for _ in range(2):
-            slow = wsl.get("k", build)
-            self.assertEqual(([r["id"] for r in slow["groups"]["parked"]], slow["wsl_slow"]), (["win", "lin"], True))
-        self.assertEqual(sum(x.name == "tracker-wsl-list" for x in threading.enumerate()), 1, "one read at a time")
-        gate.set()
-        for thread in threading.enumerate():
-            if thread.name == "tracker-wsl-list":
-                thread.join(10)
+        first = wsl.get("k", self.build)
+        self.assertEqual((self.ids(first), "wsl_slow" in first), (["win", "lin"], False))
+        self.gate.clear()
+        for gen in (0, 0, 1, 2):
+            slow = wsl.get("k", self.build, gen)
+            self.assertEqual((self.ids(slow), slow["wsl_slow"]), (["win", "lin"], True))
+        self.assertEqual(self.calls.count(True), 2, "one read at a time, also after the page did something")
 
     def test_no_earlier_read_means_no_wsl_rows_yet(self):
-        gate = threading.Event()
+        self.gate.clear()
+        slow = pagelist.Wsl(wait=0.05).get("k", self.build)
+        self.assertEqual((self.ids(slow), slow["wsl_slow"]), (["win"], True))
 
+    def test_a_slow_windows_part_is_waited_for(self):
         def build(wsl):
-            if wsl:
-                gate.wait(10)
+            self.calls.append(wsl)
+            with t.timed("wsl"):
+                pass
+            with t.timed("transcripts"):
+                time.sleep(0.4)
             return self.snap(wsl)
-        slow = pagelist.Wsl(wait=0.05).get("k", build)
-        self.assertEqual(([r["id"] for r in slow["groups"]["parked"]], slow["wsl_slow"]), (["win"], True))
-        gate.set()
+        got = pagelist.Wsl(wait=0.05).get("k", build)
+        self.assertEqual(("wsl_slow" in got, self.calls), (False, [True]))
+
+    def test_a_read_that_began_before_the_page_did_something_is_not_shared(self):
+        wsl, got, state = pagelist.Wsl(wait=30), {}, {"hidden": False}
+        self.gate.clear()
+
+        def build(with_wsl):
+            seen = state["hidden"]
+            self.build(with_wsl)
+            return {"generated": "g", "hidden": seen, "groups": {}}
+        old = threading.Thread(target=lambda: got.update(old=wsl.get("k", build, 0)))
+        old.start()
+        self.assertTrue(self.in_wsl.acquire(timeout=10))
+        state["hidden"] = True
+        new = threading.Thread(target=lambda: got.update(new=wsl.get("k", build, 1)))
+        new.start()
+        new.join(0.3)
+        self.assertEqual(self.calls, [True], "no second read beside the first")
+        self.gate.set()
+        old.join(10)
+        new.join(10)
+        self.assertEqual((got["old"]["hidden"], got["new"]["hidden"]), (False, True))
 
 
 class Server(unittest.TestCase):

@@ -45,6 +45,19 @@ def _expose():
     return lambda: mode(old) if old >= 0 else None
 
 
+# FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS and FILE_ATTRIBUTE_OFFLINE: the content is not on this disk
+_CLOUD_ONLY = 0x400000 | 0x1000
+
+
+def cloud_only(path):
+    """True when the file is only in the cloud: its size is the full one, reading it would download it. Asked from the
+    attributes, so nothing is opened; False where there are none, or the file cannot be looked at."""
+    try:
+        return bool(getattr(os.stat(path), "st_file_attributes", 0) & _CLOUD_ONLY)
+    except OSError:
+        return False
+
+
 def uploaded(paths):
     """True when every one of these files is uploaded, False when one of them is still on its way, None when it cannot
     be told. Never raises."""

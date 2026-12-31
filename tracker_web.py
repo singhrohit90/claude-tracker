@@ -276,7 +276,7 @@ def _snapshot(show_all, wsl, local):
         if (r["hidden"] or r["entrypoint"] not in ("", "cli")) and not show_all:
             continue
         h = r.get("handoff") or {}
-        with t.timed("transcripts"):
+        with t.timed("wsl" if r["host"] == "wsl" else "transcripts"):
             sources = t.artifact_sources(by_id, r)
             typed = t.last_typed(sources)
             links = t.artifacts_of(sources)
@@ -408,18 +408,57 @@ def moved_lines():
     return stored.lines()
 
 
+OWN_TTL = 300        # seconds the rows that have an offer are kept for the questions of the other computer
+OWN_RETRY = 30       # and after a build that failed
+_own_news = {}       # machine id -> (the offers to it, built again after, the rows that have one)
+_own_news_lock = threading.Lock()
+_clock = time.monotonic
+
+
+def _own_rows(cfg, mid, offers):
+    """This computer's rows that have one of these offers, from a list built at most every OWN_TTL seconds: a
+    question comes every 5 s, and building the whole list for each would keep the computer busy."""
+    now, key = _clock(), tuple(sorted(o["offer"] for o in offers))
+    with _own_news_lock:
+        kept = _own_news.get(mid)
+        if kept and kept[0] == key and now < kept[1]:
+            return kept[2]
+        try:
+            ids = {o["ids"][0] for o in offers}
+            snap = _push_snap(cfg, keep=False, wsl=False)   # only rows of Windows have news
+            rows = {g: [i for i in items if i.get("host") != "wsl" and ids & {i.get("id"), *t.earlier_ids(i)}]
+                    for g, items in snap["groups"].items()}
+            _own_news[mid] = key, now + OWN_TTL, rows
+        except Exception as e:
+            t.log(f"web /api/moves: own offers failed: {type(e).__name__}")
+            rows = {}
+            _own_news[mid] = key, now + OWN_RETRY, rows
+        return rows
+
+
 def own_offers(mid):
-    """This computer's news of its offers to the machine mid, when it is the hub that is asked: built under the very
-    rules of its own rows on /all. Nothing is read when no offer to mid waits."""
-    if not any(o["to"] == mid for o in MOVES.outgoing):
+    """This computer's news of its offers to the machine mid, when it is the hub that is asked: under the very rules
+    of its own rows on /all. The rows are kept for a while (_own_rows), but what may leave is checked again for every
+    question: a hide, an excluded or ignored folder, and marks or settings that cannot be read hold at once."""
+    offers = [o for o in MOVES.outgoing if o["to"] == mid]
+    if not offers:
         return []
     try:
         cfg, problem = own_config()
-        doc = None if problem else ts.make_doc(_push_snap(cfg, keep=False), cfg)[0]
+        if problem:
+            return []
+        rows = _own_rows(cfg, mid, offers)
+        pats = t.ignore_patterns(cfg)
+        rows = {g: [i for i in items if not t.ignored(i.get("cwd"), pats)] for g, items in rows.items()}
+        groups, _, unread, _ = t.may_leave(rows, wsl=False)
+        if unread:
+            return []
+        snap = {"groups": groups, "offers": tracker_news.offers_for(groups, offers), "areas": areas(cfg)}
+        doc = ts.make_doc(snap, cfg)[0]
     except Exception as e:
         t.log(f"web /api/moves: own offers failed: {type(e).__name__}")
         return []
-    return [o for o in (doc or {}).get("moves", []) if o["to"] == mid]
+    return (doc or {}).get("moves", [])
 
 
 def page_list(server, show_all, wsl):

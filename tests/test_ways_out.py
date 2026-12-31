@@ -49,6 +49,9 @@ class WaysOut(unittest.TestCase):
         moves = unittest.mock.patch.object(web, "MOVES", tracker_history.History())
         moves.start()
         self.addCleanup(moves.stop)
+        kept = unittest.mock.patch.object(web, "_own_news", {})   # rows kept for /api/moves, from another test
+        kept.start()
+        self.addCleanup(kept.stop)
         seen = unittest.mock.patch.dict(web._all_seen, clear=True)   # a config that hid rows is remembered per run
         seen.start()
         self.addCleanup(seen.stop)

@@ -1751,19 +1751,34 @@ def timing(into):
         _timing.into, _timing.busy = before
 
 
+_in_wsl = {}   # thread id -> when the "wsl" step it is in began (also one inside another step)
+
+
+def wsl_seconds(ident):
+    """How long the thread ident has been in the WSL step it is in now; 0 when it is in none."""
+    since = _in_wsl.get(ident)
+    return 0 if since is None else time.monotonic() - since
+
+
 @contextlib.contextmanager
 def timed(step):
     """Count what is inside as step, when somebody is timing; a step inside a step counts as the outer one."""
+    me = threading.get_ident()
+    wsl = step == "wsl" and me not in _in_wsl
+    if wsl:
+        _in_wsl[me] = time.monotonic()
     into = getattr(_timing, "into", None)
-    if into is None or _timing.busy:
-        yield
-        return
-    _timing.busy, start = True, time.monotonic()
+    counted = into is not None and not _timing.busy
+    if counted:
+        _timing.busy, start = True, time.monotonic()
     try:
         yield
     finally:
-        into[step] = into.get(step, 0) + time.monotonic() - start
-        _timing.busy = False
+        if counted:
+            into[step] = into.get(step, 0) + time.monotonic() - start
+            _timing.busy = False
+        if wsl:
+            _in_wsl.pop(me, None)
 
 
 def log(msg):
@@ -3708,15 +3723,17 @@ def read_marks(wsl=True, missed=None, bad=None, sources=None, cfg=None):
     if cfg and wsl:
         file, here = os.path.join(cfg["home"], MARKS_FILE), []
         try:   # with WSL off, opening the file says "not found", as if there were no hides; listing its folder fails
-            there = MARKS_FILE in os.listdir(cfg["home"])
+            with timed("wsl"):
+                there = MARKS_FILE in os.listdir(cfg["home"])
         except OSError:
             if missed is not None:
                 missed.append("wsl")
         else:
             try:
-                got = _marks_lines(file, here) if there else []
-                if there and not got:
-                    os.stat(file)   # WSL went off after the listing
+                with timed("wsl"):
+                    got = _marks_lines(file, here) if there else []
+                    if there and not got:
+                        os.stat(file)   # WSL went off after the listing
             except OSError as e:
                 got, here = None, [str(e)]
             _wsl_bad[:] = here
@@ -4214,11 +4231,12 @@ def live_sessions(alive=claude_alive, wsl=None, dirs=None):
     files = [(f, "", d) for d in ([home()] if dirs is None else dirs)
              for f in glob.glob(os.path.join(glob.escape(os.path.join(d, "sessions")), "*.json"))]
     if wsl:
-        files += [(f, "wsl", wsl["home"])
-                  for f in glob.glob(os.path.join(glob.escape(os.path.join(wsl["home"], "sessions")), "*.json"))]
+        with timed("wsl"):
+            files += [(f, "wsl", wsl["home"])
+                      for f in glob.glob(os.path.join(glob.escape(os.path.join(wsl["home"], "sessions")), "*.json"))]
     for f, host, folder in files:
         try:
-            with open(f, encoding="utf-8") as fh:
+            with timed("wsl" if host else "sessions"), open(f, encoding="utf-8") as fh:
                 d = good[f] = json.load(fh)
         except (OSError, ValueError):
             d = _last_good_by.get(bool(wsl), _last_good).get(f)  # half-written: last value for one read
@@ -4229,7 +4247,9 @@ def live_sessions(alive=claude_alive, wsl=None, dirs=None):
             continue
         if ignored(d.get("cwd"), ignore):
             continue
-        if (wsl_alive(wsl, pid, d.get("procStart")) if host else alive(pid, started)) is not True:
+        with timed("wsl" if host else "sessions"):
+            running = wsl_alive(wsl, pid, d.get("procStart")) if host else alive(pid, started)
+        if running is not True:
             continue
         if sid in out and out[sid]["started"] >= started:
             continue
@@ -5356,11 +5376,10 @@ def collect(show_all=False, wsl=True):
     with timed("wsl"):
         wsl_projects = [wp] if wp and os.path.isdir(wp) else []
     _wsl_projects = wsl_projects
-    with timed("wsl" if cfg else "sessions"):   # with WSL set up, asking it which run is what can block
-        if len(sources) == 1 and not sources[0]["label"]:   # no profiles configured: today's call
-            live = live_sessions(wsl=cfg)
-        else:
-            live = live_sessions(wsl=cfg, dirs=[src["dir"] for src in sources])   # once over every folder
+    if len(sources) == 1 and not sources[0]["label"]:   # no profiles configured: today's call
+        live = live_sessions(wsl=cfg)
+    else:
+        live = live_sessions(wsl=cfg, dirs=[src["dir"] for src in sources])   # once over every folder
     profile_projects = [os.path.join(src["dir"], "projects") for src in sources if norm(src["dir"]) != norm(home())]
     _profile_projects = profile_projects
     dirs = [path("projects")] + profile_projects + wsl_projects
@@ -5453,9 +5472,12 @@ def _collect_source(folder, cfg, live, old, show_all, ignore, find=None, handoff
     for r in s.values():
         want["wsl" if r["host"] == "wsl" else ""].update([r["id"]] + r["prev"])
     costs = {"": session_costs(os.path.join(folder, COST_DIR), want[""]),
-             "wsl": session_costs(os.path.join(cfg["home"], COST_DIR), want["wsl"]) if cfg else {}}
-    # a WSL session with no end line cannot be told aborted while its status files cannot be read
-    wsl_status = bool(cfg) and os.path.isdir(os.path.join(cfg["home"], "sessions"))
+             "wsl": {}}
+    with timed("wsl"):
+        if cfg:
+            costs["wsl"] = session_costs(os.path.join(cfg["home"], COST_DIR), want["wsl"])
+        # a WSL session with no end line cannot be told aborted while its status files cannot be read
+        wsl_status = bool(cfg) and os.path.isdir(os.path.join(cfg["home"], "sessions"))
     rows = []
     for r in s.values():
         if r["hidden"] and not show_all:

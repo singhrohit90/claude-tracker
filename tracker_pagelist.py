@@ -4,6 +4,8 @@ Lists: the last finished list is kept in memory and given at once, marked "older
 requests that come together share one build. A list from before something the page did is never given. Wsl: reading WSL
 can block while WSL starts, so the Windows rows do not wait for it. SlowNote: one log line for a slow build.
 
+A WSL read is shared only by requests that the page has done nothing between, and one runs at a time.
+
 Only the page: a send to a hub, /all and the MCP tools build their own.
 """
 import threading
@@ -15,6 +17,7 @@ WAIT = 1.5       # seconds before the last list is given instead
 WSL_WAIT = 3     # seconds before the rows are given without a new read of WSL
 SLOW = 5         # a build that takes longer is noted in the log
 EVERY = 60       # at most one such note in this many seconds
+_local = threading.local()   # .gen: of the list being built in this thread
 STEPS = (("transcripts", "transcripts"), ("wsl", "WSL"), ("folders/Git", "folders/Git"), ("comments", "comments"))
 
 
@@ -45,6 +48,7 @@ class Lists:
         does, so that no list from before it is given. have: "generated" of the older list the page shows: the list
         that was built since is given without a new build."""
         def work(run):
+            _local.gen = run.gen
             try:
                 data = build()
             finally:
@@ -74,32 +78,43 @@ class Lists:
 
 
 class Wsl:
-    """build(wsl) makes a snapshot. A read with WSL that is not done within wait seconds is left to finish on its own,
-    and the snapshot is the one without WSL plus the WSL rows of the last read, marked "wsl_slow"."""
+    """build(wsl) makes a snapshot. When a read with WSL has been in one WSL step (tracker.timed "wsl") for wait
+    seconds, it is left to finish on its own, and the snapshot is the one without WSL plus the WSL rows of the last
+    read, marked "wsl_slow". A read that is slow elsewhere is waited for."""
 
     def __init__(self, wait=WSL_WAIT):
         self.wait, self.lock = wait, threading.Lock()
         self._running, self._rows = {}, {}
 
-    def get(self, key, build):
+    def get(self, key, build, gen=None):
+        """gen: as in Lists.get, by default that of the list being built in this thread. A read that began under another gen is not given, and none runs beside it."""
+        gen = getattr(_local, "gen", 0) if gen is None else gen
+
         def work(run):
             data = build(True)
             rows = {g: [r for r in items if r.get("host") == "wsl"] for g, items in data["groups"].items()}
             with self.lock:
                 self._rows[key] = rows
             return data
-        with self.lock:
-            run = self._running.get(key)
-            if run is None or run.done.is_set():
-                run = self._running[key] = _Run(0, 0, work, "tracker-wsl-list")
-                run.thread.start()
-        if run.done.wait(self.wait):
+        while True:
             with self.lock:
-                if self._running.get(key) is run:
-                    del self._running[key]   # its answer is given once: the next request reads again
-            if run.error:
-                raise run.error
-            return run.data
+                run = self._running.get(key)
+                if run is None or run.done.is_set():
+                    run = self._running[key] = _Run(gen, 0, work, "tracker-wsl-list")
+                    run.thread.start()
+            while not run.done.wait(min(0.1, self.wait / 5)):
+                if t.wsl_seconds(run.thread.ident) >= self.wait:
+                    return self._without(key, build)
+            if run.gen == gen:
+                break
+        with self.lock:
+            if self._running.get(key) is run:
+                del self._running[key]   # its answer is given once: the next request reads again
+        if run.error:
+            raise run.error
+        return run.data
+
+    def _without(self, key, build):
         data = build(False)
         with self.lock:
             kept = self._rows.get(key) or {}

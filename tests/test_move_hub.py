@@ -179,6 +179,14 @@ class Cloud(unittest.TestCase):
                 unittest.mock.patch.object(tracker_cloud.os, "name", "nt"):
             self.assertIsNone(tracker_cloud.uploaded(["x"]))
 
+    def test_cloud_only_is_read_from_the_attributes(self):
+        def stat(attributes):
+            got = type("Stat", (), {} if attributes is None else {"st_file_attributes": attributes})()
+            with unittest.mock.patch.object(tracker_cloud.os, "stat", lambda path: got):
+                return tracker_cloud.cloud_only("x")
+        self.assertEqual([stat(a) for a in (0x400000, 0x1000, 0x20, 0, None)], [True, True, False, False, False])
+        self.assertFalse(tracker_cloud.cloud_only(os.path.join(HERE, "not-there")))
+
     def test_a_plain_file_says_nothing(self):
         self.assertIsNone(tracker_cloud.uploaded([os.path.abspath(__file__)]))
 
@@ -414,6 +422,64 @@ class Laptops(mp.Laptops):
         jobs.step()
         self.assertEqual(jobs.view()[0]["state"], "refused")
         self.assertIn("taken back", jobs.view()[0]["problems"][0])
+
+    def own(self):
+        """What laptop A, as a hub, answers laptop B; how many session lists were built for it so far."""
+        self.on("A")
+        return web.own_offers(IDS["B"])
+
+    def hub_on_a(self):
+        self.move_out()
+        self.doc()
+        now, built = [1000.0], []
+        real = web._push_snap
+        for name, new in (("_own_news", {}), ("_clock", lambda: now[0]),
+                          ("_push_snap", lambda *a, **kw: (built.append(1), real(*a, **kw))[1])):
+            p = unittest.mock.patch.object(web, name, new)
+            p.start()
+            self.addCleanup(p.stop)
+        return now, built
+
+    def test_an_own_offer_that_waits_does_not_build_the_list_for_every_question(self):
+        now, built = self.hub_on_a()
+        for _ in range(13):   # 60 s of questions, one every 5 s
+            self.assertEqual([o["ids"] for o in self.own()], [[SID]])
+            now[0] += 5
+        self.assertEqual(len(built), 1)
+        now[0] += web.OWN_TTL
+        self.own()
+        self.assertEqual(len(built), 2)
+
+    def test_a_hide_between_two_questions_holds_at_once(self):
+        now, built = self.hub_on_a()
+        self.assertEqual(len(self.own()), 1)
+        t.append_json(t.shared_path(t.MARKS_FILE), {"id": "m1", "at": t.stamp(), "mark": "hide",
+                                                    "key": f"session:{SID}", "on": True})
+        now[0] += 5
+        self.assertEqual((self.own(), len(built)), ([], 1))
+
+    def test_an_excluded_area_and_marks_that_cannot_be_read_hold_at_once(self):
+        now, built = self.hub_on_a()
+        self.assertEqual(len(self.own()), 1)
+        config = t.shared_path("tracker-config.json")
+        mp.write(config, json.dumps({"areas": [{"name": "p", "env": "windows", "folders": [self.proj("A")]}],
+                                     "exclude_areas": ["p"]}))
+        self.assertEqual(self.own(), [])
+        os.remove(config)
+        self.assertEqual(self.own(), [], "the file that hid rows is gone")
+        mp.write(config, "{}")
+        self.assertEqual(len(self.own()), 1)
+        mp.write(t.shared_path(t.MARKS_FILE), "not json\n")
+        self.assertEqual((self.own(), len(built)), ([], 1))
+
+    def test_check_now_of_a_pack_that_is_only_in_the_cloud(self):
+        self.move_out()
+        offer_id = move.FolderStateStore(self.shared).holder([SID])["record"]["id"]
+        self.on("B")
+        with unittest.mock.patch.object(tracker_cloud, "cloud_only", lambda path: path.endswith(".zip")):
+            self.assertEqual(tracker_check.look([SID], offer_id),
+                             ["The offer has arrived",
+                              "The files are in the cloud, not yet on this computer: Move in downloads them"])
 
     def test_check_now(self):
         self.move_out()

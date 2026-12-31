@@ -1664,7 +1664,7 @@ reads the synced folder at once and answers in the row, with the time of the loo
 - on the receiving computer: whether the offer has arrived and whether the files are complete (or how much of them is
   here), and when the move was sent, if a hub told it;
 - on the sending computer: **Nobody has accepted it yet**, with **Uploaded** or **Still uploading** when Windows can
-  tell (OneDrive and other programs that use Windows cloud files). For a plain file or another sync program it says
+  tell (sync programs that use Windows cloud files). For a plain file or another sync program it says
   nothing about uploading.
 
 It never downloads a pack that is only in the cloud, and it starts and restarts no program.

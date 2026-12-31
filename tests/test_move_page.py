@@ -339,6 +339,14 @@ return out;})();""")
         self.assertEqual(got, [[1, ["in1"], 0, True, None, True, True, False], [1, ["in1"], 0, True, None],
                                [1, [], 0, False, None], [1, [], 0, False]])
 
+    def test_no_started_time_until_it_is_started_here(self):
+        got = self.run_page("""return (async () => {
+const d = snap(); d.groups.notparked.push(arrived("in1", { end_reason: "moved_in" })); showSnap(d);
+const out = [[kvOf("in1", "Started"), kvOf("in1", "Moved in") !== null]];
+const i = d.groups.notparked[d.groups.notparked.length - 1]; delete i.arrived; i.end_reason = "prompt_input_exit";
+showSnap(d); out.push([kvOf("in1", "Started") !== null]); return out;})();""")
+        self.assertEqual(got, [[None, True], [True]])
+
     def test_the_time_follows_the_region(self):
         got = self.run_page("""return (async () => {
 showSnap(snap()); setRegion(""); await inc([offer()]); timeFmt = "clock";

@@ -973,7 +973,7 @@ function row(i){const r=el("div","row "+(i.state||"legacy")+(i.aborted?" aborted
  {const m=moveLine(i);if(m)r.append(m)}
  const det=el("div","detin");const box=el("div","kv");
  kv(box,"Next step",i.next);kv(box,"Folder",i.cwd,true);if(i.cwd){const v=box.lastChild;v.prepend(folderIcon(i,true))}kv(box,"Resume",i.no_conversation&&!i.resume?NO_CONVO:i.nothing_yet?NOTHING_YET:i.resume,!!i.resume);kv(box,"Session id",i.id,true);
- kv(box,"HANDOFF",i.handoff,true);kv(box,"Started",full(i.start));
+ kv(box,"HANDOFF",i.handoff,true);kv(box,"Started",i.arrived?"":full(i.start));
  // the arrival of a moved session is not an end: nothing ended here
  if(i.end_reason==="moved_in")kv(box,"Moved in",full(i.end));else kv(box,"Ended",i.end?full(i.end)+(i.end_reason?" ("+i.end_reason+")":""):"");
  movedInNote(i,box);

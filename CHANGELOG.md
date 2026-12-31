@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Fix: a session that moved in and was never started here no longer shows a "Started" time.
 - Fix: the sessions page is no longer blank while the first list is read: it says so, and for how long. A list that
   is slow to build no longer holds the page up: the last one is shown, marked with its time, until the new one is
   ready. A WSL that is slow to answer no longer holds up the Windows rows. A build over 5 s is noted in `tracker.log`.
