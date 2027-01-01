@@ -1521,6 +1521,10 @@ class MovedRows(Served):
         doc = web.push_doc({})[0]
         return {r["id"]: r for r in doc["rows"]}
 
+    def ended(self, folder, sid):
+        """The new session is closed again: without this line it counts as running where no process is looked at."""
+        self.events(folder, self.event(sid, "end", 50, reason="prompt_input_exit"))
+
     def use_again(self, sid=SID):
         later = t.stamp(t.now_local() + dt.timedelta(seconds=30))
         self.events(self.per, dict(self.event(sid, "start", 61, source="resume", entrypoint="cli"), at=later),
@@ -1561,12 +1565,14 @@ class MovedRows(Served):
 
     def test_4_moved_back_only_the_third_is_usable(self):
         self.moved()
+        self.ended(self.work, NEW)
         self.quiet(self.work, NEW)
         self.assertEqual(self.call("/api/profile-move", {"id": NEW, "profile": "work", "to": "per",
                                                          "checked": True})[0], 200)
         self.assertTrue(self.until(lambda: web.SWITCHING.view() and web.SWITCHING.view()[-1]["state"] == "ready"))
         self.switches.load()
         self.fork(self.per, NEW, NEWER)
+        self.ended(self.per, NEWER)
         self.assertTrue(self.until(lambda: t.read_switches()[0][-1]["state"] == "done"))
         self.assertEqual(self.usable(), [("per", NEWER)])
         rows = self.listed()
@@ -1640,6 +1646,7 @@ class MovedRows(Served):
 
     def test_the_text_list_gives_no_command_for_a_moved_one(self):
         self.moved()
+        self.ended(self.work, NEW)
         out = io.StringIO()
         with contextlib.redirect_stdout(out):
             t.cmd_list([])
