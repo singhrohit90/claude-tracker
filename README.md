@@ -1588,6 +1588,45 @@ hub mode only on a network you trust.
 line, `--remove-machine` each one, then **Restart server**. The server then listens on `127.0.0.1` only again. Then, if you like, remove the firewall rule (`install-hub.ps1 -Remove`, see **Firewall** above) and delete `tracker-hub.json`,
 `tracker-hub.lock`, `tracker-hub-exclude.txt` and `tracker-hub-snapshots.json`.
 
+## Move a session to another profile
+
+With two or more [profiles](#profiles-optional), a session can go on in another one on the same computer, with its
+history: personal to work and back. Windows only, from the page. It needs no synced folder and no session move set-up.
+
+Open a row and press **Move to** and the profile's label. The panel says what the move means before anything happens:
+
+| | |
+|---|---|
+| **Comes along** | The conversation with its subagent and tool files, its name, its pin and your comments. The project's memory notes only if you tick their box: a note the other profile lacks is copied, `MEMORY.md` gets the missing lines, any other note that differs there is left as it is and named |
+| **Not usable there** | Claude's earlier hidden reasoning. All messages and results are used |
+| **Stays behind** | Artifacts, the account's connectors, running agents and timers; and the skills, commands, MCP servers and plugins the other profile does not have, by name |
+| **Cost** | The first answer there reads the whole chat again. For a long one, `/handoff` and a new session there cost less |
+| **Privacy** | Which account the chat will be in. Into a personal profile, or when [session move](#move-a-session-to-another-computer) does not say which profiles are personal, you tick that the chat holds nothing of your company |
+
+Then press **Move to** in the panel. The line under the row shows what is left:
+
+1. While the session is open it says to type `/exit` in its window, then it waits 2 quiet minutes. **Stop** ends the
+   wait. A session not closed within an hour, or cleared with `/clear` meanwhile, is not moved.
+2. When the copy is in the other profile, copy the command the line gives and run it in PowerShell.
+3. On the screen **This session belongs to another account**, choose **Copy to …**. Claude Code then makes a new
+   session there, with a new ID. The tracker finds it, gives it the old name, pin and comments, and the line goes. With
+   no such screen (both profiles use one account) the session goes on under the same ID; the line goes when you close it.
+
+**Take back** removes the copy again, as long as nothing was typed in it (memory notes that were copied stay).
+
+- The original is never changed. Its row says **Moved to** the profile, the new one's **Moved from**. Going on in both
+  makes two versions.
+- The copy Claude Code asked you to resume is put into `session-move-backup` in that profile's folder; nothing is
+  deleted.
+- A session you hid is refused: show it first. One you hide while its copy is there is hidden in the other profile too.
+- A session that was ever in a work profile goes to [another computer](#move-a-session-to-another-computer) as work,
+  also from a personal profile. With one account for both profiles, the session is in two profiles under one ID, and
+  **Move out** refuses it.
+- Not offered for WSL and headless sessions, one without a saved conversation, and one that already waits for a move.
+  While it moves to a profile it cannot be moved out.
+- The waiting goes on after **Restart server** or a restart of the computer. **Restart server** and **Stop server** are
+  refused while a session is copied. Nothing of these moves is sent to a hub or another computer.
+
 ## Move a session to another computer
 
 Carry one Claude Code session to another Windows computer and resume it there with its history, through a folder a sync
@@ -2012,7 +2051,7 @@ Run the commands from your clone (`cd C:\tools\claude-tracker`), and delete the 
     ```
 11. Delete the clone. If you want no trace, also delete these from `$env:USERPROFILE\.claude`:
    `session-events.jsonl`, `session-intent.jsonl`, `session-marks.jsonl`, `tracker-legacy.json`, `tracker.log`, `tracker-config.json`,
-   `tracker-config.json.last`, `tracker-config.json.bak-*`, `tracker-comments.json`, `tracker-wsl.json`, `tracker-machine.json`, `tracker-hub.json`, `tracker-hub.lock`, `tracker-hub-exclude.txt`, `tracker-hub-snapshots.json`, `diff-warnings.json`, `toast-icon.png`, `restart.log`, `notify-sent.json`, `tracker-index.db` (also `tracker-index.db.damaged-*`; it holds the artifact links of conversations Claude Code has deleted), `tracker-links.json`, `tracker-backup\` and `settings.json.bak-*`. With profiles, the same data
+   `tracker-config.json.last`, `tracker-config.json.bak-*`, `tracker-comments.json`, `session-switches.json`, `tracker-wsl.json`, `tracker-machine.json`, `tracker-hub.json`, `tracker-hub.lock`, `tracker-hub-exclude.txt`, `tracker-hub-snapshots.json`, `diff-warnings.json`, `toast-icon.png`, `restart.log`, `notify-sent.json`, `tracker-index.db` (also `tracker-index.db.damaged-*`; it holds the artifact links of conversations Claude Code has deleted), `tracker-links.json`, `tracker-backup\` and `settings.json.bak-*`. With profiles, the same data
    files (`session-events.jsonl`, `session-intent.jsonl`, `session-marks.jsonl`, `session-cost\`) also exist in each profile folder.
    Do **not** delete `sessions\` or `projects\`: they are Claude Code's own (your session history).
 
@@ -2038,6 +2077,7 @@ Check: `tracker.py hook` no longer appears in `settings.json`, and a new session
 | `~/.claude/tracker-legacy.json` | Old rows with no session ID (from an earlier version; most installs have none) |
 | `~/.claude/tracker.log` | Hook errors, backup results, page actions (`web diff:`, `web dismiss:` ...), config problems |
 | `~/.claude/tracker-comments.json` | Windows only: your comments on session rows (💬 on the page, Windows and WSL rows), by session ID; written by the page server |
+| `~/.claude/session-switches.json` | [Moves between profiles](#move-a-session-to-another-profile): the jobs and which session went where, with the names, IDs and folders; kept, as it is what says **Moved to**; not in the backup |
 | `~/.claude/session-marks.jsonl` | Pins, hides and the comments given to `/park` and `/close`; one line per change, only added to |
 | `~/.claude/tracker-index.db` | [The saved index](#the-saved-index): what was read from the transcripts (paths, titles, artifact links; no conversation text), written by the page server |
 | `~/.claude/tracker-links.json` | Only when you copied it there during a restore: saved titles and links to load at the next start |
@@ -2072,6 +2112,7 @@ Check: `tracker.py hook` no longer appears in `settings.json`, and a new session
 | `tracker_backup.py` | The backup's git steps for `python tracker.py backup`: the lock, the sync before writing, the commit of only the files it wrote, the push with one rebase and retry (never forced) and the screenshot branch `phone-view-<id>`; talks only to the backup clone's `origin` |
 | `tracker_history.py` | The page's history of moves and its **Moved out** rows: reads the records in the synced folder in the background |
 | `tracker_moving.py` | The page's **Move out**, **Take back** and **Move in**: the waiting jobs and the thread that runs them |
+| `tracker_switch.py` | [Moving a session to another profile](#move-a-session-to-another-profile): the waiting jobs, the copy, the new session and the thread that runs them |
 | `tracker_move.py`, `tracker_pack.py` | [Moving a session](#move-a-session-to-another-computer): the records and packs in the synced folder; `move-out` and `session-pull` |
 | `tracker_pagelist.py` | How the page server gives the page its list: the last one at once while a new one is slow to build, the Windows rows while WSL is slow to answer, and a line in `tracker.log` for a build over 5 s |
 | `tracker_news.py` | The [news of a move](#how-sending-works) a hub carries: what is sent, asked and shown, and the rows of a moved session on **All machines** |
