@@ -45,7 +45,9 @@ through tracker_hub the latest snapshot of each machine (tracker-hub-snapshots.j
 restart), while session move is set up a thread that reads the synced folder every 5 s for the page's "Moved out" rows
 and keeps the history in session-moves.jsonl (tracker_history), where Move out, Take back and Move in are jobs of a
 worker thread (tracker_moving; POST /api/session-move-out, -stop, -back and -in; GET /api/status carries them and
-what waits to be moved in), the news of a move that a hub carries (tracker_news: a thread asks each hub, POST
+what waits to be moved in), with two or more profiles a worker thread that moves a session from one to another
+(tracker_switch; POST /api/profile-move-look, /api/profile-move and /api/profile-move-stop; GET /api/status carries
+its jobs as "switches"; needs no session move), the news of a move that a hub carries (tracker_news: a thread asks each hub, POST
 /api/moves, which moves wait for this computer; on a hub /api/moves answers a machine's token with its own), POST
 /api/session-move-look (Check now: reads the synced folder for one row that waits), the hub file
 tracker-hub.json (the hub flag, machines added or removed on the page, join codes, and the machine
@@ -107,6 +109,7 @@ running on the port, it just shows the page and exits.
 import base64
 import contextlib
 import datetime as dt
+import hashlib
 import io
 import ipaddress
 import itertools
@@ -221,6 +224,7 @@ _HUB_JOIN = 5           # seconds a closing server waits for pushes still being 
 MOVES_JOIN = 2          # seconds a closing server waits for the reader of the session moves
 MOVES = tracker_history.History()   # the lines that reader keeps; start_moves replaces it
 MOVING = tracker_moving.Jobs()      # the Move out and Take back jobs; start_moves replaces it
+SWITCHING = None                    # the moves between profiles (tracker_switch); start_switches makes it
 NEWS = tracker_news.Poller()        # what the hubs tell about moves to this computer
 SLOW_NOTE = tracker_pagelist.SlowNote()
 _changes = itertools.count(1)       # numbers for Server.changed: something the page lists may be different now
@@ -228,6 +232,8 @@ MOVE_BUSY = {"error": "a session is being moved: wait until that is done, then t
 CHECK_WAIT = 15     # seconds "What happened?" waits for the synced folder
 CHECK_SLOW = "the synced folder is answering slowly: try again in a moment"
 MOVE_OFF = "session move is not set up here (Settings > Session move)"
+SWITCH_OFF = "this needs two or more profiles in the settings"
+SWITCH_BUSY = {"error": "a session is being copied to another profile: wait until that is done, then try again"}
 _hub_state = {"busy": 0, "closed": False}   # pushes inside HUB.receive; closed: no more are let in
 _hub_cv = threading.Condition()             # guards _hub_state
 
@@ -483,6 +489,8 @@ def page_list(server, show_all, wsl):
         snap = read(wsl)
     if start_moves():   # only here: never in snapshot(), so never in the push, /all or the MCP tools
         tracker_history.show(snap, MOVES)
+    if start_switches():
+        show_switches(snap)
     if FIRST_RUN and t.setup_choice() is None:   # a new install's first run offers the setup choice once
         snap["first_run"] = True
     snap.update(region())   # the Region as stored and whether it was chosen (D-06, D-23): not in snapshot()
@@ -595,6 +603,74 @@ def start_moves():
     except Exception as e:
         t.log(f"page server: session moves not read: {e!r}")
         return False
+
+
+def start_switches():
+    """Start this run's worker of the moves between profiles (tracker_switch), unless it runs; nothing with fewer than
+    two profiles. Needs nothing of session move. Called beside start_moves. Never raises."""
+    global SWITCHING
+    try:
+        if len(t.configured_profiles()) < 2:
+            return False
+        with _pusher_lock:
+            if _pusher.get("stop") is None or _pusher["stop"].is_set():
+                return False
+            worker = _pusher.get("switching")
+            if worker is None or not worker.is_alive():
+                import tracker_switch   # here, not at the top, as tracker_pack
+                SWITCHING = tracker_switch.Switches(copy_comments)
+                SWITCHING.load()
+                thread = threading.Thread(target=SWITCHING.run, args=(_pusher["stop"],), name="tracker-switching",
+                                          daemon=True)
+                thread.start()
+                _pusher["switching"], _pusher["switches"] = thread, SWITCHING
+        return True
+    except Exception as e:
+        t.log(f"page server: profile moves not started: {type(e).__name__}")
+        return False
+
+
+def switch_view():
+    return SWITCHING.view() if SWITCHING else []
+
+
+def hold_jobs():
+    """For Restart and Stop: the answer that says why not, while a session is being packed or copied; else None, and
+    nothing new is begun from here on (release_jobs)."""
+    if not MOVING.hold():
+        return MOVE_BUSY
+    if SWITCHING and not SWITCHING.hold():
+        MOVING.release()
+        return SWITCH_BUSY
+    return None
+
+
+def release_jobs():
+    MOVING.release()
+    if SWITCHING:
+        SWITCHING.release()
+
+
+def show_switches(snap):
+    """Mark the page's rows that were moved between profiles. Only for this page: never in snapshot(), so nothing of
+    it is sent anywhere."""
+    records = [x for x in t.read_switches()[0] if x["state"] == "done"]
+    if not records:
+        return
+    labels = {t.norm(p["dir"]): p["label"] for p in t.profiles()[0]}
+    went = {(labels.get(t.norm(x["from_dir"])), x["id"]): x for x in records}
+    came = {(labels.get(t.norm(x["to_dir"])), x["new_id"]): x for x in records}
+    for items in snap["groups"].values():
+        for i in items:
+            if i.get("host") == "wsl":
+                continue
+            x = went.get((i.get("profile"), i.get("id")))
+            if x:
+                i["switched_to"] = {"to": x["to"], "at": x["copied_at"], "new_id": x["new_id"]}
+            ids = [i.get("id")] + list(i.get("earlier") or [])
+            x = next((came[(i.get("profile"), n)] for n in ids if (i.get("profile"), n) in came), None)
+            if x:
+                i["switched_from"] = {"from": x["from"], "old_id": x["id"]}
 
 
 def start_push():
@@ -1045,6 +1121,28 @@ def _write_comments(c):
         with open(tmp, "w", encoding="utf-8") as f:
             json.dump(c, f, ensure_ascii=False, indent=1)
         return _replace(tmp, t.shared_path(COMMENTS_FILE))
+
+
+def copy_comments(ids, new_id):
+    """The comments of a session moved to another profile, for its new ID: copies with IDs of their own (the original
+    keeps its ones), each once. False when they could not be written."""
+    take_comments(wsl=False)
+    with _comments_change:
+        try:
+            c = read_comments(strict=True)
+        except ValueError:
+            return False
+        mine = c.setdefault(new_id, [])
+        if not isinstance(mine, list):
+            return False
+        have = {x.get("id") for x in mine if isinstance(x, dict)}
+        added = []
+        for x in [x for i in ids if isinstance(c.get(i), list) for x in c[i] if _usable(x)]:
+            new = hashlib.sha256(f"{new_id}:{x['id']}".encode()).hexdigest()[:8]
+            if new not in have:
+                added.append(dict(x, id=new))
+        mine += added
+        return not added or _write_comments(c)
 
 
 def take_comments(wsl=True):
@@ -2296,7 +2394,7 @@ class Handler(BaseHTTPRequestHandler):
                 own_config()   # only to remember that rows are hidden from /all
             server, show_all = self.server, "all=1" in query.split("&")
             # what the page did, and a move job that went on by itself: no list from before it is given
-            gen = (server.changed, tuple((j["id"], j["state"]) for j in MOVING.view()))
+            gen = (server.changed, tuple((j["id"], j["state"]) for j in MOVING.view() + switch_view()))
             have = urllib.parse.parse_qs(query).get("have", [""])[0]
             snap = server.lists.get((show_all, wsl), gen, lambda: page_list(server, show_all, wsl), have)
             return self._send(200, json.dumps(snap, default=str))
@@ -2314,6 +2412,8 @@ class Handler(BaseHTTPRequestHandler):
                 incoming = [{k: x[k] for k in ("id", "ids", "name", "from", "at", "here", "hub")} for x in waiting]
                 status = dict(status, moves={"computers": MOVES.computers, "jobs": MOVING.view(),
                                              "incoming": incoming})
+            if start_switches():
+                status = dict(status, switches=SWITCHING.view())
             return self._send(200, json.dumps(status))
         if self.path == "/ping":
             return self._send(200, json.dumps({"app": "claude-tracker", "run": RUN}))
@@ -2352,7 +2452,8 @@ class Handler(BaseHTTPRequestHandler):
                    "/api/session-move": "_set_move", "/api/session-move-out": "_move_out",
                    "/api/session-move-stop": "_move_stop", "/api/session-move-back": "_move_back",
                    "/api/session-move-in": "_move_in", "/api/session-move-check": "_move_check",
-                   "/api/session-move-look": "_move_look"}
+                   "/api/session-move-look": "_move_look", "/api/profile-move-look": "_switch_look",
+                   "/api/profile-move": "_switch_press", "/api/profile-move-stop": "_switch_stop"}
 
     def _restart(self, change=None, note=""):
         """(code, answer) of a restart request, shared by Restart server and the hub flag routes. An open diff run
@@ -2361,8 +2462,9 @@ class Handler(BaseHTTPRequestHandler):
         down (before the reply is sent: a reply that fails to send must not leave the flag for a later Stop)."""
         if _runs:   # open diff runs live only in this process: a new one would lose their stop and warnings
             return 409, RESTART_BUSY
-        if not MOVING.hold():   # a pack being made must not be cut off
-            return 409, MOVE_BUSY
+        busy = hold_jobs()   # a pack or a copy being made must not be cut off
+        if busy:
+            return 409, busy
         if change is not None:
             restarting = False
             try:
@@ -2370,7 +2472,7 @@ class Handler(BaseHTTPRequestHandler):
                 restarting = code == 200 and answer.get("restart") is True
             finally:
                 if not restarting:
-                    MOVING.release()
+                    release_jobs()
             if not restarting:
                 return code, answer
         t.log("page server restarting from the page" + note)
@@ -2714,6 +2816,7 @@ class Handler(BaseHTTPRequestHandler):
         except tracker_pack.Refused as e:
             return 400, {"ok": False, "message": str(e)}
         start_moves()
+        start_switches()
         return 200, {"ok": True, "message": "Saved."}
 
     # ---- Move out and Take back (tracker_moving): the request only asks, the worker does the work
@@ -2722,18 +2825,23 @@ class Handler(BaseHTTPRequestHandler):
         folder are the server's own; nothing else of the request is used."""
         if not start_moves():
             return None, (400, {"ok": False, "message": MOVE_OFF})
+        r, answer = self._listed_row(body)[:2]
+        return r, answer
+
+    def _listed_row(self, body):
+        """(row, its IDs, every row), or (None, the answer that says why not, [])."""
         sid = body.get("id")
         if not (isinstance(sid, str) and tracker_move._SESSION.fullmatch(sid)):
-            return None, (400, {"ok": False, "message": MOVE_BAD_BODY})
+            return None, (400, {"ok": False, "message": MOVE_BAD_BODY}), []
         with t.deferring():   # without WSL, which a move never needs and which may hang
             rows, _, _ = t.collect(show_all=True, wsl=False)
         r = _find_row(rows, body)
         if not r:   # also a WSL session
             return None, (400, {"ok": False, "message": "that session is not in the list: reload the page (only a "
-                                                        "Windows session you worked in can be moved)"})
+                                                        "Windows session you worked in can be moved)"}), []
         if r["entrypoint"] not in ("", "cli"):
-            return None, (400, {"ok": False, "message": "only a Windows session you worked in can be moved"})
-        return r, [r["id"]] + [i for i in r["owned"] if tracker_move._SESSION.fullmatch(i)]
+            return None, (400, {"ok": False, "message": "only a Windows session you worked in can be moved"}), []
+        return r, [r["id"]] + [i for i in r["owned"] if tracker_move._SESSION.fullmatch(i)], rows
 
     def _move_out(self, raw):
         body = self._body(raw)
@@ -2747,6 +2855,9 @@ class Handler(BaseHTTPRequestHandler):
         to = next((c for c in MOVES.computers if c["id"] == body.get("to")), None)   # never this computer's own
         if not to:
             return 400, {"ok": False, "message": "that computer is not known here: reload the page"}
+        start_switches()
+        if SWITCHING and SWITCHING.active(ids):
+            return 409, {"ok": False, "message": "it is being moved to another profile: finish or stop that first"}
         ok, message = MOVING.press("move", ids, to["id"], to["label"])
         return 200 if ok else 409, {"ok": ok, "message": message}
 
@@ -2758,6 +2869,58 @@ class Handler(BaseHTTPRequestHandler):
         if r is None:
             return ids
         ok, message = MOVING.press("back", ids)
+        return 200 if ok else 409, {"ok": ok, "message": message}
+
+    # ---- Move to another profile (tracker_switch): as above, the request only asks
+    def _switch_body(self, raw, more=()):
+        """(body, None) of a profile move request, else (None, the answer). Nothing in it is a path."""
+        body = self._body(raw)
+        if body is None or set(body) - {"id", "profile", *more} or not isinstance(body.get("profile"), str) \
+                or not (isinstance(body.get("id"), str) and tracker_move._SESSION.fullmatch(body["id"])) \
+                or "to" in more and not isinstance(body.get("to"), str) \
+                or not all(isinstance(body.get(k, False), bool) for k in ("memory", "checked")):
+            return None, (400, {"ok": False, "message": MOVE_BAD_BODY})
+        if not start_switches():
+            return None, (400, {"ok": False, "message": SWITCH_OFF})
+        return body, None
+
+    def _switch_look(self, raw):
+        body, answer = self._switch_body(raw, ("to",))
+        if not body:
+            return answer
+        r, ids, rows = self._listed_row(body)
+        if r is None:
+            return ids
+        import tracker_pack
+        import tracker_switch
+        with t.deferring():
+            links = t.artifacts_of(t.artifact_sources({x["id"]: x for x in rows}, r))
+        comments = len(comments_of(read_comments(), [r["id"]] + list(r["owned"])))
+        try:
+            got = tracker_switch.look(r, body["to"], comments, len(links))
+        except (tracker_switch.Refused, tracker_pack.Refused) as e:
+            return 409, {"ok": False, "message": str(e)}
+        return 200, dict(got, ok=True)
+
+    def _switch_press(self, raw):
+        body, answer = self._switch_body(raw, ("to", "memory", "checked"))
+        if not body:
+            return answer
+        r, ids, _ = self._listed_row(body)
+        if r is None:
+            return ids
+        if MOVING.busy(ids):
+            return 409, {"ok": False, "message": "another move of this session is waiting: stop it first"}
+        if any(set(x["ids"]) & set(ids) and not x["accepted_by"] and not x["taken_back"] for x in moved_lines()):
+            return 409, {"ok": False, "message": "it is offered to another computer: take it back first"}
+        ok, message = SWITCHING.press(r, body["to"], body.get("memory", False), body.get("checked", False))
+        return 200 if ok else 409, {"ok": ok, "message": message}
+
+    def _switch_stop(self, raw):
+        body, answer = self._switch_body(raw)
+        if not body:
+            return answer
+        ok, message = SWITCHING.stop(body["id"], body["profile"])
         return 200 if ok else 409, {"ok": ok, "message": message}
 
     def _move_in(self, raw):
@@ -2964,8 +3127,9 @@ class Handler(BaseHTTPRequestHandler):
             code, answer = self._restart()
             return self._send(code, '{"ok":true,"message":"Restarting"}' if code == 200 else json.dumps(answer))
         if self.path == "/api/stop":
-            if not MOVING.hold():
-                return self._send(409, json.dumps(MOVE_BUSY))
+            busy = hold_jobs()
+            if busy:
+                return self._send(409, json.dumps(busy))
             t.log("page server stopped from the page")
             self.server.restart = False
             self._send(200, '{"ok":true,"message":"Server stopped"}')
@@ -4109,6 +4273,7 @@ def _serve(args):
     except Exception as e:
         t.log(f"page server: push thread not started: {e!r}")
     start_moves()
+    start_switches()
     try:   # the first-run choice (D-15) is decided once per run, after the machine file exists
         FIRST_RUN = bool(t.first_run_due(HUB_ON))
     except Exception as e:
@@ -4130,6 +4295,10 @@ def _serve(args):
             packing = run["jobs"].close()   # a pack being made (Ctrl+C) is finished first; a second Ctrl+C ends it
             with contextlib.suppress(KeyboardInterrupt):
                 run["moving"].join(None if packing else MOVES_JOIN)
+        if run.get("switching"):
+            copying = run["switches"].close()   # as a pack: a copy is finished first
+            with contextlib.suppress(KeyboardInterrupt):
+                run["switching"].join(None if copying else MOVES_JOIN)
         t.reader_stop()
         if HUB_ON:   # on every way out, and before restart_self: the new server reads the store at its start
             try:
