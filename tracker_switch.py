@@ -541,7 +541,7 @@ class Switches:
                 elif state == "done":
                     state = "note"
                 one = {"id": x["id"], "profile": x["from"], "to": x["to"], "name": x["name"], "state": state,
-                       "until": until, "problems": list(x["problems"])}
+                       "until": until, "problems": list(x["problems"]), "at": x["copied_at"], "new_id": x["new_id"]}
                 if state == "ready":
                     one["resume"] = t.resume_cmd({"id": x["id"], "cwd": x["cwd"], "host": "", "source_dir": x["to_dir"],
                                                   "with_profiles": True})

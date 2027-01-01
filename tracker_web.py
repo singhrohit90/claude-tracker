@@ -400,6 +400,7 @@ def _push_snap(cfg, keep=True, wsl=None):
         with _push_wsl_lock:
             _push_wsl["groups"] = {}
     # what was moved out: "Waiting for X" until accepted, then only the other computer lists it
+    snap["groups"] = switched_for_others(snap["groups"], t.read_switches()[0])
     try:
         snap["groups"] = tracker_news.for_others(snap["groups"], moved_lines())
         snap["offers"] = tracker_news.offers_for(snap["groups"], MOVES.outgoing)
@@ -670,25 +671,52 @@ def name_status_profiles(status):
 
 
 def show_switches(snap):
-    """Mark the page's rows that were moved between profiles. Only for this page: never in snapshot(), so nothing of
-    it is sent anywhere."""
-    records = [x for x in t.read_switches()[0] if x["state"] == "done"]
+    """Put the moves between profiles on the page's snapshot, as tracker_history.show does those between computers: a
+    row that waits to be accepted or has moved goes to the group "moved", with "moved"."profile" to tell it apart."""
+    records = t.read_switches()[0]
     if not records:
         return
-    labels = {t.norm(p["dir"]): p["label"] for p in t.profiles()[0]}
-    went = {(labels.get(t.norm(x["from_dir"])), x["id"]): x for x in records}
-    came = {(labels.get(t.norm(x["to_dir"])), x["new_id"]): x for x in records}
-    for items in snap["groups"].values():
-        for i in items:
-            if i.get("host") == "wsl":
-                continue
-            x = went.get((i.get("profile"), i.get("id")))
-            if x:
-                i["switched_to"] = {"to": x["to"], "at": x["copied_at"], "new_id": x["new_id"]}
+    came = {(x["to"], x["new_id"]): x for x in records if x["state"] == "done"}
+    groups, gone = snap["groups"], []
+    for name in [g for g in groups if g != "moved"]:
+        stay = []
+        for i in groups[name]:
             ids = [i.get("id")] + list(i.get("earlier") or [])
             x = next((came[(i.get("profile"), n)] for n in ids if (i.get("profile"), n) in came), None)
-            if x:
+            if x and i.get("host") != "wsl":
                 i["switched_from"] = {"from": x["from"], "old_id": x["id"]}
+            role, x = t.switch_role(i, records)
+            if role in ("waiting", "moved"):
+                i.pop("arrived", None)
+                i.update(state="moved", resume="", no_conversation=False, aborted=False, stale=False,
+                         moved={"to": x["to"], "at": x["copied_at"], "accepted": role == "moved",
+                                "profile": x["from"], "id": x["id"], "new_id": x["new_id"]})
+                gone.append(i)
+                continue
+            if role == "used" and x["state"] == "done":
+                i["switched_to"] = {"to": x["to"], "at": x["copied_at"], "new_id": x["new_id"]}
+            stay.append(i)
+        groups[name] = stay
+    if gone:   # "moves" shows the group and its tick, also without session move
+        groups["moved"] = sorted(groups.get("moved", []) + gone, reverse=True,
+                                 key=lambda i: tracker_history._when(i["moved"]["at"] or i.get("end")))
+        snap["moves"] = True
+
+
+def switched_for_others(groups, records):
+    """groups ({name: rows}) as others may see them after the moves between profiles, as tracker_news.for_others does
+    for those between computers: a moved session is left out (the profile it went to has its own row), one that waits
+    says for which profile ("moving_to") and gives no command."""
+    out = {}
+    for group, rows in groups.items():
+        out[group] = stay = []
+        for item in rows:
+            role, x = t.switch_role(item, records)
+            if role == "waiting":
+                item = dict(item, moving_to=x["to"], resume="")
+            if role != "moved":
+                stay.append(item)
+    return out
 
 
 def start_push():
@@ -2870,6 +2898,9 @@ class Handler(BaseHTTPRequestHandler):
         r, ids = self._move_row(body)
         if r is None:
             return ids
+        why = self._moved_away(r)
+        if why:
+            return 409, {"ok": False, "message": why}
         if r.get("no_conversation"):
             return 400, {"ok": False, "message": "this session has no saved conversation"}
         to = next((c for c in MOVES.computers if c["id"] == body.get("to")), None)   # never this computer's own
@@ -2891,6 +2922,14 @@ class Handler(BaseHTTPRequestHandler):
         ok, message = MOVING.press("back", ids)
         return 200 if ok else 409, {"ok": ok, "message": message}
 
+    @staticmethod
+    def _moved_away(r):
+        """Why a row that waits to be accepted in another profile, or has moved there, is not moved again; else ""."""
+        role, x = t.switch_role(r, t.read_switches()[0])
+        if role == "waiting":
+            return f"it waits to be accepted in {x['to']}: take it back first"
+        return f"it moved to {x['to']}: use its row there" if role == "moved" else ""
+
     # ---- Move to another profile (tracker_switch): as above, the request only asks
     def _switch_body(self, raw, more=()):
         """(body, None) of a profile move request, else (None, the answer). Nothing in it is a path."""
@@ -2911,6 +2950,9 @@ class Handler(BaseHTTPRequestHandler):
         r, ids, rows = self._listed_row(body)
         if r is None:
             return ids
+        why = self._moved_away(r)
+        if why:
+            return 409, {"ok": False, "message": why}
         import tracker_pack
         import tracker_switch
         with t.deferring():
@@ -2929,6 +2971,9 @@ class Handler(BaseHTTPRequestHandler):
         r, ids, _ = self._listed_row(body)
         if r is None:
             return ids
+        why = self._moved_away(r)
+        if why:
+            return 409, {"ok": False, "message": why}
         if MOVING.busy(ids):
             return 409, {"ok": False, "message": "another move of this session is waiting: stop it first"}
         if any(set(x["ids"]) & set(ids) and not x["accepted_by"] and not x["taken_back"] for x in moved_lines()):

@@ -279,11 +279,11 @@ python tracker.py uninstall            # remove the hook and the session command
 
 | Group | Means |
 |---|---|
-| Moved in | Windows, with [session move](#move-a-session-to-another-computer) set up: first in the list, only while it has rows. **Waiting: move in from <computer>**, with **Move in** on the row, or **Moved in from <computer>** for one that arrived and was not started here yet (also a parked or closed one). **Last active** is when it was moved out, or when it arrived |
+| Moved in | Windows, with [session move](#move-a-session-to-another-computer) set up or two or more profiles: first in the list, only while it has rows. A session [copied to another profile](#move-a-session-to-another-profile) and not accepted there says **Waiting: move in from <profile>** and gives the steps. From another computer: **Waiting: move in from <computer>**, with **Move in** on the row, or **Moved in from <computer>** for one that arrived and was not started here yet (also a parked or closed one). **Last active** is when it was moved out, or when it arrived |
 | Running | Claude Code is open for that session. Status: working, ✋ waiting for you (a permission prompt), asks you (❓, see below), new reply, idle |
 | Parked | `/park` was typed, then the window was closed. Shows the next step and a resume command |
 | Ended without /park or /close | The window was closed without either (`python tracker.py` calls it NOT PARKED) |
-| Moved out | Windows, with [session move](#move-a-session-to-another-computer) set up: the session is on another computer now. **State** says **Moved to <computer>**, or **Waiting for <computer>** while nobody has accepted it; **Last active** is when it was moved (blank when no time was recorded). Those waiting always show; the others once the **moved out** checkbox is ticked. No resume command: it cannot be resumed here |
+| Moved out | Windows, with [session move](#move-a-session-to-another-computer) set up or two or more profiles: the session is on another computer or in another profile now. **State** says **Moved to <computer or profile>**, or **Waiting for <computer or profile>** while it is not accepted; **Last active** is when it was moved (blank when no time was recorded). Those waiting always show; the others once the **moved out** checkbox is ticked. No resume command: it cannot be resumed here |
 | Done | `/close` was typed, or the row was dismissed. Not shown until the **done** checkbox is ticked |
 
 - **The dot** before a row says how the session stands; point at it to read it. Green: running. Yellow: parked. Grey:
@@ -1603,27 +1603,32 @@ Open a row and press **Move to** and the profile's label. The panel says what th
 | **Cost** | The first answer there reads the whole chat again. For a long one, `/handoff` and a new session there cost less |
 | **Privacy** | Which account the chat will be in. Into a personal profile, or when [session move](#move-a-session-to-another-computer) does not say which profiles are personal, you tick that the chat holds nothing of your company |
 
-Then press **Move to** in the panel. The line under the row shows what is left:
+Then press **Move to** in the panel. It goes as a move to another computer does: the session waits to be accepted,
+then it has moved.
 
-1. While the session is open it says to type `/exit` in its window, then it waits 2 quiet minutes. **Stop** ends the
-   wait. A session not closed within an hour, or cleared with `/clear` meanwhile, is not moved.
-2. When the copy is in the other profile, copy the command the line gives and run it in PowerShell.
-3. On the screen **This session belongs to another account**, choose **Copy to …**. Claude Code then makes a new
-   session there, with a new ID. The tracker finds it, gives it the old name, pin and comments, and the line goes. With
-   no such screen (both profiles use one account) the session goes on under the same ID; the line goes when you close it.
+1. While the session is open its row says to type `/exit` in its window; then it waits 2 quiet minutes. **Stop** ends
+   the wait. A session not closed within an hour, or cleared with `/clear` meanwhile, is not moved.
+2. Once copied, the row is under **Moved out** (**Waiting for** the profile), with **Take back** in its details. A new
+   row under **Moved in** (**Waiting: move in from** your profile) gives the command to run in PowerShell.
+3. In Claude Code, on the screen **This session belongs to another account**, choose **Copy to …**. It makes a new
+   session with a new ID. The tracker finds it and gives it the old name, pin and comments: the move is accepted. With
+   no such screen (both profiles use one account) the session keeps its ID, and the move is accepted when you close it.
 
-**Take back** puts the copy away again, as long as nothing was typed in it, no new session has been made from it and no
-session started since runs there for the same folder (memory notes that were copied stay). A new session that was
-closed before it wrote a conversation does not stop it, half a minute after its start. While the line shows the
-command, that is the only command the row offers to copy.
-
-- The original is never changed. Its row says **Moved to** the profile, the new one's **Moved from**. Going on in both
-  makes two versions.
-- The copy Claude Code asked you to resume is put into `session-move-backup` in that profile's folder; nothing is
-  deleted.
+- **Until it is accepted** you can **Take back**: nothing typed in the copy, no new session made from it, and no session
+  started since running there for the same folder (memory notes that were copied stay). A new session closed before it
+  wrote a conversation does not stop it, half a minute after its start.
+- **Once accepted** there is no Take back. The old row stays under **Moved out** (**Moved to** the profile, shown with
+  the **moved out** box ticked) and offers no resume command, Move out, Move to, Hide or Dismiss. The new row says
+  **Moved from** and has every action, so you can move it again, also back.
+- **If you use the old session again** (it runs, or was started after the copy), it is an ordinary row again with
+  **Moved to** the profile: there are two versions now.
+- The original conversation is never changed. The copy Claude Code asked you to resume is put into
+  `session-move-backup` in that profile's folder; nothing is deleted.
 - A session you hid is refused: show it first. A hide also counts for what goes on from that session in another
-  profile, under any ID it had, also a hide you make after the move: after hiding the row that says **Moved to**, the one
-  that says **Moved from** stays on this page but is sent to no hub and no phone view either, until you show the first.
+  profile, under any ID it had, also a hide you make after the move: after hiding the old row, the new one stays on this
+  page but is sent to no hub and no phone view either, until you show the first.
+- A hub, the phone view and Claude's tracker answers list a moved session once, on its new row; while it waits, on the
+  old one as **Waiting for** the profile.
 - With WSL set up, a move waits for one read of WSL's hides before it settles the new session's; until then the new
   session is sent to no hub and no phone view.
 - A session that was ever in a work profile goes to [another computer](#move-a-session-to-another-computer) as work,
@@ -1634,7 +1639,7 @@ command, that is the only command the row offers to copy.
 - Not offered for WSL and headless sessions, one without a saved conversation, and one that already waits for a move.
   While it moves to a profile it cannot be moved out.
 - The waiting goes on after **Restart server** or a restart of the computer. **Restart server** and **Stop server** are
-  refused while a session is copied. Nothing of these moves is sent to a hub or another computer.
+  refused while a session is copied. Nothing else of these moves is sent to a hub or another computer.
 
 ## Move a session to another computer
 

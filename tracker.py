@@ -4033,6 +4033,28 @@ def switch_name(sid, name, records=None):
     return name
 
 
+def switch_role(row, records):
+    """What a listed session is after the moves between profiles: (role, record). The one answer to this, for the rows
+    of the page, the text list and what leaves this computer, and for the refusals of Move out and Move to.
+    "waiting": copied to another profile and not accepted there; "moved": it goes on there; "used": the same, but it
+    runs or was started here since the copy, so it is usable here too; "" (with None): an ordinary row.
+    row: one of collect() or of the page: "id", "profile", "owned" or "prev", "state", "start", "host"."""
+    if row.get("host") == "wsl":
+        return "", None
+    ids = {row.get("id"), *(row["owned"] if "owned" in row else row.get("prev") or ())}
+    mine = [x for x in records if x["id"] in ids and x["from"] == row.get("profile") and x["copied_at"]
+            and x["state"] in ("ready", "done")]
+    # with the other profile's folder gone nothing is listed there: this row is the one left to use
+    if not mine or not os.path.isdir(mine[-1]["to_dir"]):
+        return "", None
+    x, start = mine[-1], row.get("start")
+    start = parse_time(start) if isinstance(start, str) else start
+    copied = parse_time(x["copied_at"])
+    if row.get("state") == "running" or start and copied and start > copied:
+        return "used", x
+    return "waiting" if x["state"] == "ready" else "moved", x
+
+
 def switched_from(sid, records):
     """sid and every ID it went by in the profiles it was moved from (never the other way round)."""
     out = {sid}
@@ -6080,6 +6102,7 @@ def cmd_list(args):
     if show_all:
         groups.append(("DONE", ["done"]))
     key = lambda r: r["start"] or r["intent_at"] or r["end"] or dt.datetime.min.replace(tzinfo=dt.timezone.utc)
+    switches = read_switches()[0]
     for title, states in groups:
         g = sorted((r for r in rows if r["state"] in states), key=key, reverse=True)
         print(f"{title} ({len(g)})")
@@ -6102,7 +6125,12 @@ def cmd_list(args):
             print(f"  {r['name']}   {r['cwd'] or '(folder unknown)'}   {info}")
             if h and h["next"] and r["state"] != "running":
                 print(f"      next:   {h['next'][:160]}")
-            if r["state"] != "running":
+            role, x = switch_role(r, switches)
+            if role == "moved":
+                print(f"      moved to the profile {x['to']}")
+            elif role == "waiting":
+                print(f"      waiting for the profile {x['to']}: take it back on the page")
+            elif r["state"] != "running":
                 print(f"      resume: {resume_cmd(r) or NO_CONVERSATION}")
         print()
     if legacy:

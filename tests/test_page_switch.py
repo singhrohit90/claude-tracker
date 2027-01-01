@@ -38,6 +38,24 @@ route("/api/profile-move", () => Promise.resolve(answer(200, { ok: true, message
 route("/api/profile-move-stop", () => Promise.resolve(answer(200, { ok: true, message: "Stopped" })));
 const jobOf = (state, extra) => Object.assign({ id: "here", profile: "per", to: "work", name: "n", state, until: 0,
   problems: [] }, extra || {});
+// "here" as the server lists it once it is copied (accepted false) or goes on as "new" in work (accepted true)
+const away = (accepted, extra) => per("here", Object.assign({ name: "n", state: "moved", resume: "",
+  moved: { to: "work", at: T1, accepted, profile: "per", id: "here", new_id: accepted ? "new" : "" } }, extra || {}));
+const movedSnap = (rows, extra) => snap([], Object.assign({ moves: true,
+  groups: { running: [], parked: [], notparked: [], done: [], moved: rows } }, extra || {}));
+const ready = extra => jobOf("ready", Object.assign({ resume: "claude --resume x", at: T1, new_id: "" }, extra || {}));
+const sections = () => box("main").children.filter(e => e.tagName === "SECTION").map(e => [
+  e.children[0].textContent.replace(/\s*\(?\d.*$/, "").trim(),
+  [...e.walk()].filter(r => r.classList.contains("row")).map(r => r.dataset.k.slice(8) + "|" + r.item.profile)])
+  .filter(s => s[1].length);
+// the rows read again are the rows on screen, unless a test serves others
+route("/api/sessions", () => Promise.resolve(answer(200, data)));
+const shownButtons = (id, profile) => all(id, profile).filter(e => e.tagName === "BUTTON" && e.textContent &&
+  !/^(📌|🙈|👁|🔕|🔔)$/u.test(e.textContent) && e.className !== "tfb" && e.textContent !== "Add comment")
+  .map(e => e.textContent);
+const stateOf = (id, profile) => all(id, profile).find(e => e.className.split(" ").includes("sig")).textContent;
+const detail = (id, profile) => all(id, profile).filter(e => e.className === "dht")[0].textContent;
+const movedBox = on => { box("moved").checked = on; redraw(); };
 """
 
 
@@ -158,21 +176,87 @@ return out;""")
                                ["Not moved to work:one <i>Close", False, True],
                                ["Moved to work. Note:keptClose", False, True]])
 
-    def test_ready_gives_the_steps_and_take_back_sends_id_and_profile(self):
+    def test_waiting_it_is_under_moved_out_with_take_back_only(self):
         got = self.run_page("""
-showSnap(snap()); await show([jobOf("ready", { resume: "claude --resume x", problems: ["Memory notes copied: 1."] })]);
-const steps = [...line().walk()].filter(e => e.tagName === "LI").map(e => e.textContent);
-await click("Take back");
-return [lineText(), steps, [...line().walk()].filter(e => e.tagName === "CODE").map(e => e.textContent),
-  has("Copy command"), has("Move to work"), sent("/api/profile-move-stop")];""")
-        text, steps, code, copy, offered, bodies = got
-        self.assertTrue(text.startswith("Moving to work: ready. Do this:"))
+showSnap(movedSnap([away(false)])); await takeMoves({ computers: [{ id: "b", label: "two" }], jobs: [] });
+await show([ready()]); open.add(rowKey(theRow("here", "per").item)); redraw();
+const out = [sections().map(s => s[0]), stateOf("here", "per"), shownButtons("here", "per"), box("movedbox").hidden];
+route("/api/sessions", () => Promise.resolve(answer(200, movedSnap([away(false)]))));
+await click("Take back", "here", "per");
+return out.concat([sent("/api/profile-move-stop"), sent("/api/session-move-back")]);""")
+        groups, state, shown, hidden_box, stop, back = got
+        self.assertEqual(groups, ["Moved in", "Moved out"])
+        self.assertEqual((state, shown, hidden_box), ("Waiting for work", ["Take back"], False))
+        self.assertEqual((stop, back), ([{"id": "here", "profile": "per"}], []))
+
+    def test_the_row_under_moved_in_carries_the_steps(self):
+        got = self.run_page("""
+showSnap(movedSnap([away(false)])); await show([ready({ problems: ["Memory notes copied: 1."] })]);
+open.add(rowKey(theRow("here", "work").item)); redraw();
+const steps = [...line("here", "work").walk()].filter(e => e.tagName === "LI").map(e => e.textContent);
+return [sections(), stateOf("here", "work"), lineText("here", "work"), steps, shownButtons("here", "work"),
+  all("here", "work").filter(e => e.tagName === "TEXTAREA").length];""")
+        groups, state, text, steps, shown, boxes = got
+        self.assertEqual(groups, [["Moved in", ["here|work"]], ["Moved out", ["here|per"]]])
+        self.assertEqual(state, "Waiting: move in from per")
+        self.assertTrue(text.startswith("Moving to work: ready. Do this:"), text)
         self.assertEqual(steps[0], "Copy and run this in PowerShell: claude --resume xCopy command")
         self.assertIn('"This session belongs to another account" choose "Copy to …"', steps[1])
         self.assertIn("Nothing more", steps[2])
         self.assertEqual(steps[3], "Memory notes copied: 1.")
-        self.assertEqual((code, copy, offered, bodies), (["claude --resume x"], True, False,
-                                                         [{"id": "here", "profile": "per"}]))
+        self.assertEqual((shown, boxes), (["Copy command"], 0))
+
+    def test_the_moved_in_row_comes_and_goes_with_the_job(self):
+        got = self.run_page("""
+showSnap(snap()); let next = movedSnap([away(false)]);
+route("/api/sessions", () => Promise.resolve(answer(200, next)));
+await takeSwitches([jobOf("work")]); const a = sections().map(s => s[0]);
+await takeSwitches([ready()]); const b = sections();
+next = snap(); await takeSwitches([]); return [a, b, sections()];""")
+        before, during, after = got
+        self.assertEqual(before, ["Ended without /park or /close"])
+        self.assertEqual(during, [["Moved in", ["here|work"]], ["Moved out", ["here|per"]]])
+        self.assertEqual(after, [["Ended without /park or /close", ["here|per"]]])
+
+    def test_accepted_only_with_the_tick_and_it_says_where_it_goes_on(self):
+        got = self.run_page("""
+showSnap(movedSnap([away(true)], { groups: { running: [], parked: [], done: [], moved: [away(true)],
+  notparked: [per("new", { profile: "work", name: "n2", switched_from: { from: "per", old_id: "here" } })] } }));
+await show([]); const off = sections().flatMap(s => s[1]); movedBox(true);
+open.add(rowKey(theRow("here", "per").item)); redraw();
+return [off, sections().flatMap(s => s[1]), stateOf("here", "per"), shownButtons("here", "per"), detail("here", "per"),
+  lineText("here", "per"), lineText("new", "work"), has("Move to per", "new", "work")];""")
+        off, on, state, shown, head, own, new, back = got
+        self.assertEqual((off, on), (["new|work"], ["new|work", "here|per"]))
+        self.assertEqual((state, shown, own), ("Moved to work", [], None))
+        self.assertIn("It goes on as n2 in work.", head)
+        self.assertNotIn("two versions", head)
+        self.assertEqual((new, back), ("Moved from per", True))
+
+    def test_a_hidden_moved_original_is_in_the_hidden_view(self):
+        got = self.run_page("""
+hidden = ["session:here"]; showSnap(movedSnap([away(true)])); await show([]);
+const off = sections().flatMap(s => s[1]);
+showHidden = true; redraw(); return [off, sections().flatMap(s => s[1]), has("👁", "here", "per")];""")
+        off, on, unhide = got
+        self.assertEqual((off, on, unhide), ([], ["here|per"], True))
+
+    def test_the_note_of_a_finished_move_is_on_the_new_row(self):
+        got = self.run_page("""
+const rows = extra => movedSnap([], { groups: { running: [], parked: [], done: [], moved: [away(true)],
+  notparked: [per("new", { profile: "work", switched_from: { from: "per", old_id: "here" } })] } });
+showSnap(rows()); movedBox(true);
+await show([jobOf("note", { problems: ["kept"], new_id: "new" })]);
+const out = [lineText("here", "per"), lineText("new", "work")]; await click("Close", "new", "work");
+return out.concat([sent("/api/profile-move-stop")]);""")
+        self.assertEqual(got, [None, "Moved from perNote:keptClose", [{"id": "here", "profile": "per"}]])
+
+    def test_used_again_it_says_where_it_went_and_can_still_be_taken_back(self):
+        got = self.run_page("""
+showSnap(snap()); await show([ready()]);
+return [sections().map(s => s[0]), lineText("here", "per"), has("Take back", "here", "per")];""")
+        self.assertEqual(got, [["Moved in", "Ended without /park or /close"],
+                               "Moving to work: not accepted yetTake back", True])
 
     def test_the_countdown_keeps_its_own_words(self):
         got = self.run_page("""
@@ -215,18 +299,12 @@ return [lineText("here"), lineText("new"), head("here"), head("new")];""")
 
     def test_while_ready_the_only_copy_button_is_the_one_of_step_1(self):
         got = self.run_page("""
-showSnap(snap()); route("/api/sessions", () => Promise.resolve(answer(200, snap()))); await show([]);
-open.add(rowKey(theRow().item));
-const copies = () => all().filter(e => e.tagName === "BUTTON" && /copy.*command/i.test(
+showSnap(movedSnap([away(false)])); await show([ready()]);
+for (const p of ["per", "work"]) open.add(rowKey(theRow("here", p).item)); redraw();
+const copies = p => all("here", p).filter(e => e.tagName === "BUTTON" && /copy.*command/i.test(
   e.textContent + " " + (e.getAttribute("aria-label") || ""))).map(e => [e.textContent, e.classList.contains("primary")]);
-redraw(); const before = copies();
-await show([jobOf("ready", { resume: "claude --resume x" })]); const during = copies();
-await show([]); const after = copies();
-return [before, during, after];""")
-        before, during, after = got
-        self.assertEqual(before, [["", False], ["Copy resume command", True]])
-        self.assertEqual(during, [["Copy command", True]])
-        self.assertEqual(after, before)
+return [copies("per"), copies("work")];""")
+        self.assertEqual(got, [[], [["Copy command", True]]])
 
     def test_once_moved_the_originals_command_is_named_and_not_primary(self):
         got = self.run_page("""

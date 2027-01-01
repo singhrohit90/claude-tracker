@@ -255,7 +255,7 @@ border-right:0;border-bottom:1px solid var(--line);flex-flow:row wrap;gap:8px 24
   <input type="search" id="q" placeholder="Filter by name, folder, comment or ID  ( / )" title="Press / or Ctrl+E to jump here, Esc to clear">
   </div><div>
   <label class="small" title="Sessions closed with /close or dismissed"><input type="checkbox" id="done"> done</label>
-  <label class="small" id="movedbox" hidden title="Sessions moved to another computer. A move nobody has accepted yet shows without the tick."><input type="checkbox" id="moved"> moved out</label>
+  <label class="small" id="movedbox" hidden title="Sessions moved to another computer or profile. A move nobody has accepted yet shows without the tick."><input type="checkbox" id="moved"> moved out</label>
   <label class="small" title="Automated runs (claude -p), and session IDs left behind by /clear"><input type="checkbox" id="headless"> headless</label>
   <label class="small" id="wslbox" hidden title="Show Claude sessions running in WSL. Reading them starts WSL if it has stopped, and keeps it running while this page is open."><input type="checkbox" id="wsl"> WSL</label>
   <button class="btn" id="settings" aria-expanded="false" aria-controls="settingsp" title="Settings: display, notifications, projects, profiles, Hub setup, and Restart or Stop the local page server">⚙ Settings</button>
@@ -721,9 +721,13 @@ function status(i){if(i.kind==="legacy")return"old Notion row";if(i.state==="inc
  case"parked":return(i.stale?"Park (stale) ":"parked ")+when(i.marked);
  case"done":return(i.stale?"Done (stale) ":"done ")+when(i.marked);
  case"exited":return(i.end_reason==="moved_in"?"moved in ":"exited ")+when(i.end);default:return"no exit (crash/reboot)"}}
+// A row that waits to be accepted in another profile, or has moved there ("moved": {to, at, accepted, profile, id,
+// new_id}). The row under "Moved in" that carries the steps meanwhile has "steps": {id, profile} of the job.
+function movedProfile(i){return i.state==="moved"&&!!i.moved&&!!i.moved.profile}
 // What the colour of a row's dot means. Red: aborted, in whatever group the row is.
 function dotTitle(i){if(i.state==="incoming")return"Waiting to be moved in here";if(i.aborted)return"Aborted: never exited (crash, restart or closed window)";
  if(i.state==="exited"&&i.end_reason==="moved_in")return"Moved in from another computer, not resumed here yet";
+ if(movedProfile(i))return"Moved to another profile";
  return{running:"Running",parked:"Parked with /park",done:"Closed with /close or dismissed",moved:"Moved to another computer",
   exited:"Ended with /exit, without /park or /close",crashed:"No exit recorded",legacy:"Old Notion row"}[i.state||"legacy"]||""}
 // The "Aborted" view: rows of every group that never exited and can be resumed, newest activity first.
@@ -943,8 +947,8 @@ function live_text(r,cls,text){const s=el("span",cls,text());s.tick=()=>{const v
 // The line under a row: Move in for one that waits here, else a job's: what it is waiting for, or every reason why it
 // was refused.
 // A move in that is done has no line under the session's own row: its note is in the opened details (movedInNote).
-function moveLine(i){const x=entryFor(i);if(x&&(i.state==="incoming"||!x.job||x.job.state!=="note"))return inLine(x);const j=jobFor(i);
- const waits=!!mv&&i.state==="moved"&&!!i.moved&&!i.moved.accepted&&env(i)!=="wsl";   // moved out, nobody has accepted
+function moveLine(i){if(i.steps)return null;const x=entryFor(i);if(x&&(i.state==="incoming"||!x.job||x.job.state!=="note"))return inLine(x);const j=jobFor(i);
+ const waits=!!mv&&i.state==="moved"&&!!i.moved&&!i.moved.profile&&!i.moved.accepted&&env(i)!=="wsl";   // moved out, nobody has accepted
  if(!j){if(!waits)return null;const b=el("div","mv");lookParts(i.id,b);return b}const done=j.state==="refused"||j.state==="note",back=j.kind==="back",
   box=el("div","mv"+(j.state==="refused"?" bad":""));
  const t=el("span","mvtx",!done?"":j.state==="note"?(back?"Taken back, but:":"Moved out to "+j.to+", but:"):back?"Not taken back:":"Not moved out to "+j.to+":");
@@ -967,7 +971,13 @@ function movedInNote(i,det){const x=i.arrived&&entryFor(i);if(!x||!x.job||x.job.
 let sw=null,swSig="null",swRev=0,swFocus="";
 const swPanels=new Map();   // by rowKey, what the person opened: {to, look, error, memory, checked, sending, all, rev}
 const RESTARTED="Server was restarted: reload this page first";
-function switchFor(i){return sw&&i.kind==="session"&&i.id&&env(i)!=="wsl"&&sw.filter(j=>j.profile===i.profile&&(j.id===i.id||(i.prev||[]).includes(j.id))).pop()||null}
+// The row's job. The note of a finished move goes to the new session's row, and stays on the old one only while the
+// new one is not listed.
+const newListed=j=>!!data&&rowsOf(data).some(n=>n.profile===j.to&&idsOf(n).includes(j.new_id));
+function switchFor(i){if(!sw||i.kind!=="session"||!i.id||env(i)==="wsl"||i.steps)return null;
+ const ids=idsOf(i),own=sw.filter(j=>j.profile===i.profile&&ids.includes(j.id)&&!(j.state==="note"&&newListed(j))).pop();
+ return own||sw.filter(j=>j.state==="note"&&j.to===i.profile&&ids.includes(j.new_id)).pop()||null}
+const stepsJob=i=>i.steps&&sw&&sw.find(j=>j.state==="ready"&&j.id===i.steps.id&&j.profile===i.steps.profile)||null;
 const switching=j=>!!j&&j.state!=="refused"&&j.state!=="note";
 function canSwitch(i){return!!sw&&i.kind==="session"&&!!i.id&&!!i.profile&&env(i)!=="wsl"&&!i.headless&&i.state!=="moved"&&i.state!=="incoming"&&
  !i.no_conversation&&(!i.machine||i.machine===data.machine)&&!switching(switchFor(i))&&!switching(jobFor(i))}
@@ -992,7 +1002,10 @@ function switchWait(t,j){t.clock=null;const head="Moving to "+j.to;
  if(left){t.clock=el("span","mvt",left);t.replaceChildren(head+" in ",t.clock)}
  else t.textContent=head+(j.state==="checking"?": checking…":j.state==="lost"?": the server restarted during it, looking at what was copied…":" now")}
 // The line under a row: where it moved to or from, and what a switch waits for, asks of the owner or was refused for.
-function switchLine(i){const j=switchFor(i),went=i.switched_to,came=i.switched_from;if(!j&&!went&&!came)return null;
+// The steps of a copied session are on its row under "Moved in"; the row it was moved from has Take back (in its
+// details, or here when it was used again meanwhile).
+function switchLine(i){let j=i.steps?stepsJob(i):switchFor(i);if(j&&j.state==="ready"&&movedProfile(i))j=null;
+ const went=i.switched_to,came=i.switched_from;if(!j&&!went&&!came)return null;
  const box=el("div","mv swl"+(j&&j.state==="refused"?" bad":"")),done=!!j&&j.state==="note";
  const words=[went&&!done?"Moved to "+went.to:"",came?"Moved from "+came.from:""].filter(Boolean).join(" · ");
  if(words)box.append(el("span","swword",words));if(!j)return box;
@@ -1000,19 +1013,23 @@ function switchLine(i){const j=switchFor(i),went=i.switched_to,came=i.switched_f
  const stop=text=>{const b=moveBtn(text,()=>postMove("/api/profile-move-stop",{id:j.id,profile:j.profile}));b.dataset.f=rowKey(i)+"|swstop";box.append(b)};
  box.append(t);
  if(j.state==="refused"){t.textContent="Not moved to "+j.to+":";list();stop("Close")}
- else if(done){t.textContent="Moved to "+j.to+". Note:";list();stop("Close")}
+ else if(done){t.textContent=j.profile===i.profile?"Moved to "+j.to+". Note:":"Note:";list();stop("Close")}
+ else if(j.state==="ready"&&!i.steps){t.textContent="Moving to "+j.to+": not accepted yet";stop("Take back")}
  else if(j.state==="ready"){t.textContent="Moving to "+j.to+": ready. Do this:";
   const o=el("ol"),one=el("li",null,"Copy and run this in PowerShell: "),b=moveBtn("Copy command",()=>copy(j.resume));b.dataset.f=rowKey(i)+"|swcopy";b.classList.add("primary");
   one.append(el("code",null,j.resume),b);
   o.append(one,el("li",null,'On the screen "This session belongs to another account" choose "Copy to …". With no such screen, just go on there.'),
    el("li",null,"Nothing more: this line goes when the new session is found (with no such screen: after you close it)."));
-  box.append(o);list();stop("Take back")}
+  box.append(o);list()}
  else{t.job=j;t.say=switchWait;switchWait(t,j);if(j.state!=="work"&&j.state!=="lost")stop("Stop")}
  return box}
-// The name the session goes by where it moved to, else the one it has here.
-function switchedName(i){const s=i.switched_to,n=rowsOf(data).find(x=>x.profile===s.to&&x.id===s.new_id);return n&&n.name||i.name||"(no name)"}
+// The name the session goes by in the profile "to" under the ID "id", else the one it has here.
+function switchedName(i,to,id){const n=rowsOf(data).find(x=>x.profile===to&&idsOf(x).includes(id));return n&&n.name||i.name||"(no name)"}
 // In the details: a button for each other profile, and under them what the move means, until Move or Cancel.
-function switchActions(i,a,det){const k=rowKey(i);if(switching(switchFor(i)))swPanels.delete(k);if(!canSwitch(i))return;const p=swPanels.get(k);
+function switchActions(i,a,det){const k=rowKey(i);if(switching(switchFor(i)))swPanels.delete(k);
+ if(movedProfile(i)&&!i.moved.accepted)a.append(moveBtn("Take back",()=>postMove("/api/profile-move-stop",{id:i.moved.id,profile:i.profile}),
+  "It is not accepted in "+i.moved.to+" yet: bring it back here"));
+ if(!canSwitch(i))return;const p=swPanels.get(k);
  for(const to of profList(data).filter(x=>x!==i.profile)){const on=!!p&&p.to===to;
   const b=moveBtn("Move to "+to,()=>on?swClose(k,to):swLook(i,to),"Move this session to the Claude profile "+to+" of this computer");
   b.setAttribute("aria-expanded",String(on));b.dataset.f=k+"|sw|"+to;a.append(b)}
@@ -1048,11 +1065,12 @@ function switchPanel(i,k,p){const box=el("div","swp");box.setAttribute("role","g
  go.disabled=p.sending||blocked();why.hidden=!blocked();if(x.check)go.setAttribute("aria-describedby",why.id);
  btn("Cancel",shut,"swno",foot);foot.append(why);box.append(foot);return box}
 async function takeSwitches(s){s=Array.isArray(s)?s:null;const sig=JSON.stringify(s);if(sig===swSig)return;
- const was=sw||[];sw=s;swSig=sig;
+ const was=sw||[];sw=s;swSig=sig;const ready=a=>a.filter(j=>j.state==="ready").map(j=>j.profile+"|"+j.id).join();
  // a switch that is over has changed the rows: read them first
- if(was.some(j=>switching(j)&&!(s||[]).some(n=>n.id===j.id&&n.profile===j.profile&&switching(n))))await load(true);
+ if(ready(was)!==ready(s||[])||was.some(j=>switching(j)&&!(s||[]).some(n=>n.id===j.id&&n.profile===j.profile&&switching(n))))await load(true);
  const before=onScreen(),wasOver=over();redrawMoves();
  if(onScreen()!==before){movedAt=Date.now();if(wasOver)needMove=true}
+ if(data&&inSig()!==shownIn)rebuild();
  if(swFocus){const a=document.activeElement;if(!a||a===document.body)focusKey(swFocus);
   if(!(s||[]).some(j=>j.state==="checking"||j.state==="work"))swFocus=""}}
 // In the details: Move out with the computers to choose from, or Take back.
@@ -1061,16 +1079,16 @@ function moveActions(i,a,det){if(canMove(i)){const k=rowKey(i),on=moveOpen.has(k
   b.setAttribute("aria-expanded",String(on));a.append(b);
   if(on){const c=el("div","mvpick");if(!mv.computers.length)c.append(el("span",null,"No other computer yet: update the tracker there and open its page once"));
    else{c.append(el("span",null,"Move out to:"));for(const x of mv.computers)c.append(moveBtn(x.label,()=>moveOut(i,x.id)))}det.append(c)}}
- else if(mv&&i.state==="moved"&&i.moved&&!i.moved.accepted&&env(i)!=="wsl"&&!jobFor(i))a.append(moveBtn("Take back",()=>takeBack(i),"No other computer has accepted it yet: bring it back here"))}
+ else if(mv&&i.state==="moved"&&i.moved&&!i.moved.profile&&!i.moved.accepted&&env(i)!=="wsl"&&!jobFor(i))a.append(moveBtn("Take back",()=>takeBack(i),"No other computer has accepted it yet: bring it back here"))}
 function moveSig(i){const j=jobFor(i),x=entryFor(i),ids=[i.id,j&&j.id,x&&x.id];
- return JSON.stringify([!!mv,j,x,moveOpen.has(rowKey(i))&&mv&&mv.computers,ids.map(x=>asked.has(x)&&[asked.get(x)]),
+ return JSON.stringify([!!mv,j,x,stepsJob(i),moveOpen.has(rowKey(i))&&mv&&mv.computers,ids.map(x=>asked.has(x)&&[asked.get(x)]),
   ids.map(x=>looked.has(x)&&[looked.get(x)]),!!sw,switchFor(i),(swPanels.get(rowKey(i))||{}).rev])}
 // Only the rows whose move part changed are built again, in place, so it shows also while the list is held.
 function redrawMoves(){inStep("moves",drawMoves)}
 function drawMoves(){const newest=new Map(data?rowsOf(pending||data).map(i=>[rowKey(i),i]):[]);
  for(const old of document.querySelectorAll("#main .row[data-k]")){if(!old.item||old.mvSig===moveSig(old.item))continue;
   const a=document.activeElement,had=old.contains(a),text=had&&a.tagName==="BUTTON"?a.textContent:null,f=had&&a.dataset.f,cid=had&&a.tagName==="TEXTAREA"?a.dataset.cid||"":null;
-  const x=old.item.incoming&&entryFor(old.item),n=row(x?offerRow(x,old.item):old.item.incoming?old.item:newest.get(old.rk)||old.item);old.replaceWith(n);
+  const x=old.item.incoming&&!old.item.steps&&entryFor(old.item),n=row(x?offerRow(x,old.item):old.item.incoming?old.item:newest.get(old.rk)||old.item);old.replaceWith(n);
   if(text!=null||f){const all=[...n.querySelectorAll("button,input")],b=f&&all.find(x=>x.dataset.f===f)||text!=null&&all.find(x=>x.tagName==="BUTTON"&&x.textContent===text);if(b)b.focus({preventScroll:true})}
   if(cid!=null){const t=n.querySelector(cid?`textarea.cmtin[data-cid="${CSS.escape(cid)}"]`:".cmts>textarea");if(t)t.focus({preventScroll:true})}}}
 // "Moved in", the first section: what another computer moved out to this one (mv.incoming), with Move in and its jobs
@@ -1093,7 +1111,16 @@ function movedIn(){const rows=[],used=new Set();if(!data)return{rows,used};
   if(data.groups.running.some(i=>isOf(x,i))||here.length&&!toCome(x))continue;
   for(const i of here)used.add(i);rows.push(offerRow(x,here[0]))}
  for(const i of all)if(i.arrived&&!used.has(i)&&!held(i)){used.add(i);rows.push(i)}
+ const every=Object.values(data.groups).flat();
+ for(const j of sw||[])if(j.state==="ready"&&!every.some(i=>i.profile===j.to&&idsOf(i).includes(j.id)))
+  rows.push(stepsRow(j,every.find(i=>i.profile===j.profile&&idsOf(i).includes(j.id))));
  return{rows,used}}
+// A copied session that is not accepted in the other profile yet, as a row of that profile: it carries the steps.
+function stepsRow(j,i){return{...(i||{kind:"session",id:j.id,host:"",cwd:"",prev:[],machine:"",comments:[]}),
+ name:i&&i.name||j.name,profile:j.to,state:"incoming",incoming:{from:j.profile,at:j.at},steps:{id:j.id,profile:j.profile},
+ resume:"",aborted:false,stale:false,no_conversation:false,nothing_yet:false,pending:null,cost:undefined,artifacts:[],repos:[],
+ diff:undefined,next:"",mark:"",start:undefined,end:undefined,marked:undefined,arrived:undefined,moved:undefined,
+ switched_to:undefined,switched_from:undefined}}
 let shownIn="";const inSig=()=>JSON.stringify(movedIn().rows.map(i=>[rowKey(i),!!i.incoming,!!(i.incoming&&i.incoming.done)]));
 const moveIn=(id,profile)=>postMove("/api/session-move-in",{id,profile});
 function inLine(x){const j=x.job,r=el("div","mv inc"+(j&&j.state==="refused"?" bad":"")),from=x.from||"another computer";
@@ -1127,13 +1154,14 @@ setInterval(()=>{for(const t of document.querySelectorAll("#main .mvtx"))if(t.cl
  if(left)t.clock.textContent=left;else(t.say||moveWait)(t,t.job)}},1000);
 function row(i){const r=el("div","row "+(i.state||"legacy")+(i.aborted?" aborted":"")+(open.has(rowKey(i))?" open":"")+(isPinned(i)?" pinned":"")+(isHidden(i)?" hid":""));r.dataset.k=key(i);r.rk=rowKey(i);r.dataset.state=i.state||"legacy";r.item=i;r.mvSig=moveSig(i);
  const l=el("div","line");l.title="Click to expand, drag to select text";
+ const quiet=movedProfile(i)||!!i.steps,noHide=quiet&&(!!i.steps||!isHidden(i));
  const dot=el("span","dot");dot.title=dotTitle(i);l.append(caret());l.append(dot);
  {const nc=el("span","namec"),p=el("button","pin","📌"),on=isPinned(i);p.type="button";p.title=on?"Unpin: back to its place in the group":"Pin: show first in its group";
   p.setAttribute("aria-label",on?"Unpin":"Pin");p.setAttribute("aria-pressed",String(on));p.onclick=e=>{e.stopPropagation();setPin(i,!isPinned(i))};
-  nc.append(p,nameBox(i));
+  if(!i.steps)nc.append(p);nc.append(nameBox(i));
   const h=el("button","hidebtn",isHidden(i)?"👁":"🙈"),hon=isHidden(i);h.type="button";h.title=hon?"Show this row again":"Hide this row (only on this screen)";
-  h.setAttribute("aria-label",hon?"Unhide":"Hide");h.onclick=e=>{e.stopPropagation();setHidden(i,!isHidden(i))};nc.append(h);
-  if(i.kind==="session")nc.append(muteBtn(i));l.append(nc)}l.append(whereCell(i));l.append(el("span","sig"));
+  h.setAttribute("aria-label",hon?"Unhide":"Hide");h.onclick=e=>{e.stopPropagation();setHidden(i,!isHidden(i))};if(!noHide)nc.append(h);
+  if(i.kind==="session"&&!i.steps)nc.append(muteBtn(i));l.append(nc)}l.append(whereCell(i));l.append(el("span","sig"));
  const d=el("span","dir");if(i.cwd)d.append(folderIcon(i));d.append(i.cwd||"(folder unknown)");
  if(i.cwd){d.classList.add("link");d.title="Open in File Explorer: "+i.cwd;let pend;d.onclick=e=>{e.stopPropagation();clearTimeout(pend);if(e.detail===1)pend=setTimeout(()=>{if(!selecting())openDir(i)},300)}}
  // Show diff sits next to the folder, outside .dir (a click inside .dir opens File Explorer).
@@ -1145,7 +1173,7 @@ function row(i){const r=el("div","row "+(i.state||"legacy")+(i.aborted?" aborted
  else if(i.no_conversation){const x=el("span","norc","⊘");x.title=NO_CONVO+". "+NO_CONVO_WHY;
   x.setAttribute("aria-label",NO_CONVO);dc.append(x)}dc.append(d);
  dc.append(...rowDiff(i));l.append(dc);
- l.append(el("span","when",status(i)));{const c=el("span","cmt");if(i.kind==="session")fillBubble(c,i);l.append(c)}l.append(el("span","pend",i.pending!=null?i.pending+" pending":""));
+ l.append(el("span","when",status(i)));{const c=el("span","cmt");if(i.kind==="session"&&!i.steps)fillBubble(c,i);l.append(c)}l.append(el("span","pend",i.pending!=null?i.pending+" pending":""));
  {const c=el("span","cost",usd(i.cost));c.title="Claude Code's cost estimate for this session at list price, as the status line shows it (saved by the status line; blank where it never ran)";l.append(c)}
  const arts=(i.artifacts||[]).filter(a=>a.url.startsWith("https://claude.ai/"));
  {const a=el("span","art",arts.length?"↗ "+arts.length:"");if(arts.length)a.title=arts.length+(arts.length>1?" artifacts":" artifact")+" (open the row for the links)";l.append(a)}
@@ -1153,7 +1181,7 @@ function row(i){const r=el("div","row "+(i.state||"legacy")+(i.aborted?" aborted
   r.classList.add("slide");if(on)void r.offsetHeight;   // lay the details out at 0 height first, so opening slides
   r.classList.toggle("open",on);expLabel();clearTimeout(r.slideT);r.slideT=setTimeout(()=>r.classList.remove("slide"),300)};
  // Drag selects text without expanding; a double-click selects a word and undoes its first click.
- l.onclick=e=>{if(!selecting()&&i.id&&!othersStatus(i))look(i.id);if(e.detail===2){if(l.flipped)flip();l.flipped=false}
+ l.onclick=e=>{if(!selecting()&&i.id&&!i.steps&&!othersStatus(i))look(i.id);if(e.detail===2){if(l.flipped)flip();l.flipped=false}
   else if(e.detail<2){l.flipped=!selecting();if(l.flipped)flip()}};r.append(l);
  {const m=moveLine(i);if(m)r.append(m)}
  {const m=switchLine(i);if(m)r.append(m)}
@@ -1163,19 +1191,19 @@ function row(i){const r=el("div","row "+(i.state||"legacy")+(i.aborted?" aborted
  if(i.state==="running"&&i.name&&!/^done - /i.test(i.name)){const b=el("button","btn primary","Copy rename to Done");
   b.title="Paste in the session's window, then /close and /exit";b.onclick=()=>copy("/rename Done - "+i.name,"the session's window");a.append(b)}
  moveActions(i,a,det);switchActions(i,a,det);
- {const rs=i.repos||[];if(rs.length>1){const b=el("button","btn");b.dataset.diff="";
+ {const rs=quiet?[]:i.repos||[];if(rs.length>1){const b=el("button","btn");b.dataset.diff="";
   b.upd=()=>{const busy=rs.some(r=>diffing.has(key(i)+"|"+r)),warn=rs.some(r=>diffState(i,r)==="warn");
    b.classList.toggle("warn",warn);b.textContent=(warn?"⚠ ":"")+"Show diff ▾ "+rs.length+(busy?"…":"")};b.upd();
   b.title="Show diff: "+rs.length+" repos in this folder ("+rs.join(", ")+")";b.onclick=e=>{e.stopPropagation();repoMenu(i,b)};a.append(b)}
   else for(const repo of rs){const b=diffBtn(i,repo,"Show diff");b.classList.remove("diff");a.append(b)}}
  // comments are in sight where there are some; a row without any has the button that opens the box
- let cp=null;if(i.kind==="session"&&i.id){const k=rowKey(i);cp=cmtPanel(i);if(!cmtCount(i)){
+ let cp=null;if(i.kind==="session"&&i.id&&!i.steps){const k=rowKey(i);cp=cmtPanel(i);if(!cmtCount(i)&&!quiet){
   const b=el("button","btn",openCmt.has(k)?"Hide comments":"💬 Add comment");
   b.title="Notes on this session, kept in ~/.claude/tracker-comments.json; the backup (if set up) also copies them to your private backup repo";
   b.onclick=()=>{openCmt.has(k)?openCmt.delete(k):openCmt.add(k);const on=openCmt.has(k);cp.classList.toggle("on",on);
    b.textContent=on?"Hide comments":"💬 Add comment";if(on)cp.querySelector(".cmts>textarea").focus({preventScroll:true})};a.append(b)}}
  {const b=el("button","btn quiet",isHidden(i)?"👁 Unhide":"🙈 Hide");b.title=isHidden(i)?"Show this row again":"Hide this row from the list on this screen (🙈 Hidden shows it)";
-  b.onclick=()=>setHidden(i,!isHidden(i));a.append(b)}
+  b.onclick=()=>setHidden(i,!isHidden(i));if(!noHide)a.append(b)}
  if(i.state!=="running"&&(i.state!=="done"||i.arrived)&&i.state!=="moved"&&i.state!=="incoming"){const b=el("button","btn quiet","Dismiss");
   b.onclick=()=>dismiss(i.kind==="legacy"?{kind:"legacy",name:i.name,id:i.id}:{kind:"session",id:i.id,profile:i.profile},i.name,i.state==="done");a.append(b)}
  movedInNote(i,det);if(cp)det.append(cp);
@@ -1199,7 +1227,8 @@ function detailHead(i,det,a){const h=el("div","dhead"),t=el("div","dht"),lines=[
   lines.push("Was "+(i.mark==="park"?"parked":"done")+" on "+(i.arrived.from||"another computer")+(c?": "+c.text:""))}
  if(i.next)lines.push("Next: "+i.next);
  if(!lines.length&&i.state!=="incoming"){const s=i.no_conversation&&!i.resume?NO_CONVO:i.nothing_yet?NOTHING_YET:stateText(i)||dotTitle(i);if(s)lines.push(s)}
- if(i.switched_to)lines.push("It goes on as "+switchedName(i)+" in "+i.switched_to.to+". Going on here too makes two versions.");
+ if(i.switched_to)lines.push("It goes on as "+switchedName(i,i.switched_to.to,i.switched_to.new_id)+" in "+i.switched_to.to+". Going on here too makes two versions.");
+ if(movedProfile(i)&&i.moved.accepted)lines.push("It goes on as "+switchedName(i,i.moved.to,i.moved.new_id)+" in "+i.moved.to+".");
  lines.forEach((x,n)=>t.append(el("div",n?"dh2":"dh1",x)));
  const times=[],add=(word,iso)=>{const v=atTime(iso);if(v)times.push(word+" "+v)};
  if(!i.arrived)add("Started",i.start);
@@ -1258,7 +1287,7 @@ function notHiddenAway(i){return showHidden?isHidden(i):!isHidden(i)||onlyWaitin
 // "Aborted" ticked lists Done too, whatever its box says; every (the views' own counts) does not follow that.
 function sets(every){const showDone=$("#done").checked||onlyAborted&&!every,showMoved=$("#moved").checked,mi=movedIn(),
  rest=a=>(a||[]).filter(i=>!held(i)&&!mi.used.has(i));return GROUPS.filter(g=>g[0]!=="done"||showDone).map(g=>{
- const items=g[0]==="movedin"?mi.rows:g[0]==="legacy"?data.legacy:g[0]==="batch"?data.batch:g[0]==="moved"?rest(data.groups.moved).filter(i=>showMoved||!(i.moved||{}).accepted):g[0]!=="running"?rest(data.groups[g[0]]):
+ const items=g[0]==="movedin"?mi.rows:g[0]==="legacy"?data.legacy:g[0]==="batch"?data.batch:g[0]==="moved"?rest(data.groups.moved).filter(i=>showMoved||!(i.moved||{}).accepted||(showHidden||every)&&movedProfile(i)&&isHidden(i)):g[0]!=="running"?rest(data.groups[g[0]]):
   [...data.groups.running,...Object.values(data.groups).flat().filter(held).map(i=>({...i,state:"running",aborted:false}))];
  return[g,(every?[...items]:[...items].filter(notHiddenAway)).sort((a,b)=>onlyAborted&&!every?lastDid(b)-lastDid(a):isPinned(b)-isPinned(a)||(g[0]==="running"?isWaiting(b)-isWaiting(a):0))]})
  .filter(([g,items])=>g[0]==="moved"?!!data.moves&&(showMoved||items.length>0):(g[0]!=="batch"&&g[0]!=="legacy"&&g[0]!=="movedin")||items.length||only.has(g[0]))}

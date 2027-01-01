@@ -2,7 +2,10 @@
 session Claude Code would make from the copy written as it was seen on disk. Session move is not set up unless a test
 sets it up; claude is never started, and "open" is a status file whose pid the test calls alive."""
 import safe_home  # noqa: F401  first: no test reaches the real ~/.claude
+import contextlib
+import datetime as dt
 import glob
+import io
 import json
 import os
 import shutil
@@ -1349,8 +1352,8 @@ class Lineage(Base):
                     self.assertRegex(got, "^work$|may be a session made from a copy|it is being moved to the profile")
 
 
-class Routes(Base):
-    """The page's routes, with session move not set up."""
+class Served(Base):
+    """A page server on this test's folders, with session move not set up."""
 
     def setUp(self):
         super().setUp()
@@ -1393,6 +1396,9 @@ class Routes(Base):
     def jobs(self):
         return self.call("/api/status?wsl=0")[1]["switches"]
 
+class Routes(Served):
+    """The page's routes, with session move not set up."""
+
     def test_look_press_status_stop(self):
         code, got = self.call("/api/profile-move-look", self.body())
         self.assertEqual((code, got["name"], got["check"]), (200, NAME, True))
@@ -1428,8 +1434,7 @@ class Routes(Base):
         self.moved()
         groups = self.call("/api/sessions?wsl=0&all=1")[1]["groups"]
         items = {(i["profile"], i["id"]): i for g in groups.values() for i in g}
-        self.assertEqual(items[("per", SID)]["switched_to"]["to"], "work")
-        self.assertEqual(items[("per", SID)]["switched_to"]["new_id"], NEW)
+        self.assertEqual((items[("per", SID)]["moved"]["to"], items[("per", SID)]["moved"]["new_id"]), ("work", NEW))
         self.assertEqual(items[("work", NEW)]["switched_from"], {"from": "per", "old_id": SID})
         sent = json.dumps(web.push_doc({})[0])
         self.assertIn(NEW, sent)
@@ -1451,6 +1456,195 @@ class Routes(Base):
             for path in ("/api/restart", "/api/stop"):
                 self.assertEqual(self.call(path, {}), (409, web.SWITCH_BUSY))
         self.assertFalse(web.MOVING.closed)   # the other hold was given back
+
+
+
+class RowRole(Base):
+    """tracker.switch_role, the one answer to what a row is after the moves: every record state x how it was used."""
+
+    def record_of(self, state, copied="2026-03-01T10:00:00+00:00", **more):
+        return {"id": SID, "from": "per", "to": "work", "to_dir": self.work, "state": state, "copied_at": copied,
+                "new_id": "", **more}
+
+    def row_of(self, use="not used", **more):
+        start = "2026-03-01T11:00:00+00:00" if use == "used again" else "2026-03-01T09:00:00+00:00"
+        return {"id": SID, "profile": "per", "prev": [], "host": "", "start": start,
+                "state": "running" if use == "running" else "exited", **more}
+
+    def test_every_state_and_use(self):
+        want = {"wait": ("", "", ""), "work": ("", "", ""), "ready": ("waiting", "used", "used"),
+                "done": ("moved", "used", "used"), "refused": ("", "", ""), "back": ("", "", "")}
+        self.assertEqual(sorted(want), sorted(t.SWITCH_STATES))
+        for state, roles in want.items():
+            for use, role in zip(("not used", "used again", "running"), roles):
+                copied = "" if state in ("wait", "work") else "2026-03-01T10:00:00+00:00"
+                got = t.switch_role(self.row_of(use), [self.record_of(state, copied)])[0]
+                self.assertEqual(got, role, (state, use))
+
+    def test_which_record_counts(self):
+        done, ready = self.record_of("done"), self.record_of("ready")
+        later = [self.record_of("back"), self.record_of("refused"), self.record_of("wait", "")]
+        for x in later:
+            self.assertEqual(t.switch_role(self.row_of(), [done, x]), ("moved", done))
+        self.assertEqual(t.switch_role(self.row_of(), [done, ready]), ("waiting", ready))
+
+    def test_only_the_row_it_was_moved_from(self):
+        x = self.record_of("done", new_id=SID)   # one account: the same ID in the other profile
+        self.assertEqual(t.switch_role(self.row_of(), [x])[0], "moved")
+        for other in (self.row_of(profile="work"), self.row_of(id=OTHER), self.row_of(host="wsl", profile="")):
+            self.assertEqual(t.switch_role(other, [x])[0], "", other)
+        self.assertEqual(t.switch_role(self.row_of(id=OTHER, prev=[SID]), [x])[0], "moved")   # after /clear
+        shutil.rmtree(self.work)   # nothing is listed there then: this row is the one left to use
+        self.assertEqual(t.switch_role(self.row_of(), [x])[0], "")
+
+
+class MovedRows(Served):
+    """What the page, the refusals and everything that leaves make of a moved session. Session move is set up here."""
+
+    def setUp(self):
+        super().setUp()
+        self.shared = os.path.join(self.root, "shared")
+        os.makedirs(self.shared)
+        self.machine(session_move={"folder": self.shared})
+
+    def snap(self):
+        return self.call("/api/sessions?wsl=0&all=1")[1]
+
+    def listed(self):
+        """{(profile, ID): (group, item)} of the page."""
+        return {(i["profile"], i["id"]): (g, i) for g, items in self.snap()["groups"].items() for i in items}
+
+    def usable(self):
+        return sorted(k for k, (g, _) in self.listed().items() if g != "moved")
+
+    def sent(self):
+        doc = web.push_doc({})[0]
+        return {r["id"]: r for r in doc["rows"]}
+
+    def use_again(self, sid=SID):
+        later = t.stamp(t.now_local() + dt.timedelta(seconds=30))
+        self.events(self.per, dict(self.event(sid, "start", 61, source="resume", entrypoint="cli"), at=later),
+                    dict(self.event(sid, "end", 61, reason="prompt_input_exit"), at=later))
+
+    def test_1_before_the_copy_it_stays_in_its_group(self):
+        self.open(self.per, SID)
+        self.assertTrue(self.press()[0])
+        self.assertEqual(self.listed()[("per", SID)][0], "notparked")
+        self.assertFalse(self.snap()["groups"]["moved"])
+
+    def test_2_copied_it_is_under_moved_out_and_waits(self):
+        self.ready()
+        group, item = self.listed()[("per", SID)]
+        self.assertEqual((group, item["state"], item["resume"]), ("moved", "moved", ""))
+        moved = dict(item["moved"])
+        self.assertTrue(moved.pop("at"))
+        self.assertEqual(moved, {"to": "work", "accepted": False, "profile": "per", "id": SID, "new_id": ""})
+        self.assertTrue(self.snap()["moves"])
+        self.assertNotIn("switched_to", item)
+        view = self.switches.view()[0]
+        self.assertTrue(view["at"])
+        row = self.sent()[SID]
+        self.assertEqual((row["moving_to"], row["resume"]), ("work", ""))
+        self.assertNotIn(row["group"], ("moved",))
+
+    def test_3_accepted_it_is_moved_and_the_new_one_is_ordinary(self):
+        self.moved()
+        group, item = self.listed()[("per", SID)]
+        self.assertEqual((group, item["moved"]["accepted"], item["moved"]["new_id"]), ("moved", True, NEW))
+        group, new = self.listed()[("work", NEW)]
+        self.assertNotEqual(group, "moved")
+        self.assertEqual(new["switched_from"], {"from": "per", "old_id": SID})
+        self.assertTrue(new["resume"])
+        sent = self.sent()
+        self.assertEqual(sorted(sent), [NEW])
+        self.assertNotIn("switched", json.dumps(sent))
+
+    def test_4_moved_back_only_the_third_is_usable(self):
+        self.moved()
+        self.quiet(self.work, NEW)
+        self.assertEqual(self.call("/api/profile-move", {"id": NEW, "profile": "work", "to": "per",
+                                                         "checked": True})[0], 200)
+        self.assertTrue(self.until(lambda: web.SWITCHING.view() and web.SWITCHING.view()[-1]["state"] == "ready"))
+        self.switches.load()
+        self.fork(self.per, NEW, NEWER)
+        self.assertTrue(self.until(lambda: t.read_switches()[0][-1]["state"] == "done"))
+        self.assertEqual(self.usable(), [("per", NEWER)])
+        rows = self.listed()
+        self.assertEqual((rows[("work", NEW)][1]["moved"]["to"], rows[("per", SID)][1]["moved"]["to"]),
+                         ("per", "work"))
+
+    def until(self, done):
+        end = time.time() + 20
+        while time.time() < end:
+            if web.SWITCHING:
+                web.SWITCHING.wake.set()
+            if done():
+                return True
+            time.sleep(0.05)
+        return False
+
+    def test_5_used_again_it_is_ordinary_with_where_it_went(self):
+        self.moved()
+        self.use_again()
+        group, item = self.listed()[("per", SID)]
+        self.assertNotEqual(group, "moved")
+        self.assertEqual((item["switched_to"]["to"], item["switched_to"]["new_id"]), ("work", NEW))
+        self.assertTrue(item["resume"])
+        self.assertIn(SID, self.sent())
+
+    def test_5_running_it_is_never_under_moved_out(self):
+        self.moved()
+        self.open(self.per, SID)
+        live = {SID: {"id": SID, "pid": 7, "cwd": self.proj, "name": NAME, "derived": False, "entrypoint": "cli",
+                      "started": t.now_local(), "host": "", "dir": self.per, "status": "busy", "waiting_for": "",
+                      "asks": "", "since": None}}
+        with unittest.mock.patch.object(t, "live_sessions", return_value=live):
+            self.assertEqual(self.listed()[("per", SID)][0], "running")
+
+    def test_6_taken_back_it_is_ordinary(self):
+        self.ready()
+        self.assertTrue(self.switches.stop(SID, "per")[0])
+        group, item = self.listed()[("per", SID)]
+        self.assertEqual((group, "switched_to" in item), ("notparked", False))
+        self.assertTrue(item["resume"])
+
+    def test_7_the_note_says_which_row_is_the_new_one(self):
+        write(os.path.join(switch._memory_dir(self.per, self.proj), "a.md"), "x")
+        self.moved(memory=True)
+        view = web.SWITCHING.view() if web.SWITCHING else self.switches.view()
+        self.assertEqual((view[0]["state"], view[0]["new_id"], view[0]["to"]), ("note", NEW, "work"))
+
+    def refusals(self, profile="per", sid=SID):
+        """The message of Move out, Move to and the look before it."""
+        body = {"id": sid, "profile": profile}
+        got = [self.call("/api/session-move-out", dict(body, to="b" * 32)),
+               self.call("/api/profile-move", dict(body, to="work", checked=True)),
+               self.call("/api/profile-move-look", dict(body, to="work"))]
+        self.assertEqual([code for code, _ in got], [409, 409, 409], got)
+        return {x["message"] for _, x in got}
+
+    def test_refused_while_it_waits(self):
+        self.ready()
+        self.assertEqual(self.refusals(), {"it waits to be accepted in work: take it back first"})
+
+    def test_refused_once_moved(self):
+        self.moved()
+        self.assertEqual(self.refusals(), {"it moved to work: use its row there"})
+
+    def test_hidden_after_the_move_it_stays_hidden_and_is_listed_for_the_hidden_view(self):
+        self.moved()
+        self.hide(SID)
+        self.assertEqual(self.listed()[("per", SID)][0], "moved")
+        self.assertIn(SID, self.snap()["marks"]["hidden"][0])
+        self.assertEqual(self.sent(), {})
+
+    def test_the_text_list_gives_no_command_for_a_moved_one(self):
+        self.moved()
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            t.cmd_list([])
+        self.assertIn("moved to the profile work", out.getvalue())
+        self.assertEqual(out.getvalue().count("resume:"), 1)
 
 
 if __name__ == "__main__":
