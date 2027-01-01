@@ -307,6 +307,14 @@ class Hang(unittest.TestCase):
             got.append(tracker.read_switches()[0][-1]["state"])
             del body["to"]
             got.append(post(handler._switch_stop)[0])
+            body["to"] = "work"
+            got.append(post(handler._switch_press, checked=True)[0])
+            switches.step()
+            # Claude Code makes its new session of the copy: the job carries the marks and comments to it
+            self.text(os.path.join(work, "projects", tracker.project_key(self.proj), uid(21) + ".jsonl"),
+                      json.dumps({"forkedFrom": {"sessionId": uid(20)}}) + "\n")
+            switches.step()
+            got.append(tracker.read_switches()[0][-1]["carried"])
             return got
         with unittest.mock.patch.object(web, "SWITCHING", switches), \
                 unittest.mock.patch.object(web, "start_switches", lambda: True), self.fake() as fake:
@@ -314,7 +322,7 @@ class Hang(unittest.TestCase):
             fake.reset(1)
             done, got = self.within(work_done)
             self.assertEqual((done, fake.seen), (True, []))
-        self.assertEqual(got, [200, 200, "ready", 200])
+        self.assertEqual(got, [200, 200, "ready", 200, 200, list(tracker_switch.CARRY)])
 
     def test_a_status_poll_that_hangs_in_wsl_does_not_hold_up_one_without(self):
         with self.fake() as fake:

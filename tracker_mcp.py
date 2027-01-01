@@ -603,6 +603,8 @@ def get_session(args, labels):
                     "under this registration's limits.")
         if seen.excluded:
             why += f" Rows of other machines left out by exclude_areas: {seen.excluded}."
+        if seen.moves_problem:   # a row of a profile is held back while you have hidden sessions
+            why += f" Also: {seen.moves_problem}."
         raise Refused(why)
     out = full(rows[0])
     if blank:

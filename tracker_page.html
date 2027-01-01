@@ -755,7 +755,10 @@ function look(id){if(live[id]){seen[id]=Date.now();if(live[id].asks){delete seen
 // Needs me: blocked on a permission prompt, or idle after a reply that asks something (until its row is clicked).
 function asksNew(id){const v=live[id]||{};return v.status==="idle"&&!!v.asks&&seenAsk[id]!==v.asks}
 function needsMe(id){return(live[id]||{}).status==="waiting"||asksNew(id)}
-function isWaiting(i){return i.kind==="session"&&i.state!=="moved"&&i.state!=="incoming"&&(needsMe(i.id)||opened.has(i.id))}
+// After a move between profiles one ID can be in two: the status is one profile's session's, not the other row's.
+function othersStatus(i){const v=live[i.id];return!!(v&&v.profile&&i.profile&&v.profile!==i.profile)}
+function rowNeedsMe(i){return!othersStatus(i)&&needsMe(i.id)}
+function isWaiting(i){return i.kind==="session"&&i.state!=="moved"&&i.state!=="incoming"&&!othersStatus(i)&&(needsMe(i.id)||opened.has(i.id))}
 // A session that just ended stays in Running for a few seconds, so its closing label can be read: its end line is
 // often written before its status goes away, and then the row would leave Running without any label.
 const HOLD=4000;
@@ -769,10 +772,7 @@ function sigOf(id){const v=live[id];if(!v)return endingSig(id);switch(v.status){
  case"waiting":return["waiting","✋ "+(v.waitingFor||"waiting")];case"busy":return["working","working"];
  case"idle":if(v.asks)return asksNew(id)?["waiting","❓ asks you"]:["","❓ asked"];
   return sinceMs(v)>(seen[id]||0)?["fresh","● new reply"]:["","idle"];default:return["",""]}}
-function paint(r){const v=live[r.dataset.sid];
- // after a move between profiles one ID can be in two: the status is the other profile's session's, not this row's
- const other=!!(v&&v.profile&&r.item.profile&&v.profile!==r.item.profile);
- const w=(!v||other)&&stateText(r.item);
+function paint(r){const other=othersStatus(r.item),w=(!live[r.dataset.sid]||other)&&stateText(r.item);
  if(w){const s=r.querySelector(".sig");if(s.textContent!==w)s.textContent=w;s.className="sig where";s.title=w;r.classList.remove("hand");return}
  const g=other?["",""]:sigOf(r.dataset.sid);if(!g)return;const[c,t]=g,e=r.querySelector(".sig"),q=!other&&(live[r.dataset.sid]||{}).asks;
  if(e.textContent!==t)e.textContent=t;e.className="sig "+c;r.classList.toggle("hand",c==="waiting");
@@ -783,7 +783,7 @@ function paintAll(){document.querySelectorAll(".row[data-sid]").forEach(paint);w
 function waitingCount(){return Object.keys(live).filter(needsMe).length}
 // The chip's count follows the other groups' ticks like every count; the title and the badge count all of them.
 function waitingShown(){if(!data||!(only.size||onlyEnv.size||onlyArea.size||onlyProfile.size||onlyMachine.size))return waitingCount();
- return sets(true).flatMap(([g,items])=>inGroup(g[0])?items.filter(i=>i.kind==="session"&&needsMe(i.id)&&inArea(i)):[]).length}
+ return sets(true).flatMap(([g,items])=>inGroup(g[0])?items.filter(i=>i.kind==="session"&&rowNeedsMe(i)&&inArea(i)):[]).length}
 function waitChip(){const n=waitingShown(),box=$("#waits");if(!box.firstChild){const ch=el("label","chip"),c=el("input");
   c.type="checkbox";c.onchange=()=>{onlyWaiting=c.checked;opened.clear();redraw()};ch.append(c,"✋ Waiting for me",el("b",null,0));box.append(ch);$("#viewbtns").append(askChip())}
  const ch=box.firstChild;ch.querySelector("b").textContent=n;ch.classList.toggle("on",onlyWaiting);ch.classList.toggle("zero",!n&&!onlyWaiting);

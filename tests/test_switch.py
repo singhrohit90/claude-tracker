@@ -607,6 +607,14 @@ class TakeBack(Base):
         self.close(50)
         self.assertEqual(self.switches.stop(SID, "per"), (True, "Taken back"))
 
+    def test_not_while_a_session_whose_folder_is_not_known_runs_there(self):
+        self.ready()
+        self.open(self.work, NEW, 50)
+        write(os.path.join(self.work, "sessions", "50.json"),
+              json.dumps({"pid": 50, "sessionId": NEW, "startedAt": int(time.time() * 1000)}))
+        ok, message = self.switches.stop(SID, "per")
+        self.assertEqual((ok, "type /exit" in message), (False, True), message)
+
     def test_nothing_to_stop(self):
         self.assertEqual(self.switches.stop(OTHER, "per"), (False, "nothing is waiting for this session"))
 
@@ -961,6 +969,8 @@ class Fixes(Base):
         self.assertIn("damaged", web.snapshot(True, wsl=False)["switches_problem"])
         self.assertIn("damaged", tracker_mcp.list_sessions({}, [])["moves_problem"])
         self.assertNotIn("switches_problem", json.dumps(web.push_doc({})[0]))
+        with self.assertRaisesRegex(tracker_mcp.Refused, "damaged"):
+            tracker_mcp.get_session({"id": OTHER}, [])
         out = io.StringIO()
         with unittest.mock.patch.dict(os.environ, {"CLAUDE_CONFIG_DIR": self.per}), \
                 unittest.mock.patch("sys.stdout", out):

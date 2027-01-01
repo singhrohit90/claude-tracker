@@ -244,6 +244,13 @@ return [sig("per"), sig("work")];""")
         self.assertNotEqual(got[0], "working")
         self.assertEqual(got[1], "working")
 
+    def test_nor_does_that_status_make_the_row_wait_for_you(self):
+        got = self.run_page("""
+showSnap(snap([per("here"), per("here", { profile: "work" })])); await show([]);
+live = { here: { status: "waiting", profile: "work" } };
+return ["per", "work"].map(p => isWaiting(theRow("here", p).item));""")
+        self.assertEqual(got, [False, True])
+
     def test_a_damaged_switches_file_is_said_at_the_top(self):
         got = self.run_page("""
 showSnap(snap(null, { switches_problem: "session-switches.json is <b>damaged</b>" })); diffWarnings();

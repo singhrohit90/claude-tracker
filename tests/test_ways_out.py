@@ -519,7 +519,7 @@ class WaysOut(unittest.TestCase):
     def test_the_switches_file_cannot_be_read_for_a_moment(self):
         self.switched()
         real = tracker.read_switches
-        for nth in range(1, 8):   # one read fails, each one in turn
+        for nth in range(1, 21):   # one read fails, each one in turn
             calls = []
 
             def once():

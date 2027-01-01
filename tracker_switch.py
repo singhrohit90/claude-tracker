@@ -186,10 +186,9 @@ def _open_in_target(rec, *ids):
 
 
 def _new_in_target(rec):
-    """Whether a session that was not there before the copy runs in the target for this folder."""
-    before = {i.lower() for i in rec["before"] + [rec["id"]]}
-    return any(i not in before and t.project_key(cwd).casefold() == rec["project"].casefold()
-               for i, cwd in pack.running([{"dir": rec["to_dir"]}]))
+    """Whether a session runs in the target that may be the one made from the copy (tracker.may_be_fork)."""
+    return any(i != rec["id"] and t.may_be_fork(dict(id=i, cwd=cwd, source_dir=rec["to_dir"]), rec, {})
+               for i, cwd in pack.running([dict(dir=rec["to_dir"])]))
 
 
 # ---------------------------------------------------------------- the copy
