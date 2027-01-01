@@ -159,6 +159,16 @@ button.tfb:hover{color:var(--ink)}button.tfb:focus-visible{outline:2px solid var
 .mv li{white-space:pre-wrap}.mv button.btn,.mvpick button.btn{max-width:100%;text-align:left;overflow-wrap:anywhere}
 .what{flex-basis:100%;display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px;min-width:0;font-size:13px;overflow-wrap:anywhere}
 .what p{flex-basis:100%;margin:0}.what code{font-family:var(--mono);font-size:12px;min-width:0;overflow-wrap:anywhere}
+/* Move to another profile: the line under a row, and what the move means (in the details). Skill, command and profile
+   names are the person's own, so a long one breaks */
+.swword{font-weight:600}.mv ol{flex-basis:100%;min-width:0;margin:0;padding-left:20px;display:flex;flex-direction:column;gap:4px}
+.mv ol code{font-family:var(--mono);font-size:12px;overflow-wrap:anywhere;margin-right:8px}
+.swp{display:flex;flex-direction:column;gap:8px;min-width:0;border:1px solid var(--line);border-radius:8px;padding:8px 12px;font-size:13px;overflow-wrap:anywhere}
+.swp p{margin:0}.swh{font-weight:600}.swp .kv{grid-template-columns:110px minmax(0,1fr)}.swp .v{display:flex;flex-direction:column;gap:4px;min-width:0}
+.swp label.swt{display:flex;align-items:center;gap:8px;min-height:24px;cursor:pointer}.swt input{flex:none;width:16px;height:16px;margin:0}
+.swp button.lnk{display:inline-block;min-height:24px}.swgo{display:flex;flex-wrap:wrap;align-items:center;gap:8px}.swgo button{max-width:100%;overflow-wrap:anywhere}
+.swgo button:disabled{opacity:.5;cursor:default}.swwhy{color:var(--muted)}.swp .swerr{color:var(--warn);font-weight:600}
+@media (max-width:600px){.swp .kv{grid-template-columns:minmax(0,1fr);gap:0}.swp .kv .v{margin-bottom:6px}}
 /* Move in, under a row of "Moved in": names and labels come from another computer, so a long one breaks */
 .mv.inc>*{min-width:0;max-width:100%}.mv.inc .arr{color:var(--muted)}.mv.inc code{flex-basis:100%;font-family:var(--mono);font-size:12px}
 /* Where a moved session is, in the State column: said in full, on more lines when the column is narrow */
@@ -781,6 +791,7 @@ async function poll(){clearTimeout(pollTimer);if(stopped||polling)return;polling
   for(const id in live)if(d.available&&!d.sessions[id]){leaving[id]=Date.now();fresh.delete(id);setTimeout(rebuild,HOLD+50)}
   live=d.sessions;for(const id in leaving)if(live[id]||Date.now()-leaving[id]>30000)delete leaving[id];
   await takeMoves(d.moves);
+  await takeSwitches(d.switches);
   if(Array.isArray(d.hubs)&&data&&JSON.stringify(d.hubs)!==JSON.stringify(data.hubs)){data.hubs=d.hubs;if(pending)pending.hubs=d.hubs;
    if(setupOpen)renderSetup();else footRedraw()}
   const ids=Object.keys(live).sort();let dirty=false;
@@ -865,7 +876,7 @@ function rebuild(){if(data&&holding())later();else show()}   // every automatic 
 // the 2 s poll says (mv: {computers:[{id,label}], jobs:[...], incoming:[...]}, null while session move is not set up).
 let mv=null,mvSig="null";const moveOpen=new Set();   // rows whose choice of computers is shown
 function jobFor(i){return mv&&i.kind==="session"&&i.id&&env(i)!=="wsl"&&mv.jobs.find(j=>j.kind!=="in"&&(j.id===i.id||(i.prev||[]).includes(j.id)))||null}
-function canMove(i){return!!mv&&i.kind==="session"&&!!i.id&&env(i)!=="wsl"&&!i.headless&&i.state!=="moved"&&i.state!=="incoming"&&!i.no_conversation&&!jobFor(i)}
+function canMove(i){return!!mv&&i.kind==="session"&&!!i.id&&env(i)!=="wsl"&&!i.headless&&i.state!=="moved"&&i.state!=="incoming"&&!i.no_conversation&&!jobFor(i)&&!switching(switchFor(i))}
 function moveText(j){if(j.kind==="back")return j.state==="lost"?"Taking back: the server restarted during it, looking at the synced folder…":"Taking back…";
  const head=moveHead(j);switch(j.state){case"checking":return head+": checking…";
  case"lost":return head+": the server restarted during it, looking at the synced folder…";default:return head+" now"}}
@@ -946,6 +957,98 @@ function moveLine(i){const x=entryFor(i);if(x&&(i.state==="incoming"||!x.job||x.
 function movedInNote(i,det){const x=i.arrived&&entryFor(i);if(!x||!x.job||x.job.state!=="note"||!x.job.problems.length)return;
  const box=el("div","dnote"),v=el("div");v.append(el("div","dnh","Move in note"));for(const p of x.job.problems)v.append(el("div",null,p));
  box.append(v,moveBtn("Close",()=>postMove("/api/session-move-stop",{id:x.id})));det.append(box)}
+// ---- Move to another profile: jobs of the page server too (sw: the status's "switches", null with fewer than two
+// profiles). Kept apart from mv: session move may be off. Every lookup is by ID and profile.
+let sw=null,swSig="null",swRev=0,swFocus="";
+const swPanels=new Map();   // by rowKey, what the person opened: {to, look, error, memory, checked, sending, all, rev}
+const RESTARTED="Server was restarted: reload this page first";
+function switchFor(i){return sw&&i.kind==="session"&&i.id&&env(i)!=="wsl"&&sw.find(j=>j.profile===i.profile&&(j.id===i.id||(i.prev||[]).includes(j.id)))||null}
+const switching=j=>!!j&&j.state!=="refused"&&j.state!=="note";
+function canSwitch(i){return!!sw&&i.kind==="session"&&!!i.id&&!!i.profile&&env(i)!=="wsl"&&!i.headless&&i.state!=="moved"&&i.state!=="incoming"&&
+ !i.no_conversation&&(!i.machine||i.machine===data.machine)&&!switching(switchFor(i))&&!switching(jobFor(i))}
+function focusKey(f){const b=[...document.querySelectorAll("#main [data-f]")].find(e=>e.dataset.f===f);if(b)b.focus({preventScroll:true});return!!b}
+function swRedraw(k){const p=swPanels.get(k);swRev++;if(p)p.rev=swRev;redrawMoves()}
+function swClose(k,to){swPanels.delete(k);swRedraw(k);focusKey(k+"|sw|"+to)}
+// {j}: the server's answer. {error}: why not, in words.
+async function swPost(path,body){try{const r=await fetch(path,{method:"POST",headers:{"Content-Type":"application/json","X-Tracker-Token":TOKEN},body:JSON.stringify(body)});
+  if(r.status===403)return{error:RESTARTED};const j=await r.json();return j.ok?{j}:{error:j.message||"failed"}}
+ catch(e){return{error:"Page server not reachable"}}}
+async function swLook(i,to){const k=rowKey(i),p={to,look:null,error:"",memory:false,checked:false,sending:false,all:new Set(),rev:0};
+ swPanels.set(k,p);swRedraw(k);const got=await swPost("/api/profile-move-look",{id:i.id,profile:i.profile,to});
+ if(swPanels.get(k)!==p)return;p.look=got.j||null;p.error=got.error||"";swRedraw(k)}
+async function swPress(i,p){const k=rowKey(i);p.sending=true;p.error="";swRedraw(k);
+ const got=await swPost("/api/profile-move",{id:i.id,profile:i.profile,to:p.to,memory:p.memory,checked:p.checked});
+ if(got.error){p.sending=false;p.error=got.error;if(swPanels.get(k)===p)swRedraw(k);else toast(got.error);return}
+ swPanels.delete(k);swFocus=k+"|swstop";toast(got.j.message);swRedraw(k);await poll()}
+// What a switch that is not ready yet says into t; as moveWait, only the countdown's element changes each second.
+function switchWait(t,j){t.clock=null;const head="Moving to "+j.to;
+ if(j.state==="open"){const d=el("span","mvdo");d.append("type ",el("code",null,"/exit")," in its window");t.replaceChildren(head+": ",d);return}
+ const left=j.state==="quiet"?moveClock(j):"";
+ if(left){t.clock=el("span","mvt",left);t.replaceChildren(head+" in ",t.clock)}
+ else t.textContent=head+(j.state==="checking"?": checking…":j.state==="lost"?": the server restarted during it, looking at what was copied…":" now")}
+// The line under a row: where it moved to or from, and what a switch waits for, asks of the owner or was refused for.
+function switchLine(i){const j=switchFor(i),went=i.switched_to,came=i.switched_from;if(!j&&!went&&!came)return null;
+ const box=el("div","mv swl"+(j&&j.state==="refused"?" bad":"")),done=!!j&&j.state==="note";
+ const words=[went&&!done?"Moved to "+went.to:"",came?"Moved from "+came.from:""].filter(Boolean).join(" · ");
+ if(words)box.append(el("span","swword",words));if(!j)return box;
+ const t=el("span","mvtx"),list=()=>{if(!j.problems.length)return;const u=el("ul");for(const x of j.problems)u.append(el("li",null,x));box.append(u)};
+ const stop=text=>{const b=moveBtn(text,()=>postMove("/api/profile-move-stop",{id:j.id,profile:j.profile}));b.dataset.f=rowKey(i)+"|swstop";box.append(b)};
+ box.append(t);
+ if(j.state==="refused"){t.textContent="Not moved to "+j.to+":";list();stop("Close")}
+ else if(done){t.textContent="Moved to "+j.to+", but:";list();stop("Close")}
+ else if(j.state==="ready"){t.textContent="Moving to "+j.to+": ready. Do this:";
+  const o=el("ol"),one=el("li",null,"Copy and run this in PowerShell: "),b=moveBtn("Copy command",()=>copy(j.resume));b.dataset.f=rowKey(i)+"|swcopy";
+  one.append(el("code",null,j.resume),b);
+  o.append(one,el("li",null,'On the screen "This session belongs to another account" choose "Copy to …". With no such screen, just go on there.'),
+   el("li",null,"Nothing more: this line goes when the new session is found (with no such screen: after you close it)."));
+  box.append(o);list();stop("Take back")}
+ else{t.job=j;t.say=switchWait;switchWait(t,j);if(j.state!=="work"&&j.state!=="lost")stop("Stop")}
+ return box}
+// The name the session goes by where it moved to, else the one it has here.
+function switchedName(i){const s=i.switched_to,n=rowsOf(data).find(x=>x.profile===s.to&&x.id===s.new_id);return n&&n.name||i.name||"(no name)"}
+// In the details: a button for each other profile, and under them what the move means, until Move or Cancel.
+function switchActions(i,a,det){const k=rowKey(i);if(switching(switchFor(i)))swPanels.delete(k);if(!canSwitch(i))return;const p=swPanels.get(k);
+ for(const to of profList(data).filter(x=>x!==i.profile)){const on=!!p&&p.to===to;
+  const b=moveBtn("Move to "+to,()=>on?swClose(k,to):swLook(i,to),"Move this session to the Claude profile "+to+" of this computer");
+  b.setAttribute("aria-expanded",String(on));b.dataset.f=k+"|sw|"+to;a.append(b)}
+ if(p)det.append(switchPanel(i,k,p))}
+const SW_NAMES=[["skills","Skills"],["commands","Commands"],["mcp","MCP servers"],["plugins","Plugins"]],SW_SHOWN=5;
+const swCount=(n,word)=>n+" "+word+(n===1?"":"s");
+function switchPanel(i,k,p){const box=el("div","swp");box.setAttribute("role","group");box.setAttribute("aria-label","Move to "+p.to);
+ box.onkeydown=e=>{if(e.key==="Escape"){e.stopPropagation();swClose(k,p.to)}};
+ const btn=(text,fn,f,into)=>{const b=moveBtn(text,fn);b.dataset.f=k+"|"+f;into.append(b);return b},shut=()=>swClose(k,p.to);
+ const alert=()=>{const e=el("p","swerr",p.error);e.setAttribute("role","alert");box.append(e)};
+ const tick=(text,on,f,change)=>{const l=el("label","swt"),c=el("input");c.type="checkbox";c.checked=on;c.disabled=p.sending;c.dataset.f=k+"|"+f;
+  c.onchange=()=>change(c.checked);l.append(c,el("span",null,text));return l};
+ box.append(el("div","swh","Move to "+p.to));const x=p.look,foot=el("div","swgo");
+ if(!x){if(p.error){alert();btn("Try again",()=>swLook(i,p.to),"swagain",foot);btn("Close",shut,"swno",foot)}
+  else{box.append(el("p",null,"Looking…"));btn("Cancel",shut,"swno",foot)}
+  box.append(foot);return box}
+ const kvb=el("div","kv"),line=(label,...parts)=>{const v=el("div","v");v.append(...parts);kvb.append(el("div","k",label),v)};
+ const comes=["The conversation","its name"].concat(x.comes.pin?["the pin"]:[],x.comes.comments?[swCount(x.comes.comments,"comment")]:[]);
+ line("Comes along",el("div",null,comes.join(", ")),...x.memory?[tick("Also copy "+swCount(x.memory,"memory note")+" of this project",p.memory,"swmem",v=>{p.memory=v})]:[]);
+ line("Not usable there",el("div",null,x.not_usable));
+ const stays=[el("div",null,x.stays.text)];if(x.stays.artifacts)stays.push(el("div",null,"This session has "+swCount(x.stays.artifacts,"artifact")));
+ for(const[key,label]of SW_NAMES){const names=x.stays[key]||[];if(!names.length)continue;const all=p.all.has(key);
+  const d=el("div",null,label+" "+p.to+" does not have: "+(all?names:names.slice(0,SW_SHOWN)).join(", "));
+  if(names.length>SW_SHOWN){const b=el("button","lnk",all?"show fewer":"and "+(names.length-SW_SHOWN)+" more");b.type="button";b.dataset.f=k+"|more|"+key;
+   b.setAttribute("aria-expanded",String(all));b.onclick=e=>{e.stopPropagation();all?p.all.delete(key):p.all.add(key);swRedraw(k)};d.append(" ",b)}
+  stays.push(d)}
+ line("Stays behind",...stays);line("Cost",...x.cost.map(c=>el("div",null,c)));
+ const why=el("span","swwhy","Tick the box under Privacy first"),blocked=()=>!!x.check&&!p.checked;why.id="swwhy|"+k;let go=null;
+ line("Privacy",el("div",null,x.privacy),...x.check?[tick("I checked: it holds nothing of my company",p.checked,"swcheck",v=>{p.checked=v;
+  go.disabled=blocked();why.hidden=!blocked()})]:[]);
+ box.append(kvb);if(p.error)alert();
+ go=btn(p.sending?"Moving…":"Move to "+p.to,()=>swPress(i,p),"swgo",foot);go.classList.add("primary");
+ go.disabled=p.sending||blocked();why.hidden=!blocked();if(x.check)go.setAttribute("aria-describedby",why.id);
+ btn("Cancel",shut,"swno",foot);foot.append(why);box.append(foot);return box}
+async function takeSwitches(s){s=Array.isArray(s)?s:null;const sig=JSON.stringify(s);if(sig===swSig)return;
+ const was=sw||[];sw=s;swSig=sig;
+ // a switch that is over has changed the rows: read them first
+ if(was.some(j=>switching(j)&&!(s||[]).some(n=>n.id===j.id&&n.profile===j.profile&&switching(n))))await load(true);
+ const before=onScreen(),wasOver=over();redrawMoves();
+ if(onScreen()!==before){movedAt=Date.now();if(wasOver)needMove=true}
+ if(swFocus&&focusKey(swFocus))swFocus=""}
 // In the details: Move out with the computers to choose from, or Take back.
 function moveActions(i,a,det){if(canMove(i)){const k=rowKey(i),on=moveOpen.has(k);
   const b=moveBtn("Move out",()=>{moveOpen.has(k)?moveOpen.delete(k):moveOpen.add(k);redrawMoves()},"Move this session to another computer");
@@ -955,14 +1058,14 @@ function moveActions(i,a,det){if(canMove(i)){const k=rowKey(i),on=moveOpen.has(k
  else if(mv&&i.state==="moved"&&i.moved&&!i.moved.accepted&&env(i)!=="wsl"&&!jobFor(i))a.append(moveBtn("Take back",()=>takeBack(i),"No other computer has accepted it yet: bring it back here"))}
 function moveSig(i){const j=jobFor(i),x=entryFor(i),ids=[i.id,j&&j.id,x&&x.id];
  return JSON.stringify([!!mv,j,x,moveOpen.has(rowKey(i))&&mv&&mv.computers,ids.map(x=>asked.has(x)&&[asked.get(x)]),
-  ids.map(x=>looked.has(x)&&[looked.get(x)])])}
+  ids.map(x=>looked.has(x)&&[looked.get(x)]),!!sw,switchFor(i),(swPanels.get(rowKey(i))||{}).rev])}
 // Only the rows whose move part changed are built again, in place, so it shows also while the list is held.
 function redrawMoves(){inStep("moves",drawMoves)}
 function drawMoves(){const newest=new Map(data?rowsOf(pending||data).map(i=>[rowKey(i),i]):[]);
  for(const old of document.querySelectorAll("#main .row[data-k]")){if(!old.item||old.mvSig===moveSig(old.item))continue;
   const a=document.activeElement,had=old.contains(a),text=had&&a.tagName==="BUTTON"?a.textContent:null,f=had&&a.dataset.f,cid=had&&a.tagName==="TEXTAREA"?a.dataset.cid||"":null;
   const x=old.item.incoming&&entryFor(old.item),n=row(x?offerRow(x,old.item):old.item.incoming?old.item:newest.get(old.rk)||old.item);old.replaceWith(n);
-  if(text!=null){const all=[...n.querySelectorAll("button")],b=f&&all.find(x=>x.dataset.f===f)||all.find(x=>x.textContent===text);if(b)b.focus({preventScroll:true})}
+  if(text!=null||f){const all=[...n.querySelectorAll("button,input")],b=f&&all.find(x=>x.dataset.f===f)||text!=null&&all.find(x=>x.tagName==="BUTTON"&&x.textContent===text);if(b)b.focus({preventScroll:true})}
   if(cid!=null){const t=n.querySelector(cid?`textarea.cmtin[data-cid="${CSS.escape(cid)}"]`:".cmts>textarea");if(t)t.focus({preventScroll:true})}}}
 // "Moved in", the first section: what another computer moved out to this one (mv.incoming), with Move in and its jobs
 // (kind "in"), and the rows that arrived and were never started here ("arrived").
@@ -1015,7 +1118,7 @@ async function takeMoves(m){m=m&&Array.isArray(m.jobs)?m:null;const sig=JSON.str
  if(data&&inSig()!==shownIn)rebuild()}
 setInterval(()=>{for(const t of document.querySelectorAll("#main .mvago"))if(t.tick)t.tick()},5000);
 setInterval(()=>{for(const t of document.querySelectorAll("#main .mvtx"))if(t.clock){const left=moveClock(t.job);
- if(left)t.clock.textContent=left;else moveWait(t,t.job)}},1000);
+ if(left)t.clock.textContent=left;else(t.say||moveWait)(t,t.job)}},1000);
 function row(i){const r=el("div","row "+(i.state||"legacy")+(i.aborted?" aborted":"")+(open.has(rowKey(i))?" open":"")+(isPinned(i)?" pinned":"")+(isHidden(i)?" hid":""));r.dataset.k=key(i);r.rk=rowKey(i);r.dataset.state=i.state||"legacy";r.item=i;r.mvSig=moveSig(i);
  const l=el("div","line");l.title="Click to expand, drag to select text";
  const dot=el("span","dot");dot.title=dotTitle(i);l.append(caret());l.append(dot);
@@ -1044,12 +1147,13 @@ function row(i){const r=el("div","row "+(i.state||"legacy")+(i.aborted?" aborted
  l.onclick=e=>{if(!selecting()&&i.id)look(i.id);if(e.detail===2){if(l.flipped)flip();l.flipped=false}
   else if(e.detail<2){l.flipped=!selecting();if(l.flipped)flip()}};r.append(l);
  {const m=moveLine(i);if(m)r.append(m)}
+ {const m=switchLine(i);if(m)r.append(m)}
  const det=el("div","detin");
  const a=el("div","actions");detailHead(i,det,a);
  if(i.state!=="running"&&i.state!=="moved"&&i.state!=="incoming"&&!(i.no_conversation&&!i.resume)){const b=el("button","btn primary","Copy resume command");b.onclick=()=>copy(i.resume);a.append(b)}
  if(i.state==="running"&&i.name&&!/^done - /i.test(i.name)){const b=el("button","btn primary","Copy rename to Done");
   b.title="Paste in the session's window, then /close and /exit";b.onclick=()=>copy("/rename Done - "+i.name,"the session's window");a.append(b)}
- moveActions(i,a,det);
+ moveActions(i,a,det);switchActions(i,a,det);
  {const rs=i.repos||[];if(rs.length>1){const b=el("button","btn");b.dataset.diff="";
   b.upd=()=>{const busy=rs.some(r=>diffing.has(key(i)+"|"+r)),warn=rs.some(r=>diffState(i,r)==="warn");
    b.classList.toggle("warn",warn);b.textContent=(warn?"⚠ ":"")+"Show diff ▾ "+rs.length+(busy?"…":"")};b.upd();
@@ -1086,6 +1190,8 @@ function detailHead(i,det,a){const h=el("div","dhead"),t=el("div","dht"),lines=[
   lines.push("Was "+(i.mark==="park"?"parked":"done")+" on "+(i.arrived.from||"another computer")+(c?": "+c.text:""))}
  if(i.next)lines.push("Next: "+i.next);
  if(!lines.length&&i.state!=="incoming"){const s=i.no_conversation&&!i.resume?NO_CONVO:i.nothing_yet?NOTHING_YET:stateText(i)||dotTitle(i);if(s)lines.push(s)}
+ if(i.switched_to)lines.push("It goes on as "+switchedName(i)+" in "+i.switched_to.to+". Going on here too makes two versions.");
+ if(i.switched_from)lines.push("Moved from "+i.switched_from.from);
  lines.forEach((x,n)=>t.append(el("div",n?"dh2":"dh1",x)));
  const times=[],add=(word,iso)=>{const v=atTime(iso);if(v)times.push(word+" "+v)};
  if(!i.arrived)add("Started",i.start);
@@ -1152,7 +1258,7 @@ function render(){inStep("draw",renderList)}
 function renderList(){if(!data)return;stale=false;const fa=document.activeElement,fr=fa&&fa.closest&&fa.closest("#main .row[data-k]"),
   fk=fr&&(fa.matches(":focus-visible")||fa.dataset.f)?[fr.dataset.k,fr.rk,[...fr.querySelectorAll("button")].indexOf(fa),fa.dataset.f]:null;
   queueMicrotask(()=>{if(!fk)return;const r=twin(fk[0],fk[1]),all=r?[...r.querySelectorAll("button")]:[],
-  b=fk[3]&&all.find(x=>x.dataset.f===fk[3])||all[fk[2]];if(b)b.focus({preventScroll:true})});
+  b=fk[3]&&r&&[...r.querySelectorAll("button,input")].find(x=>x.dataset.f===fk[3])||all[fk[2]];if(b)b.focus({preventScroll:true})});
  // a comment box that had the cursor gets it back, at the same place (its text is kept in drafts / edits)
  const ct=fa&&fa.matches&&fa.matches("#main textarea.cmtin")?[fr.dataset.k,fa.dataset.cid||"",fa.selectionStart,fa.selectionEnd,fr.rk]:null;
  if(ct)queueMicrotask(()=>{const r=twin(ct[0],ct[4]);
