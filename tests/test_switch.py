@@ -544,8 +544,13 @@ class Crashes(Base):
     def test_half_copied(self):
         real = shutil.copyfile
 
+        def copyfile(a, b, **kw):
+            real(a, b, **kw)
+            if a == self.talk(self.per, SID):   # off Windows the session folder's files come through here too
+                self.kill()
+
         def half(*args):
-            with unittest.mock.patch.object(switch.shutil, "copyfile", lambda a, b: (real(a, b), self.kill())):
+            with unittest.mock.patch.object(switch.shutil, "copyfile", copyfile):
                 copy(*args)
         copy = switch._copy_session
         self.killed("_copy_session", half)

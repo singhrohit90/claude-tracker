@@ -2825,10 +2825,11 @@ class Handler(BaseHTTPRequestHandler):
         folder are the server's own; nothing else of the request is used."""
         if not start_moves():
             return None, (400, {"ok": False, "message": MOVE_OFF})
-        r, answer = self._listed_row(body)[:2]
+        r, answer = Handler._listed_row(body)[:2]
         return r, answer
 
-    def _listed_row(self, body):
+    @staticmethod
+    def _listed_row(body):
         """(row, its IDs, every row), or (None, the answer that says why not, [])."""
         sid = body.get("id")
         if not (isinstance(sid, str) and tracker_move._SESSION.fullmatch(sid)):
