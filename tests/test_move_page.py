@@ -110,10 +110,12 @@ return [["here", "wsl", "auto", "empty", "acc"].map(id => buttonsOf(id).includes
         got = self.run_page("""return (async () => {
 showSnap(snap()); await show(movesOf()); click("here", "Move out"); render(); render();
 const shown = pick("here").textContent, asHtml = htmls(box("main")).join("").includes("<b>two");
-click("here", "<b>two</b>"); await settle(); render();
+polling = false; route("/api/status", () => Promise.resolve(answer(200, { available: true, sessions: {},
+  moves: movesOf() })));   // the harness's first status request never answers
+click("here", "<b>two</b>"); await settle(); await settle(); render();
 const none = (await show(movesOf([], [])), click("here", "Move out"), render(), pick("here").textContent);
 return [shown, asHtml, sent("/api/session-move-out"), none];})();""")
-        self.assertEqual(got[:3], ["Move out to:<b>two</b>", False, [{"id": "here", "to": "b"}]])
+        self.assertEqual(got[:3], ["Move out to:<b>two</b>Cancel", False, [{"id": "here", "to": "b"}]])
         self.assertIn("No other computer yet", got[3])
 
     def test_what_a_waiting_row_says(self):
@@ -121,7 +123,7 @@ return [shown, asHtml, sent("/api/session-move-out"), none];})();""")
 showSnap(snap()); const out = [];
 for (const j of [jobOf("open"), jobOf("quiet", { until: Date.now() / 1000 + 107 }), jobOf("quiet"), jobOf("work")]) {
   await show(movesOf([j])); out.push([lineOf("here").textContent, buttonsOf("here").includes("Stop"),
-    buttonsOf("here").includes("Move out")]); }
+    [...rowOf("here").walk()].some(e => e.tagName === "BUTTON" && e.textContent === "Move out" && !e.disabled)]); }
 return out;})();""")
         to = "Moving out to <b>two</b>"
         self.assertEqual(got, [[to + ": type /exit in its windowStop", True, False], [to + " in 1:47Stop", True, False],
