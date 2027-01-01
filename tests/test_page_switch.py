@@ -213,6 +213,44 @@ return [lineText("here"), lineText("new"), head("here"), head("new")];""")
         self.assertIn("It goes on as later name in work. Going on here too makes two versions.", old_head)
         self.assertNotIn("Moved from", new_head)   # the line under the row says it
 
+    def test_while_ready_the_only_copy_button_is_the_one_of_step_1(self):
+        got = self.run_page("""
+showSnap(snap()); route("/api/sessions", () => Promise.resolve(answer(200, snap()))); await show([]);
+open.add(rowKey(theRow().item));
+const copies = () => all().filter(e => e.tagName === "BUTTON" && /copy.*command/i.test(
+  e.textContent + " " + (e.getAttribute("aria-label") || ""))).map(e => [e.textContent, e.classList.contains("primary")]);
+redraw(); const before = copies();
+await show([jobOf("ready", { resume: "claude --resume x" })]); const during = copies();
+await show([]); const after = copies();
+return [before, during, after];""")
+        before, during, after = got
+        self.assertEqual(before, [["", False], ["Copy resume command", True]])
+        self.assertEqual(during, [["Copy command", True]])
+        self.assertEqual(after, before)
+
+    def test_once_moved_the_originals_command_is_named_and_not_primary(self):
+        got = self.run_page("""
+showSnap(snap([per("here", { switched_to: { to: "work", at: T1, new_id: "new" } })])); await show([]);
+const b = button("Copy resume command of the original");
+return [!!b && b.classList.contains("primary"), !!b, has("Copy resume command")];""")
+        self.assertEqual(got, [False, True, False])
+
+    def test_the_status_of_the_other_profiles_session_of_one_id_is_not_shown(self):
+        got = self.run_page("""
+showSnap(snap([per("here"), per("here", { profile: "work" })])); await show([]);
+live = { here: { status: "busy", profile: "work" } }; for (const p of ["per", "work"]) paint(theRow("here", p));
+const sig = p => all("here", p).find(e => e.className.split(" ").includes("sig")).textContent;
+return [sig("per"), sig("work")];""")
+        self.assertNotEqual(got[0], "working")
+        self.assertEqual(got[1], "working")
+
+    def test_a_damaged_switches_file_is_said_at_the_top(self):
+        got = self.run_page("""
+showSnap(snap(null, { switches_problem: "session-switches.json is <b>damaged</b>" })); diffWarnings();
+return [box("diffwarn").textContent, htmls(box("diffwarn")).join("")];""")
+        self.assertIn("session-switches.json is <b>damaged</b>", got[0])
+        self.assertEqual(got[1], "")
+
     def test_the_rows_are_read_again_when_a_switch_is_over(self):
         got = self.run_page("""
 showSnap(snap()); route("/api/sessions", () => Promise.resolve(answer(200, snap())));

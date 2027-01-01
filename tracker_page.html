@@ -696,6 +696,8 @@ async function showDiff(i,repo){const k=key(i)+"|"+repo;if(diffing.has(k))return
 function diffWarnings(){const box=$("#diffwarn");box.replaceChildren();
  if(data.older)box.append(el("p","reading","From "+clock(data.older)+", refreshing…"));
  if(data.wsl_slow)box.append(el("p","reading","WSL is slow to answer: its rows are from the last read."));
+ if(data.switches_problem){const d=el("div","dw");d.append(el("h3",null,"⚠ Moves between profiles: their file cannot be read"),
+  el("div","small","Until it is fixed no move works, and while you have hidden sessions no row of a profile is sent."),el("pre",null,data.switches_problem));box.append(d)}
  if(data.marks_problem){const d=el("div","dw");d.append(el("h3",null,"⚠ Sessions are held back: some pins or hides cannot be read"),
   el("div","small","Until it is fixed nothing is sent (a WSL file: no WSL session), and hidden rows may show here."),el("pre",null,data.marks_problem));box.append(d)}
  for(const w of data.diff_warnings||[]){const d=el("div","dw");
@@ -767,9 +769,12 @@ function sigOf(id){const v=live[id];if(!v)return endingSig(id);switch(v.status){
  case"waiting":return["waiting","✋ "+(v.waitingFor||"waiting")];case"busy":return["working","working"];
  case"idle":if(v.asks)return asksNew(id)?["waiting","❓ asks you"]:["","❓ asked"];
   return sinceMs(v)>(seen[id]||0)?["fresh","● new reply"]:["","idle"];default:return["",""]}}
-function paint(r){const w=!live[r.dataset.sid]&&stateText(r.item);
+function paint(r){const v=live[r.dataset.sid];
+ // after a move between profiles one ID can be in two: the status is the other profile's session's, not this row's
+ const other=!!(v&&v.profile&&r.item.profile&&v.profile!==r.item.profile);
+ const w=(!v||other)&&stateText(r.item);
  if(w){const s=r.querySelector(".sig");if(s.textContent!==w)s.textContent=w;s.className="sig where";s.title=w;r.classList.remove("hand");return}
- const g=sigOf(r.dataset.sid);if(!g)return;const[c,t]=g,e=r.querySelector(".sig"),q=(live[r.dataset.sid]||{}).asks;
+ const g=other?["",""]:sigOf(r.dataset.sid);if(!g)return;const[c,t]=g,e=r.querySelector(".sig"),q=!other&&(live[r.dataset.sid]||{}).asks;
  if(e.textContent!==t)e.textContent=t;e.className="sig "+c;r.classList.toggle("hand",c==="waiting");
  e.title=q&&(live[r.dataset.sid]||{}).status==="idle"?q+(c==="waiting"?"\n(click the row once seen)":""):c==="waiting"?"Blocked: answer in its window":c==="fresh"?"Click the row to mark as seen":c==="unmarked"?"Closing without /park or /close":""}
 function patch(){inStep("status",paintAll)}
@@ -997,7 +1002,7 @@ function switchLine(i){const j=switchFor(i),went=i.switched_to,came=i.switched_f
  if(j.state==="refused"){t.textContent="Not moved to "+j.to+":";list();stop("Close")}
  else if(done){t.textContent="Moved to "+j.to+". Note:";list();stop("Close")}
  else if(j.state==="ready"){t.textContent="Moving to "+j.to+": ready. Do this:";
-  const o=el("ol"),one=el("li",null,"Copy and run this in PowerShell: "),b=moveBtn("Copy command",()=>copy(j.resume));b.dataset.f=rowKey(i)+"|swcopy";
+  const o=el("ol"),one=el("li",null,"Copy and run this in PowerShell: "),b=moveBtn("Copy command",()=>copy(j.resume));b.dataset.f=rowKey(i)+"|swcopy";b.classList.add("primary");
   one.append(el("code",null,j.resume),b);
   o.append(one,el("li",null,'On the screen "This session belongs to another account" choose "Copy to …". With no such screen, just go on there.'),
    el("li",null,"Nothing more: this line goes when the new session is found (with no such screen: after you close it)."));
@@ -1132,8 +1137,11 @@ function row(i){const r=el("div","row "+(i.state||"legacy")+(i.aborted?" aborted
  const d=el("span","dir");if(i.cwd)d.append(folderIcon(i));d.append(i.cwd||"(folder unknown)");
  if(i.cwd){d.classList.add("link");d.title="Open in File Explorer: "+i.cwd;let pend;d.onclick=e=>{e.stopPropagation();clearTimeout(pend);if(e.detail===1)pend=setTimeout(()=>{if(!selecting())openDir(i)},300)}}
  // Show diff sits next to the folder, outside .dir (a click inside .dir opens File Explorer).
- const dc=el("span","dirc");if(i.resume&&i.state!=="running"){const b=copyLink(i.resume);b.className="rcp";b.title="Copy resume command: "+i.resume;
-  b.setAttribute("aria-label","Copy resume command");b.onclick=e=>{e.stopPropagation();copy(i.resume)};dc.append(b)}
+ // while a copy waits in another profile, the command to run is the one in its step 1: this one is not offered beside
+ // it; once the session has moved it is the original's
+ const copying=(switchFor(i)||{}).state==="ready",resumeWord=i.switched_to?"Copy resume command of the original":"Copy resume command";
+ const dc=el("span","dirc");if(i.resume&&i.state!=="running"&&!copying){const b=copyLink(i.resume);b.className="rcp";b.title=resumeWord+": "+i.resume;
+  b.setAttribute("aria-label",resumeWord);b.onclick=e=>{e.stopPropagation();copy(i.resume)};dc.append(b)}
  else if(i.no_conversation){const x=el("span","norc","⊘");x.title=NO_CONVO+". "+NO_CONVO_WHY;
   x.setAttribute("aria-label",NO_CONVO);dc.append(x)}dc.append(d);
  dc.append(...rowDiff(i));l.append(dc);
@@ -1151,7 +1159,7 @@ function row(i){const r=el("div","row "+(i.state||"legacy")+(i.aborted?" aborted
  {const m=switchLine(i);if(m)r.append(m)}
  const det=el("div","detin");
  const a=el("div","actions");detailHead(i,det,a);
- if(i.state!=="running"&&i.state!=="moved"&&i.state!=="incoming"&&!(i.no_conversation&&!i.resume)){const b=el("button","btn primary","Copy resume command");b.onclick=()=>copy(i.resume);a.append(b)}
+ if(i.state!=="running"&&i.state!=="moved"&&i.state!=="incoming"&&!copying&&!(i.no_conversation&&!i.resume)){const b=el("button",i.switched_to?"btn":"btn primary",resumeWord);b.onclick=()=>copy(i.resume);a.append(b)}
  if(i.state==="running"&&i.name&&!/^done - /i.test(i.name)){const b=el("button","btn primary","Copy rename to Done");
   b.title="Paste in the session's window, then /close and /exit";b.onclick=()=>copy("/rename Done - "+i.name,"the session's window");a.append(b)}
  moveActions(i,a,det);switchActions(i,a,det);
