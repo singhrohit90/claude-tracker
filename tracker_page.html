@@ -1153,7 +1153,7 @@ function row(i){const r=el("div","row "+(i.state||"legacy")+(i.aborted?" aborted
   r.classList.add("slide");if(on)void r.offsetHeight;   // lay the details out at 0 height first, so opening slides
   r.classList.toggle("open",on);expLabel();clearTimeout(r.slideT);r.slideT=setTimeout(()=>r.classList.remove("slide"),300)};
  // Drag selects text without expanding; a double-click selects a word and undoes its first click.
- l.onclick=e=>{if(!selecting()&&i.id)look(i.id);if(e.detail===2){if(l.flipped)flip();l.flipped=false}
+ l.onclick=e=>{if(!selecting()&&i.id&&!othersStatus(i))look(i.id);if(e.detail===2){if(l.flipped)flip();l.flipped=false}
   else if(e.detail<2){l.flipped=!selecting();if(l.flipped)flip()}};r.append(l);
  {const m=moveLine(i);if(m)r.append(m)}
  {const m=switchLine(i);if(m)r.append(m)}

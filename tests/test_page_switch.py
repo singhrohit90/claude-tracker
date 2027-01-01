@@ -251,7 +251,15 @@ live = { here: { status: "waiting", profile: "work" } };
 return ["per", "work"].map(p => isWaiting(theRow("here", p).item));""")
         self.assertEqual(got, [False, True])
 
-    def test_a_damaged_switches_file_is_said_at_the_top(self):
+    def test_a_click_on_that_row_does_not_mark_the_other_ones_question_as_seen(self):
+        got = self.run_page("""
+showSnap(snap([per("here"), per("here", { profile: "work" })])); await show([]);
+live = { here: { status: "idle", asks: "Go on?", profile: "work" } };
+const line = p => all("here", p).find(e => e.className === "line");
+const seenAfter = p => { line(p).onclick(ev); return seenAsk.here || ""; };
+return [seenAfter("per"), seenAfter("work")];""")
+        self.assertEqual(got, ["", "Go on?"])
+
         got = self.run_page("""
 showSnap(snap(null, { switches_problem: "session-switches.json is <b>damaged</b>" })); diffWarnings();
 return [box("diffwarn").textContent, htmls(box("diffwarn")).join("")];""")
