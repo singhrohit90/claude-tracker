@@ -876,6 +876,11 @@ def _hidden_source(records, sid, source, transcript, personal):
     key = os.path.basename(os.path.dirname(transcript))
     maybe = [x for x in records if t.switch_uncarried(x) and key.casefold() == x["project"].casefold()
              and t.may_be_fork(row, x, {})]
+    twins = [x for x in records if x["copied_at"] and t.is_twin(row, x, {})]
+    if twins:
+        hidden = _hides()
+        if any("session:" + i in hidden for x in twins for i in x["hide_ids"]):
+            raise Refused("you hid this session in the profile it came from: show it first")
     if not maybe:
         return
     hidden = _hides()

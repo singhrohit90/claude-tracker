@@ -947,6 +947,42 @@ class Fixes(Base):
             self.step()
         self.assertNotIn(("work", SID), self.rows())
 
+    def test_the_row_under_the_old_id_over_there_is_hidden_by_a_hide_under_an_earlier_id(self):
+        def one_account():
+            self.events(self.work, self.event(SID, "start", 50, source="resume", entrypoint="cli"))
+            self.typed(self.work, SID)
+            self.step()
+
+        def left_for_its_messages():
+            self.typed(self.work, SID)
+            self.fork(self.work, SID, NEW)
+            self.step()
+        for how in (one_account, left_for_its_messages):
+            with self.subTest(how.__name__):
+                self.setUp()
+                t._found.clear()
+                self.resumed_earlier()
+                self.ready()
+                how()
+                self.assertEqual(self.record()["state"], "done")
+                self.hide(EARLIER)   # also a hide made after the move is over
+                left, hidden = t.may_leave({"x": [self.row("work", SID)]}, wsl=False)[:2]
+                self.assertEqual((left["x"], len(hidden["x"])), ([], 1))
+                os.remove(self.talk(self.per, SID))   # the original is gone: Move out finds one copy
+                with self.assertRaisesRegex(pack.Refused, "you hid"):
+                    switch.pack._hidden_source(t.read_switches()[0], SID, {"dir": self.work},
+                                               self.talk(self.work, SID), True)
+
+    def test_moved_in_later_under_the_old_id_keeps_the_one_row_rule(self):
+        self.moved()
+        write(self.talk(self.work, SID), read(self.talk(self.per, SID)))
+        self.typed(self.work, SID)
+        self.events(self.work, self.event(SID, "start", source="moved"))
+        switches = t.read_switches()[0]
+        self.assertEqual(t._after_switches([], switches)[1], set())
+        rows = [{"id": SID, "source_dir": self.work, "host": "", "prev": [], "name": NAME}]
+        self.assertEqual(t._after_switches(rows, switches)[1], set())
+
     def test_a_restart_asked_for_while_the_copy_is_hashed(self):
         real, held = pack._sha, []
 

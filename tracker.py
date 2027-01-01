@@ -3891,6 +3891,12 @@ def may_be_fork(row, x, dirs):
     return not start or not copied or start >= copied - dt.timedelta(seconds=2)   # times are cut to whole seconds
 
 
+def is_twin(row, x, dirs):
+    """Whether the row is the one the target of switch x lists under the old ID. dirs: as in may_be_fork."""
+    folder = row.get("source_dir") or dirs.get(row.get("profile") or "")
+    return row.get("host") != "wsl" and row.get("id") == x["id"] and bool(folder) and norm(folder) == norm(x["to_dir"])
+
+
 def switch_name(sid, name, records=None):
     """The name to show: the session Claude Code made from a copy carries "<old name> (Branch)", which is shown as the
     old name. A name given later stays. name may come with or without a leading "Done - ": it goes back the same way."""
@@ -3945,8 +3951,12 @@ def may_leave(groups, wsl=True):
     forks = [x for x in switches if switch_uncarried(x) and any("session:" + i in hidden for i in x["hide_ids"])]
     dirs = {s["label"]: s["dir"] for s in sources}
 
+    # what the other profile holds under the old ID does not know the earlier IDs: a hide under one of them counts
+    twins = [x for x in switches if x["copied_at"] and any("session:" + i in hidden for i in x["hide_ids"])]
+
     def out(r):
-        return is_hidden_row(r, hidden) or any(may_be_fork(r, x, dirs) for x in forks)
+        return is_hidden_row(r, hidden) or any(may_be_fork(r, x, dirs) for x in forks) \
+            or any(is_twin(r, x, dirs) for x in twins)
     count = sum(map(len, groups.values()))
     groups = {g: [r for r in rows if known(r)] for g, rows in groups.items()}
     if sum(map(len, groups.values())) < count:
@@ -5656,7 +5666,7 @@ def _after_switches(rows, switches):
         # put away or taken back: the lines Claude Code's hooks left are not a row
         if not os.path.isfile(switch_copy(x)):
             return False
-        if put_away and typed_in_copy(x):
+        if put_away and x["copy"] == "there":   # left there, not one that moved in later
             both.add(r["id"])
         return True
     rows = [r for r in rows if listed(r)]

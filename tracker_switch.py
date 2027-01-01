@@ -597,7 +597,6 @@ class Switches:
             self.load()
             if self.broken:
                 return
-        self._relabel()
         with self.lock:
             todo = [x for x in self._records if x["state"] in ("wait", "work", "ready")
                     or x["state"] == "done" and set(CARRY) - set(x["carried"])]
