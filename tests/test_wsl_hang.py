@@ -323,12 +323,15 @@ class Hang(unittest.TestCase):
             self.cold()
             fake.reset(1)
             done, got = self.within(work_done)
-            self.assertEqual((done, len(fake.seen), fake.hanging.is_set()), (True, 1, True), fake.seen)
+            self.assertTrue(done)
+            self.assertTrue(fake.hanging.wait(GIVE_UP))
             rest = [x for x in tracker_switch.CARRY if x != "hide"]
             self.assertEqual(got, [200, 200, "ready", 200, 200, rest])
             new = {"id": uid(21), "profile": "work", "source_dir": work, "host": "", "cwd": self.proj}
             done, left = self.within(lambda: tracker.may_leave({"x": [new]}, wsl=False)[0]["x"])
             self.assertEqual((done, left), (True, []))
+            self.assertEqual(self.within(self.others), (True, (True, True)))
+            self.assertEqual(len(fake.seen), 1, fake.seen)   # the one read, in its own thread
             fake.release.set()
             switches.reader.join(GIVE_UP)
             now[0] += tracker_switch.RETRY

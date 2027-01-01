@@ -3891,7 +3891,10 @@ def switch_uncarried(x):
 
 
 def switch_active(x):
-    return x["state"] in ("wait", "work", "ready") or x["state"] == "done" and "hide" not in x["carried"]
+    """Whether the move x still stands in the way of another one. One that only waits for WSL's marks does not: its hide
+    counts anyway (switch_origins), and there would be nothing to finish or stop."""
+    return x["state"] in ("wait", "work", "ready") \
+        or x["state"] == "done" and "hide" not in x["carried"] and wsl_marks_known()
 
 
 def may_be_fork(row, x, dirs):
@@ -3928,7 +3931,7 @@ def switch_origins(row, records, dirs=None):
         for n, x in enumerate(records):
             if not x["copied_at"]:
                 continue
-            if x["new_id"] != x["id"] and x["new_id"] in ids or ids.intersection(x.get("forks") or ()) \
+            if x["new_id"] and x["new_id"] != x["id"] and x["new_id"] in ids or ids.intersection(x.get("forks") or ()) \
                     or folder and x["id"] in ids and norm(folder) == norm(x["to_dir"]):
                 sure = before
             elif not x["new_id"] and x["copy"] == "there" and may_be_fork(r, x, dirs):

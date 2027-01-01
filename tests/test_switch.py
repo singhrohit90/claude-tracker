@@ -792,10 +792,11 @@ class WslMarks(Base):
 
     def test_the_hide_is_settled_only_once_they_are_read(self):
         write(os.path.join(self.wsl, t.MARKS_FILE), lines(t.mark_line("hide", "session:" + SID, True)))
-        release, real, reads = threading.Event(), switch._read_marks, []
+        release, began, real, reads = threading.Event(), threading.Event(), switch._read_marks, []
 
         def hang():
             reads.append(1)
+            began.set()
             release.wait(30)
             real()
         self.addCleanup(release.set)
@@ -803,6 +804,7 @@ class WslMarks(Base):
             self.ready()   # the press is not refused for it
             self.fork(self.work, SID, NEW)
             self.step()
+            self.assertTrue(began.wait(10))
             self.step(switch.WSL_RETRY + 1)   # one read at a time
             self.assertEqual((self.record()["state"], "hide" in self.record()["carried"], len(reads)),
                              ("done", False, 1))
@@ -813,6 +815,25 @@ class WslMarks(Base):
         self.assertIn("hide", self.record()["carried"])
         self.assertTrue(self.marked(NEW))
         self.assertEqual(self.leaves(), 0)
+
+    def test_a_hide_that_waits_for_wsl_blocks_nothing_and_move_out_says_why(self):
+        shared = os.path.join(self.root, "shared")
+        os.makedirs(shared)
+        self.machine(session_move={"folder": shared})
+        self.ready()
+        self.fork(self.work, SID, NEW)
+        self.step()
+        self.join()
+        self.assertNotIn("hide", self.record()["carried"])
+        self.quiet(self.work, NEW)
+        with self.assertRaisesRegex(pack.Refused, "WSL's hides cannot be read"):
+            pack.check(NEW)
+        ok, message = self.press(sid=NEW, profile="work", to="per")
+        self.assertTrue(ok, message)
+
+    def test_an_empty_id_comes_from_no_move(self):
+        self.ready()
+        self.assertEqual(t.switch_origins({"id": "", "source_dir": self.per}, t.read_switches()[0]), [])
 
     def test_a_read_that_fails_is_tried_again_after_a_minute(self):
         self.ready()
@@ -1303,9 +1324,11 @@ class Lineage(Base):
                     try:
                         got = self.move_out(self.per, sid)
                     except pack.Refused as e:
-                        self.assertRegex(str(e), "copy|work")
-                    else:
-                        self.assertEqual(got, "work")
+                        got = str(e)
+                    if os.environ.get("TRACKER_TEST_SHOW"):
+                        print(kind, clear, got)
+                    # packed as work, or refused because the move is not over or its new session is not known
+                    self.assertRegex(got, "^work$|may be a session made from a copy|it is being moved to the profile")
 
 
 class Routes(Base):

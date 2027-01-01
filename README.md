@@ -1622,8 +1622,8 @@ command, that is the only command the row offers to copy.
 - The copy Claude Code asked you to resume is put into `session-move-backup` in that profile's folder; nothing is
   deleted.
 - A session you hid is refused: show it first. A hide also counts for what goes on from that session in another
-  profile, under any ID it had, also a hide you make after the move: hiding the row that says **Moved to** hides the one
-  that says **Moved from** too. Show the first to see the second.
+  profile, under any ID it had, also a hide you make after the move: after hiding the row that says **Moved to**, the one
+  that says **Moved from** stays on this page but is sent to no hub and no phone view either, until you show the first.
 - With WSL set up, a move waits for one read of WSL's hides before it settles the new session's; until then the new
   session is sent to no hub and no phone view.
 - A session that was ever in a work profile goes to [another computer](#move-a-session-to-another-computer) as work,
