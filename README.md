@@ -1613,17 +1613,24 @@ Then press **Move to** in the panel. The line under the row shows what is left:
    no such screen (both profiles use one account) the session goes on under the same ID; the line goes when you close it.
 
 **Take back** puts the copy away again, as long as nothing was typed in it, no new session has been made from it and no
-session started since runs there for the same folder (memory notes that were copied stay). While the line shows the
+session started since runs there for the same folder (memory notes that were copied stay). A new session that was
+closed before it wrote a conversation does not stop it, half a minute after its start. While the line shows the
 command, that is the only command the row offers to copy.
 
 - The original is never changed. Its row says **Moved to** the profile, the new one's **Moved from**. Going on in both
   makes two versions.
 - The copy Claude Code asked you to resume is put into `session-move-backup` in that profile's folder; nothing is
   deleted.
-- A session you hid is refused: show it first. One you hide while its copy is there is hidden in the other profile too.
+- A session you hid is refused: show it first. A hide also counts for what goes on from that session in another
+  profile, under any ID it had, also a hide you make after the move: hiding the row that says **Moved to** hides the one
+  that says **Moved from** too. Show the first to see the second.
+- With WSL set up, a move waits for one read of WSL's hides before it settles the new session's; until then the new
+  session is sent to no hub and no phone view.
 - A session that was ever in a work profile goes to [another computer](#move-a-session-to-another-computer) as work,
-  also from a personal profile. With one account for both profiles, the session is in two profiles under one ID, and
-  **Move out** refuses it.
+  also from a personal profile. **Move out** refuses one that was moved between profiles, or may have been, while it or
+  where it came from is hidden; and a personal one that may have come from a copy whose new session is not known. It
+  names the move to finish, or the left copy to remove. With one account for both profiles, the session is in two
+  profiles under one ID, and **Move out** refuses it.
 - Not offered for WSL and headless sessions, one without a saved conversation, and one that already waits for a move.
   While it moves to a profile it cannot be moved out.
 - The waiting goes on after **Restart server** or a restart of the computer. **Restart server** and **Stop server** are
