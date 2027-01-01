@@ -1005,7 +1005,7 @@ function switchWait(t,j){t.clock=null;const head="Moving to "+j.to;
 // The steps of a copied session are on its row under "Moved in"; the row it was moved from has Take back (in its
 // details, or here when it was used again meanwhile).
 function switchLine(i){let j=i.steps?stepsJob(i):switchFor(i);if(j&&j.state==="ready"&&movedProfile(i))j=null;
- const went=i.switched_to,came=i.switched_from;if(!j&&!went&&!came)return null;
+ const went=i.switched_to,came=movedProfile(i)?null:i.switched_from;if(!j&&!went&&!came)return null;
  const box=el("div","mv swl"+(j&&j.state==="refused"?" bad":"")),done=!!j&&j.state==="note";
  const words=[went&&!done?"Moved to "+went.to:"",came?"Moved from "+came.from:""].filter(Boolean).join(" · ");
  if(words)box.append(el("span","swword",words));if(!j)return box;

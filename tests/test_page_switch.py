@@ -224,6 +224,12 @@ showSnap(movedSnap([away(true)], { groups: { running: [], parked: [], done: [], 
   notparked: [per("new", { profile: "work", name: "n2", switched_from: { from: "per", old_id: "here" } })] } }));
 await show([]); const off = sections().flatMap(s => s[1]); movedBox(true);
 open.add(rowKey(theRow("here", "per").item)); redraw();
+const b = away(true, { switched_from: { from: "work", old_id: "before" } });
+showSnap(movedSnap([b])); open.add(rowKey(theRow("here", "per").item)); redraw(); const line2 = lineText("here", "per");
+showSnap(movedSnap([away(true)], { groups: { running: [], parked: [], done: [], moved: [away(true)],
+  notparked: [per("new", { profile: "work", name: "n2", switched_from: { from: "per", old_id: "here" } })] } }));
+open.add(rowKey(theRow("here", "per").item)); redraw();
+if (line2 !== null) return [line2];
 return [off, sections().flatMap(s => s[1]), stateOf("here", "per"), shownButtons("here", "per"), detail("here", "per"),
   lineText("here", "per"), lineText("new", "work"), has("Move to per", "new", "work")];""")
         off, on, state, shown, head, own, new, back = got
