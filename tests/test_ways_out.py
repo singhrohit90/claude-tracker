@@ -430,6 +430,123 @@ class WaysOut(unittest.TestCase):
         shutil.move(bare, bare + "-gone")
         self.assertIn("not deleted", tracker_backup.delete_image(clone, "m1"))
 
+    # ---- moves between profiles: the session Claude Code makes from the copy has no hide of its own
+    def switched(self, state="ready", hide=True, **record):
+        """secret-src was copied to the profile "work" at minute 100 and Claude Code made secret-fork of it there at
+        150. open-before was there already, open-other runs in another folder."""
+        work = os.path.join(self.tmp, "work")
+        os.makedirs(work)
+        both = [{"dir": self.home, "label": "per", "home": True}, {"dir": work, "label": "work", "home": False}]
+        p = unittest.mock.patch.object(tracker, "profiles", lambda cfg=None: (both, []))
+        p.start()
+        self.addCleanup(p.stop)
+        self.session(self.home, "secret-src", 10)
+        self.session(work, "open-before", 50)
+        self.session(work, "secret-fork", 150)
+        elsewhere = dict(session_id="open-other", cwd=os.path.join(self.tmp, "other"))
+        self.write(work, "session-events.jsonl",
+                   dict(elsewhere, at=at(160), event="start", source="startup", pid=160),
+                   dict(elsewhere, at=at(170), event="end", reason="prompt_input_exit", pid=160))
+        self.write(work, "session-intent.jsonl", dict(elsewhere, at=at(169), intent="park", name="name-open-other"))
+        if hide:
+            self.hide(self.home, "secret-src")
+        self.record(state, **record)
+        return work
+
+    def record(self, state, **record):
+        one = dict(key="k1", id="secret-src", ids=["secret-src"], to="work", project=tracker.project_key(self.tmp),
+                   cwd=self.tmp, name="n", raw="n", state=state, copied_at=at(100), copy="there", new_id="",
+                   sha256="", size=0, before=["open-before"], carried=[], problems=[], memory=False, pressed=1)
+        one.update({"from": "per", "from_dir": self.home, "to_dir": os.path.join(self.tmp, "work")}, **record)
+        self.switches([one])
+
+    def switches(self, records):
+        with open(os.path.join(self.home, tracker.SWITCH_FILE), "w", encoding="utf-8") as f:
+            f.write(records if isinstance(records, str) else json.dumps(dict(switches=records)))
+
+    SHOWN = ("open-win", "open-wsl", "open-before", "open-other")
+    SECRET = ("secret-win", "secret-src", "secret-fork")
+
+    def test_hidden_while_the_copy_waits_to_be_resumed(self):
+        self.switched()
+        self.hide(self.home, "secret-win")
+        self.check(secrets=self.SECRET, shown=self.SHOWN)
+        self.assertNotIn("switched", "".join(self.leaves().values()))
+
+    def test_the_new_session_is_found_but_its_hide_is_not_carried_yet(self):
+        self.switched("done", new_id="secret-fork")
+        self.check(secrets=("secret-src", "secret-fork"), shown=self.SHOWN)
+
+    def test_stopped_or_refused_with_the_copy_still_there(self):
+        self.switched("refused")
+        for state in ("refused", "back"):
+            with self.subTest(state=state):
+                self.record(state)
+                self.check(secrets=("secret-src", "secret-fork"), shown=self.SHOWN)
+        self.record("back", copy="away")   # put away: what runs there now is not from the copy
+        self.assertIn("secret-fork", self.sent(True))
+
+    def test_nothing_is_held_back_for_a_move_whose_source_is_not_hidden(self):
+        self.switched(hide=False)
+        self.check(secrets=(), shown=self.SHOWN + ("secret-fork", "secret-src"))
+
+    def test_the_new_session_known_only_from_its_status_file(self):
+        work = self.switched()
+        talk = os.path.join(work, "projects", tracker.project_key(self.tmp))
+        os.makedirs(talk)
+        self.write(talk, "secret-new.jsonl", dict(type="user", cwd=self.tmp))
+        new = dict(id="secret-new", pid=4343, cwd=self.tmp, name="name-secret-new", derived=False, entrypoint="cli",
+                   started=NOW, host="", dir=work, status="busy", waiting_for="", asks=False, since=None)
+        with unittest.mock.patch.object(tracker, "live_sessions", return_value=dict([("secret-new", new)])), \
+                unittest.mock.patch.object(tracker, "live_status", return_value=dict()):
+            self.assertIn("secret-new", json.dumps(web.snapshot(True, wsl=False)))
+            self.check(secrets=("secret-src", "secret-fork", "secret-new"), shown=("open-win",))
+
+    def test_the_switches_file_is_damaged(self):
+        self.switched()
+        for text in ("half", '{"switches": [1]}', "[]"):
+            with self.subTest(text=text):
+                self.switches(text)
+                # which rows came from a copy is not known: no row of a profile leaves, WSL's do
+                self.check(secrets=("secret-src", "secret-fork", "open-win", "open-before"))
+                self.assertIn("open-wsl", self.sent(True))
+
+    def test_the_switches_file_cannot_be_read_and_nothing_is_hidden(self):
+        self.switched(hide=False)
+        self.switches("half")
+        self.check(secrets=(), shown=("open-win", "open-wsl", "open-before", "secret-fork"))
+
+    def test_the_switches_file_cannot_be_read_for_a_moment(self):
+        self.switched()
+        real = tracker.read_switches
+        for nth in range(1, 8):   # one read fails, each one in turn
+            calls = []
+
+            def once():
+                calls.append(1)
+                return ([], "locked") if len(calls) == nth else real()
+            with self.subTest(read=nth), unittest.mock.patch.object(tracker, "read_switches", once):
+                text = self.sent(True) + self.sent(False) + "".join(self.phone()[:2]) + "".join(self.news())
+                self.assertNotIn("secret-src", text)
+                self.assertNotIn("secret-fork", text)
+
+    def test_a_hide_made_while_the_rows_of_a_moved_session_are_read(self):
+        self.switched(hide=False)
+        collect = tracker.collect
+
+        def then_hide(*a, **k):
+            got = collect(*a, **k)
+            self.hide(self.home, "secret-src")
+            return got
+        for way, run in (("push", lambda: self.sent(True)), ("phone", lambda: "".join(self.phone()[:2]))):
+            with contextlib.suppress(FileNotFoundError):
+                os.remove(os.path.join(self.home, tracker.MARKS_FILE))
+            with self.subTest(way=way), unittest.mock.patch.object(tracker, "collect", then_hide):
+                text = run()
+                self.assertNotIn("secret-src", text)
+                self.assertNotIn("secret-fork", text)
+                self.assertIn("open-before", text)
+
     # ---- this computer's own page still works
     def test_the_page_keeps_what_it_can_read_and_says_so(self):
         self.hide(self.home, "secret-win")

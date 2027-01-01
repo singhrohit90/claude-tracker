@@ -3591,8 +3591,12 @@ def _modified(file):
 def session_status(d):
     sid = (os.environ.get("CLAUDE_CODE_SESSION_ID") or "").lower()
     me = None
+    moved = read_switches()[0]
+    # after a move between profiles the HANDOFF still names the old ID: it is this session's
+    mine = switched_from(sid, moved)
     if sid:
         name, _ = session_name(find_transcript(sid))
+        name = switch_name(sid, name, moved)
         me = {"id": sid, "name": name, "owner_line": f"Owner: {sid} ({name})", "own_file": own_file_name(name, sid)}
     out = {"self": me, "root": d, "git": None, "handoffs": [], "learn": {"exists": False},
            "claude_md": {"exists": False}}
@@ -3620,7 +3624,7 @@ def session_status(d):
         oid, oname, found = parse_owner(lines)
         if found:
             h.update(owner_id=oid, owner_name=oname, owner="other")
-            if me and oid and oid == me["id"]:
+            if me and oid and oid in mine:
                 h["owner"] = "self"
             elif oid:
                 if intents is None:
@@ -3670,6 +3674,7 @@ def cmd_mark(args):
         time.sleep(0.5)
         tr = find_transcript(sid)
     name, cwd = session_name(tr)
+    name = switch_name(sid, name)
     new = "Done - " + name if intent == "done" else name
     note = ""
     try:
@@ -3782,6 +3787,99 @@ def read_marks(wsl=True, missed=None, bad=None, sources=None, cfg=None):
     return sorted(lines + (_wsl_marks if got is None else got), key=_mark_time)
 
 
+# ---------------------------------------------------------------- moves between profiles (what every reader needs)
+
+# Written by tracker_switch, which the single-file WSL copy does not have; read here, by the list, by may_leave and by
+# session_status. {"switches": [record, ...]}, oldest first.
+SWITCH_FILE = "session-switches.json"
+SWITCH_MAX = 8 * 1024 ** 2
+SWITCH_STATES = ("wait", "work", "ready", "done", "refused", "back")
+SWITCH_TEXTS = ("key", "id", "from", "from_dir", "to", "to_dir", "project", "cwd", "name", "raw", "state",
+                "copied_at", "copy", "new_id", "sha256")
+SWITCH_LISTS = ("ids", "before", "carried", "problems")
+BRANCH = " (Branch)"   # what Claude Code adds to the name of the session it makes from a copy
+_SWITCH_ID = re.compile(r"[A-Za-z0-9-]{1,100}\Z")
+
+
+def project_key(path):
+    """The name of a folder's project folder in Claude Code: every character that is not a letter or digit as "-"
+    (seen in trial T2)."""
+    return "".join(c if c.isascii() and c.isalnum() else "-" * (2 if ord(c) > 0xFFFF else 1) for c in path)
+
+
+def _switch_usable(v):
+    return (isinstance(v, dict) and all(isinstance(v.get(k), str) for k in SWITCH_TEXTS)
+            and all(isinstance(v.get(k), list) and all(isinstance(x, str) for x in v[k]) for k in SWITCH_LISTS)
+            and v["state"] in SWITCH_STATES and bool(_SWITCH_ID.match(v["id"]))
+            and (not v["new_id"] or bool(_SWITCH_ID.match(v["new_id"])))
+            and type(v.get("pressed")) in (int, float) and math.isfinite(v["pressed"])
+            and type(v.get("size")) is int and isinstance(v.get("memory"), bool))
+
+
+def read_switches():
+    """(records, problem). No file: none. Anything else that keeps the file from being read is a problem, never "no
+    moves": what may leave this computer depends on it."""
+    damaged = f"{SWITCH_FILE} is damaged or cannot be read"
+    for left in range(_IO_TRIES - 1, -1, -1):
+        try:
+            with open(shared_path(SWITCH_FILE), "rb") as f:
+                found = json.loads(f.read(SWITCH_MAX))["switches"]
+            break
+        except FileNotFoundError:
+            return [], ""
+        except PermissionError:   # a writer is replacing it (Windows)
+            if not left:
+                return [], damaged
+            time.sleep(_IO_WAIT)
+        except (OSError, ValueError, KeyError, TypeError, RecursionError):
+            return [], damaged
+    if not isinstance(found, list) or not all(map(_switch_usable, found)):
+        return [], damaged
+    return found, ""
+
+
+def switch_uncarried(x):
+    """A copy is in the other profile, and whether the new session is to be hidden is not settled yet."""
+    return x["copy"] == "there" and "hide" not in x["carried"]
+
+
+def switch_active(x):
+    return x["state"] in ("wait", "work", "ready") or x["state"] == "done" and "hide" not in x["carried"]
+
+
+def may_be_fork(row, x, dirs):
+    """Whether the row could be the session Claude Code made from the copy of switch x: in its target folder and
+    project, not there before the copy, and started after it. What is not known about a row counts for "could be".
+    dirs: {profile label: folder}, for a row that names no folder of its own."""
+    folder = row.get("source_dir") or dirs.get(row.get("profile") or "")
+    if row.get("host") == "wsl" or not folder or norm(folder) != norm(x["to_dir"]) or row.get("id") in x["before"]:
+        return False
+    if row.get("cwd") and project_key(str(row["cwd"])).casefold() != x["project"].casefold():
+        return False
+    start, copied = row.get("start") or row.get("first"), parse_time(x["copied_at"])
+    start = parse_time(start) if isinstance(start, str) else start
+    return not start or not copied or start >= copied - dt.timedelta(seconds=2)   # times are cut to whole seconds
+
+
+def switch_name(sid, name, records=None):
+    """The name to show: the session Claude Code made from a copy carries "<old name> (Branch)", which is shown as the
+    old name. A name given later stays."""
+    for x in read_switches()[0] if records is None else records:
+        if x["new_id"] == sid and x["name"] and name in (x["name"] + BRANCH, x["raw"] + BRANCH):
+            return x["name"]
+    return name
+
+
+def switched_from(sid, records):
+    """sid and every ID it went by in the profiles it was moved from (never the other way round)."""
+    out = {sid}
+    while True:
+        more = {x["id"] for x in records if x["state"] == "done" and x["new_id"] in out} - out
+        if not more:
+            return out
+        out |= more
+
+
 def may_leave(groups, wsl=True):
     """The one check for everything that leaves this computer (a send, this hub's own block on /all, Claude's answers,
     the phone view). Call it after the rows were read, so a hide made meanwhile counts. groups: {name: [rows]}.
@@ -3792,6 +3890,8 @@ def may_leave(groups, wsl=True):
     earlier may show a hidden session."""
     missed, none = [], {g: [] for g in groups}
     sources, cfg = profiles()[0], wsl_config()   # read once: the files can change between two reads
+    # before the marks: a move between profiles that says its hide is written must find it there
+    switches, unreadable = read_switches()
     try:
         hidden = set(mark_state(read_marks(wsl, missed, None, sources, cfg))["hide"])
     except OSError as e:
@@ -3804,14 +3904,23 @@ def may_leave(groups, wsl=True):
             for i in [r.get("id")] + earlier_ids(r)} if no_wsl else set()
 
     def known(r):
+        # with the moves between profiles unread, a row of a profile may be the new ID of a session you hid
         return not (no_wsl and r.get("host") == "wsl") and (r.get("profile") or "") in labels \
-            and not both.intersection([r.get("id")] + earlier_ids(r))
+            and not both.intersection([r.get("id")] + earlier_ids(r)) \
+            and not (unreadable and hidden and r.get("host") != "wsl" and r.get("profile"))
+
+    # a session hidden after its copy was made: Claude Code's new one has no hide of its own yet
+    forks = [x for x in switches if switch_uncarried(x) and any("session:" + i in hidden for i in x["ids"])]
+    dirs = {s["label"]: s["dir"] for s in sources}
+
+    def out(r):
+        return is_hidden_row(r, hidden) or any(may_be_fork(r, x, dirs) for x in forks)
     count = sum(map(len, groups.values()))
     groups = {g: [r for r in rows if known(r)] for g, rows in groups.items()}
     if sum(map(len, groups.values())) < count:
         missed.append("rows")
-    return ({g: [r for r in rows if not is_hidden_row(r, hidden)] for g, rows in groups.items()},
-            {g: [r for r in rows if is_hidden_row(r, hidden)] for g, rows in groups.items()}, "",
+    return ({g: [r for r in rows if not out(r)] for g, rows in groups.items()},
+            {g: [r for r in rows if out(r)] for g, rows in groups.items()}, "",
             "wsl" if missed else "hidden" if hidden else "")
 
 
@@ -5470,7 +5579,9 @@ def collect(show_all=False, wsl=True):
                 r["with_profiles"] = True
         rows += got
     unread, _defer.unread = _defer.unread, unread_before
-    rows = _one_row_of_moved_in(rows)
+    switches = read_switches()[0]
+    # one ID in two profiles after a move between them: both rows are this session
+    rows = _one_row_of_moved_in(_after_switches(rows, switches), {x["id"] for x in switches if x["new_id"] == x["id"]})
     # a folder with a row still named by the folder because its transcript waits for the reader: which of its old rows
     # that row replaces is not known yet, so none of them is listed until it is read
     waiting = {norm(r["cwd"]) for s in folded for r in s.values() if r["transcript"] in unread
@@ -5488,9 +5599,34 @@ def collect(show_all=False, wsl=True):
     return rows, legacy, bad
 
 
-def _one_row_of_moved_in(rows):
-    """A session that moved in may have an older row in another profile folder: only the one started last stays."""
-    moved, best = {r["id"] for r in rows if r.get("moved_in") and r["host"] != "wsl"}, {}
+def _after_switches(rows, switches):
+    """The rows as the moves between profiles leave them: the copy Claude Code asked to be resumed, and what is left of
+    it, is not a row; the session made from it goes by the old name."""
+    gone = {}
+    for x in switches:
+        if x["copied_at"]:
+            gone[(norm(x["to_dir"]), x["id"])] = x   # the latest of the moves of this session to that folder
+
+    def listed(r):
+        x = gone.get((norm(r["source_dir"]), r["id"]))
+        if not x or x["new_id"] == x["id"] or r["host"] == "wsl":
+            return True
+        if x["state"] in ("work", "ready", "done") or x["copy"] == "there":
+            return False
+        # taken back: only the lines Claude Code's hooks left are hidden, not a copy that is there again
+        return os.path.isfile(os.path.join(x["to_dir"], "projects", x["project"], x["id"] + ".jsonl"))
+    rows = [r for r in rows if listed(r)]
+    for r in rows:
+        if r["host"] != "wsl":
+            for i in [r["id"]] + r["prev"]:
+                r["name"] = switch_name(i, r["name"], switches)
+    return rows
+
+
+def _one_row_of_moved_in(rows, both=()):
+    """A session that moved in may have an older row in another profile folder: only the one started last stays.
+    both: IDs that live in two profiles on purpose."""
+    moved, best = {r["id"] for r in rows if r.get("moved_in") and r["host"] != "wsl"} - set(both), {}
     for r in rows:
         i = r["id"]
         if i in moved and r["host"] != "wsl" and (i not in best or (r["start"] or r["first"] or now_local()) >
