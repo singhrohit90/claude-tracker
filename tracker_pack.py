@@ -283,9 +283,8 @@ def _session_id(text):
 
 
 def folder_key(path):
-    """The name of a folder's project folder in Claude Code: every character that is not a letter or digit as "-"
-    (seen in trial T2). A longer name than MAX_KEY is cut and hashed by Claude Code in a way we do not know."""
-    key = "".join(c if c.isascii() and c.isalnum() else "-" * (2 if ord(c) > 0xFFFF else 1) for c in path)
+    """tracker.project_key. A longer name than MAX_KEY is cut and hashed by Claude Code in a way we do not know."""
+    key = t.project_key(path)
     if len(key) > MAX_KEY:
         raise Refused(f"the folder path is too long to move a session to or from: {path}")
     return key
@@ -809,7 +808,10 @@ def _look(s, sid, folder):
                          "taken it)" if put_away_copies(sid, sources) else ""),
                       ["it is not in this computer's list any more"])
     if len(found) > 1:
-        raise Refused("there are several copies of this session: " + ", ".join(f for _, f in found))
+        where = sorted({x["label"] for x, _ in found if x["label"]})
+        why = f"it is in more than one profile here ({', '.join(where)}), so it cannot be moved out" \
+            if len(where) > 1 else "there are several copies of this session here"
+        raise Refused("there are several copies of this session: " + ", ".join(f for _, f in found), [why])
     source, transcript = found[0]
     claude, project = source["dir"], os.path.dirname(transcript)
     # one that never ran here: its conversation names only the other computer's folder
@@ -821,6 +823,7 @@ def _look(s, sid, folder):
         raise Refused(f"the session does not belong to {cwd}")
 
     ids = [sid] + _earlier_ids(claude, sid)
+    work = _was_work(s, source, transcript, ids)
     h = store.holder(ids)
     if h["record"]:
         ids += [i for i in h["record"]["ids"] if i not in ids]
@@ -833,7 +836,51 @@ def _look(s, sid, folder):
 
     every = ids + _earlier_ids(claude, sid, resumed=True)   # its window, and a hide, may go by any of them
     return types.SimpleNamespace(store=store, packs=packs, sources=sources, source=source, transcript=transcript,
-                                 claude=claude, project=project, cwd=cwd, ids=ids, holder=h, every=every)
+                                 claude=claude, project=project, cwd=cwd, ids=ids, holder=h, every=every, work=work)
+
+
+def _was_work(s, source, transcript, ids):
+    """Whether a session in a personal profile was ever in one that is not, by the moves between profiles: it then
+    moves as work. Refused while such a move of it is not over, and when it cannot be known."""
+    records, unreadable = t.read_switches()
+    personal = source["label"].casefold() in s["personal"]
+    sid = ids[0]
+    if unreadable:   # then neither where it has been nor whether it came from a hidden session is known
+        if personal or source["label"] and _hides():
+            raise Refused(f"{unreadable}, so it is not known whether this session was in a work profile or came from "
+                          "one you hid")
+        return False
+    busy = next((x for x in records if t.switch_active(x) and {x["id"], x["new_id"]} & set(ids)), None)
+    if busy:
+        why = f"it is being moved to the profile {busy['to']}: finish or stop that first"
+        raise Refused(why)
+    _hidden_source(records, sid, source, transcript)
+    mine = set(ids)
+    for i in ids:
+        mine |= t.switched_from(i, records)
+    labels = {x[k] for x in records if x["state"] == "done" and x["new_id"] in mine for k in ("from", "to")}
+    return personal and any(x.casefold() not in s["personal"] for x in labels)
+
+
+def _hides():
+    try:
+        return set(t.mark_state(t.read_marks())["hide"])
+    except OSError as e:
+        raise Refused(f"it is not known whether you hid this session: {e}") from None
+
+
+def _hidden_source(records, sid, source, transcript):
+    """Refused for what may be the continuation of a session you hid: it has no hide of its own yet."""
+    row = {"id": sid, "source_dir": source["dir"]}
+    key = os.path.basename(os.path.dirname(transcript))
+    maybe = [x for x in records if t.switch_uncarried(x) and key.casefold() == x["project"].casefold()
+             and t.may_be_fork(row, x, {})]
+    if not maybe:
+        return
+    hidden = _hides()
+    if any("session:" + i in hidden for x in maybe for i in x["ids"]):
+        raise Refused(f"it may be the continuation of a session you hid: finish or stop the move to {maybe[0]['to']} "
+                      "first")
 
 
 def _repo_and_marks(x):
@@ -899,7 +946,7 @@ def move_out(sid, folder="", to="", to_label=""):
     items += shared
     _check_names([n for n, _ in items], sid)
     name = _clean(t.shown_name(claude, sid, transcript, cwd), 200)
-    kind = "personal" if source["label"].casefold() in s["personal"] else "work"
+    kind = "personal" if source["label"].casefold() in s["personal"] and not x.work else "work"
     manifest = {"format": FORMAT, "packed": _pack_time(), "id": sid, "name": name, "kind": kind,
                 "label": source["label"],
                 "claude": claude_version(), "path": top, "rel": rel, "sub": sub, "git": facts, "marks": marks,

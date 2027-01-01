@@ -163,6 +163,11 @@ class Jobs:
             self._save()
         return True, "Stopped" if job["state"] == "wait" else "Closed"
 
+    def busy(self, ids):
+        """Whether a job for one of these IDs waits or is at work."""
+        with self.lock:
+            return any(j["state"] in ("wait", "work") and set(j["ids"]) & set(ids) for j in self._jobs.values())
+
     def _packing(self):
         return any(j["state"] == "work" and not j.get("lost") for j in self._jobs.values())
 
