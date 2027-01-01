@@ -31,9 +31,8 @@ FRESH = 600                # seconds after the copy in which it is looked at eve
 READY_SOON, READY_LATER = 2, 15
 OPEN_LOOK = 5              # between two looks at a new session that is still open
 MAX_RECORDS = 500          # done records stay: they are what marks a session as moved
-HEAD_LINES = 200           # lines of a transcript read to see what it was made from
-HEAD_BYTES = 4 * 1024 ** 2
-FORK_SECONDS = 10          # from the end of the resumed copy to the start of the session made from it
+FORK_GRACE = 30            # seconds a session made from a copy may take to show that it runs
+WSL_RETRY = 60             # seconds between two tries to read WSL's marks for a job that waits for them
 LONG_BYTES = 1024 ** 2     # transcript since the last compaction: above this the first answer there costs much
 MAX_JSON = 16 * 1024 ** 2  # of a settings file of Claude Code
 CARRY = ("hide", "pin", "comments", "name", "away")   # what is left to do once the new session is known
@@ -114,53 +113,12 @@ def _marks(ids):
 
 # ---------------------------------------------------------------- what the new session is
 
-def _head(path):
-    """The first lines of a transcript, bounded."""
-    left = HEAD_BYTES
-    with open(path, "rb") as f:
-        for _ in range(HEAD_LINES):
-            line = f.readline(left)
-            left -= len(line)
-            if not line:
-                return
-            yield line
-
-
-def _made_from(path, sid):
-    try:
-        for line in _head(path):
-            if b'"forkedFrom"' in line:
-                with contextlib.suppress(ValueError, RecursionError, AttributeError):
-                    if json.loads(line).get("forkedFrom").get("sessionId") == sid:
-                        return True
-    except OSError:
-        pass
-    return False
-
-
-def _fork_events(rec):
-    """The new IDs the target's hook lines show: the copy was resumed and, in the same process, a fork started."""
-    events = [e for e in t.read_jsonl(os.path.join(rec["to_dir"], "session-events.jsonl"))[0]
-              if isinstance(e, dict) and isinstance(e.get("at"), str)]
-    since = t.parse_time(rec["copied_at"]).timestamp() - 2
-    out = {}
-    stamped = [(t.parse_time(e.get("at")), e) for e in events]
-    stamped = [(at.timestamp(), e) for at, e in stamped if at and at.timestamp() >= since]
-    for ended, e in stamped:
-        if e.get("event") == "end" and e.get("session_id") == rec["id"] and e.get("reason") == "resume":
-            for started, s in stamped:
-                if s.get("event") == "start" and s.get("source") == "fork" and s.get("pid") == e.get("pid") \
-                        and -1 <= started - ended <= FORK_SECONDS and isinstance(s.get("session_id"), str):
-                    out.setdefault(s["session_id"], started)
-    return out
-
-
 def _new_id(rec, seen):
     """The session Claude Code made from the copy, or "": never one that was there before the copy. The earliest of
     several. seen: {path: (size, time)} of the transcripts found to be no such session, not read again until they
     change."""
     folder = os.path.dirname(t.switch_copy(rec))
-    events = _fork_events(rec)
+    events = t.fork_events(rec)
     found = []
     try:
         names = os.listdir(folder)
@@ -174,7 +132,7 @@ def _new_id(rec, seen):
         with contextlib.suppress(OSError):
             stat = os.stat(path)
             as_read = (stat.st_size, stat.st_mtime_ns)
-            if sid in events or seen.get(path) != as_read and _made_from(path, rec["id"]):
+            if sid in events or seen.get(path) != as_read and t.made_from(path, rec["id"]):
                 found.append((events.get(sid, float("inf")), stat.st_ctime, sid))
             else:
                 seen[path] = as_read
@@ -186,9 +144,14 @@ def _open_in_target(rec, *ids):
 
 
 def _new_in_target(rec):
-    """Whether a session runs in the target that may be the one made from the copy (tracker.may_be_fork)."""
-    return any(i != rec["id"] and t.may_be_fork(dict(id=i, cwd=cwd, source_dir=rec["to_dir"]), rec, {})
-               for i, cwd in pack.running([dict(dir=rec["to_dir"])]))
+    """Whether a session runs in the target that may be the one made from the copy (tracker.switch_origins)."""
+    return any(i != rec["id"] and any(not sure for _, sure in t.switch_origins(
+        {"id": i, "cwd": cwd, "source_dir": rec["to_dir"]}, [rec])) for i, cwd in pack.running([{"dir": rec["to_dir"]}]))
+
+
+def _read_marks():
+    with contextlib.suppress(OSError):   # a damaged Windows file is said where the marks are used
+        t.read_marks(bad=[])
 
 
 # ---------------------------------------------------------------- the copy
@@ -378,6 +341,8 @@ class Switches:
         self.broken = ""
         self._records = []
         self._live = {}                  # by record key: what is not saved (phase, until, checked, not_before, lost)
+        self.reader = None               # the thread that reads WSL's marks
+        self._next_read = 0
 
     # -------- the file
 
@@ -449,7 +414,7 @@ class Switches:
                "from_dir": source["dir"], "to": target["label"], "to_dir": target["dir"], "project": project,
                "cwd": cwd, "name": row["name"], "raw": t.transcript_facts(transcript)[0] or row["name"],
                "state": "wait", "copied_at": "", "copy": "", "new_id": "", "sha256": "", "size": 0, "before": [],
-               "memory": bool(memory), "carried": [], "problems": [], "pressed": self.clock(),
+               "memory": bool(memory), "carried": [], "problems": [], "forks": [], "pressed": self.clock(),
                "after": pack.continued_by(row["id"])}
         if _in_target(rec):
             raise Refused(f"the profile {to_label} already has this session")
@@ -517,7 +482,9 @@ class Switches:
         if _new_id(rec, {}):
             self._watch(rec)
             return False, f"it goes on as a new session in {to} already: nothing to take back"
-        if set(_fork_events(rec)) - set(rec["before"]) - {rec["id"]}:   # its conversation is not written yet
+        made = {i: at for i, at in t.fork_events(rec).items() if i != rec["id"] and i not in rec["before"]}
+        # one without a conversation yet: while it runs, or has only just started, it may still write one
+        if any(self.clock() - at < FORK_GRACE or _open_in_target(rec, i) for i, at in made.items()):
             return False, f"it goes on as a new session in {to} already: nothing to take back"
         if t.typed_in_copy(rec):
             return False, f"a message was typed in {to}, so the copy is not taken back"
@@ -527,7 +494,8 @@ class Switches:
             return False, f"a session started since the copy runs in {to} for this folder: type /exit there first"
         notes = [x for x in rec["problems"] if x.startswith("Memory notes")]
         _put_away_copy(rec)
-        self._set(rec, state="back", copy="away", problems=[])
+        # noted: should one of them be written after all, it still comes from this session (tracker.switch_origins)
+        self._set(rec, state="back", copy="away", problems=[], forks=sorted(made))
         return True, " ".join(["Taken back", *notes])
 
     def hold(self):
@@ -598,6 +566,8 @@ class Switches:
             if self.broken:
                 return
         with self.lock:
+            if [x for x in self._records if t.settle_switch(x)]:
+                self._save()
             todo = [x for x in self._records if x["state"] in ("wait", "work", "ready")
                     or x["state"] == "done" and set(CARRY) - set(x["carried"])]
         for rec in todo:
@@ -745,12 +715,16 @@ class Switches:
 
     def _carry(self, rec):
         """Each thing once, safe to repeat: saved after each, and each looks first whether it is done."""
+        known = t.wsl_marks_known()   # asked before the marks are read
         for mark, ids in (("hide", rec["hide_ids"]), ("pin", rec["ids"])):
             if mark not in rec["carried"]:
                 # unreadable: nothing is settled, so hides keep counting for the new one
                 if mark in _marks(ids) and mark not in _marks([rec["new_id"]]):
                     t.append_json(t.shared_path(t.MARKS_FILE), t.mark_line(mark, "session:" + rec["new_id"], True))
-                self._done(rec, mark)
+                if mark == "hide" and not known:   # "not hidden" would be a guess: settled in a later pass
+                    self._read_wsl()
+                else:
+                    self._done(rec, mark)
         if "comments" not in rec["carried"] and self.comments(rec["ids"], rec["new_id"]):
             self._done(rec, "comments")
         open_there = _open_in_target(rec, rec["id"], rec["new_id"])
@@ -768,6 +742,16 @@ class Switches:
                 self._done(rec, "away")
         if open_there and set(CARRY) - set(rec["carried"]) <= {"name", "away"}:
             self._note(rec)["not_before"] = self.clock() + OPEN_LOOK
+        elif "hide" not in rec["carried"]:
+            self._note(rec)["not_before"] = self.clock() + RETRY
+
+    def _read_wsl(self):
+        """Read WSL's marks in a thread of its own, so that a WSL that hangs holds up nothing; one read at a time."""
+        if self.reader and self.reader.is_alive() or self.clock() < self._next_read:
+            return
+        self._next_read = self.clock() + WSL_RETRY
+        self.reader = threading.Thread(target=_read_marks, daemon=True)
+        self.reader.start()
 
     def _done(self, rec, what):
         self._set(rec, carried=rec["carried"] + [what])

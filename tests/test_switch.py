@@ -599,6 +599,32 @@ class TakeBack(Base):
         self.assertEqual((ok, "goes on" in message), (False, True), message)
         self.assertTrue(os.path.exists(self.talk(self.work, SID)))
 
+    def never_written(self):
+        """A new session was made from the copy and closed again before it wrote anything."""
+        self.ready()
+        self.events(self.work, self.event(SID, "start", 50, source="resume", entrypoint="cli"),
+                    self.event(SID, "end", 50, reason="resume"),
+                    self.event(NEW, "start", 50, source="fork", entrypoint="cli"),
+                    self.event(NEW, "end", 50, reason="prompt_input_exit"))
+
+    def test_once_such_a_session_is_closed_and_a_while_old(self):
+        self.never_written()
+        self.now += switch.FORK_GRACE + 1
+        self.assertEqual(self.switches.stop(SID, "per"), (True, "Taken back"))
+        self.assertEqual(self.record()["forks"], [NEW])
+        write(self.talk(self.work, NEW), lines({"type": "user", "cwd": self.proj, "message": {"content": "x"}}))
+        row = self.row("work", NEW)
+        self.assertEqual(len(t.may_leave({"x": [row]}, wsl=False)[0]["x"]), 1)
+        self.hide(SID)   # should it turn up after all, it is still what came from this one
+        self.assertEqual(t.may_leave({"x": [row]}, wsl=False)[0]["x"], [])
+
+    def test_not_while_such_a_session_runs(self):
+        self.never_written()
+        self.open(self.work, NEW, 50)
+        self.now += switch.FORK_GRACE + 1
+        ok, message = self.switches.stop(SID, "per")
+        self.assertEqual((ok, "goes on" in message), (False, True), message)
+
     def test_not_while_a_session_new_since_the_copy_runs_there(self):
         self.ready()
         self.open(self.work, NEW, 50)
@@ -744,6 +770,67 @@ class Again(Base):
         self.assertEqual(got["handoffs"][0]["owner"], "other")
 
 
+class WslMarks(Base):
+    """WSL is set up and its marks were not read in this run: "not hidden" is not known."""
+
+    def setUp(self):
+        super().setUp()
+        for kept in (t._wsl_marks, t._wsl_bad, t._wsl_seen):
+            kept.clear()
+            self.addCleanup(kept.clear)
+        root = os.path.join(self.root, "linux")
+        self.wsl = os.path.join(root, "home", "u", ".claude")
+        write(os.path.join(self.per, "tracker-wsl.json"), json.dumps({"distro": "d", "user": "u", "root": root}))
+        self.addCleanup(self.join)
+
+    def join(self):
+        if self.switches.reader:
+            self.switches.reader.join(10)
+
+    def leaves(self):
+        return len(t.may_leave({"x": [self.row("work", NEW)]}, wsl=False)[0]["x"])
+
+    def test_the_hide_is_settled_only_once_they_are_read(self):
+        write(os.path.join(self.wsl, t.MARKS_FILE), lines(t.mark_line("hide", "session:" + SID, True)))
+        release, real, reads = threading.Event(), switch._read_marks, []
+
+        def hang():
+            reads.append(1)
+            release.wait(30)
+            real()
+        self.addCleanup(release.set)
+        with unittest.mock.patch.object(switch, "_read_marks", hang):
+            self.ready()   # the press is not refused for it
+            self.fork(self.work, SID, NEW)
+            self.step()
+            self.step(switch.WSL_RETRY + 1)   # one read at a time
+            self.assertEqual((self.record()["state"], "hide" in self.record()["carried"], len(reads)),
+                             ("done", False, 1))
+            self.assertEqual(self.leaves(), 0)
+            release.set()
+            self.join()
+        self.step(switch.RETRY)
+        self.assertIn("hide", self.record()["carried"])
+        self.assertTrue(self.marked(NEW))
+        self.assertEqual(self.leaves(), 0)
+
+    def test_a_read_that_fails_is_tried_again_after_a_minute(self):
+        self.ready()
+        self.fork(self.work, SID, NEW)
+        self.step()
+        self.join()
+        first = self.switches.reader
+        self.step(switch.RETRY)
+        self.assertIs(self.switches.reader, first)
+        self.assertEqual((self.leaves(), "hide" in self.record()["carried"]), (0, False))
+        os.makedirs(self.wsl)
+        self.step(switch.WSL_RETRY)
+        self.join()
+        self.assertIsNot(self.switches.reader, first)
+        self.step(switch.RETRY)
+        self.assertEqual((self.leaves(), "hide" in self.record()["carried"]), (1, True))
+
+
 class Memory(Base):
     def setUp(self):
         super().setUp()
@@ -861,7 +948,9 @@ class Fixes(Base):
     def test_event_lines_that_are_not_objects(self):
         self.ready()
         write(os.path.join(self.work, "session-events.jsonl"), '5\n[1]\n"x"\nnull\n', "a")
-        self.assertEqual(switch._fork_events(self.record()), {})
+        self.assertEqual(t.fork_events(self.record()), {})
+        got, _, bad = t.collect(show_all=True, wsl=False)   # the list itself, not only this job
+        self.assertEqual((sorted(r["id"] for r in got), bad), ([SID], 4))
 
     def test_the_name_is_read_again_before_the_copy(self):
         def titled(name):
@@ -970,8 +1059,8 @@ class Fixes(Base):
                 self.assertEqual((left["x"], len(hidden["x"])), ([], 1))
                 os.remove(self.talk(self.per, SID))   # the original is gone: Move out finds one copy
                 with self.assertRaisesRegex(pack.Refused, "you hid"):
-                    switch.pack._hidden_source(t.read_switches()[0], SID, {"dir": self.work},
-                                               self.talk(self.work, SID), True)
+                    switch.pack._was_work({"personal": ["per"]}, {"dir": self.work, "label": "work"},
+                                               self.talk(self.work, SID), [SID])
 
     def test_moved_in_later_under_the_old_id_keeps_the_one_row_rule(self):
         self.moved()
@@ -1059,6 +1148,47 @@ class MoveOut(Base):
     def test_never_moved_it_stays_personal(self):
         self.assertEqual(self.move_out(SID), "personal")
 
+    AWAY = uid(7)
+
+    def left_there(self):
+        """A move from work to per that is over, with its copy still in the personal profile."""
+        self.session(self.work, self.AWAY)
+        self.ready(sid=self.AWAY, profile="work", to="per")
+        self.assertTrue(self.switches._set(self.switches._records[-1], state="refused"))
+
+    def unhooked(self, sid, **more):
+        write(self.talk(self.per, sid), lines({"type": "user", "cwd": self.proj, "timestamp": "2026-01-01T10:00:00Z",
+                                               "message": {"content": "older"}, **more}))
+        self.quiet(self.per, sid)
+
+    def test_a_copy_left_there_counts_only_for_what_could_come_from_it(self):
+        self.left_there()
+        self.unhooked(OTHER)
+        self.assertEqual(self.move_out(OTHER), "personal")   # no hook line: its first line is older than the copy
+        self.session(self.per, NEWER)
+        with self.assertRaises(pack.Refused) as got:
+            pack.check(NEWER)
+        self.assertIn(t.switch_copy(self.record()), str(got.exception))
+
+    def test_a_forked_conversation_without_hook_lines_could_be_from_it(self):
+        self.left_there()
+        self.unhooked(OTHER, forkedFrom={"sessionId": NEW})
+        with self.assertRaisesRegex(pack.Refused, "made from a copy"):
+            pack.check(OTHER)
+
+    def test_once_nothing_of_the_copy_is_there_later_sessions_are_free(self):
+        self.left_there()
+        self.session(self.per, NEWER)
+        with self.assertRaisesRegex(pack.Refused, "made from a copy"):
+            pack.check(NEWER)
+        os.remove(self.talk(self.per, self.AWAY))
+        shutil.rmtree(os.path.splitext(self.talk(self.per, self.AWAY))[0])
+        pack.check(NEWER)
+        self.assertEqual(self.record()["copy"], "away")
+        self.step()
+        with open(t.shared_path(t.SWITCH_FILE), encoding="utf-8") as f:
+            self.assertEqual(json.load(f)["switches"][-1]["copy"], "away")
+
     def test_not_while_a_move_between_profiles_is_on(self):
         self.open(self.per, SID)
         self.press()
@@ -1085,6 +1215,97 @@ class MoveOut(Base):
             pack.check(SID)
         self.assertEqual(got.exception.problems,
                          ["it is in more than one profile here (per, work), so it cannot be moved out"])
+
+
+class Lineage(Base):
+    """One rule for "which moves does a row come from": every way a session goes on in the other profile, as itself and
+    after /clear, with a hide on each ID. None may leave, and none may be moved out."""
+    CONTINUED = uid(6)
+    KINDS = ("new_id", "same_id", "left_typed", "not_yet_known")
+
+    def setUp(self):
+        super().setUp()
+        self.shared = os.path.join(self.root, "shared")
+        os.makedirs(self.shared)
+        self.machine(session_move={"folder": self.shared})
+
+    def goes_on(self, kind, sid, src, dst, source, target):
+        """The move is pressed and the session goes on in the target: the ID of its row there."""
+        self.ready(sid=sid, profile=source, to=target)
+        if kind == "new_id":
+            self.fork(dst, sid, NEW)
+            self.step()
+            return NEW
+        if kind == "not_yet_known":
+            self.fork(dst, sid, NEW)
+            return NEW
+        if kind == "same_id":
+            self.events(dst, self.event(sid, "start", 50, source="resume", entrypoint="cli"))
+        self.typed(dst, sid)
+        if kind == "left_typed":
+            self.fork(dst, sid, NEW)
+        self.step()
+        os.remove(self.talk(src, sid))   # with the original still here, Move out refuses for the two copies alone
+        return sid
+
+    def cleared(self, folder, sid):
+        """sid goes on with /clear."""
+        new = self.CONTINUED
+        write(self.talk(folder, new), lines({"type": "user", "cwd": self.proj, "timestamp": t.stamp(),
+                                             "message": {"content": "after"}}))
+        self.events(folder, self.event(sid, "start", 60, source="resume", entrypoint="cli"),
+                    self.event(sid, "end", 60, reason="clear"),
+                    self.event(new, "start", 60, source="clear", entrypoint="cli"),
+                    self.event(new, "end", 60, reason="prompt_input_exit"))
+        return new
+
+    def leaves(self, profile, sid):
+        """Whether the row leaves this computer: as collect() has it, and as the page's item."""
+        row = self.row(profile, sid)
+        items = [i for rows in web._push_snap({}, keep=False, wsl=False)["groups"].values() for i in rows
+                 if i["id"] == sid and i.get("profile") == profile]
+        return bool(t.may_leave({"x": [row]}, wsl=False)[0]["x"]), bool(items)
+
+    def move_out(self, folder, sid):
+        self.quiet(folder, sid)
+        pack.move_out(sid, to="b" * 32, to_label="laptop")
+        return next(r["record"]["profile"] for r in pack.stores(pack.settings())[0].list()
+                    if sid in r["record"]["ids"])
+
+    def test_hidden_it_never_leaves_and_is_not_moved_out(self):
+        for kind in self.KINDS:
+            for clear in (False, True):
+                for hide in ("original", "earlier", "new_row"):
+                    with self.subTest(kind=kind, clear=clear, hide=hide):
+                        self.setUp()
+                        t._found.clear()
+                        if hide == "earlier":
+                            Fixes.resumed_earlier(self)
+                        sid = self.goes_on(kind, SID, self.per, self.work, "per", "work")
+                        if clear:
+                            sid = self.cleared(self.work, sid)
+                        self.hide({"original": SID, "earlier": EARLIER, "new_row": sid}[hide])
+                        self.assertEqual(self.leaves("work", sid), (False, False))
+                        self.quiet(self.work, sid)
+                        with self.assertRaisesRegex(pack.Refused, "you hid"):
+                            pack.check(sid)
+
+    def test_from_work_it_is_never_moved_out_as_personal(self):
+        for kind in self.KINDS:
+            for clear in (False, True):
+                with self.subTest(kind=kind, clear=clear):
+                    self.setUp()
+                    t._found.clear()
+                    self.session(self.work, OTHER)
+                    sid = self.goes_on(kind, OTHER, self.work, self.per, "work", "per")
+                    if clear:
+                        sid = self.cleared(self.per, sid)
+                    try:
+                        got = self.move_out(self.per, sid)
+                    except pack.Refused as e:
+                        self.assertRegex(str(e), "copy|work")
+                    else:
+                        self.assertEqual(got, "work")
 
 
 class Routes(Base):

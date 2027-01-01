@@ -1832,8 +1832,12 @@ def read_jsonl(file):
                 if not line.strip():
                     continue
                 try:
-                    rows.append(json.loads(line))
-                except ValueError:
+                    v = json.loads(line)
+                except (ValueError, RecursionError):
+                    v = None
+                if isinstance(v, dict):   # every reader asks a line for its keys
+                    rows.append(v)
+                else:
                     bad += 1
     except OSError:
         pass
@@ -3706,6 +3710,14 @@ MARKS_FILE = "session-marks.jsonl"
 MAX_NOTE = 2000                      # characters of a comment, as on the page
 _wsl_marks = []                      # the WSL user's lines as last read, for a send that must not start WSL
 _wsl_bad = []     # why WSL's marks file could not be read, the last time it was tried; empty when it could
+_wsl_seen = []    # the WSL folder whose marks _wsl_marks holds: none until this process read them once
+
+
+def wsl_marks_known(cfg=None):
+    """Whether "no hide in WSL" can be told from "WSL's hides were not read": WSL is not set up, or its marks file was
+    read in this run and the last try did not fail. Reads nothing of WSL."""
+    cfg = cfg or wsl_config()
+    return not cfg or _wsl_seen == [cfg["home"]] and not _wsl_bad
 
 
 def _marks_lines(file, bad=None):
@@ -3779,6 +3791,7 @@ def read_marks(wsl=True, missed=None, bad=None, sources=None, cfg=None):
             _wsl_bad[:] = here
             if not here:
                 _wsl_marks[:] = got
+                _wsl_seen[:] = [cfg["home"]]
     if cfg and _wsl_bad:
         if bad is not None:
             bad += _wsl_bad
@@ -3813,7 +3826,8 @@ def _switch_usable(v):
             and v["state"] in SWITCH_STATES and bool(_SWITCH_ID.match(v["id"]))
             and (not v["new_id"] or bool(_SWITCH_ID.match(v["new_id"])))
             and type(v.get("pressed")) in (int, float) and math.isfinite(v["pressed"])
-            and type(v.get("size")) is int and isinstance(v.get("memory"), bool))
+            and type(v.get("size")) is int and isinstance(v.get("memory"), bool)
+            and isinstance(v.get("forks", []), list) and all(isinstance(x, str) for x in v.get("forks", [])))
 
 
 def read_switches():
@@ -3835,7 +3849,9 @@ def read_switches():
             return [], damaged
     if not isinstance(found, list) or not all(map(_switch_usable, found)):
         return [], damaged
-    return switch_labels(found), ""
+    for x in switch_labels(found):
+        settle_switch(x)
+    return found, ""
 
 
 def switch_labels(records):
@@ -3869,8 +3885,9 @@ def typed_in_copy(x):
 
 
 def switch_uncarried(x):
-    """A copy is in the other profile, and whether the new session is to be hidden is not settled yet."""
-    return x["copy"] == "there" and "hide" not in x["carried"]
+    """The move x has reached the other profile and whether its new session is to be hidden is not settled yet."""
+    return bool(x["copied_at"]) and "hide" not in x["carried"] \
+        and (x["copy"] == "there" or bool(x["new_id"]) or bool(x.get("forks")))
 
 
 def switch_active(x):
@@ -3878,23 +3895,125 @@ def switch_active(x):
 
 
 def may_be_fork(row, x, dirs):
-    """Whether the row could be the session Claude Code made from the copy of switch x: in its target folder and
-    project, not there before the copy, and started after it. What is not known about a row counts for "could be".
-    dirs: {profile label: folder}, for a row that names no folder of its own."""
-    folder = row.get("source_dir") or dirs.get(row.get("profile") or "")
-    if row.get("host") == "wsl" or not folder or norm(folder) != norm(x["to_dir"]) or row.get("id") in x["before"]:
+    """Whether the row could be a session Claude Code made from the copy of switch x that is not known yet: in its
+    target folder and project, not there before the copy, and started after it. What is not known about a row counts
+    for "could be". For switch_origins; the row and dirs as there."""
+    folder = row.get("source_dir") or (dirs or {}).get(row.get("profile") or "")
+    if row.get("host") == "wsl" or not folder or norm(folder) != norm(x["to_dir"]) \
+            or {row.get("id"), *earlier_ids(row)} & set(x["before"]):
         return False
-    if row.get("cwd") and project_key(str(row["cwd"])).casefold() != x["project"].casefold():
+    project = row.get("project") or row.get("cwd") and project_key(str(row["cwd"]))
+    if project and project.casefold() != x["project"].casefold():
         return False
-    start, copied = row.get("start") or row.get("first"), parse_time(x["copied_at"])
+    # the first start, where it is known: an older session that was resumed after the copy did not come from it
+    start, copied = row.get("first") or row.get("start"), parse_time(x["copied_at"])
     start = parse_time(start) if isinstance(start, str) else start
     return not start or not copied or start >= copied - dt.timedelta(seconds=2)   # times are cut to whole seconds
 
 
-def is_twin(row, x, dirs):
-    """Whether the row is the one the target of switch x lists under the old ID. dirs: as in may_be_fork."""
-    folder = row.get("source_dir") or dirs.get(row.get("profile") or "")
-    return row.get("host") != "wsl" and row.get("id") == x["id"] and bool(folder) and norm(folder) == norm(x["to_dir"])
+def switch_origins(row, records, dirs=None):
+    """The moves between profiles the row descends from, or may: [(record, sure)], back along every move. The one
+    answer to this, for what may leave this computer and for Move out.
+    row: "id", the earlier IDs it goes by ("prev", "after", "earlier"), "source_dir" (or "profile" with dirs:
+    {label: folder}), "host", "cwd" or "project", "first" or "start"; what is not known may be left out.
+    sure: its new session is known, or it is what the target holds under the old ID; else it may be a session made
+    from a copy whose new session is not known."""
+    found, todo = {}, [(row, True)]
+    while todo:
+        r, before = todo.pop()
+        if r.get("host") == "wsl":
+            continue
+        ids = {r.get("id"), *earlier_ids(r)}
+        folder = r.get("source_dir") or (dirs or {}).get(r.get("profile") or "")
+        for n, x in enumerate(records):
+            if not x["copied_at"]:
+                continue
+            if x["new_id"] != x["id"] and x["new_id"] in ids or ids.intersection(x.get("forks") or ()) \
+                    or folder and x["id"] in ids and norm(folder) == norm(x["to_dir"]):
+                sure = before
+            elif not x["new_id"] and x["copy"] == "there" and may_be_fork(r, x, dirs):
+                sure = False
+            else:
+                continue
+            if n not in found or sure and not found[n][1]:
+                found[n] = (x, sure)
+                todo.append(({"id": x["id"], "prev": x["hide_ids"], "source_dir": x["from_dir"],
+                              "project": x["project"]}, sure))
+    return [found[n] for n in sorted(found)]
+
+
+def hidden_source(origins, hidden):
+    """Whether you hid a session one of these moves started from, under any of its IDs, whenever you did."""
+    return any(f"session:{i}" in hidden for x, _ in origins for i in x["hide_ids"])
+
+
+# ---- what Claude Code made from a copy
+
+FORK_SECONDS = 10          # from the end of the resumed copy to the start of the session made from it
+HEAD_LINES = 200           # lines of a transcript read to see what it was made from
+HEAD_BYTES = 4 * 1024 ** 2
+
+
+def transcript_head(path):
+    """The first lines of a transcript, bounded; none when it cannot be read."""
+    left = HEAD_BYTES
+    try:
+        with open(path, "rb") as f:
+            for _ in range(HEAD_LINES):
+                line = f.readline(left)
+                left -= len(line)
+                if not line:
+                    return
+                yield line
+    except OSError:
+        pass
+
+
+def made_from(path, sid=""):
+    """Whether the transcript says it was made from session sid, or from any session with no sid."""
+    for line in transcript_head(path):
+        if b'"forkedFrom"' in line:
+            with contextlib.suppress(ValueError, RecursionError, AttributeError):
+                got = json.loads(line).get("forkedFrom").get("sessionId")
+                if got == sid or got and not sid:
+                    return True
+    return False
+
+
+def fork_events(x):
+    """{new ID: when} the target's hook lines show for the move x: the copy was resumed and, in the same process, a
+    fork started."""
+    copied = parse_time(x["copied_at"])
+    if not copied:
+        return {}
+    events = read_jsonl(os.path.join(x["to_dir"], "session-events.jsonl"))[0]
+    stamped = [(parse_time(e["at"]), e) for e in events if isinstance(e.get("at"), str)]
+    stamped = [(at.timestamp(), e) for at, e in stamped if at and at.timestamp() >= copied.timestamp() - 2]
+    out = {}
+    for ended, e in stamped:
+        if e.get("event") == "end" and e.get("session_id") == x["id"] and e.get("reason") == "resume":
+            for started, s in stamped:
+                if s.get("event") == "start" and s.get("source") == "fork" and s.get("pid") == e.get("pid") \
+                        and -1 <= started - ended <= FORK_SECONDS and isinstance(s.get("session_id"), str):
+                    out.setdefault(s["session_id"], started)
+    return out
+
+
+def settle_switch(x):
+    """A move that is over with nothing of its copy there any more: what was made from the copy is noted ("forks") and
+    no other session counts as maybe made from it. True when the record changed."""
+    if x["state"] not in ("refused", "back") or x["copy"] != "there" or not os.path.isdir(x["to_dir"]):
+        return False
+    dest = switch_copy(x)
+    if os.path.lexists(dest) or os.path.lexists(os.path.splitext(dest)[0]):
+        return False
+    made = set(x.get("forks") or ()) | set(fork_events(x))
+    for f in glob.glob(os.path.join(glob.escape(os.path.dirname(dest)), "*.jsonl")):
+        sid = os.path.splitext(os.path.basename(f))[0]
+        if sid not in x["before"] and _SWITCH_ID.match(sid) and made_from(f, x["id"]):
+            made.add(sid)
+    x.update(forks=sorted(made - {x["id"], *x["before"]}), copy="away", before=[])
+    return True
 
 
 def switch_name(sid, name, records=None):
@@ -3923,7 +4042,8 @@ def may_leave(groups, wsl=True):
     the phone view). Call it after the rows were read, so a hide made meanwhile counts. groups: {name: [rows]}.
     Returns (groups that may leave, groups you hid, problem, unsure). problem: the marks cannot be read, so nothing
     may leave. Rows whose hides are not known are left out: WSL's when it is off, no longer set up or its file cannot
-    be read, and those of a profile that is not in the settings now.
+    be read, those of a profile that is not in the settings now, and what goes on from a move between profiles whose
+    hide is not settled while WSL's marks are not known.
     unsure: "wsl" (some hides are not known), "hidden" (you hid something) or "": when not "", what was kept or drawn
     earlier may show a hidden session."""
     missed, none = [], {g: [] for g in groups}
@@ -3936,27 +4056,25 @@ def may_leave(groups, wsl=True):
         return none, dict(none), str(e), "hidden"
     # a profile folder on a drive that went away reads as "no hides"
     labels = {""} | {s["label"] for s in sources if os.path.isdir(s["dir"])}
+    dirs = {s["label"]: s["dir"] for s in sources}
     no_wsl = bool(missed) or not cfg
     # a session copied from WSL to Windows has its id on both sides, and the hide may be in WSL's file only
     both = {i for rows in groups.values() for r in rows if r.get("host") == "wsl"
             for i in [r.get("id")] + earlier_ids(r)} if no_wsl else set()
+    unsettled = cfg and ("wsl" in missed or not wsl_marks_known(cfg)) and any(map(switch_uncarried, switches))
 
     def known(r):
         # with the moves between profiles unread, a row of a profile may be the new ID of a session you hid
         return not (no_wsl and r.get("host") == "wsl") and (r.get("profile") or "") in labels \
             and not both.intersection([r.get("id")] + earlier_ids(r)) \
-            and not (unreadable and hidden and r.get("host") != "wsl" and r.get("profile"))
+            and not (unreadable and hidden and r.get("host") != "wsl" and r.get("profile")) \
+            and not (unsettled and any(switch_uncarried(x) for x, _ in switch_origins(r, switches, dirs)))
 
-    # a session hidden after its copy was made: Claude Code's new one has no hide of its own yet
-    forks = [x for x in switches if switch_uncarried(x) and any("session:" + i in hidden for i in x["hide_ids"])]
-    dirs = {s["label"]: s["dir"] for s in sources}
-
-    # what the other profile holds under the old ID does not know the earlier IDs: a hide under one of them counts
-    twins = [x for x in switches if x["copied_at"] and any("session:" + i in hidden for i in x["hide_ids"])]
+    # a hide on the session a move started from counts for what goes on from it; no walk when there is none
+    sourced = any(hidden_source([(x, True)], hidden) for x in switches if x["copied_at"])
 
     def out(r):
-        return is_hidden_row(r, hidden) or any(may_be_fork(r, x, dirs) for x in forks) \
-            or any(is_twin(r, x, dirs) for x in twins)
+        return is_hidden_row(r, hidden) or sourced and hidden_source(switch_origins(r, switches, dirs), hidden)
     count = sum(map(len, groups.values()))
     groups = {g: [r for r in rows if known(r)] for g, rows in groups.items()}
     if sum(map(len, groups.values())) < count:

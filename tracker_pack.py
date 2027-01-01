@@ -839,12 +839,33 @@ def _look(s, sid, folder):
                                  claude=claude, project=project, cwd=cwd, ids=ids, holder=h, every=every, work=work)
 
 
+def _born(transcript):
+    """When the conversation began, for one the hook lines do not have; None when that cannot be told. One made from a
+    copy begins with the old one's lines and their times."""
+    if t.made_from(transcript):
+        return None
+    for line in t.transcript_head(transcript):
+        if b'"timestamp"' in line:
+            with contextlib.suppress(ValueError, RecursionError, AttributeError):
+                at = json.loads(line).get("timestamp")
+                if isinstance(at, str):
+                    return t.parse_time(at)
+    return None
+
+
+def _lineage_row(source, sid, transcript):
+    """The session as tracker.switch_origins asks about it."""
+    r = t.row_of(source["dir"], sid) or {}
+    return {"id": sid, "prev": _earlier_ids(source["dir"], sid, resumed=True), "source_dir": source["dir"],
+            "project": os.path.basename(os.path.dirname(transcript)), "first": r.get("first") or _born(transcript)}
+
+
 def _was_work(s, source, transcript, ids):
-    """Whether a session in a personal profile was ever in one that is not, by the moves between profiles: it then
-    moves as work. Refused while such a move of it is not over, and when it cannot be known."""
+    """Whether a session in a personal profile was ever in one that is not, by the moves between profiles
+    (tracker.switch_origins): it then moves as work. Refused while such a move of it is not over, when you hid it or
+    where it came from, and when it cannot be known."""
     records, unreadable = t.read_switches()
     personal = source["label"].casefold() in s["personal"]
-    sid = ids[0]
     if unreadable:   # then neither where it has been nor whether it came from a hidden session is known
         if personal or source["label"] and _hides():
             raise Refused(f"{unreadable}, so it is not known whether this session was in a work profile or came from "
@@ -854,12 +875,15 @@ def _was_work(s, source, transcript, ids):
     if busy:
         why = f"it is being moved to the profile {busy['to']}: finish or stop that first"
         raise Refused(why)
-    _hidden_source(records, sid, source, transcript, personal)
-    mine = set(ids)
-    for i in ids:
-        mine |= t.switched_from(i, records)
-    labels = {x[k] for x in records if x["state"] == "done" and x["new_id"] in mine for k in ("from", "to")}
-    return personal and any(x.casefold() not in s["personal"] for x in labels)
+    row = _lineage_row(source, ids[0], transcript)
+    origins = t.switch_origins(row, records)
+    if not origins:
+        return False
+    _refuse_hidden(row, origins)
+    maybe = [x for x, sure in origins if not sure]
+    if personal and maybe:
+        raise Refused(_unknown_origin(maybe[0]))
+    return personal and any(x[k].casefold() not in s["personal"] for x, _ in origins for k in ("from", "to"))
 
 
 def _hides():
@@ -869,29 +893,34 @@ def _hides():
         raise Refused(f"it is not known whether you hid this session: {e}") from None
 
 
-def _hidden_source(records, sid, source, transcript, personal):
-    """Refused for what may be the session Claude Code made from a copy, while that one is not settled: it has no hide
-    of its own yet, and from a personal profile it would move as personal while the chat may be a work one."""
-    row = {"id": sid, "source_dir": source["dir"]}
-    key = os.path.basename(os.path.dirname(transcript))
-    maybe = [x for x in records if t.switch_uncarried(x) and key.casefold() == x["project"].casefold()
-             and t.may_be_fork(row, x, {})]
-    twins = [x for x in records if x["copied_at"] and t.is_twin(row, x, {})]
-    if twins:
-        hidden = _hides()
-        if any("session:" + i in hidden for x in twins for i in x["hide_ids"]):
-            raise Refused("you hid this session in the profile it came from: show it first")
-    if not maybe:
-        return
+def _refuse_hidden(row, origins):
+    """A session that was moved between profiles, or may have been, and is hidden does not go on to another computer:
+    under the ID it has here there may be no hide to take along."""
     hidden = _hides()
-    if any("session:" + i in hidden for x in maybe for i in x["hide_ids"]):
-        raise Refused(f"it may be the continuation of a session you hid: finish or stop the move to {maybe[0]['to']} "
-                      "first")
-    unknown = next((x for x in maybe if not x["new_id"]), None)
-    if personal and unknown:
-        why = (f"it may be the session made from a copy that was moved to {unknown['to']}, so it is not known whether "
-               "it moves as work: let that move finish on the sessions page, or take it back there, first")
-        raise Refused(why)
+    own = t.is_hidden_row(row, hidden)
+    if not own and not t.hidden_source(origins, hidden):
+        if not t.wsl_marks_known() and any(t.switch_uncarried(x) for x, _ in origins):
+            raise Refused("WSL's hides cannot be read, so it is not known whether you hid this session in the profile "
+                          "it came from: start WSL and try again")
+        return
+    sure = [x for x, sure in origins if sure]
+    if sure:
+        what = "you hid this session" if own else "it goes on from a session you hid"
+        raise Refused(f"{what} (moved from the profile {sure[0]['from']}): show it first")
+    what = "you hid this session" if own else "it may be the continuation of a session you hid"
+    raise Refused(f"{what}: {_way_on(origins[0][0])} first, and show what is hidden")
+
+
+def _way_on(x):
+    """What ends the doubt about the move x."""
+    if x["state"] in ("refused", "back"):
+        return f"remove the copy left in the profile {x['to']} ({t.switch_copy(x)} and the folder of that name)"
+    return f"let the move to {x['to']} finish on the sessions page, or take it back there,"
+
+
+def _unknown_origin(x):
+    return (f"it may be a session made from a copy that was moved to {x['to']}, so it is not known whether it moves as "
+            f"work: {_way_on(x)} first")
 
 
 def _repo_and_marks(x):

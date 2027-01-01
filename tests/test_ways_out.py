@@ -58,7 +58,7 @@ class WaysOut(unittest.TestCase):
         web._push_wsl.clear()
         self.addCleanup(web._push_wsl.clear)
         self.addCleanup(web._page_wsl.__setitem__, 0, web._page_wsl[0])
-        for name in ("_wsl_marks", "_wsl_bad"):
+        for name in ("_wsl_marks", "_wsl_bad", "_wsl_seen"):
             if hasattr(tracker, name):
                 getattr(tracker, name)[:] = []
         self.session(self.home, "open-win", 1)
@@ -478,7 +478,10 @@ class WaysOut(unittest.TestCase):
         self.check(secrets=("secret-src", "secret-fork"), shown=self.SHOWN)
 
     def test_stopped_or_refused_with_the_copy_still_there(self):
-        self.switched("refused")
+        work = self.switched("refused")
+        talk = os.path.join(work, "projects", tracker.project_key(self.tmp))
+        os.makedirs(talk)
+        self.write(talk, "secret-src.jsonl", dict(type="user", cwd=self.tmp))
         for state in ("refused", "back"):
             with self.subTest(state=state):
                 self.record(state)
