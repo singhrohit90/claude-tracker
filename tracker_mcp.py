@@ -411,6 +411,7 @@ class Seen:
         self.rows, self.problem, self.hub, self.machines, self.unknown = rows, problem, hub, [], 0
         self.excluded = 0
         self.hidden = 0   # this computer's sessions you hid
+        self.moves_problem = t.read_switches()[1]   # the moves between profiles cannot be read
 
 
 def collect(labels, machine=None):
@@ -468,6 +469,8 @@ def _hub_fields(out, seen):
     is not read as "none"."""
     if seen.problem:
         out["hub_problem"] = seen.problem
+    if seen.moves_problem:
+        out["moves_problem"] = seen.moves_problem
     if seen.hidden:
         out["left_out_hidden"] = seen.hidden
     if seen.hub:

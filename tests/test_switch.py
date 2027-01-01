@@ -590,6 +590,23 @@ class TakeBack(Base):
         self.assertEqual((ok, "goes on" in message), (False, True), message)
         self.assertEqual((self.record()["state"], self.record()["new_id"]), ("done", NEW))
 
+    def test_not_when_the_events_show_a_new_session_with_no_transcript_yet(self):
+        self.ready()
+        self.events(self.work, self.event(SID, "start", 50, source="resume", entrypoint="cli"),
+                    self.event(SID, "end", 50, reason="resume"),
+                    self.event(NEW, "start", 50, source="fork", entrypoint="cli"))
+        ok, message = self.switches.stop(SID, "per")
+        self.assertEqual((ok, "goes on" in message), (False, True), message)
+        self.assertTrue(os.path.exists(self.talk(self.work, SID)))
+
+    def test_not_while_a_session_new_since_the_copy_runs_there(self):
+        self.ready()
+        self.open(self.work, NEW, 50)
+        ok, message = self.switches.stop(SID, "per")
+        self.assertEqual((ok, "type /exit" in message), (False, True), message)
+        self.close(50)
+        self.assertEqual(self.switches.stop(SID, "per"), (True, "Taken back"))
+
     def test_nothing_to_stop(self):
         self.assertEqual(self.switches.stop(OTHER, "per"), (False, "nothing is waiting for this session"))
 
@@ -780,6 +797,178 @@ class Notices(Base):
         self.assertEqual(switch.look(self.row(), "work", 0, 0)["cost"], [switch.COST])
 
 
+class Fixes(Base):
+    """The second review's findings."""
+
+    def resumed_earlier(self):
+        """SID was EARLIER before /clear, and EARLIER was resumed later as a row of its own."""
+        write(self.talk(self.per, EARLIER), lines({"type": "user", "cwd": self.proj, "message": {"content": "x"}}))
+        self.events(self.per, self.event(EARLIER, "start", 9, source="startup"),
+                    self.event(EARLIER, "end", 9, reason="clear"), self.event(SID, "start", 9, source="clear"),
+                    self.event(SID, "end", 9, reason="prompt_input_exit"),
+                    self.event(EARLIER, "start", 11, source="resume"),
+                    self.event(EARLIER, "end", 11, reason="prompt_input_exit"))
+        self.assertIn(EARLIER, self.row()["prev"])
+        self.assertNotIn(EARLIER, self.row()["owned"])
+
+    def test_hidden_under_an_earlier_id_resumed_on_its_own(self):
+        self.resumed_earlier()
+        self.hide(EARLIER)
+        ok, message = self.press()
+        self.assertEqual((ok, "show it first" in message), (False, True), message)
+
+    def test_such_a_hide_made_while_it_waits(self):
+        self.resumed_earlier()
+        self.open(self.per, SID)
+        self.press()
+        self.hide(EARLIER)
+        self.close()
+        self.step()
+        self.assertEqual(self.record()["state"], "refused")
+        self.assertFalse(os.path.exists(self.talk(self.work, SID)))
+
+    def test_such_a_hide_made_while_ready_reaches_the_new_one(self):
+        self.resumed_earlier()
+        self.ready()
+        self.hide(EARLIER)
+        self.fork(self.work, SID, NEW)
+        self.assertEqual(t.may_leave({"x": [self.row("work", NEW)]}, wsl=False)[0]["x"], [])
+        self.step()
+        self.assertTrue(self.marked(NEW))
+
+    def test_one_job_that_fails_does_not_stop_the_next(self):
+        self.session(self.per, OTHER)
+        self.press()
+        self.press(sid=OTHER)
+        real = switch.Switches._wait
+
+        def wait(switches, rec):
+            if rec["id"] == SID:
+                raise TypeError("unexpected")
+            real(switches, rec)
+        with unittest.mock.patch.object(switch.Switches, "_wait", wait):
+            self.step()
+        self.assertEqual([x["state"] for x in t.read_switches()[0]], ["wait", "ready"])
+
+    def test_event_lines_that_are_not_objects(self):
+        self.ready()
+        write(os.path.join(self.work, "session-events.jsonl"), '5\n[1]\n"x"\nnull\n', "a")
+        self.assertEqual(switch._fork_events(self.record()), {})
+
+    def test_the_name_is_read_again_before_the_copy(self):
+        def titled(name):
+            write(self.talk(self.per, SID), lines({"type": "custom-title", "customTitle": name, "sessionId": SID}), "a")
+
+        def parked():   # a session with no title of its own: the name given to /park
+            write(self.talk(self.per, SID), lines({"type": "user", "cwd": self.proj, "message": {"content": "x"}}))
+            write(os.path.join(self.per, "session-intent.jsonl"), lines(
+                {"at": t.stamp(), "session_id": SID, "intent": "park", "name": "Parked name", "cwd": self.proj}), "a")
+        for how, change, want in (("renamed", lambda: titled("Renamed"), "Renamed"),
+                                  ("closed", lambda: titled("Done - " + NAME), "Done - " + NAME),
+                                  ("parked", parked, "Parked name")):
+            with self.subTest(how):
+                self.setUp()
+                t._found.clear()   # by ID: it still names the last round's transcript
+                self.open(self.per, SID)
+                self.press()
+                change()
+                self.close()
+                self.quiet(self.per, SID)
+                self.step()
+                self.assertEqual(self.row()["name"], want)
+                self.assertEqual((self.record()["state"], self.record()["name"]), ("ready", want))
+                self.assertEqual(self.view()["name"], want)
+
+    def test_a_done_name_without_its_prefix(self):
+        write(self.talk(self.per, SID), lines({"type": "custom-title", "customTitle": "Done - Old name"}), "a")
+        self.quiet(self.per, SID)
+        self.ready()
+        self.open(self.work, NEW, 50)
+        self.fork(self.work, SID, NEW, name="Done - Old name")
+        self.step()
+        records = t.read_switches()[0]
+        self.assertEqual(t.switch_name(NEW, "Old name (Branch)", records), "Old name")
+        self.assertEqual(t.switch_name(NEW, "Done - Old name (Branch)", records), "Done - Old name")
+        self.assertEqual(t.switch_name(NEW, "mine", records), "mine")
+        with unittest.mock.patch.dict(os.environ, {"CLAUDE_CONFIG_DIR": self.work, "CLAUDE_CODE_SESSION_ID": NEW}):
+            with unittest.mock.patch.object(t, "find_transcript", lambda sid: self.talk(self.work, NEW)):
+                self.assertEqual(t.session_status(self.proj)["self"]["name"], "Old name")
+
+    def test_one_id_is_listed_as_soon_as_typed_while_still_open(self):
+        self.ready()
+        self.events(self.work, self.event(SID, "start", 50, source="resume", entrypoint="cli"))
+        self.open(self.work, SID, 50)
+        self.assertNotIn(("work", SID), self.rows())
+        self.typed(self.work, SID)
+        self.assertEqual(sorted(self.rows()), [("per", SID), ("work", SID)])
+        self.step()
+        self.assertEqual(self.record()["state"], "ready")
+
+    def test_a_renamed_label_while_it_waits(self):
+        self.open(self.per, SID)
+        self.press()
+        info = {"id": "a" * 32, "label": "pc", "profiles": [{"dir": self.per, "label": "home"},
+                                                           {"dir": self.work, "label": "job"}]}
+        write(os.path.join(self.per, t.MACHINE_FILE), json.dumps(info))
+        view = self.view()
+        self.assertEqual((view["profile"], view["to"]), ("home", "job"))
+        self.assertEqual((t.read_switches()[0][-1]["from"], t.read_switches()[0][-1]["to"]), ("home", "job"))
+        self.assertEqual(self.switches.active([SID]), "job")
+        ok, message = self.switches.press(self.row("home"), "job", checked=True)
+        self.assertEqual((ok, message), (True, "Already started"))
+        self.assertEqual(self.switches.stop(SID, "home"), (True, "Stopped"))
+
+    def test_a_transcript_that_is_in_the_target_after_done(self):
+        self.ready()
+        self.typed(self.work, SID)
+        self.fork(self.work, SID, NEW)
+        self.step()
+        self.assertIn("away", self.record()["carried"])
+        self.assertIn(("work", SID), self.rows())   # left there, with what was typed in it
+
+    def test_moved_in_there_later_under_the_old_id(self):
+        self.moved()
+        self.assertNotIn(("work", SID), self.rows())   # the hook lines alone
+        write(self.talk(self.work, SID), read(self.talk(self.per, SID)))
+        self.assertIn(("work", SID), self.rows())
+
+    def test_a_copy_still_waiting_to_be_put_away_is_no_row(self):
+        self.ready()
+        self.fork(self.work, SID, NEW)
+        with unittest.mock.patch.object(pack, "_put_away", side_effect=PermissionError("in use")):
+            self.step()
+        self.assertNotIn(("work", SID), self.rows())
+
+    def test_a_restart_asked_for_while_the_copy_is_hashed(self):
+        real, held = pack._sha, []
+
+        def sha(path):
+            if not held:
+                held.append(self.switches.hold())
+            return real(path)
+        self.press()
+        with unittest.mock.patch.object(pack, "_sha", sha):
+            self.step()
+        self.assertEqual((held, self.record()["state"]), ([True], "wait"))
+        self.assertFalse(os.path.exists(self.talk(self.work, SID)))
+
+    def test_the_damaged_file_is_said_on_the_page_in_claudes_answers_and_by_selftest(self):
+        import io
+        import tracker_mcp
+        self.assertNotIn("switches_problem", web.snapshot(True, wsl=False))
+        self.assertNotIn("moves_problem", tracker_mcp.list_sessions({}, []))
+        write(t.shared_path(t.SWITCH_FILE), "half")
+        self.assertIn("damaged", web.snapshot(True, wsl=False)["switches_problem"])
+        self.assertIn("damaged", tracker_mcp.list_sessions({}, [])["moves_problem"])
+        self.assertNotIn("switches_problem", json.dumps(web.push_doc({})[0]))
+        out = io.StringIO()
+        with unittest.mock.patch.dict(os.environ, {"CLAUDE_CONFIG_DIR": self.per}), \
+                unittest.mock.patch("sys.stdout", out):
+            code = t.cmd_selftest()
+        self.assertEqual(code, 1)
+        self.assertRegex(out.getvalue(), "FAIL.*session-switches.json is damaged")
+
+
 class MoveOut(Base):
     """Move out to another computer, of a session that was moved between profiles."""
 
@@ -793,6 +982,23 @@ class MoveOut(Base):
         pack.move_out(sid, to="b" * 32, to_label="laptop")
         s = pack.settings()
         return next(r["record"]["profile"] for r in pack.stores(s)[0].list() if sid in r["record"]["ids"])
+
+    def test_not_while_the_new_session_of_a_copy_is_not_known(self):
+        """From a work profile to a personal one, and nothing has looked for the new session yet."""
+        self.session(self.work, OTHER)
+        self.ready(sid=OTHER, profile="work", to="per")
+        self.fork(self.per, OTHER, NEW)
+        self.quiet(self.per, NEW)
+        with self.assertRaisesRegex(pack.Refused, "copy"):
+            self.move_out(NEW)
+
+    def test_a_hide_under_an_earlier_id_resumed_on_its_own(self):
+        Fixes.resumed_earlier(self)
+        self.ready()
+        self.fork(self.work, SID, NEW)
+        self.hide(EARLIER)
+        with self.assertRaisesRegex(pack.Refused, "session you hid"):
+            pack.check(NEW)
 
     def test_once_in_a_work_profile_it_moves_as_work(self):
         self.moved()
@@ -920,6 +1126,16 @@ class Routes(Base):
         sent = json.dumps(web.push_doc({})[0])
         self.assertIn(NEW, sent)
         self.assertNotIn("switched", sent)
+
+    def test_the_live_status_of_one_id_in_two_profiles_says_whose_it_is(self):
+        self.ready()
+        self.typed(self.work, SID)
+        live = {SID: {"id": SID, "pid": 50, "cwd": self.proj, "name": NAME, "derived": False, "entrypoint": "cli",
+                      "started": t.now_local(), "host": "", "dir": self.work, "status": "busy", "waiting_for": "",
+                      "asks": "", "since": None}}
+        with unittest.mock.patch.object(t, "live_sessions", return_value=live):
+            got = self.call("/api/status?wsl=0")[1]["sessions"][SID]
+        self.assertEqual((got["status"], got["profile"]), ("busy", "work"))
 
     def test_restart_and_stop_wait_for_a_copy(self):
         self.jobs()

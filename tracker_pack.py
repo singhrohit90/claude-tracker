@@ -639,13 +639,13 @@ def _earlier_ids(claude, sid, resumed=False):
             if tracker_move._SESSION.fullmatch(i) and (resumed or i not in s or s[i]["hidden"])]
 
 
-def _marks(ids):
+def _marks(ids, wsl=True):
     """(the marks "hide" and "pin" on this session, a line to print or ""), as tracker.may_leave sees them: also under
     any ID it had before /clear, and in the WSL user's file. Refuses when they cannot be read: a session you hid must
     not arrive visible, and be sent to a hub from there."""
     missed = []
     try:
-        state = t.mark_state(t.read_marks(missed=missed))
+        state = t.mark_state(t.read_marks(wsl=wsl, missed=missed))
     except OSError as e:
         raise Refused(f"it is not known whether you hid this session: {e}") from None
     marks = [m for m in ("hide", "pin") if any("session:" + i in state[m] for i in ids)]
@@ -854,7 +854,7 @@ def _was_work(s, source, transcript, ids):
     if busy:
         why = f"it is being moved to the profile {busy['to']}: finish or stop that first"
         raise Refused(why)
-    _hidden_source(records, sid, source, transcript)
+    _hidden_source(records, sid, source, transcript, personal)
     mine = set(ids)
     for i in ids:
         mine |= t.switched_from(i, records)
@@ -869,8 +869,9 @@ def _hides():
         raise Refused(f"it is not known whether you hid this session: {e}") from None
 
 
-def _hidden_source(records, sid, source, transcript):
-    """Refused for what may be the continuation of a session you hid: it has no hide of its own yet."""
+def _hidden_source(records, sid, source, transcript, personal):
+    """Refused for what may be the session Claude Code made from a copy, while that one is not settled: it has no hide
+    of its own yet, and from a personal profile it would move as personal while the chat may be a work one."""
     row = {"id": sid, "source_dir": source["dir"]}
     key = os.path.basename(os.path.dirname(transcript))
     maybe = [x for x in records if t.switch_uncarried(x) and key.casefold() == x["project"].casefold()
@@ -878,9 +879,14 @@ def _hidden_source(records, sid, source, transcript):
     if not maybe:
         return
     hidden = _hides()
-    if any("session:" + i in hidden for x in maybe for i in x["ids"]):
+    if any("session:" + i in hidden for x in maybe for i in x["hide_ids"]):
         raise Refused(f"it may be the continuation of a session you hid: finish or stop the move to {maybe[0]['to']} "
                       "first")
+    unknown = next((x for x in maybe if not x["new_id"]), None)
+    if personal and unknown:
+        why = (f"it may be the session made from a copy that was moved to {unknown['to']}, so it is not known whether "
+               "it moves as work: let that move finish on the sessions page, or take it back there, first")
+        raise Refused(why)
 
 
 def _repo_and_marks(x):

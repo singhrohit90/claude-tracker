@@ -333,6 +333,9 @@ def _snapshot(show_all, wsl, local):
            "diff_warnings": warns, "machine": t.machine_label(),   # reads the machine file, never creates it
            # the profile labels in config order, only when two or more folders are read
            "profiles": [s["label"] for s in sources] if len(sources) > 1 else []}
+    damaged = t.read_switches()[1]
+    if damaged:   # said on the page and logged for a send; a send takes only rows, so it is never sent
+        out["switches_problem"] = damaged
     if local:   # the page's pins and hides; never in a send, which takes only rows
         try:
             bad = []
@@ -405,6 +408,8 @@ def _push_snap(cfg, keep=True, wsl=None):
     if unread:
         t.log(f"push: cannot read {t.MARKS_FILE}: {unread}")
         snap["marks_problem"] = f"cannot read {t.MARKS_FILE}, so nothing is shown or sent (see tracker.log)"
+    if snap.get("switches_problem"):
+        t.log(f"push: {snap['switches_problem']}")
     snap["areas"] = areas(cfg)
     return snap
 
@@ -649,6 +654,19 @@ def release_jobs():
     MOVING.release()
     if SWITCHING:
         SWITCHING.release()
+
+
+def name_status_profiles(status):
+    """A move between profiles can leave one ID in two of them, and the status is by ID: say whose it is."""
+    copied = {x["id"] for x in t.read_switches()[0] if x["copied_at"]}
+    live = status.get("sessions") or {}
+    if not copied.intersection(live):
+        return
+    labels = {t.norm(p["dir"]): p["label"] for p in t.profiles()[0]}
+    for i in copied.intersection(live):
+        host, folder = t._owners.get(i) or ("wsl", "")
+        if host != "wsl":
+            live[i] = dict(live[i], profile=labels.get(t.norm(folder), ""))
 
 
 def show_switches(snap):
@@ -2413,6 +2431,7 @@ class Handler(BaseHTTPRequestHandler):
                 status = dict(status, moves={"computers": MOVES.computers, "jobs": MOVING.view(),
                                              "incoming": incoming})
             if start_switches():
+                name_status_profiles(status)
                 status = dict(status, switches=SWITCHING.view())
             return self._send(200, json.dumps(status))
         if self.path == "/ping":

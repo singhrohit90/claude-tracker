@@ -454,7 +454,7 @@ class WaysOut(unittest.TestCase):
         return work
 
     def record(self, state, **record):
-        one = dict(key="k1", id="secret-src", ids=["secret-src"], to="work", project=tracker.project_key(self.tmp),
+        one = dict(key="k1", id="secret-src", ids=["secret-src"], hide_ids=["secret-src"], to="work", project=tracker.project_key(self.tmp),
                    cwd=self.tmp, name="n", raw="n", state=state, copied_at=at(100), copy="there", new_id="",
                    sha256="", size=0, before=["open-before"], carried=[], problems=[], memory=False, pressed=1)
         one.update({"from": "per", "from_dir": self.home, "to_dir": os.path.join(self.tmp, "work")}, **record)

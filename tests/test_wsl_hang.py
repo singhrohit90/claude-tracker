@@ -26,6 +26,7 @@ sys.path[:0] = [HERE, os.path.dirname(HERE)]
 import tracker  # noqa: E402
 import tracker_history  # noqa: E402
 import tracker_pagelist as pagelist  # noqa: E402
+import tracker_switch  # noqa: E402
 import tracker_web as web  # noqa: E402
 
 WAIT = 0.15     # the patched WSL_WAIT
@@ -276,6 +277,44 @@ class Hang(unittest.TestCase):
 
     def test_the_windows_rows_come_wherever_wsl_stops_answering_a_later_build(self):
         self.every_access(warm=True)
+
+    def test_a_move_between_profiles_never_reads_wsl(self):
+        """Its routes and its job: the marks are read from the lines read last."""
+        work = os.path.join(self.tmp, "win", "work")
+        os.makedirs(work)
+        file = tracker.machine_path()
+        with open(file, encoding="utf-8") as f:
+            info = json.load(f)
+        info["profiles"] = [{"dir": self.home, "label": "per"}, {"dir": work, "label": "work"}]
+        info["session_move"] = {"personal": ["per"]}
+        with open(file, "w", encoding="utf-8") as f:
+            json.dump(info, f)
+        proj = os.path.join(self.home, "projects", tracker.project_key(self.proj))
+        self.text(os.path.join(proj, uid(20) + ".jsonl"), json.dumps(
+            {"type": "user", "cwd": self.proj, "message": {"content": "hello"}}) + "\n")
+        self.session(self.home, 20, self.proj)
+        os.utime(os.path.join(proj, uid(20) + ".jsonl"), (1767225600, 1767225600))
+        switches = tracker_switch.Switches(web.copy_comments)
+        handler = object.__new__(web.Handler)
+        body = {"id": uid(20), "profile": "per", "to": "work"}
+
+        def post(route, **more):
+            return route(json.dumps(dict(body, **more)).encode())
+
+        def work_done():
+            got = [post(handler._switch_look)[0], post(handler._switch_press, checked=True)[0]]
+            switches.step()
+            got.append(tracker.read_switches()[0][-1]["state"])
+            del body["to"]
+            got.append(post(handler._switch_stop)[0])
+            return got
+        with unittest.mock.patch.object(web, "SWITCHING", switches), \
+                unittest.mock.patch.object(web, "start_switches", lambda: True), self.fake() as fake:
+            self.cold()
+            fake.reset(1)
+            done, got = self.within(work_done)
+            self.assertEqual((done, fake.seen), (True, []))
+        self.assertEqual(got, [200, 200, "ready", 200])
 
     def test_a_status_poll_that_hangs_in_wsl_does_not_hold_up_one_without(self):
         with self.fake() as fake:
