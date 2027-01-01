@@ -760,6 +760,7 @@ class Switches:
     def _rename(rec):
         """For Claude Code's own resume list: the old name again, unless a name was given meanwhile."""
         path = os.path.join(os.path.dirname(t.switch_copy(rec)), rec["new_id"] + ".jsonl")
-        if rec["name"] and t.transcript_facts(path)[0] in (rec["name"] + t.BRANCH, rec["raw"] + t.BRANCH):
+        if rec["name"] and t.switch_name(rec["new_id"], t.transcript_facts(path)[0], [rec]) \
+                != t.transcript_facts(path)[0]:
             t.append_json(path, {"type": "custom-title", "customTitle": rec["name"], "sessionId": rec["new_id"]})
             t.append_json(path, {"type": "agent-name", "agentName": rec["name"], "sessionId": rec["new_id"]})

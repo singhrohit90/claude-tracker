@@ -272,6 +272,24 @@ class Steps(Base):
         self.assertEqual(sorted(self.record()["carried"]), sorted(switch.CARRY))
         self.assertEqual(self.row("work", NEW)["name"], NAME)
 
+    def test_named_by_its_first_message_as_claude_code_does(self):
+        """Seen for real: the new session is called "<first message> (Branch)", whatever name the old one had."""
+        for end in (" (Branch)", " (Branch 2)"):
+            with self.subTest(end):
+                self.setUp()
+                self.ready()
+                self.open(self.work, NEW, 50)
+                self.fork(self.work, SID, NEW, name="Remember this word. Just say OK.")
+                title = "Remember this word. Just say OK." + end
+                write(self.talk(self.work, NEW),
+                      lines({"type": "custom-title", "customTitle": title, "sessionId": NEW}), "a")
+                self.step()
+                self.assertEqual(self.row("work", NEW)["name"], NAME)
+                self.close(50)
+                self.step(switch.OPEN_LOOK)
+                self.assertEqual(t.transcript_facts(self.talk(self.work, NEW))[0], NAME)
+                self.assertEqual(self.row("work", NEW)["name"], NAME)
+
     def test_a_name_given_later_stays(self):
         self.ready()
         self.open(self.work, NEW, 50)

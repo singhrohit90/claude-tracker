@@ -3810,7 +3810,9 @@ SWITCH_STATES = ("wait", "work", "ready", "done", "refused", "back")
 SWITCH_TEXTS = ("key", "id", "from", "from_dir", "to", "to_dir", "project", "cwd", "name", "raw", "state",
                 "copied_at", "copy", "new_id", "sha256")
 SWITCH_LISTS = ("ids", "hide_ids", "before", "carried", "problems")
-BRANCH = " (Branch)"   # what Claude Code adds to the name of the session it makes from a copy
+# what Claude Code puts after the name of the session it makes from a copy; the name itself is the first message of the
+# chat, also when the old session had another name
+_BRANCH = re.compile(r" \(Branch(?: \d+)?\)\Z")
 _SWITCH_ID = re.compile(r"[A-Za-z0-9-]{1,100}\Z")
 
 
@@ -4020,12 +4022,13 @@ def settle_switch(x):
 
 
 def switch_name(sid, name, records=None):
-    """The name to show: the session Claude Code made from a copy carries "<old name> (Branch)", which is shown as the
-    old name. A name given later stays. name may come with or without a leading "Done - ": it goes back the same way."""
+    """The name to show: the session Claude Code made from a copy gets a name of its own making that ends in "(Branch)",
+    which is shown as the old name. A name given later stays. name may come with or without a leading "Done - ": it goes
+    back the same way."""
     for x in read_switches()[0] if records is None else records:
         if x["new_id"] == sid and x["name"]:
             bare, old = strip_done(name), strip_done(x["name"])
-            if bare in (old + BRANCH, strip_done(x["raw"]) + BRANCH):
+            if _BRANCH.search(bare):
                 return name[:len(name) - len(bare)] + old
     return name
 
