@@ -241,11 +241,12 @@ return { cell: whenOf("r1"), sg: zoneClock(START, "Asia/Singapore"), own: ownClo
         self.assertEqual(r["parts"], {"day": 20, "hour": 0, "minute": 30})
         kids = r["kids"]
         self.assertIsNotNone(kids)
-        self.assertEqual(kids[0], "Updated " + r["gen"] + " · refreshes every 30 s")
-        self.assertEqual(kids[1]["id"], "livenote")
-        self.assertEqual(len(kids), 3)
-        self.assertEqual(kids[2]["cls"], "zonenote")
-        self.assertEqual(kids[2]["text"], " · times in this machine's Region (Asia/Singapore)")
+        self.assertEqual(kids[0], "Updated " + r["gen"])
+        self.assertEqual(kids[1]["cls"], "nextin")
+        self.assertEqual(kids[2]["id"], "livenote")
+        self.assertEqual(len(kids), 4)
+        self.assertEqual(kids[3]["cls"], "zonenote")
+        self.assertEqual(kids[3]["text"], " · times in this machine's Region (Asia/Singapore)")
 
     def test_unusable_region_shows_utc_and_says_why(self):
         """D-03, D-04: an unknown, empty, missing or non-string Region shows UTC with a reason, never an exception."""

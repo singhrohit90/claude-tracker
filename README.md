@@ -1636,8 +1636,10 @@ then it has moved.
   where it came from is hidden; and a personal one that may have come from a copy whose new session is not known. It
   names the move to finish, or the left copy to remove. With one account for both profiles, the session is in two
   profiles under one ID, and **Move out** refuses it.
-- Not offered for WSL and headless sessions, one without a saved conversation, and one that already waits for a move.
-  While it moves to a profile it cannot be moved out.
+- Not offered for WSL and headless sessions and one without a saved conversation.
+- While a move is prepared or runs, to a profile or to another computer (the panel or the choice of computers is open,
+  or the move waits or works), the row's resume command, **Move out**, **Move to**, **Hide** and **Dismiss** are greyed
+  out: **Cancel** or **Stop** it first.
 - The waiting goes on after **Restart server** or a restart of the computer. **Restart server** and **Stop server** are
   refused while a session is copied. Nothing else of these moves is sent to a hub or another computer.
 

@@ -24,6 +24,7 @@ const panel = id => all(id).find(e => e.className === "swp");
 const line = (id, profile) => all(id, profile).find(e => e.className.split(" ").includes("swl"));
 const lineText = (id, profile) => line(id, profile) ? line(id, profile).textContent : null;
 const has = (text, id, profile) => !!button(text, id, profile);
+const can = (text, id) => has(text, id) && !button(text, id).disabled;
 const click = async (text, id, profile) => { button(text, id, profile).onclick(ev); await settle(); render(); };
 const tick = (end, on) => { const c = byF(end); c.checked = on; c.onchange(); };
 const show = async jobs => { await takeSwitches(jobs); render(); };
@@ -56,6 +57,8 @@ const shownButtons = (id, profile) => all(id, profile).filter(e => e.tagName ===
 const stateOf = (id, profile) => all(id, profile).find(e => e.className.split(" ").includes("sig")).textContent;
 const detail = (id, profile) => all(id, profile).filter(e => e.className === "dht")[0].textContent;
 const movedBox = on => { box("moved").checked = on; redraw(); };
+const status = (switches, moves) => { polling = false; route("/api/status", () => Promise.resolve(answer(200,
+  { available: true, sessions: {}, switches, moves: moves || null }))); };
 """
 
 
@@ -80,7 +83,7 @@ showSnap(snap(rows, { wsl: true })); box("moved").checked = true;
 await takeMoves({ computers: [{ id: "b", label: "two" }], jobs: [{ id: "packing", kind: "move", to: "two",
   state: "open", problems: [] }] });
 await show([jobOf("open", { id: "busy" }), jobOf("refused", { id: "was", problems: ["x"] })]);
-return rows.map(r => [r.id, has("Move to work", r.id), has("Move out", r.id)]).filter(x => theRow(x[0]));""")
+return rows.map(r => [r.id, can("Move to work", r.id), can("Move out", r.id)]).filter(x => theRow(x[0]));""")
         offered = {i: (to, out) for i, to, out in got}
         self.assertEqual([i for i, (to, _) in offered.items() if to], ["here", "was", "live"])
         self.assertEqual((offered["busy"], offered["here"][1], offered["was"][1]), ((False, False), True, True))
@@ -138,7 +141,7 @@ return out.concat([sent("/api/profile-move")]);""")
         got = self.run_page("""
 serveLook({ check: false }); showSnap(snap()); await show([]); await click("Move to work");
 const go = byF("|swgo"), out = [go.disabled, !!byF("|swcheck")];
-go.onclick(ev); await settle(); render();
+status([jobOf("open")]); go.onclick(ev); await settle(); await settle(); render();
 return out.concat([!!panel(), toastText(), sent("/api/profile-move")]);""")
         self.assertEqual(got, [False, False, False, "Moving to work",
                                [{"id": "here", "profile": "per", "to": "work", "memory": False, "checked": False}]])
@@ -288,7 +291,7 @@ return [lineText("here", "per"), lineText("here", "work"), has("Move to work", "
         got = self.run_page("""
 showSnap(snap([per("new", { prev: ["old"] })]));
 await show([jobOf("refused", { id: "old", problems: ["x"] }), jobOf("open", { id: "new" })]);
-return [lineText("new"), has("Move to work", "new")];""")
+return [lineText("new"), can("Move to work", "new")];""")
         self.assertEqual(got, ["Moving to work: type /exit in its windowStop", False])
 
     def test_moved_to_and_from(self):
@@ -362,3 +365,160 @@ await show([]); return [b - a, c - b, n() - c];""")
 
 if __name__ == "__main__":
     unittest.main()
+
+OPEN = r"""
+const label = e => (e.getAttribute("aria-label") || e.textContent).replace(/^[^A-Za-z]+(?=(Unh|H)ide$)/, "");
+const HELD = ["Copy resume command", "Move out", "Move to work", "Hide", "Dismiss"];
+// [label, title] of every disabled button of the row; "on": the held ones that can still be pressed
+const off = (id, profile) => all(id, profile).filter(e => e.tagName === "BUTTON" && e.disabled).map(e => [label(e), e.title]);
+const on = (id, profile) => all(id, profile).filter(e => e.tagName === "BUTTON" && !e.disabled && HELD.includes(label(e))).map(label);
+const labels = (id, profile) => off(id, profile).map(x => x[0]).sort();
+const why = (id, profile) => [...new Set(off(id, profile).map(x => x[1]))];
+const computers = jobs => takeMoves({ computers: [{ id: "b", label: "two" }], jobs: jobs || [] });
+const moveJob = (state, extra) => Object.assign({ id: "here", kind: "move", to: "two", to_id: "b", state, until: 0,
+  problems: [] }, extra || {});
+const begin = async () => { showSnap(snap()); await computers(); await show([]); };
+"""
+
+
+@unittest.skipUnless(NODE, "node is not installed")
+class OpenMove(unittest.TestCase):
+    """While a move is prepared or runs, the row offers nothing that would cross it: cancel or stop first."""
+
+    def run_page(self, body):
+        return run_page(SETUP + OPEN + "return (async () => {\n" + body + "\n})();")
+
+    EVERY = ["Copy resume command", "Copy resume command", "Dismiss", "Hide", "Hide", "Move out", "Move to work"]
+
+    def test_nothing_is_held_without_a_move(self):
+        got = self.run_page("await begin(); return [off('here'), on('here').length];")
+        self.assertEqual(got, [[], len(self.EVERY)])
+
+    def test_the_open_panel_holds_the_others_until_cancel(self):
+        got = self.run_page("""
+serveLook({ check: false }); await begin(); await click("Move to work");
+const open_ = [labels("here"), why("here"), on("here"), has("Add comment")];
+await click("Cancel"); return [open_, off("here")];""")
+        (held, titles, live, comment), after = got
+        self.assertEqual(live, ["Move to work", "Move to work"])   # the toggle and the panel's own button
+        self.assertEqual(held, [x for x in self.EVERY if x != "Move to work"])
+        self.assertEqual((titles, comment, after), (["Cancel the move first"], True, []))
+
+    def test_the_open_picker_holds_the_others_and_has_its_cancel(self):
+        got = self.run_page("""
+serveLook(); await begin(); await click("Move out");
+const held = [labels("here"), why("here"), has("two"), has("Cancel")];
+await click("Cancel"); return [held, off("here"), has("two")];""")
+        (held, titles, two, cancel), after, still = got
+        self.assertEqual(held, [x for x in self.EVERY if x != "Move out"])
+        self.assertEqual((titles, two, cancel, after, still), (["Cancel the move first"], True, True, [], False))
+
+    def test_while_the_panel_sends_nothing_can_look_like_a_cancel(self):
+        got = self.run_page("""
+serveLook({ check: false }); await begin(); await click("Move to work");
+const wait = deferred(); route("/api/profile-move", () => wait.promise);
+byF("|swgo").onclick(ev); await settle(); render();
+const cancel = byF("|swno"), out = [cancel.disabled, on("here")];
+panel().onkeydown(Object.assign({ key: "Escape" }, ev)); render(); out.push(!!panel());
+status([jobOf("open")], { computers: [], jobs: [] });
+wait.resolve(answer(200, { ok: true, message: "Moving to work" })); await settle(); await settle(); render();
+out.push(!!panel(), on("here"), why("here"), !!byF("|swstop").disabled);
+await show([jobOf("refused", { problems: ["x"] })]); out.push(off("here"));
+return out;""")
+        cancel_off, live, kept, gone, after, titles, stop_off, refused = got
+        self.assertEqual((cancel_off, live, kept), (True, [], True))
+        self.assertEqual((gone, after, titles, stop_off, refused),
+                         (False, [], ["Stop the move first"], False, []))
+
+    def test_while_the_picker_sends_its_buttons_are_off(self):
+        got = self.run_page("""
+await begin(); await click("Move out");
+const wait = deferred(); route("/api/session-move-out", () => wait.promise);
+button("two").onclick(ev); await settle(); render();
+const out = [button("two").disabled, button("Cancel").disabled, on("here")];
+status([], { computers: [], jobs: [moveJob("quiet")] });
+wait.resolve(answer(200, { ok: true, message: "ok" })); await settle(); await settle(); render();
+out.push(has("two"), on("here"), why("here"));
+await computers([moveJob("refused", { problems: ["x"] })]); render(); out.push(off("here"));
+return out;""")
+        two, cancel, live, still, after, titles, refused = got
+        self.assertEqual((two, cancel, live), (True, True, []))
+        self.assertEqual((still, after, titles, refused), (False, [], ["Stop the move first"], []))
+
+    def test_every_running_job_holds_them_and_a_stopped_one_lets_go(self):
+        got = self.run_page("""
+await begin(); const out = [];
+for (const s of ["checking", "open", "quiet", "work", "lost"]) {
+  await computers([moveJob(s)]); render(); out.push([labels("here"), why("here")]);
+  await computers(); render();
+  await show([jobOf(s)]); out.push([labels("here"), why("here")]); await show([]);
+}
+return [out, off("here")];""")
+        out, after = got
+        self.assertEqual(out, [[self.EVERY, ["Stop the move first"]]] * 10)
+        self.assertEqual(after, [])
+
+    def test_used_again_while_not_accepted_the_command_is_shown_but_off(self):
+        got = self.run_page("""
+await begin(); await show([ready()]);
+return [labels("here", "per"), has("Take back", "here", "per"), !!button("Take back", "here", "per").disabled];""")
+        self.assertEqual(got, [self.EVERY, True, False])
+
+    def test_a_hidden_row_can_still_be_shown_again(self):
+        got = self.run_page("""
+serveLook(); await begin(); hidden = ["session:here"]; showHidden = true; await show([jobOf("open")]);
+return all("here").filter(e => e.tagName === "BUTTON" && /Unhide/.test(label(e))).map(e => !!e.disabled);""")
+        self.assertEqual(got, [False, False])
+
+    def test_focus_goes_to_stop_when_the_button_it_was_on_is_off(self):
+        got = self.run_page("""
+await begin(); await show([jobOf("open")]);
+const seen = [], row_ = theRow(), dead = all().find(e => e.tagName === "BUTTON" && e.disabled);
+for (const e of all()) e.focus = () => seen.push(label(e));
+row_.querySelectorAll = () => all().filter(e => e.tagName === "BUTTON");
+refocus(row_, dead); return seen;""")
+        self.assertEqual(got, ["Stop"])
+
+
+@unittest.skipUnless(NODE, "node is not installed")
+class Countdown(unittest.TestCase):
+    def run_page(self, body):
+        return run_page(SETUP + r"""
+const span = () => [...box("main").walk()].find(e => e.className === "nextin"), said = () => span().textContent, real = Date.now.bind(Date);
+const later = s => { const t = real() + s * 1000; Date.now = () => t; paintNext(); const v = said(); Date.now = real; return v; };
+return (async () => {""" + body + "\n})();")
+
+    def test_it_counts_to_the_next_refresh_and_starts_again(self):
+        got = self.run_page("""
+showSnap(snap()); await load(true); await settle();
+const out = [later(0), later(1), later(29.5), later(31)];
+const timers_ = () => intervals.filter(t => t.ms === 30000 && !cleared.includes(t.id));
+const first = timers_().map(t => t.id);
+await load(); await settle(); out.push(later(0), timers_().length, timers_()[0].id !== first[0]);
+return out;""")
+        pad = "\u2007"
+        self.assertEqual(got, [" · refreshes in 30 s", " · refreshes in 29 s", " · refreshes in %s1 s" % pad,
+                               " · refreshing…", " · refreshes in 30 s", 1, True])
+
+    def test_while_loading_held_or_not_reachable(self):
+        got = self.run_page("""
+showSnap(snap()); await load(true); await settle();
+const wait = deferred(); route("/api/sessions", () => wait.promise); const going = load(true); paintNext();
+const out = [said()]; wait.resolve(answer(200, data)); await going; await settle();
+pending = data; out.push(later(0)); pending = null;
+route("/api/sessions", () => Promise.resolve(answer(500, {})));
+await load(true); out.push(later(0)); await load(true); out.push(later(0));
+route("/api/sessions", () => Promise.resolve(answer(200, data))); await load(true); await settle(); out.push(later(0));
+data.reading = { done: 1, total: 2 }; out.push(later(0)); delete data.reading;
+stopped = true; out.push(later(0));
+return out;""")
+        self.assertEqual(got, [" · refreshing…", " · refreshes in 30 s · list update held", " · refreshing…", "",
+                               " · refreshes in 30 s",
+                               " · refreshing…", ""])
+
+    def test_the_footer_has_it_without_reading_it_out(self):
+        got = self.run_page("""
+showSnap(snap()); await load(true); await settle(); render(); const f = [...box("main").walk()].find(e => e.className === "foot");
+const s = span();
+return [f.children.includes(s), s.textContent, f.textContent.includes("every 30 s"), Object.keys(s.attrs || {})];""")
+        self.assertEqual(got, [True, " · refreshes in 30 s", False, []])
