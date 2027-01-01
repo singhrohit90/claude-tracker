@@ -156,7 +156,7 @@ return out;""")
                                [head + " in 1:47Stop", True, False], [head + " now", False, False],
                                [head + ": the server restarted during it, looking at what was copied…", False, False],
                                ["Not moved to work:one <i>Close", False, True],
-                               ["Moved to work, but:keptClose", False, True]])
+                               ["Moved to work. Note:keptClose", False, True]])
 
     def test_ready_gives_the_steps_and_take_back_sends_id_and_profile(self):
         got = self.run_page("""
@@ -204,7 +204,7 @@ return [lineText("here"), lineText("new"), head("here"), head("new")];""")
         went, came, old_head, new_head = got
         self.assertEqual((went, came), ("Moved to work", "Moved from per"))
         self.assertIn("It goes on as later name in work. Going on here too makes two versions.", old_head)
-        self.assertIn("Moved from per", new_head)
+        self.assertNotIn("Moved from", new_head)   # the line under the row says it
 
     def test_the_rows_are_read_again_when_a_switch_is_over(self):
         got = self.run_page("""

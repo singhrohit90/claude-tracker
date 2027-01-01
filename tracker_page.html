@@ -995,7 +995,7 @@ function switchLine(i){const j=switchFor(i),went=i.switched_to,came=i.switched_f
  const stop=text=>{const b=moveBtn(text,()=>postMove("/api/profile-move-stop",{id:j.id,profile:j.profile}));b.dataset.f=rowKey(i)+"|swstop";box.append(b)};
  box.append(t);
  if(j.state==="refused"){t.textContent="Not moved to "+j.to+":";list();stop("Close")}
- else if(done){t.textContent="Moved to "+j.to+", but:";list();stop("Close")}
+ else if(done){t.textContent="Moved to "+j.to+". Note:";list();stop("Close")}
  else if(j.state==="ready"){t.textContent="Moving to "+j.to+": ready. Do this:";
   const o=el("ol"),one=el("li",null,"Copy and run this in PowerShell: "),b=moveBtn("Copy command",()=>copy(j.resume));b.dataset.f=rowKey(i)+"|swcopy";
   one.append(el("code",null,j.resume),b);
@@ -1048,7 +1048,8 @@ async function takeSwitches(s){s=Array.isArray(s)?s:null;const sig=JSON.stringif
  if(was.some(j=>switching(j)&&!(s||[]).some(n=>n.id===j.id&&n.profile===j.profile&&switching(n))))await load(true);
  const before=onScreen(),wasOver=over();redrawMoves();
  if(onScreen()!==before){movedAt=Date.now();if(wasOver)needMove=true}
- if(swFocus&&focusKey(swFocus))swFocus=""}
+ if(swFocus){const a=document.activeElement;if(!a||a===document.body)focusKey(swFocus);
+  if(!(s||[]).some(j=>j.state==="checking"||j.state==="work"))swFocus=""}}
 // In the details: Move out with the computers to choose from, or Take back.
 function moveActions(i,a,det){if(canMove(i)){const k=rowKey(i),on=moveOpen.has(k);
   const b=moveBtn("Move out",()=>{moveOpen.has(k)?moveOpen.delete(k):moveOpen.add(k);redrawMoves()},"Move this session to another computer");
@@ -1191,7 +1192,6 @@ function detailHead(i,det,a){const h=el("div","dhead"),t=el("div","dht"),lines=[
  if(i.next)lines.push("Next: "+i.next);
  if(!lines.length&&i.state!=="incoming"){const s=i.no_conversation&&!i.resume?NO_CONVO:i.nothing_yet?NOTHING_YET:stateText(i)||dotTitle(i);if(s)lines.push(s)}
  if(i.switched_to)lines.push("It goes on as "+switchedName(i)+" in "+i.switched_to.to+". Going on here too makes two versions.");
- if(i.switched_from)lines.push("Moved from "+i.switched_from.from);
  lines.forEach((x,n)=>t.append(el("div",n?"dh2":"dh1",x)));
  const times=[],add=(word,iso)=>{const v=atTime(iso);if(v)times.push(word+" "+v)};
  if(!i.arrived)add("Started",i.start);
