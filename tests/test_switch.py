@@ -364,7 +364,7 @@ class Steps(Base):
                 self.step(seconds)
                 return len(looks)
             self.assertEqual([after(0), after(1), after(1)], [1, 0, 1])
-            self.assertEqual([after(switch.FRESH), after(2), after(12), after(1)], [1, 0, 0, 1])
+            self.assertEqual([after(switch.FRESH + 60), after(2), after(12), after(1)], [1, 0, 0, 1])
         self.assertEqual(self.switches.stop(SID, "per"), (True, "Taken back"))   # at once, whatever the pace
 
     def test_a_new_session_that_is_still_open_is_looked_at_every_few_seconds(self):

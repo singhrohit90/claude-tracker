@@ -1035,7 +1035,7 @@ function switchPanel(i,k,p){const box=el("div","swp");box.setAttribute("role","g
    b.setAttribute("aria-expanded",String(all));b.onclick=e=>{e.stopPropagation();all?p.all.delete(key):p.all.add(key);swRedraw(k)};d.append(" ",b)}
   stays.push(d)}
  line("Stays behind",...stays);line("Cost",...x.cost.map(c=>el("div",null,c)));
- const why=el("span","swwhy","Tick the box under Privacy first"),blocked=()=>!!x.check&&!p.checked;why.id="swwhy|"+k;let go=null;
+ const why=el("span","swwhy","Tick the box under Privacy first"),blocked=()=>!!x.check&&!p.checked;why.id=("swwhy|"+k).replace(/\s/g,"_");let go=null;
  line("Privacy",el("div",null,x.privacy),...x.check?[tick("I checked: it holds nothing of my company",p.checked,"swcheck",v=>{p.checked=v;
   go.disabled=blocked();why.hidden=!blocked()})]:[]);
  box.append(kvb);if(p.error)alert();
