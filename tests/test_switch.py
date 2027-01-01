@@ -263,6 +263,8 @@ class Steps(Base):
         with unittest.mock.patch.object(t, "live_sessions", return_value=live):
             row = self.row("work", NEW)
             self.assertEqual((row["state"], row["name"]), ("running", NAME))
+            live[NEW]["status"], live[NEW]["waiting_for"] = "waiting", "a permission"
+            self.assertEqual(t.needs_you(wsl=None)[NEW]["name"], NAME)   # the notification's name too
         self.assertEqual(self.row("work", NEW)["name"], NAME)
         self.close(50)
         self.step()
@@ -326,8 +328,8 @@ class Steps(Base):
     def test_the_original_changes_during_the_copy_and_it_waits_again(self):
         real = switch._copy_session
 
-        def copy(rec, transcript):
-            real(rec, transcript)
+        def copy(rec, transcript, made):
+            real(rec, transcript, made)
             self.typed(self.per, SID)
         self.press()
         with unittest.mock.patch.object(switch, "_copy_session", copy):
@@ -337,6 +339,16 @@ class Steps(Base):
         self.quiet(self.per, SID)
         self.step()
         self.assertEqual(self.record()["state"], "ready")
+
+    def test_undo_removes_only_what_the_copy_made(self):
+        def someone_else(rec, transcript, made):   # a transcript of this ID appears there just before the copy's
+            write(self.talk(self.work, SID), "theirs\n")
+            raise FileExistsError("there already")
+        self.press()
+        with unittest.mock.patch.object(switch, "_copy_session", someone_else):
+            self.step()
+        self.assertEqual(self.record()["state"], "refused")
+        self.assertEqual(read(self.talk(self.work, SID)), "theirs\n")
 
     def test_one_hour(self):
         self.open(self.per, SID)
@@ -354,9 +366,9 @@ class Steps(Base):
         held = []
         real = switch._copy_session
 
-        def copy(rec, transcript):
+        def copy(rec, transcript, made):
             held.append(self.switches.hold())
-            real(rec, transcript)
+            real(rec, transcript, made)
         with unittest.mock.patch.object(switch, "_copy_session", copy):
             self.step()
         self.assertEqual(held, [False])
@@ -421,8 +433,8 @@ class Refusals(Base):
     def test_hidden_while_it_is_copied(self):
         real = switch._copy_session
 
-        def copy(rec, transcript):
-            real(rec, transcript)
+        def copy(rec, transcript, made):
+            real(rec, transcript, made)
             self.hide(SID)
         self.press()
         with unittest.mock.patch.object(switch, "_copy_session", copy):
@@ -532,9 +544,9 @@ class Crashes(Base):
     def test_half_copied(self):
         real = shutil.copyfile
 
-        def half(rec, transcript):
+        def half(*args):
             with unittest.mock.patch.object(switch.shutil, "copyfile", lambda a, b: (real(a, b), self.kill())):
-                copy(rec, transcript)
+                copy(*args)
         copy = switch._copy_session
         self.killed("_copy_session", half)
         self.assertEqual(len(self.temps()), 1)
@@ -545,8 +557,8 @@ class Crashes(Base):
     def test_the_whole_copy_is_there(self):
         real = switch._copy_session
 
-        def then_die(rec, transcript):
-            real(rec, transcript)
+        def then_die(*args):
+            real(*args)
             self.kill()
         self.killed("_copy_session", then_die)
         self.step()

@@ -147,9 +147,10 @@ def _fork_events(rec):
     return out
 
 
-def _new_id(rec):
+def _new_id(rec, seen):
     """The session Claude Code made from the copy, or "": never one that was there before the copy. The earliest of
-    several."""
+    several. seen: {path: (size, time)} of the transcripts found to be no such session, not read again until they
+    change."""
     folder = os.path.dirname(_copy_of(rec))
     events = _fork_events(rec)
     found = []
@@ -162,9 +163,13 @@ def _new_id(rec):
         if ext != ".jsonl" or sid == rec["id"] or sid in rec["before"] or not tracker_move._SESSION.fullmatch(sid):
             continue
         path = os.path.join(folder, n)
-        if sid in events or _made_from(path, rec["id"]):
-            with contextlib.suppress(OSError):
-                found.append((events.get(sid, float("inf")), os.stat(path).st_ctime, sid))
+        with contextlib.suppress(OSError):
+            stat = os.stat(path)
+            as_read = (stat.st_size, stat.st_mtime_ns)
+            if sid in events or seen.get(path) != as_read and _made_from(path, rec["id"]):
+                found.append((events.get(sid, float("inf")), stat.st_ctime, sid))
+            else:
+                seen[path] = as_read
     return min(found)[2] if found else ""
 
 
@@ -197,8 +202,9 @@ def _clear_temps(rec):
         shutil.rmtree(p) if os.path.isdir(p) else os.remove(p)
 
 
-def _copy_session(rec, transcript):
-    """The session folder first and the transcript last, each under a temporary name first: it is never half there."""
+def _copy_session(rec, transcript, made):
+    """The session folder first and the transcript last, each under a temporary name first: it is never half there.
+    made gets each of the two once it is in place."""
     dest = _copy_of(rec)
     folder = os.path.dirname(dest)
     os.makedirs(folder, exist_ok=True)
@@ -211,19 +217,21 @@ def _copy_session(rec, transcript):
             os.makedirs(os.path.dirname(to), exist_ok=True)
             shutil.copy2(p, to)
         pack._move(temp, os.path.splitext(dest)[0])
+        made.append(os.path.splitext(dest)[0])
     temp = _temp(folder, rec["id"])
     shutil.copyfile(transcript, temp)
     pack._move(temp, dest)
+    made.append(dest)
 
 
-def _remove_copy(rec):
-    """Take back what _copy_session made. Only for a copy nothing can have resumed: the target had nothing of this ID
-    before it."""
+def _remove_copy(rec, made):
+    """Take back what _copy_session made, and nothing else. Only for a copy nothing can have resumed."""
     _clear_temps(rec)
-    dest = _copy_of(rec)
-    if os.path.isfile(dest):
-        pack._patiently(os.remove, dest)
-    shutil.rmtree(os.path.splitext(dest)[0], ignore_errors=True)
+    for p in reversed(made):
+        if os.path.isdir(p):
+            shutil.rmtree(p, ignore_errors=True)
+        elif os.path.isfile(p):
+            pack._patiently(os.remove, p)
 
 
 def _memory_dir(profile_dir, cwd):
@@ -496,7 +504,7 @@ class Switches:
 
     def _take_back(self, rec):
         to = rec["to"]
-        if _new_id(rec):
+        if _new_id(rec, {}):
             self._watch(rec)
             return False, f"it goes on as a new session in {to} already: nothing to take back"
         if _typed_after(rec):
@@ -628,6 +636,7 @@ class Switches:
         before = os.stat(transcript)
         folder = os.path.dirname(_copy_of(rec))
         there = [n[:-6] for n in os.listdir(folder) if n.endswith(".jsonl")] if os.path.isdir(folder) else []
+        made = []
         with self.lock:
             if self.closed:
                 return
@@ -637,22 +646,23 @@ class Switches:
             rec.update(state="wait", copy="", copied_at="")
             raise Refused(f"cannot write {t.SWITCH_FILE}, so nothing was started")
         try:
-            _copy_session(rec, transcript)
+            _copy_session(rec, transcript, made)
             after = os.stat(transcript)
             if (after.st_size, after.st_mtime_ns) != (before.st_size, before.st_mtime_ns) \
                     or pack._sha(_copy_of(rec)) != rec["sha256"] \
                     or any(i in rec["ids"] for i, _ in pack.running(t.profiles()[0])):
-                return self._undo(rec, state="wait", copied_at="")
+                return self._undo(rec, made, state="wait", copied_at="")
             if "hide" in _marks(rec["ids"]):
-                return self._undo(rec, state="refused", problems=["you hid this session: show it first"])
+                return self._undo(rec, made, state="refused", problems=["you hid this session: show it first"])
             self._ready(rec)
         except Exception as e:
             t.log(f"profile moves: copy: {type(e).__name__}")
-            self._undo(rec, state="refused", problems=tracker_moving._lines([f"it failed: {type(e).__name__}: {e}"]))
+            self._undo(rec, made, state="refused",
+                       problems=tracker_moving._lines([f"it failed: {type(e).__name__}: {e}"]))
 
-    def _undo(self, rec, **new):
+    def _undo(self, rec, made, **new):
         try:
-            _remove_copy(rec)
+            _remove_copy(rec, made)
         except OSError as e:
             return self._set(rec, state="refused", problems=tracker_moving._lines(
                 [*new.get("problems", []), f"the half-made copy could not be removed: {e}"]))
@@ -673,7 +683,9 @@ class Switches:
         """The server ended during the copy. A whole copy is kept; a half-made one goes."""
         dest = _copy_of(rec)
         if not os.path.lexists(dest):
-            self._undo(rec, state="refused", problems=["the page server stopped during the copy"])
+            # no transcript, so the session folder, if there, is the copy's: the target had nothing of this ID
+            self._undo(rec, [os.path.splitext(dest)[0]], state="refused",
+                       problems=["the page server stopped during the copy"])
         elif pack._starts_with(dest, rec["size"], rec["sha256"]):
             self._ready(rec)
         else:
@@ -683,7 +695,7 @@ class Switches:
 
     def _watch(self, rec):
         """The copy is there: has Claude Code made a session of it, or has it gone on under the same ID?"""
-        new = _new_id(rec)
+        new = _new_id(rec, self._note(rec).setdefault("seen", {}))
         if new:
             if self._set(rec, state="done", new_id=new):
                 self._carry(rec)
@@ -693,10 +705,10 @@ class Switches:
 
     def _carry(self, rec):
         """Each thing once, safe to repeat: saved after each, and each looks first whether it is done."""
-        marks = _marks(rec["ids"])   # unreadable: nothing is settled, so hides keep counting for the new one
         for mark in ("hide", "pin"):
             if mark not in rec["carried"]:
-                if mark in marks and mark not in _marks([rec["new_id"]]):
+                # unreadable: nothing is settled, so hides keep counting for the new one
+                if mark in _marks(rec["ids"]) and mark not in _marks([rec["new_id"]]):
                     t.append_json(t.shared_path(t.MARKS_FILE), t.mark_line(mark, "session:" + rec["new_id"], True))
                 self._done(rec, mark)
         if "comments" not in rec["carried"] and self.comments(rec["ids"], rec["new_id"]):

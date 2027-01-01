@@ -4496,6 +4496,7 @@ def needs_you(alive=claude_alive, wsl=None):
     out = {}
     live = [e for e in _live_sessions(alive, wsl).values() if e["entrypoint"] == "cli"]
     mark_asks(live, wsl)
+    switches = read_switches()[0]
     for e in live:
         if e["status"] == "waiting":
             why, episode = e["waiting_for"] or "waiting for you", None
@@ -4504,7 +4505,8 @@ def needs_you(alive=claude_alive, wsl=None):
         else:
             continue
         out[e["id"]] = {"pid": e["pid"], "host": e["host"], "cwd": e["cwd"], "since": e["since"],
-                        "name": e["name"] or os.path.basename(e["cwd"].rstrip("\\/")) or e["id"][:8],
+                        "name": switch_name(e["id"], e["name"], switches)
+                                or os.path.basename(e["cwd"].rstrip("\\/")) or e["id"][:8],
                         "why": why, "episode": episode}
     return out
 
