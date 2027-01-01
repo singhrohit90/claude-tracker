@@ -169,6 +169,27 @@ def drop_zone_note(node):
     return out, n
 
 
+def drop_countdown(node):
+    """(a copy of a dump without the footer's countdown element and without the old fixed words for the same, how many
+    of the two were removed): the footer counts down to the next refresh now."""
+    if isinstance(node, str):
+        return node.replace(" \u00b7 refreshes every 30 s", ""), int(" \u00b7 refreshes every 30 s" in node)
+    if not isinstance(node, dict):
+        return node, 0
+    out, n = dict(node), 0
+    if "kids" in node:
+        kids = []
+        for k in node["kids"]:
+            if isinstance(k, dict) and k.get("cls") == "nextin":
+                n += 1
+                continue
+            c, m = drop_countdown(k)
+            kids.append(c)
+            n += m
+        out["kids"] = kids
+    return out, n
+
+
 def drop_row_mute(node):
     """(a copy of a dump without every kid whose cls holds the class "mutebtn", how many were removed): the row 🔕
     is the one control plan 05.1-02 adds to each session row (D-19, D-21)."""
@@ -272,6 +293,8 @@ class PageGolden(unittest.TestCase):
         new_dump[0], removed = drop_row_mute(new_dump[0])
         self.assertGreater(removed, 0, "the row mute control is not on every session row exactly once")
         self.assertEqual(removed, session_rows(new_dump[0]), "the row mute control is not on every session row exactly once")
+        (new_dump[0], removed), (old_dump[0], old_removed) = drop_countdown(new_dump[0]), drop_countdown(old_dump[0])
+        self.assertEqual((removed, old_removed), (1, 1), "the footer says once when it refreshes")
         (new_dump[0], rows), (old_dump[0], old_rows) = drop_details(new_dump[0]), drop_details(old_dump[0])
         self.assertEqual(rows, old_rows)
         self.assertGreater(rows, 0)
