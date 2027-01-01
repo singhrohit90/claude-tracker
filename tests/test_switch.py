@@ -267,7 +267,7 @@ class Steps(Base):
             self.assertEqual(t.needs_you(wsl=None)[NEW]["name"], NAME)   # the notification's name too
         self.assertEqual(self.row("work", NEW)["name"], NAME)
         self.close(50)
-        self.step()
+        self.step(switch.OPEN_LOOK)
         self.assertEqual(t.transcript_facts(self.talk(self.work, NEW))[0], NAME)
         self.assertEqual(sorted(self.record()["carried"]), sorted(switch.CARRY))
         self.assertEqual(self.row("work", NEW)["name"], NAME)
@@ -279,7 +279,7 @@ class Steps(Base):
         self.step()
         write(self.talk(self.work, NEW), lines({"type": "custom-title", "customTitle": "mine", "sessionId": NEW}), "a")
         self.close(50)
-        self.step()
+        self.step(switch.OPEN_LOOK)
         self.assertEqual(t.transcript_facts(self.talk(self.work, NEW))[0], "mine")
         self.assertEqual(self.row("work", NEW)["name"], "mine")
 
@@ -309,7 +309,7 @@ class Steps(Base):
         self.step()
         self.assertEqual(self.record()["state"], "ready")   # not while it is open: a fork may still come
         self.close(50)
-        self.step()
+        self.step(switch.READY_SOON)
         self.assertEqual((self.record()["state"], self.record()["new_id"]), ("done", SID))
         self.assertEqual(self.put_away(self.work), [])
         self.assertEqual(sorted(self.rows()), [("per", SID), ("work", SID)])
@@ -349,6 +349,46 @@ class Steps(Base):
             self.step()
         self.assertEqual(self.record()["state"], "refused")
         self.assertEqual(read(self.talk(self.work, SID)), "theirs\n")
+
+    def test_a_copy_that_waits_is_not_read_every_second(self):
+        looks = []
+        real = switch._new_id
+
+        def look(rec, seen):
+            looks.append(1)
+            return real(rec, seen)
+        self.ready()
+        with unittest.mock.patch.object(switch, "_new_id", look):
+            def after(seconds):
+                del looks[:]
+                self.step(seconds)
+                return len(looks)
+            self.assertEqual([after(0), after(1), after(1)], [1, 0, 1])
+            self.assertEqual([after(switch.FRESH), after(2), after(12), after(1)], [1, 0, 0, 1])
+        self.assertEqual(self.switches.stop(SID, "per"), (True, "Taken back"))   # at once, whatever the pace
+
+    def test_a_new_session_that_is_still_open_is_looked_at_every_few_seconds(self):
+        self.ready()
+        self.open(self.work, NEW, 50)
+        self.fork(self.work, SID, NEW)
+        self.step()
+        self.close(50)
+        self.step(1)
+        self.assertNotIn("name", self.record()["carried"])
+        self.step(switch.OPEN_LOOK)
+        self.assertEqual(sorted(self.record()["carried"]), sorted(switch.CARRY))
+
+    def test_not_after_clear_since_the_press(self):
+        self.open(self.per, SID)
+        self.press()
+        self.events(self.per, self.event(SID, "end", reason="clear"),
+                    self.event(OTHER, "start", source="clear", entrypoint="cli"))
+        self.close()
+        self.quiet(self.per, SID)
+        self.step()
+        self.assertEqual(self.record()["state"], "refused")
+        self.assertIn("/clear", self.view()["problems"][0])
+        self.assertFalse(os.path.exists(self.talk(self.work, SID)))
 
     def test_one_hour(self):
         self.open(self.per, SID)

@@ -26,6 +26,10 @@ import tracker_pack as pack
 WAIT_LIMIT = 3600          # an older press must not move a session the owner has gone on using
 TICK = 1                   # seconds between two looks at the jobs
 RETRY = 5                  # seconds before another try after something that can pass
+# a copy waits for days sometimes, and each look reads files: often only while the owner is likely at it
+FRESH = 600                # seconds after the copy in which it is looked at every READY_SOON
+READY_SOON, READY_LATER = 2, 15
+OPEN_LOOK = 5              # between two looks at a new session that is still open
 MAX_RECORDS = 500          # done records stay: they are what marks a session as moved
 HEAD_LINES = 200           # lines of a transcript read to see what it was made from
 HEAD_BYTES = 4 * 1024 ** 2
@@ -441,7 +445,8 @@ class Switches:
                "from_dir": source["dir"], "to": target["label"], "to_dir": target["dir"], "project": project,
                "cwd": cwd, "name": row["name"], "raw": t.transcript_facts(transcript)[0] or row["name"],
                "state": "wait", "copied_at": "", "copy": "", "new_id": "", "sha256": "", "size": 0, "before": [],
-               "memory": bool(memory), "carried": [], "problems": [], "pressed": self.clock()}
+               "memory": bool(memory), "carried": [], "problems": [], "pressed": self.clock(),
+               "after": pack.continued_by(row["id"])}
         if _in_target(rec):
             raise Refused(f"the profile {to_label} already has this session")
         if "hide" in _marks(ids):
@@ -623,6 +628,11 @@ class Switches:
         note["phase"], note["until"] = pack._in_use(changed, set(rec["ids"]), t.profiles()[0])
         note["checked"] = True
         if not note["phase"]:
+            # as for Move out: the press was for the conversation as it was, not for what /clear left behind
+            later = set(pack.continued_by(rec["id"])) - set(rec.get("after") or ())
+            if any(tracker_move._SESSION.fullmatch(i) for i in later):
+                raise Refused(f"the session went on with /clear after you pressed Move to {rec['to']}: press it again "
+                              "for the one you want")
             self._copy(rec, found[0])
 
     @pack._alone
@@ -702,6 +712,10 @@ class Switches:
         elif os.path.isfile(_copy_of(rec)) and _typed_after(rec) and not _open_in_target(rec, rec["id"]):
             # one account for both profiles: one ID in two of them, so there is nothing to carry or put away
             self._set(rec, state="done", new_id=rec["id"], carried=list(CARRY))
+        else:
+            copied = t.parse_time(rec["copied_at"])
+            fresh = copied and self.clock() - copied.timestamp() < FRESH
+            self._note(rec)["not_before"] = self.clock() + (READY_SOON if fresh else READY_LATER)
 
     def _carry(self, rec):
         """Each thing once, safe to repeat: saved after each, and each looks first whether it is done."""
@@ -726,6 +740,8 @@ class Switches:
                 _put_away_copy(rec)
                 self._set(rec, copy="away")
                 self._done(rec, "away")
+        if open_there and set(CARRY) - set(rec["carried"]) <= {"name", "away"}:
+            self._note(rec)["not_before"] = self.clock() + OPEN_LOOK
 
     def _done(self, rec, what):
         self._set(rec, carried=rec["carried"] + [what])
