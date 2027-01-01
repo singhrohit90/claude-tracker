@@ -962,7 +962,7 @@ function movedInNote(i,det){const x=i.arrived&&entryFor(i);if(!x||!x.job||x.job.
 let sw=null,swSig="null",swRev=0,swFocus="";
 const swPanels=new Map();   // by rowKey, what the person opened: {to, look, error, memory, checked, sending, all, rev}
 const RESTARTED="Server was restarted: reload this page first";
-function switchFor(i){return sw&&i.kind==="session"&&i.id&&env(i)!=="wsl"&&sw.find(j=>j.profile===i.profile&&(j.id===i.id||(i.prev||[]).includes(j.id)))||null}
+function switchFor(i){return sw&&i.kind==="session"&&i.id&&env(i)!=="wsl"&&sw.filter(j=>j.profile===i.profile&&(j.id===i.id||(i.prev||[]).includes(j.id))).pop()||null}
 const switching=j=>!!j&&j.state!=="refused"&&j.state!=="note";
 function canSwitch(i){return!!sw&&i.kind==="session"&&!!i.id&&!!i.profile&&env(i)!=="wsl"&&!i.headless&&i.state!=="moved"&&i.state!=="incoming"&&
  !i.no_conversation&&(!i.machine||i.machine===data.machine)&&!switching(switchFor(i))&&!switching(jobFor(i))}

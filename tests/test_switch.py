@@ -390,6 +390,36 @@ class Steps(Base):
         self.assertIn("/clear", self.view()["problems"][0])
         self.assertFalse(os.path.exists(self.talk(self.work, SID)))
 
+    def test_pressed_again_only_the_new_job_is_shown(self):
+        real = switch._copy_session
+
+        def copy(rec, transcript, made):
+            real(rec, transcript, made)
+            self.hide(SID)
+        self.press()
+        with unittest.mock.patch.object(switch, "_copy_session", copy):
+            self.step()
+        self.assertEqual(self.view()["state"], "refused")
+        t.append_json(t.shared_path(t.MARKS_FILE), t.mark_line("hide", "session:" + SID, False, t.read_marks(wsl=False)))
+        ok, message = self.press()
+        self.assertTrue(ok, message)
+        self.assertEqual([(x["id"], x["state"]) for x in self.switches.view()], [(SID, "checking")])
+
+    def test_pressed_again_after_clear_the_old_refusal_goes(self):
+        self.open(self.per, SID)
+        self.press()
+        self.events(self.per, self.event(SID, "end", reason="clear"),
+                    self.event(OTHER, "start", source="clear", entrypoint="cli"))
+        write(self.talk(self.per, OTHER), read(self.talk(self.per, SID)))
+        self.close()
+        self.quiet(self.per, SID)
+        self.quiet(self.per, OTHER)
+        self.step()
+        self.assertEqual(self.view()["state"], "refused")
+        ok, message = self.press(sid=OTHER)
+        self.assertTrue(ok, message)
+        self.assertEqual([x["id"] for x in self.switches.view()], [OTHER])
+
     def test_one_hour(self):
         self.open(self.per, SID)
         self.press()

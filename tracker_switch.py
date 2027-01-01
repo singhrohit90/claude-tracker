@@ -465,7 +465,7 @@ class Switches:
                     raise Refused("this session is being moved already: stop that first")
             before = list(self._records)
             self._records = [x for x in before
-                             if x["copied_at"] or x["id"] != row["id"] or x["from"] != source["label"]]
+                             if x["copied_at"] or x["id"] not in ids or x["from"] != source["label"]]
             if len(self._records) >= MAX_RECORDS:
                 self._records = before
                 raise Refused(f"{t.SWITCH_FILE} is full")
@@ -548,7 +548,10 @@ class Switches:
         """The jobs for the page: labels only, never a folder of a profile."""
         out = []
         with self.lock:
-            for x in self._records:
+            for n, x in enumerate(self._records):
+                # a later press for the session, also after /clear, is the one the page and Stop are about
+                if any(y["from"] == x["from"] and x["id"] in y["ids"] for y in self._records[n + 1:]):
+                    continue
                 state, until, note = x["state"], 0, self._live.get(x["key"], {})
                 if state == "back" or state == "done" and not x["problems"]:
                     continue

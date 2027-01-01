@@ -1612,7 +1612,7 @@ Then press **Move to** in the panel. The line under the row shows what is left:
    session there, with a new ID. The tracker finds it, gives it the old name, pin and comments, and the line goes. With
    no such screen (both profiles use one account) the session goes on under the same ID; the line goes when you close it.
 
-**Take back** removes the copy again, as long as nothing was typed in it (memory notes that were copied stay).
+**Take back** puts the copy away again, as long as nothing was typed in it (memory notes that were copied stay).
 
 - The original is never changed. Its row says **Moved to** the profile, the new one's **Moved from**. Going on in both
   makes two versions.

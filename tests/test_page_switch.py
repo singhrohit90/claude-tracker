@@ -194,6 +194,13 @@ return [lineText("here", "per"), lineText("here", "work"), has("Move to work", "
         self.assertEqual(got, [None, "Moving to per: type /exit in its windowStop", True,
                                [{"id": "old", "profile": "per"}]])
 
+    def test_of_two_jobs_for_a_row_the_newest_shows(self):
+        got = self.run_page("""
+showSnap(snap([per("new", { prev: ["old"] })]));
+await show([jobOf("refused", { id: "old", problems: ["x"] }), jobOf("open", { id: "new" })]);
+return [lineText("new"), has("Move to work", "new")];""")
+        self.assertEqual(got, ["Moving to work: type /exit in its windowStop", False])
+
     def test_moved_to_and_from(self):
         got = self.run_page("""
 showSnap(snap([per("here", { name: "n", switched_to: { to: "work", at: T1, new_id: "new" } }),
