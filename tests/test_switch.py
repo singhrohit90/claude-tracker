@@ -1494,6 +1494,9 @@ class RowRole(Base):
         for other in (self.row_of(profile="work"), self.row_of(id=OTHER), self.row_of(host="wsl", profile="")):
             self.assertEqual(t.switch_role(other, [x])[0], "", other)
         self.assertEqual(t.switch_role(self.row_of(id=OTHER, prev=[SID]), [x])[0], "moved")   # after /clear
+        self.machine(profiles=False)   # the profile is no longer in the settings: its rows are not listed
+        self.assertEqual(t.switch_role(self.row_of(), [x])[0], "")
+        self.machine()
         shutil.rmtree(self.work)   # nothing is listed there then: this row is the one left to use
         self.assertEqual(t.switch_role(self.row_of(), [x])[0], "")
 
@@ -1643,6 +1646,38 @@ class MovedRows(Served):
         self.assertEqual(self.listed()[("per", SID)][0], "moved")
         self.assertIn(SID, self.snap()["marks"]["hidden"][0])
         self.assertEqual(self.sent(), {})
+
+    def parked(self):
+        t.append_json(os.path.join(self.per, "session-intent.jsonl"),
+                      {"at": t.stamp(), "session_id": SID, "intent": "park", "name": NAME, "cwd": self.proj})
+
+    def phone(self):
+        groups = t.phone_groups(t.collect(show_all=True, wsl=False)[0])
+        return {i["id"]: (i["state"], bool(i["resume"])) for _, items in groups for i in items}
+
+    def test_the_phone_view_while_it_waits(self):
+        self.parked()
+        self.ready()
+        self.assertEqual(self.phone()[SID], ("waiting for work", False))
+
+    def test_the_phone_view_leaves_a_moved_one_out(self):
+        self.parked()
+        self.moved()
+        self.assertNotIn(SID, self.phone())
+        self.use_again()
+        self.assertTrue(self.phone()[SID][1])
+
+    def test_the_page_builders_leave_the_snapshot_they_were_given_as_it_was(self):
+        """A list that took long can be handed to page_list twice."""
+        self.moved()
+        snap = t_snap = web.snapshot(True, False)
+        before = json.dumps(t_snap, default=str)
+        first = dict(snap)
+        web.show_switches(first)
+        self.assertEqual(json.dumps(snap, default=str), before)
+        again = dict(snap)
+        web.show_switches(again)
+        self.assertEqual([i["id"] for i in again["groups"]["moved"]], [SID])
 
     def test_the_text_list_gives_no_command_for_a_moved_one(self):
         self.moved()

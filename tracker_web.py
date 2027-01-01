@@ -677,10 +677,10 @@ def show_switches(snap):
     if not records:
         return
     came = {(x["to"], x["new_id"]): x for x in records if x["state"] == "done"}
-    groups, gone = snap["groups"], []
+    groups, gone = dict(snap["groups"]), []
     for name in [g for g in groups if g != "moved"]:
         stay = []
-        for i in groups[name]:
+        for i in map(dict, groups[name]):
             ids = [i.get("id")] + list(i.get("earlier") or [])
             x = next((came[(i.get("profile"), n)] for n in ids if (i.get("profile"), n) in came), None)
             if x and i.get("host") != "wsl":
@@ -701,6 +701,7 @@ def show_switches(snap):
         groups["moved"] = sorted(groups.get("moved", []) + gone, reverse=True,
                                  key=lambda i: tracker_history._when(i["moved"]["at"] or i.get("end")))
         snap["moves"] = True
+    snap["groups"] = groups
 
 
 def switched_for_others(groups, records):

@@ -4044,8 +4044,10 @@ def switch_role(row, records):
     ids = {row.get("id"), *(row["owned"] if "owned" in row else row.get("prev") or ())}
     mine = [x for x in records if x["id"] in ids and x["from"] == row.get("profile") and x["copied_at"]
             and x["state"] in ("ready", "done")]
-    # with the other profile's folder gone nothing is listed there: this row is the one left to use
-    if not mine or not os.path.isdir(mine[-1]["to_dir"]):
+    # with the other profile gone from the settings, or its folder gone, nothing is listed there: this row is the one
+    # left to use
+    if not mine or not os.path.isdir(mine[-1]["to_dir"]) \
+            or norm(mine[-1]["to_dir"]) not in {norm(p["dir"]) for p in profiles()[0]}:
         return "", None
     x, start = mine[-1], row.get("start")
     start = parse_time(start) if isinstance(start, str) else start
@@ -6571,17 +6573,24 @@ def phone_groups(rows, comments=None):
     if _store is None:
         index_hydrate()
     by_id = {r["id"]: r for r in rows}
+    switches = read_switches()[0]
     g = {k: [] for k, _ in PHONE_GROUPS}
     for r in rows:
         k = r["state"]
         if r.get("hidden") or r.get("entrypoint") not in ("", "cli") or k not in g:
             continue
+        role, x = switch_role(r, switches)
+        if role == "moved":   # the profile it went to has its own row
+            continue
         stale = k == "parked" and is_stale(r, last_typed(artifact_sources(by_id, r)))
         state = ("Park (stale)" if stale else k) + (", aborted" if r.get("aborted") else "")
+        if role == "waiting":
+            state = "waiting for " + x["to"]
         g[k].append({"name": r["name"] or r["id"], "host": "WSL" if r.get("host") == "wsl" else "Windows",
                      "state": state, "dot": "aborted" if r.get("aborted") else k,
                      "at": (r["start"] if k == "running" else r["intent_at"]) or r["start"],
-                     "next": (r.get("handoff") or {}).get("next") or "", "resume": resume_cmd(r), "id": r["id"],
+                     "next": (r.get("handoff") or {}).get("next") or "",
+                     "resume": "" if role == "waiting" else resume_cmd(r), "id": r["id"],
                      "no_conversation": bool(r.get("no_conversation")), "nothing_yet": bool(r.get("nothing_yet")),
                      "comments": sum(comments.get(i, 0) for i in [r["id"]] + list(r.get("owned") or []))})
     for k in g:
