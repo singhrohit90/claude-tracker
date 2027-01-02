@@ -266,7 +266,6 @@ answer = json.loads(sys.argv[3])
 u.latest = lambda owner, repo: answer
 u.LOOK_FIRST = 3600
 import tracker_web
-os.environ.pop("TRACKER_UPDATE_CHECK_OFF", None)
 sys.exit(tracker_web.serve(["--no-browser"]))
 '''
 
@@ -368,6 +367,14 @@ class EndToEnd(Repo):
     def helpers_gone(self):
         spec = u.read_state()
         self.wait(lambda: not h.alive(spec.get("helper")), "the helper is still there", 60)
+
+    def test_the_update_command_of_tracker_py(self):
+        git(self.clone, "config", "remote.origin.url", self.origin)   # no address on GitHub: nothing is asked
+        r = subprocess.run([sys.executable, os.path.join(self.clone, "tracker.py"), "update"], env=self.env,
+                           capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=120,
+                           stdin=subprocess.DEVNULL)
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn("no address on github.com", r.stdout)
 
     def test_a_good_release_restarts_into_the_new_version(self):
         commit = self.publish({"notes.txt": "two\n"})

@@ -19,6 +19,8 @@ Commands:
   python tracker.py serve          browser page on http://127.0.0.1:47321 (tracker_web.py)
   python tracker.py mcp [--profile <label>]... [--wsl]   read-only MCP server on stdin/stdout, so an agent can ask about
                                     your sessions (README "Ask an agent")
+  python tracker.py update [--now [--all]]   look for a newer release and say; --now takes it while the page server
+                                    is stopped (--all: also one your other computers must take too) (README "Update")
   python tracker.py open            open that page in the browser (when the server is running)
   python tracker.py open-app        open the installed app "Claude sessions" (else like open); run by a
                                     notification click through the claude-tracker: URL scheme
@@ -38,6 +40,8 @@ Data (all in ~/.claude, override the folder with env TRACKER_HOME):
   session-intent.jsonl   park/done lines, written by `mark` (/park, /close) and dismiss
   tracker-legacy.json    old Notion rows with no session ID, shown until parked or dismissed
   tracker.log            hook errors
+  update-state.json      the last update of the tracker: its step, the commits from and to, what went wrong, and the
+                         release put away with Later (tracker_update.py); update.lock beside it is empty
   tracker-comments.json  comments on session rows, written by the page (POST /api/comment)
   tracker-index.db       what was read from the transcripts (paths, titles, artifact links; no conversation text),
                          and, with a hub, what each hub last accepted (send counts: fingerprints, no address);
@@ -84,8 +88,10 @@ Data (all in ~/.claude, override the folder with env TRACKER_HOME):
 Each session's next step and pending count are read from the HANDOFF*.md in its folder whose
 first line is "Owner: <session id> (...)".
 
-Standard library only. There is no network unless you configure a hub (README "Hubs (v2)"): then the page server
-sends this machine's snapshot to each hub in "hubs" that has a token here (tracker_push.py), and to nothing else.
+Standard library only. Your sessions leave this computer only when you configure a hub (README "Hubs (v2)"): then the
+page server sends this machine's snapshot to each hub in "hubs" that has a token here (tracker_push.py). In a clone
+whose origin is on github.com, the page server (and `update`) also asks GitHub for the newest release and fetches its
+tag; nothing about this computer is sent (tracker_update.py; TRACKER_UPDATE_CHECK=off stops the looking by itself).
 The page server listens on the network only in hub mode (README "Hub mode": Create hub on the page, or at least one
 machine added, decided when the server starts). Then other machines reach only POST /api/push, and with the viewer key the read-only
 /all and /api/all.
@@ -7355,6 +7361,15 @@ def main(argv):
             return 0
         print(_not_running())
         return 1
+    if cmd == "update":
+        sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+        try:   # the single-file WSL copy has no tracker_update.py
+            import tracker_update
+            import tracker_web
+        except ImportError as e:
+            print(f"update: {e.name} is missing beside tracker.py; run it from the clone", file=sys.stderr)
+            return 1
+        return tracker_update.command(args, running=tracker_web.already_running)
     if cmd == "open":
         sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
         import tracker_web

@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- New: **Update from the page.** A bar says **New software is available** with the version; **Update now** merges the
+  release, runs `install`, `wsl-setup` and `selftest`, and restarts the page server. Anything that fails puts the
+  version from before back, and your changed files are never overwritten. **⚙ Settings > Server** has the running
+  version and **Check now**; `python tracker.py update [--now]` does the same from a terminal. A release that changes
+  how computers talk to each other says **Update all your computers together** and asks twice (the new file
+  `link-version`). The page server now asks GitHub for the newest release every 6 hours
+  (`TRACKER_UPDATE_CHECK=off` stops it). From v3.3.0 or older, update once by hand ([Update](README.md#update)).
 - New: **Move to** another [profile](README.md#move-a-session-to-another-profile) on the same computer, on a session's
   opened row: it says what comes along, what stays behind, what it costs and whose account the chat will be in, copies
   the conversation, and follows it to the new session Claude Code makes, with its name, pin and comments. As for another

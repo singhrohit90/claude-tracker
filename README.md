@@ -258,6 +258,7 @@ python tracker.py dismiss <name or id> # hide a session from the lists (it moves
 python tracker.py lineage <id>         # earlier IDs of a session that used /clear
 python tracker.py areas --suggest      # propose project areas for the page (Project areas)
 python tracker.py asks                 # sessions whose last reply asks you something (--test "<text>" to try a pattern)
+python tracker.py update               # is there a newer release? (--now takes it, Update)
 python tracker.py open                 # open the page if the server runs
 python tracker.py open-app             # open the taskbar app's window (Notifications and the taskbar app), else like open
 python tracker.py machine              # this machine's id, label and time zone (This machine)
@@ -1950,6 +1951,34 @@ Then `python tracker.py list --all` shows your parked and done sessions again.
 
 ## Update
 
+**From the page.** When a newer release is out, a bar at the top of the list says **New software is available** with
+its version. **Update now** takes it: the tracker merges the release, runs `install` (and `wsl-setup` when this computer
+tracks WSL) and `selftest`, and restarts the page server; the page reloads by itself. **What's new** opens the release on
+GitHub, **Later** hides the bar until the next release, and **⚙ Settings > Server** shows the running version, when it
+last looked, and **Check now**. Every computer is offered every release, and updates only when you press the button on
+it. Restart open Claude Code sessions afterwards.
+
+- **Looking.** The page server asks `api.github.com` for the newest release of the clone's own `origin`, soon after its
+  start and every 6 hours, and fetches that release's tag. No token, computer name or user name is sent. Only a clone
+  whose origin is on github.com looks; set `TRACKER_UPDATE_CHECK=off` to stop the looking by itself (**Check now**
+  still looks).
+- **When it will not update** the bar says why in one line: the copy is not a git clone of its own, it is on another
+  branch than `main` or `master` or on a pinned version, a file of the tracker was changed, or it has commits of its own.
+  Your files are never overwritten.
+- **It waits** while a diff viewer is open, a session is being moved or copied, or a backup runs; and while it updates,
+  those and **Restart server** and **Stop server** wait.
+- **When something fails** (the merge, `install`, a new `FAIL` line of `selftest`, or the new page server not
+  answering within 60 seconds) the version from before is put back and the bar says what failed. A `FAIL` line that was
+  there before does not count. If the computer was shut down in the middle, the bar says at which step; nothing is
+  guessed, and `python tracker.py selftest` shows what is left to do.
+- **Update all your computers together:** the bar says so when a release changes how computers talk to each other (the
+  number in the file `link-version`), and asks a second time.
+
+From a terminal, `python tracker.py update` looks and says, and `python tracker.py update --now` does the same update
+while the page server is stopped (`--all` for a release that every computer must take).
+
+The commands below do the same by hand, and are the way from a version without the button (v3.3.0 and older).
+
 **From v2 to v3 the built-in commands became basic.** `install` and `wsl-setup` replace the v2 commands and rules
 file with them; each old file is kept next to the new one as `<name>.bak-<time>`. Your `LEARN.md`, `CLAUDE.md` and
 HANDOFF files are not touched by the install; the basic `/park` keeps a HANDOFF's other sections. If you have your
@@ -2099,6 +2128,7 @@ Check: `tracker.py hook` no longer appears in `settings.json`, and a new session
 | `~/.claude/tracker-links.json` | Only when you copied it there during a restore: saved titles and links to load at the next start |
 | `~/.claude/diff-warnings.json` | Windows only: warnings from diff runs (the repo changed while the viewer was open), until dismissed on the page |
 | `~/.claude/toast-icon.png` | Windows only: the notifications' icon, written by the page server |
+| `~/.claude/update-state.json`, `update.lock` | The last [update](#update): its step, the commits from and to, what went wrong, and the release put away with **Later**; the lock is empty |
 | `~/.claude/restart.log` | Errors of the server that **Restart server** started (empty when it started fine) |
 | `~/.claude/notify-sent.json` | The notifications' state (what was shown, what is waiting), handed to the next run during a restart, then removed |
 | `~/.claude/session-cost/<id>.json` | Each session's cost, saved by the status-line script (created empty by `install` / `wsl-setup`) |
@@ -2126,6 +2156,8 @@ Check: `tracker.py hook` no longer appears in `settings.json`, and a new session
 | `tracker_push.py` | Sends the snapshot to each hub with a token: the only code that connects to a hub, with Join hub's one reachability check |
 | `tracker_hub.py` | The hub side ([Hub mode](#hub-mode)): the hub flag, the pairing code (made and read there), tokens, the stored lists, the answer to each push; opens no connection |
 | `tracker_backup.py` | The backup's git steps for `python tracker.py backup`: the lock, the sync before writing, the commit of only the files it wrote, the push with one rebase and retry (never forced) and the screenshot branch `phone-view-<id>`; talks only to the backup clone's `origin` |
+| `tracker_update.py`, `tracker_update_helper.py` | [Update](#update): looking for a release, whether this copy may take it, the update and going back; the helper runs from a temp folder during an update |
+| `link-version` | One number: computers with different numbers cannot send to a hub or move sessions between them ([Release](#release)) |
 | `tracker_history.py` | The page's history of moves and its **Moved out** rows: reads the records in the synced folder in the background |
 | `tracker_moving.py` | The page's **Move out**, **Take back** and **Move in**: the waiting jobs and the thread that runs them |
 | `tracker_switch.py` | [Moving a session to another profile](#move-a-session-to-another-profile): the waiting jobs, the copy, the new session and the thread that runs them |
@@ -2280,8 +2312,15 @@ opening a browser.
     the tracker's data files and starts nothing; Make a join code looks up this machine's own addresses with
     `socket.getaddrinfo` of its name;
     **Restart server** starts one `tracker.py serve --no-browser` the same way, after the old server has closed its port;
+    an update also starts git, `tracker.py install` / `wsl-setup` / `selftest`, and one helper (a copy of
+    `tracker_update_helper.py` in a temp folder) that waits for the restarted server, all without a window;
   - the agent server (`tracker_mcp.py`) only reads: it opens no port, writes no tracker data, sends nothing but
     protocol messages to stdout, and answers from the rows a push would send, so there is no second rule;
+  - an update ([Update](#update)) asks only `api.github.com` about the clone's own `origin` and runs git only on that
+    remote, with argument lists, no shell, no prompt and no `GIT_*` variables; of the answer only a tag of the form
+    `vN.N.N` is used, the checked commit is merged fast-forward only, and going back uses `git reset --keep`;
+    `POST /api/update` takes one of four fixed words; the helper imports nothing from the clone, and the running server
+    loads every tracker module before the files change; tests use made-up repos in temp folders, never the real GitHub;
   - the service worker caches nothing (the page holds a per-run token);
   - the diff button knows only [docs/diff-provider.md](docs/diff-provider.md); a change to what it runs or reads
     changes that page, `tracker_web.py` and the `ShowDiff` tests together;
@@ -2309,6 +2348,12 @@ Versions follow semantic versioning, `vMAJOR.MINOR.PATCH`:
   version of [docs/diff-provider.md](docs/diff-provider.md)'s contract;
 - **minor:** a new feature, setting or page element that needs no action;
 - **patch:** a fix with no new behaviour.
+
+**`link-version`** holds one whole number. Raise it only when a tracker with the new number cannot work with one on the
+old number (sends to a hub, or the packs of a session move), whatever the version number does; raise it in the change
+that breaks the link, and say in CHANGELOG.md what stops working until all computers are updated. The update button
+reads it from the release's tag and then says **Update all your computers together**. A release also keeps
+`tracker.py serve`'s `/ping` answer: the helper of the version before waits for it.
 
 The version lives in the git tag and in [CHANGELOG.md](CHANGELOG.md) only (no version file). To release
 (needs push rights, `git config --global user.name` / `user.email`, and the [GitHub CLI](https://cli.github.com) `gh`
