@@ -1,6 +1,8 @@
 """The page server's update routes, the restart after an update, and updates of a real page server run from a made-up
 clone of this code (the last class: processes of their own, with their own home folder)."""
 import safe_home  # noqa: F401  first: no test reaches the real ~/.claude
+import contextlib
+import tempfile
 import glob
 import json
 import os
@@ -314,6 +316,7 @@ class EndToEnd(Repo):
         self.env.pop("CLAUDE_CONFIG_DIR", None)
         self.child = None
         self.addCleanup(self.stop_servers)
+        self.addCleanup(self.stop_helpers)   # runs first: a helper could start a server again
 
     def start(self, wait=8):
         with open(os.path.join(self.root, "server.log"), "w") as log:
@@ -323,6 +326,23 @@ class EndToEnd(Repo):
         self.run_id = self.wait(lambda: h.ping(self.port), "the server did not start")
         page = call(self.port, "/")[1]
         self.token = re.search(r'TOKEN="([^"]+)"', page).group(1)
+
+    def stop_helpers(self):
+        """The helpers of this test's clone that still wait, and the server each one watches."""
+        for folder in glob.glob(os.path.join(tempfile.gettempdir(), "tracker-update-*")):
+            try:
+                spec = json.loads(read(os.path.join(folder, "spec.json")))
+                if spec["clone"] != self.clone:
+                    continue
+                new = int(read(os.path.join(folder, h.PID_FILE)))
+            except (OSError, ValueError, KeyError):
+                continue
+            with contextlib.suppress(OSError):
+                os.remove(spec["state"])   # the helper ends when its state is gone
+            end = time.monotonic() + 30
+            while os.path.exists(folder) and time.monotonic() < end:
+                time.sleep(0.2)
+            h.stop(new)
 
     def stop_servers(self):
         """The server this test started, and what came after it (only those answering on this test's port)."""

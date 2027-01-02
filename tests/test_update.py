@@ -569,6 +569,20 @@ class Helper(Repo):
                 unittest.mock.patch.object(h, "ping", side_effect=["", "new"]):
             self.assertEqual(h.watch(spec, self.home), "the new version answers")
 
+    def test_a_state_file_missing_for_one_look_does_not_end_the_helper(self):
+        spec = {"state": u.state_path(), "to": self.new, "old_pid": 1, "old_run": "old", "port": 1, "wait": 30}
+        looks = []
+
+        def alive(pid):
+            looks.append(pid)
+            if len(looks) == 1:
+                os.remove(u.state_path())
+                return True
+            u.write_state({"step": "restart", "to": self.new})
+            return False
+        with unittest.mock.patch.object(h, "alive", alive), unittest.mock.patch.object(h, "ping", return_value="new"):
+            self.assertEqual(h.watch(spec, self.home), "the new version answers")
+
     def test_a_state_file_that_is_gone_ends_the_helper(self):
         self.start()
         os.remove(u.state_path())

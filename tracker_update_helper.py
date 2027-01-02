@@ -22,6 +22,7 @@ if os.name == "nt":
 GIT_TIMEOUT = 120       # seconds per git call
 STEP_TIMEOUT = 300      # seconds for install and wsl-setup
 LOOK = 0.5              # seconds between two looks of the helper
+GONE_LOOKS = 10   # looks in a row without the state file
 GIVE_UP = 1800          # seconds the helper waits for the old server to end
 READY_FILE = "ready"    # in the helper's folder: it has imported everything and read its orders
 PID_FILE = "new.pid"    # in the helper's folder: the process the old server started after itself
@@ -208,12 +209,17 @@ def start_server(spec):
 def watch(spec, folder, clock=time.monotonic):
     """Wait for the old server to end and the new one to answer; else put the old version back and start it. Returns
     what happened."""
-    state_file, end, deadline, s = spec["state"], clock() + GIVE_UP, None, {}
+    state_file, end, deadline, s, gone = spec["state"], clock() + GIVE_UP, None, {}, 0
     while True:
         running = deadline is None and alive(spec["old_pid"])   # asked first: then the state has its last words
         fresh = read_state(state_file)
         if not fresh and not os.path.exists(state_file):
-            return "the state is gone"
+            gone += 1   # leaving is the unsafe side: nobody else would put the old version back
+            if gone >= GONE_LOOKS:
+                return "the state is gone"
+            time.sleep(LOOK)
+            continue
+        gone = 0
         s = fresh or s   # a read can meet a write (Windows): the last one read counts
         if s and (s.get("to") != spec["to"] or s.get("step") == "failed"):
             return "ended by the server"
