@@ -290,7 +290,7 @@ class Pages(wh.HubCase):
         def listed():
             answer = mcp.handle({"jsonrpc": "2.0", "id": 1, "method": "tools/call",
                                  "params": {"name": "list_sessions", "arguments": {}}}, ())["result"]
-            return [(s["machine"], s.get("waiting_for_computer"))
+            return [(s["machine"], s.get("waiting_for"))
                     for s in json.loads(answer["content"][0]["text"])["sessions"] if s["id"] == SID]
         self.assertEqual(listed(), [("b", None)])
         doc, _, _ = self.sender([self.item("s-b")], "b" * 32)()

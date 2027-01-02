@@ -666,6 +666,14 @@ def release_jobs():
         SWITCHING.release()
 
 
+def refusal(message):
+    """A press that tracker_moving or tracker_switch refused, as it is said: Update now holds the jobs as Stop does
+    (press_update), so while an update runs "the server is stopping" is said as what it is."""
+    if UPDATES and UPDATES.updating and message.startswith("the server is stopping"):
+        return UPDATE_BUSY["error"]
+    return message
+
+
 def name_status_profiles(status):
     """A move between profiles can leave one ID in two of them, and the status is by ID: say whose it is."""
     copied = {x["id"] for x in t.read_switches()[0] if x["copied_at"]}
@@ -2131,8 +2139,8 @@ BACKUP_LOCK = threading.Lock()
 
 
 def backup():
-    if not BACKUP_LOCK.acquire(blocking=False):
-        return False, "a backup is already running"
+    if not BACKUP_LOCK.acquire(blocking=False):   # an update holds it too
+        return False, UPDATE_BUSY["error"] if UPDATES and UPDATES.updating else "a backup is already running"
     try:
         return t.run_backup()
     finally:
@@ -3030,7 +3038,7 @@ class Handler(BaseHTTPRequestHandler):
         if SWITCHING and SWITCHING.active(ids):
             return 409, {"ok": False, "message": "it is being moved to another profile: finish or stop that first"}
         ok, message = MOVING.press("move", ids, to["id"], to["label"])
-        return 200 if ok else 409, {"ok": ok, "message": message}
+        return 200 if ok else 409, {"ok": ok, "message": refusal(message)}
 
     def _move_back(self, raw):
         body = self._body(raw)
@@ -3040,7 +3048,7 @@ class Handler(BaseHTTPRequestHandler):
         if r is None:
             return ids
         ok, message = MOVING.press("back", ids)
-        return 200 if ok else 409, {"ok": ok, "message": message}
+        return 200 if ok else 409, {"ok": ok, "message": refusal(message)}
 
     @staticmethod
     def _moved_away(r):
@@ -3096,7 +3104,7 @@ class Handler(BaseHTTPRequestHandler):
         if any(set(x["ids"]) & set(ids) and not x["accepted_by"] and not x["taken_back"] for x in moved_lines()):
             return 409, {"ok": False, "message": "it is offered to another computer: take it back first"}
         ok, message = SWITCHING.press(r, body["to"], body.get("memory", False), body.get("checked", False))
-        return 200 if ok else 409, {"ok": ok, "message": message}
+        return 200 if ok else 409, {"ok": ok, "message": refusal(message)}
 
     def _switch_stop(self, raw):
         body, answer = self._switch_body(raw)
@@ -3118,7 +3126,7 @@ class Handler(BaseHTTPRequestHandler):
         if profile != "" and profile not in [p["label"] for p in t.profiles()[0]]:
             return 400, {"ok": False, "message": "no profile here has that label: reload the page"}
         ok, message = MOVING.press_in(offer, profile)
-        return 200 if ok else 409, {"ok": ok, "message": message}
+        return 200 if ok else 409, {"ok": ok, "message": refusal(message)}
 
     def _move_check(self, raw):
         """"What happened?" (tracker_check) for a row, an incoming session or a job that the server knows. It only

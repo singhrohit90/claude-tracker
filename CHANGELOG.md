@@ -19,6 +19,7 @@ the update button with made-up releases only: this is the first release that has
   computer, it is under **Moved out** and **Moved in** until accepted there (**Take back** until then), and afterwards only
   the new row can be used. The original conversation is not changed. A session you hid is refused. A session that was ever in a
   work profile goes to another computer as work. Windows only; needs two or more profiles and no session move set-up.
+- Claude's tracker answers: `waiting_for_computer` is now `waiting_for`, as it can also name a profile.
 
 ## v3.3.0 (2027-01-01)
 

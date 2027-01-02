@@ -16,6 +16,7 @@ import zipfile
 import test_switch as s
 from test_switch import NEW, NEWER, OTHER, SID, pack, switch, t, web
 import tracker_history as history
+import tracker_mcp as mcp
 import tracker_move as move
 import tracker_moving as moving
 
@@ -325,6 +326,92 @@ class Together(Both):
             go.set()
             at_work.join(60)
         return answer
+
+
+class Said(Both):
+    """What a refusal and Claude's answers say; what is refused does not change."""
+    STOPPING = "the server is stopping: try again after it is back"
+
+    def hold(self, update):
+        """The jobs held as Stop holds them; with update also marked as Update now does, in its order (press_update)."""
+        up = types.SimpleNamespace(updating="", view=lambda: None)
+        p = unittest.mock.patch.object(web, "UPDATES", up)
+        p.start()
+        self.addCleanup(p.stop)
+        self.assertIsNone(web.hold_jobs())
+        self.addCleanup(web.release_jobs)
+        if update:
+            up.updating = "v9.9.9"
+
+    def presses(self):
+        """One session waits to be moved in, another is here: {name: the press of its button}."""
+        self.session(self.per, OTHER, name="Second")
+        self.moved_out()
+        self.accept(SID)
+        with self.on_laptop():
+            for f in glob.glob(os.path.join(self.root, "b", "*", "projects", "*", SID + ".jsonl")):
+                os.utime(f, (os.path.getmtime(f) - 600,) * 2)
+            pack.move_out(SID, to=A, to_label="pc")
+        self.synced()
+        return {"move out": lambda: self.move_out(OTHER),
+                "take back": lambda: self.call("/api/session-move-back", {"id": OTHER, "profile": "per"}),
+                "move in": lambda: self.call("/api/session-move-in", {"id": SID}),
+                "move to": lambda: self.move_to(OTHER)}
+
+    def refused(self, update, words):
+        presses = self.presses()
+        self.hold(update)
+        for name, press in presses.items():
+            with self.subTest(name):
+                self.assertEqual(press(), (409, {"ok": False, "message": words}))
+        self.assertEqual((self.jobs_here.view(), t.read_switches()[0]), ([], []))
+
+    def test_while_updating_the_moves_say_so(self):
+        self.refused(True, web.UPDATE_BUSY["error"])
+
+    def test_with_a_real_stop_the_moves_say_that(self):
+        self.refused(False, self.STOPPING)
+
+    def test_while_updating_another_reason_is_still_said(self):
+        self.hide(SID)
+        self.hold(True)
+        self.assertEqual(self.move_to(), (409, {"ok": False, "message": "you hid this session: show it first"}))
+
+    def test_back_up_now(self):
+        self.assertTrue(web.BACKUP_LOCK.acquire(blocking=False))
+        self.addCleanup(web.BACKUP_LOCK.release)
+        self.assertEqual(self.call("/api/backup", {}),
+                         (400, {"ok": False, "message": "a backup is already running"}))
+        up = types.SimpleNamespace(updating="v9.9.9", view=lambda: None)
+        with unittest.mock.patch.object(web, "UPDATES", up):
+            self.assertEqual(self.call("/api/backup", {}),
+                             (400, {"ok": False, "message": web.UPDATE_BUSY["error"]}))
+
+    def answered(self, sid):
+        """(waiting_for, resume_command) of Claude's answer about this row of the profile per."""
+        def call(tool, **args):
+            r = mcp.handle({"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+                            "params": {"name": tool, "arguments": args}}, ())["result"]
+            return json.loads(r["content"][0]["text"])
+        one = call("get_session", id=sid, profile="per")
+        [listed] = [x for x in call("list_sessions", profile="per")["sessions"] if x["id"] == sid]
+        self.assertEqual(listed.get("waiting_for"), one.get("waiting_for"))
+        self.assertNotIn("waiting_for_computer", {**listed, **one})
+        return one.get("waiting_for"), one["resume_command"]
+
+    def test_claude_is_told_of_a_wait_for_a_profile(self):
+        self.ready()
+        self.assertEqual(self.answered(SID), ("work", "moved out: waiting to be accepted in work"))
+
+    def test_claude_is_told_of_a_wait_for_a_computer(self):
+        self.moved_out()
+        self.assertEqual(self.answered(SID), ("laptop", "moved out: waiting to be accepted in laptop"))
+
+    def test_claude_is_told_of_a_row_without_a_conversation_as_before(self):
+        self.events(self.per, self.event(OTHER, "start", source="startup", entrypoint="cli"),
+                    self.event(OTHER, "end", reason="prompt_input_exit"))
+        self.assertEqual(self.answered(OTHER), (None, t.NO_CONVERSATION))
+
 
 if __name__ == "__main__":
     unittest.main()
