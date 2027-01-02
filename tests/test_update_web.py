@@ -123,6 +123,47 @@ class Routes(Repo):
         self.assertIn("update is already running", answer["message"])
         self.assertFalse(self.view()["offer"]["later"])
 
+    def test_a_diff_that_starts_while_update_now_is_pressed(self):
+        self.release()
+        self.press("check")
+        self.addCleanup(web._runs.clear)
+
+        def hold():   # the diff reserves its folder between the checks of the press and its start
+            web._runs["folder"] = None
+            return None
+        with unittest.mock.patch.object(web, "hold_jobs", hold):
+            code, answer = self.press("now")
+        self.assertEqual((code, answer["ok"]), (409, False), answer)
+        self.assertEqual((self.up.updating, self.head()), ("", self.old))
+        self.assertTrue(web.BACKUP_LOCK.acquire(blocking=False))
+        web.BACKUP_LOCK.release()
+
+    def test_update_now_pressed_while_a_diff_is_starting(self):
+        for host in ("win", "wsl"):
+            with self.subTest(host):
+                def installed(*a):
+                    self.up.updating = "v1.1.0"   # Update now got in after the diff's first look
+                    return True
+                started = []
+                with unittest.mock.patch.object(web, "row_of", lambda body: ("/made/up", host)), \
+                        unittest.mock.patch.object(web.t, "wsl_config", lambda: {"distro": "d", "user": "u"}), \
+                        unittest.mock.patch.object(web, "local_dir", lambda *a: self.root), \
+                        unittest.mock.patch.object(web, "_checked", lambda d: (d, "")), \
+                        unittest.mock.patch.object(web, "diff_command", lambda: "made-up-diff"), \
+                        unittest.mock.patch.object(web, "diff_installed", installed), \
+                        unittest.mock.patch.object(web, "repos_of", lambda d: [""]), \
+                        unittest.mock.patch.object(web, "win_argv", lambda cmd: ["made-up-diff"]), \
+                        unittest.mock.patch.object(web, "_plan", lambda *a: None), \
+                        unittest.mock.patch.object(web, "_plan_says", lambda p: ("go", "ok")), \
+                        unittest.mock.patch.object(web.shutil, "which", lambda n: "wt"), \
+                        unittest.mock.patch.object(web.subprocess, "Popen",
+                                                   lambda *a, **kw: started.append(a) or unittest.mock.MagicMock()), \
+                        unittest.mock.patch.object(web.threading.Thread, "start", lambda self: None):
+                    got = web.show_diff({})
+                self.up.updating = ""
+                web._runs.clear()
+                self.assertEqual((got, started), ((False, web.UPDATE_BUSY["error"]), []))
+
     def test_update_now_restarts_the_server(self):
         commit = self.release()
         self.press("check")

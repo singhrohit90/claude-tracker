@@ -1939,6 +1939,8 @@ def show_diff(body):
         argv, where = base + ["--plan"], run_cwd
         fkey = folder_key(run_cwd)
         with _runs_lock:
+            if UPDATES and UPDATES.updating:
+                return False, UPDATE_BUSY["error"]
             if fkey in _runs:
                 return False, "a diff of this repo is still open: close its viewer first"
             _runs[fkey] = None
@@ -1985,8 +1987,11 @@ def _diff_run(host, cfg, cmd, argv, run_cwd, where, base, linux, cwd, repo, fkey
         if not wt:
             raise FileNotFoundError("wt.exe")
         if host == "wsl":
-            subprocess.Popen(run, cwd=start_cwd, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                             stderr=subprocess.DEVNULL, creationflags=NO_WINDOW)
+            with _runs_lock:   # an update may have started while the plan ran
+                if UPDATES and UPDATES.updating:
+                    return False, UPDATE_BUSY["error"]
+                subprocess.Popen(run, cwd=start_cwd, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                                 stderr=subprocess.DEVNULL, creationflags=NO_WINDOW)
         else:
             # Windows: stderr goes to a file, not a pipe (a viewer that outlives the provider would keep a pipe
             # open), and a daemon thread waits for the run, which lasts as long as the viewer is open.
@@ -2223,15 +2228,22 @@ def press_update(server, up, confirmed):
             return no(offer["cannot"])
         if offer["breaks"] and not confirmed:
             return no(tu.BREAKS, confirm=True)
-        if _runs:
-            return no(RESTART_BUSY["error"])
+        # Lock order, everywhere: _update_press, the jobs (hold_jobs), BACKUP_LOCK, _runs_lock. Nothing that holds
+        # _runs_lock takes another of them.
         busy = hold_jobs()
         if busy:
             return no(busy["error"])
         if not BACKUP_LOCK.acquire(blocking=False):
             release_jobs()
             return no(tu.BUSY_BACKUP)
-        up.updating = offer["tag"]
+        with _runs_lock:   # looked at and claimed in one: show_diff asks again under this lock
+            running = bool(_runs)
+            if not running:
+                up.updating = offer["tag"]
+        if running:
+            BACKUP_LOCK.release()
+            release_jobs()
+            return no(RESTART_BUSY["error"])
         server.changed = next(_changes)
     answer = {"ok": True, "message": "Updating", "update": up.view()}
     threading.Thread(target=_update_run, args=(server, up, offer), daemon=True).start()
