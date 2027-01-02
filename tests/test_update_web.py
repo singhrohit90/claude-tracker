@@ -114,6 +114,15 @@ class Routes(Repo):
         self.assertTrue(self.view()["offer"]["later"])
         self.assertEqual(self.head(), self.old)
 
+    def test_later_while_an_update_holds_the_lock_is_not_ok(self):
+        self.release()
+        self.press("check")
+        with u.update_lock():
+            code, answer = self.press("later")
+        self.assertEqual((code, answer["ok"]), (409, False), answer)
+        self.assertIn("update is already running", answer["message"])
+        self.assertFalse(self.view()["offer"]["later"])
+
     def test_update_now_restarts_the_server(self):
         commit = self.release()
         self.press("check")

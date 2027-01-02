@@ -687,6 +687,25 @@ class HalfMerged(Repo):
         self.assertEqual(read(os.path.join(self.clone, "notes.txt")), "one\n")
 
 
+class Lock(Repo):
+    def test_it_is_freed_before_the_file_is_closed(self):
+        done = []
+        real_close = os.close
+        with unittest.mock.patch.object(u, "_unlock", lambda fd: done.append("unlock"), create=True), \
+                unittest.mock.patch.object(u.os, "close", lambda fd: done.append("close") or real_close(fd)):
+            with u.update_lock():
+                pass
+        self.assertEqual(done, ["unlock", "close"])
+
+    def test_one_that_was_not_obtained_is_not_freed(self):
+        done = []
+        with u.update_lock():
+            with unittest.mock.patch.object(u, "_unlock", done.append, create=True), self.assertRaises(u.Refused):
+                with u.update_lock():
+                    pass
+        self.assertEqual(done, [])
+
+
 class Later(Repo):
     def test_later_hides_the_offer_until_the_next_release(self):
         self.release()

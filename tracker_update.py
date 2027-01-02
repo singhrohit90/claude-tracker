@@ -261,6 +261,15 @@ def write_state(data):
     h.write_state(state_path(), data)
 
 
+def _unlock(fd):
+    """Windows frees a closed file's lock only some time later: the next one would find it still taken."""
+    with contextlib.suppress(OSError):
+        if os.name == "nt":
+            msvcrt.locking(fd, msvcrt.LK_UNLCK, 1)
+        else:
+            fcntl.flock(fd, fcntl.LOCK_UN)
+
+
 @contextlib.contextmanager
 def update_lock():
     """One update at a time in this data folder; the system frees it when its process ends. Raises Refused."""
@@ -275,7 +284,10 @@ def update_lock():
                 fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except OSError:
             raise Refused(BUSY_UPDATE)
-        yield
+        try:
+            yield
+        finally:
+            _unlock(fd)
     finally:
         os.close(fd)
 
@@ -431,9 +443,10 @@ class Updater:
                 "note_done": str(s.get("note") or "") if done else ""}
 
     def later(self):
-        """Put away what the bar shows: the word about the last update, else the offered release until the next one."""
-        if self.updating or locked():   # the state is the running update's
-            return
+        """Put away what the bar shows: the word about the last update, else the offered release until the next one.
+        False when a running update holds the state, so nothing was written."""
+        if self.updating or locked():
+            return False
         s = read_state()
         if s.get("step") in ("done", "failed") and s.get("told") is not True:
             s["told"] = True
@@ -442,8 +455,9 @@ class Updater:
         elif self.offer:
             s["later"] = self.offer["tag"]
         else:
-            return
+            return True
         write_state(s)
+        return True
 
     def run(self, offer, server=None):
         """Take the release in offer. server: {"run", "pid", "port", "python"} of the page server that will restart

@@ -2616,7 +2616,8 @@ class Handler(BaseHTTPRequestHandler):
             up.check(manual=True)
             return 200, {"ok": True, "message": up.note, "update": up.view()}
         if do == "later":
-            up.later()
+            if not up.later():
+                return 409, {"ok": False, "message": tu.BUSY_UPDATE, "update": up.view()}
             return 200, {"ok": True, "message": "", "update": up.view()}
         return press_update(self.server, up, do == "now-all")
 
