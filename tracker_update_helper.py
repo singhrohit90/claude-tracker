@@ -21,6 +21,7 @@ if os.name == "nt":
 
 GIT_TIMEOUT = 120       # seconds per git call
 STEP_TIMEOUT = 300      # seconds for install and wsl-setup
+KILL_WAIT = 10          # seconds to end a step that took too long, and again to collect what it wrote
 LOOK = 0.5              # seconds between two looks of the helper
 GONE_LOOKS = 10   # looks in a row without the state file
 GIVE_UP = 1800          # seconds the helper waits for the old server to end
@@ -41,15 +42,56 @@ def git_env():
     return env
 
 
-def git(clone, *args, timeout=GIT_TIMEOUT):
-    """`git -C clone <args>`: a list, no shell, no prompt, no window, stdin closed, a time limit. The CompletedProcess,
-    its output as text; a git that cannot run or takes too long gives returncode -1 and the reason in stderr."""
-    argv = ["git", "-C", clone, "-c", "gc.autoDetach=false", *args]
+def end_tree(proc):
+    """End proc and what it started."""
     try:
-        return subprocess.run(argv, stdin=subprocess.DEVNULL, capture_output=True, env=git_env(), timeout=timeout,
-                              encoding="utf-8", errors="replace", **no_window())
+        if os.name == "nt":
+            subprocess.run(["taskkill", "/T", "/F", "/PID", str(proc.pid)], stdin=subprocess.DEVNULL,
+                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=KILL_WAIT, **no_window())
+        else:
+            os.killpg(proc.pid, signal.SIGKILL)   # run() gave it a group of its own
+    except (OSError, ValueError, subprocess.SubprocessError):
+        pass
+    try:
+        proc.kill()
+    except OSError:
+        pass
+
+
+def run(argv, timeout, binary=False, **kw):
+    """subprocess.run with its output read, stdin closed, no window, and a time limit that holds: subprocess.run waits
+    without limit for a grandchild that keeps the output open. returncode -1 and the reason in stderr when it did not
+    run or did not end in time."""
+    if not binary:
+        kw.update(encoding="utf-8", errors="replace")
+    kw.update(no_window() if os.name == "nt" else {"start_new_session": True})
+    try:
+        proc = subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, **kw)
     except (OSError, ValueError, subprocess.SubprocessError) as e:
-        return subprocess.CompletedProcess(argv, -1, "", f"git did not run: {type(e).__name__}")
+        return subprocess.CompletedProcess(argv, -1, "", type(e).__name__)
+    try:
+        out, err = proc.communicate(timeout=timeout)
+    except subprocess.TimeoutExpired:
+        end_tree(proc)
+        try:
+            proc.communicate(timeout=KILL_WAIT)
+        except (OSError, ValueError, subprocess.SubprocessError):
+            pass
+        return subprocess.CompletedProcess(argv, -1, "", "TimeoutExpired")
+    except BaseException:   # Ctrl+C: nothing is left running
+        end_tree(proc)
+        raise
+    return subprocess.CompletedProcess(argv, proc.returncode, out, err)
+
+
+def git(clone, *args, timeout=GIT_TIMEOUT, binary=False):
+    """`git -C clone <args>`: a list, no shell, no prompt, no window, stdin closed, a time limit. The CompletedProcess,
+    its output as text (binary: bytes); a git that cannot run or takes too long gives returncode -1 and the reason in
+    stderr."""
+    r = run(["git", "-C", clone, "-c", "gc.autoDetach=false", *args], timeout, binary=binary, env=git_env())
+    if r.returncode == -1:
+        r.stderr = f"git did not run: {r.stderr}"
+    return r
 
 
 def head(clone):
@@ -99,12 +141,9 @@ def step_env():
 def tracker(clone, python, args, timeout=STEP_TIMEOUT):
     """`python <clone>/tracker.py <args>` in a process of its own: (exit code, stdout, stderr); code -1 when it did not
     run or took too long."""
-    try:
-        r = subprocess.run([python, os.path.join(clone, "tracker.py"), *args], stdin=subprocess.DEVNULL,
-                           capture_output=True, cwd=clone, env=step_env(), timeout=timeout, encoding="utf-8",
-                           errors="replace", **no_window())
-    except (OSError, ValueError, subprocess.SubprocessError) as e:
-        return -1, "", type(e).__name__
+    r = run([python, os.path.join(clone, "tracker.py"), *args], timeout, cwd=clone, env=step_env())
+    if r.returncode == -1:
+        return -1, "", r.stderr
     return r.returncode, r.stdout or "", r.stderr or ""
 
 
@@ -171,8 +210,8 @@ def stop(pid):
         return
     try:
         if os.name == "nt":
-            subprocess.run(["taskkill", "/T", "/F", "/PID", str(int(pid))], capture_output=True, timeout=30,
-                           stdin=subprocess.DEVNULL, **no_window())
+            subprocess.run(["taskkill", "/T", "/F", "/PID", str(int(pid))], stdin=subprocess.DEVNULL,
+                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=30, **no_window())
         else:
             os.kill(int(pid), signal.SIGKILL)
     except (OSError, ValueError, subprocess.SubprocessError):

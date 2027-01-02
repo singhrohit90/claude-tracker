@@ -347,7 +347,8 @@ def start_helper(spec):
             return folder
         time.sleep(0.05)
     proc.kill()
-    proc.wait()
+    with contextlib.suppress(subprocess.TimeoutExpired):
+        proc.wait(h.KILL_WAIT)
     shutil.rmtree(folder, ignore_errors=True)
     raise Refused("the helper that would put the old version back did not start")
 

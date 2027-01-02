@@ -156,13 +156,18 @@ class Look(Repo):
         self.assertEqual((env["GIT_TERMINAL_PROMPT"], env["GCM_INTERACTIVE"]), ("0", "never"))
 
     def test_git_runs_with_no_input_no_window_and_a_limit(self):
-        with unittest.mock.patch.object(h.subprocess, "run") as run, \
-                unittest.mock.patch.object(h, "no_window", lambda: {"creationflags": 0x08000000}):
+        with unittest.mock.patch.object(h.subprocess, "Popen") as popen:
+            popen.return_value.communicate.return_value = ("", "")
             h.git("folder", "status")
-        args, kw = run.call_args
+        args, kw = popen.call_args
         self.assertEqual(args[0][:3], ["git", "-C", "folder"])
-        self.assertEqual((kw["stdin"], kw["timeout"], kw["creationflags"]), (subprocess.DEVNULL, 120, 0x08000000))
+        self.assertEqual(kw["stdin"], subprocess.DEVNULL)
         self.assertNotIn("shell", kw)
+        if os.name == "nt":
+            self.assertEqual(kw["creationflags"], 0x08000000)
+        else:
+            self.assertTrue(kw["start_new_session"])
+        popen.return_value.communicate.assert_called_once_with(timeout=120)
 
 
 class MayUpdate(Repo):
@@ -652,6 +657,35 @@ class Command(Repo):
 
     def test_other_words(self):
         self.assertEqual(self.run_command("now")[0], 2)
+
+
+HOLDS = '''import subprocess, sys, time
+g = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"])
+open("grandchild.pid", "w").write(str(g.pid))
+time.sleep(float(sys.argv[1]))
+'''
+
+
+class Limits(unittest.TestCase):
+    """A step's time limit holds, and ends what the step started, also when a grandchild keeps the output open."""
+
+    def test_a_grandchild_that_holds_the_output(self):
+        for name, child_waits in (("the child waits", 60), ("the child has ended", 0)):
+            with self.subTest(name):
+                folder = tempfile.mkdtemp(prefix="tracker-update-test-")
+                self.addCleanup(shutil.rmtree, folder, True)
+                put(os.path.join(folder, "tracker.py"), HOLDS)
+                pid_file = os.path.join(folder, "grandchild.pid")
+                self.addCleanup(lambda f=pid_file: os.path.isfile(f) and h.stop(int(read(f))))
+                start = time.monotonic()
+                code, out, err = h.tracker(folder, sys.executable, [str(child_waits)], timeout=3)
+                self.assertEqual(code, -1)
+                self.assertLess(time.monotonic() - start, 35)
+                if os.name != "nt" or child_waits:   # Windows cannot find a grandchild whose parent has ended
+                    end = time.monotonic() + 10
+                    while h.alive(int(read(pid_file))) and time.monotonic() < end:
+                        time.sleep(0.1)
+                    self.assertFalse(h.alive(int(read(pid_file))), "the grandchild still runs")
 
 
 class Guard(unittest.TestCase):
