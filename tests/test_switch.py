@@ -1286,6 +1286,18 @@ class MoveOut(Base):
         self.quiet(self.per, second)
         self.assertEqual(self.move_out(second), "work")
 
+    def test_the_refusals_name_the_move_that_causes_the_doubt_not_one_that_is_over(self):
+        self.moved()   # to work, and over
+        self.quiet(self.work, NEW)
+        self.assertTrue(self.press(sid=NEW, profile="work", to="per")[0])
+        self.step()   # the copy waits in per
+        self.session(self.per, OTHER)   # it may be made from that copy
+        with self.assertRaisesRegex(pack.Refused, "moved to per"):
+            pack.check(OTHER)
+        self.hide(SID)
+        with self.assertRaisesRegex(pack.Refused, "continuation of a session you hid: let the move to per"):
+            pack.check(OTHER)
+
     def test_not_while_a_move_between_profiles_is_on(self):
         self.open(self.per, SID)
         self.press()

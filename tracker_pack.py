@@ -899,7 +899,7 @@ def _was_work(s, source, transcript, ids):
     _refuse_hidden(row, origins)
     maybe = [x for x, sure in origins if not sure]
     if personal and maybe:
-        raise Refused(_unknown_origin(maybe[0]))
+        raise Refused(_unknown_origin(_doubtful(origins)))
     return personal and any(x[k].casefold() not in s["personal"] for x, _ in origins for k in ("from", "to"))
 
 
@@ -925,7 +925,14 @@ def _refuse_hidden(row, origins):
         what = "you hid this session" if own else "it goes on from a session you hid"
         raise Refused(f"{what} (moved from the profile {sure[0]['from']}): show it first")
     what = "you hid this session" if own else "it may be the continuation of a session you hid"
-    raise Refused(f"{what}: {_way_on(origins[0][0])} first, and show what is hidden")
+    raise Refused(f"{what}: {_way_on(_doubtful(origins))} first, and show what is hidden")
+
+
+def _doubtful(origins):
+    """The move that causes the doubt, of tracker.switch_origins' answer: the one whose new session is still looked for,
+    not one before it that is over."""
+    unsure = [x for x, sure in origins if not sure]
+    return next((x for x in reversed(unsure) if not x["new_id"] and x["copy"] == "there"), unsure[-1])
 
 
 def _way_on(x):
