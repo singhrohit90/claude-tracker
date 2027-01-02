@@ -202,6 +202,8 @@ def may_update(clone, commit, tag):
 def look(clone, version, link, get=None):
     """The release to offer, or None when this copy has the newest: {"tag", "commit", "url", "breaks", "cannot"}.
     version is that of the running code, link its link version. Raises Refused."""
+    if not os.path.exists(os.path.join(clone, ".git")):   # in another repo git would answer, and fetch, for that one
+        raise Refused("This copy is not a git clone, so it cannot look for releases: get new ones as you got this one.")
     src = origin(clone)
     if not src:
         raise Refused("This copy has no address on github.com as its origin, so it cannot look for releases.")
@@ -227,7 +229,7 @@ def look(clone, version, link, get=None):
 # ---------------------------------------------------------------- the state, the lock
 
 def state_path():
-    return t.path(STATE_FILE)
+    return t.shared_path(STATE_FILE)   # one for every profile, as the clone it speaks of is
 
 
 def read_state():
@@ -235,15 +237,16 @@ def read_state():
 
 
 def write_state(data):
-    os.makedirs(t.home(), exist_ok=True)
+    os.makedirs(os.path.dirname(state_path()), exist_ok=True)
     h.write_state(state_path(), data)
 
 
 @contextlib.contextmanager
 def update_lock():
     """One update at a time in this data folder; the system frees it when its process ends. Raises Refused."""
-    os.makedirs(t.home(), exist_ok=True)
-    fd = os.open(t.path(LOCK_FILE), os.O_RDWR | os.O_CREAT, 0o600)
+    lock = t.shared_path(LOCK_FILE)
+    os.makedirs(os.path.dirname(lock), exist_ok=True)
+    fd = os.open(lock, os.O_RDWR | os.O_CREAT, 0o600)
     try:
         try:
             if os.name == "nt":
@@ -403,10 +406,13 @@ class Updater:
         offer = None if not o else {"tag": o["tag"], "url": o["url"], "breaks": o["breaks"], "cannot": o["cannot"],
                                     "later": s.get("later") == o["tag"]}
         return {"running": self.version, "checked": self.checked, "checking": self.checking, "note": self.note,
-                "updating": self.updating, "offer": offer, "failed": failed, "done": done or ""}
+                "updating": self.updating, "offer": offer, "failed": failed, "done": done or "",
+                "note_done": str(s.get("note") or "") if done else ""}
 
     def later(self):
         """Put away what the bar shows: the word about the last update, else the offered release until the next one."""
+        if self.updating or locked():   # the state is the running update's
+            return
         s = read_state()
         if s.get("step") in ("done", "failed") and s.get("told") is not True:
             s["told"] = True
@@ -426,6 +432,8 @@ class Updater:
             with self.working, update_lock(), backup_still():
                 return self._run(offer, server)
         except Refused as e:
+            if str(e) == BUSY_UPDATE:   # the state is the other update's
+                return False, BUSY_UPDATE
             return self._failed({"tag": offer["tag"], "url": offer["url"]}, str(e))
         except Exception as e:
             t.log(f"update: {type(e).__name__}: {e}")

@@ -2135,11 +2135,11 @@ function offerButtons(o){if(updAsk)return[updBtn("Update this computer now",()=>
  return[o.cannot?updBtn("Check now",()=>postUpdate("check")):updBtn("Update now",updateNow),updLink(o.url)].filter(Boolean)}
 function offerLines(o){return[o.breaks?updLine(UPD_BREAKS,true):null,o.cannot?updLine(String(o.cannot),true):null].filter(Boolean)}
 function drawUpdate(){const box=$("#update"),u=upd;
- const sig=JSON.stringify([u&&[u.running,u.updating,u.offer,u.failed,u.done],updAsk,updSending]);if(sig===updSig)return;updSig=sig;
+ const sig=JSON.stringify([u&&[u.running,u.updating,u.offer,u.failed,u.done,u.note_done],updAsk,updSending]);if(sig===updSig)return;updSig=sig;
  const o=u&&sObj(u.offer)?u.offer:null,f=u&&sObj(u.failed)?u.failed:null,parts=[];let bad=false;
  if(!u){}
  else if(u.updating)parts.push(updLine("Updating to "+u.updating+"…"),updLine("The page reloads by itself when the new version answers. Leave this computer on."));
- else if(u.done)parts.push(updLine("Updated to "+u.done+". Restart open Claude Code sessions"+UPD_DONE),updBtn("OK",()=>postUpdate("later")));
+ else if(u.done){parts.push(updLine("Updated to "+u.done+". Restart open Claude Code sessions"+UPD_DONE));if(u.note_done)parts.push(updLine(String(u.note_done),true));parts.push(updBtn("OK",()=>postUpdate("later")))}
  else if(f){bad=true;parts.push(updLine("The update to "+f.tag+" did not work: "+f.reason,true),updLine("This computer runs "+verOf(u.running)+"."));
   if(o)parts.push(...offerLines(o),...offerButtons(o));else{parts.push(updBtn("Update now",()=>postUpdate("now")));const a=updLink(f.url);if(a)parts.push(a)}
   parts.push(updBtn("Later",()=>postUpdate("later")))}

@@ -9,6 +9,7 @@
 import atexit
 import contextlib
 import os
+import shlex
 import shutil
 import sys
 import tempfile
@@ -87,6 +88,11 @@ CHECKOUTS = _checkouts()
 
 def git_write_to_checkout(args, cwd):
     """True when argv args, run in cwd, is a git command that writes to a checkout of CHECKOUTS."""
+    if isinstance(args, str):   # on Windows the audit event has the one command line, quoted
+        try:
+            args = shlex.split(args.replace(os.sep, "/"))
+        except ValueError:
+            return False
     if not isinstance(args, (list, tuple)) or not args:
         return False
     argv = [os.fsdecode(a) if isinstance(a, (bytes, os.PathLike)) else str(a) for a in args]
@@ -119,7 +125,7 @@ def _git_hook(event, args):
         record = os.environ.get(REFUSED)
         if record:
             with contextlib.suppress(OSError), open(record, "a", encoding="utf-8") as f:
-                f.write("git " + " ".join(map(str, args[1][1:4])) + "\n")
+                f.write(f"git write: {args[1]}\n")
         raise PermissionError(f"a test may not run this git command on the real checkout: {args[1]}")
 
 

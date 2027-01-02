@@ -16,6 +16,9 @@ import sys
 import time
 import urllib.request
 
+if os.name == "nt":
+    import ctypes   # now: nothing is imported once the update runs
+
 GIT_TIMEOUT = 120       # seconds per git call
 STEP_TIMEOUT = 300      # seconds for install and wsl-setup
 LOOK = 0.5              # seconds between two looks of the helper
@@ -140,7 +143,6 @@ def alive(pid):
     if not pid:
         return False
     if os.name == "nt":
-        import ctypes
         kernel = ctypes.windll.kernel32
         kernel.OpenProcess.restype = ctypes.c_void_p
         h = kernel.OpenProcess(0x00100000, False, int(pid))   # SYNCHRONIZE
@@ -209,6 +211,11 @@ def watch(spec, folder, clock=time.monotonic):
     state_file, end, deadline = spec["state"], clock() + GIVE_UP, None
     while True:
         s = read_state(state_file)
+        if not s:   # a read can meet a write (Windows): look again
+            if clock() > end:
+                return "gave up: the state cannot be read"
+            time.sleep(LOOK)
+            continue
         if s.get("to") != spec["to"] or s.get("step") == "failed":
             return "ended by the server"
         if deadline is None and alive(spec["old_pid"]):

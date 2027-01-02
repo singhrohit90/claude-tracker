@@ -140,6 +140,7 @@ import tracker_push as tp
 import tracker_snapshot as ts
 import tracker_hub as th
 import tracker_update as tu
+import tracker_update_helper as h
 
 DEFAULT_PORT = 47321
 SETUP_ALREADY_HUB = "This machine is already a hub."
@@ -2238,7 +2239,7 @@ def press_update(server, up, confirmed):
 
 
 def _update_run(server, up, offer):
-    ok = False
+    ok, old = False, h.head(up.clone)
     try:
         # the page of this run, until it ends or the files are back
         _FROZEN.update(page=page(), all=all_page(), ps1=notify_script())
@@ -2250,7 +2251,8 @@ def _update_run(server, up, offer):
         if ok:
             restart_now(server, f" to update to {offer['tag']}")   # the jobs stay held, as for Restart server
         else:
-            _FROZEN.clear()
+            if h.head(up.clone) == old:   # else the new files could not be put back: this run keeps its own page
+                _FROZEN.clear()
             up.updating = ""
             release_jobs()
             server.changed = next(_changes)

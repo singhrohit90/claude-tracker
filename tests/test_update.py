@@ -1,6 +1,6 @@
 """Updating the clone to a newer release (tracker_update, tracker_update_helper): made-up repos in temp folders and a
 stand-in for GitHub's answer (update_fixtures). Nothing here asks the real GitHub or touches this checkout."""
-import safe_home  # noqa: F401  first: no test reaches the real ~/.claude
+import safe_home  # first: no test reaches the real ~/.claude
 import io
 import json
 import os
@@ -353,6 +353,34 @@ class Run(Repo):
             self.take()
         self.assertEqual(held, [True])
 
+    def test_a_copy_that_is_no_clone_asks_and_fetches_nothing(self):
+        self.release()
+        shutil.rmtree(os.path.join(self.clone, ".git"), onerror=lambda f, p, e: (os.chmod(p, 0o700), f(p)))
+        git(self.root, "init", "-q")   # the copy now lies inside another repo
+        git(self.root, "remote", "add", "origin", ADDRESS)
+        asked = []
+        up = u.Updater(self.clone, "v1.0.0", get=lambda *a: asked.append(a) or self.answer)
+        up.check(manual=True)
+        self.assertEqual((up.offer, asked), (None, []))
+        self.assertIn("not a git clone", up.note)
+
+    def test_a_second_updater_leaves_the_first_ones_state_alone(self):
+        self.release()
+        up = self.offered()
+        u.write_state({"step": "merge", "tag": "v1.1.0", "told": False})
+        with u.update_lock():
+            self.assertEqual(up.run(up.offer), (False, u.BUSY_UPDATE))
+            up.later()
+        self.assertEqual(u.read_state(), {"step": "merge", "tag": "v1.1.0", "told": False})
+
+    def test_wsl_that_was_not_updated_is_said_with_the_done_word(self):
+        u.write_state({"step": "done", "tag": "v1.1.0", "told": False, "note": "Run: x"})
+        self.assertEqual(self.updater().view()["note_done"], "Run: x")
+
+    def test_the_state_is_with_the_shared_files(self):
+        with unittest.mock.patch.object(t, "shared_path", lambda name: os.path.join(self.root, name)):
+            self.assertEqual(u.state_path(), os.path.join(self.root, u.STATE_FILE))
+
     def test_the_session_variables_do_not_reach_the_steps(self):
         with unittest.mock.patch.dict(os.environ, {"CLAUDE_CODE_SESSION_ID": "x", "CLAUDE_PID": "1"}):
             env = h.step_env()
@@ -515,6 +543,14 @@ class Helper(Repo):
         self.assertIn("the new version answers", self.ended())
         self.assertEqual((self.head(), u.read_state()["step"]), (self.new, "restart"))
 
+    def test_a_state_that_cannot_be_read_for_a_moment_is_looked_at_again(self):
+        self.start()
+        put(u.state_path(), "")
+        time.sleep(2)
+        self.assertTrue(os.path.exists(self.folder))
+        u.write_state({"step": "failed", "to": self.new})
+        self.assertIn("ended by the server", self.ended())
+
     def test_a_failure_the_old_server_dealt_with(self):
         self.start()
         u.write_state(dict(u.read_state(), step="failed"))
@@ -584,14 +620,24 @@ class Command(Repo):
 class Guard(unittest.TestCase):
     """safe_home: a git write aimed at the checkout under test is refused, whatever folder the command names."""
 
-    def test_writes_are_refused_and_reads_are_not(self):
-        for args, cwd in ((["git", "-C", ROOT, "fetch", "origin"], None), (["git", "merge", "--ff-only", "x"], ROOT),
-                          (["git", "-C", os.path.join(ROOT, "tests"), "-c", "a.b=c", "reset", "--keep", "x"], None),
-                          (["git", "-C", ROOT, "tag", "v9.9.9"], None),
-                          (["git", "--git-dir", os.path.join(ROOT, ".git"), "update-ref", "refs/x", "HEAD"], None)):
-            with self.subTest(args[-2:]), self.assertRaises(PermissionError):
-                with unittest.mock.patch.dict(os.environ, {"TRACKER_TEST_REFUSED": ""}):
-                    subprocess.run(args, cwd=cwd, capture_output=True)
+    def test_which_commands_count_as_a_write_to_the_checkout(self):
+        inside = os.path.join(ROOT, "tests")
+        writes = ((["git", "-C", ROOT, "fetch", "origin"], None), (["git", "merge", "--ff-only", "x"], ROOT),
+                  (["git", "-C", inside, "-c", "a.b=c", "reset", "--keep", "x"], None),
+                  (["git", "-C", ROOT, "tag", "v9.9.9"], None),
+                  (["git", "--git-dir", os.path.join(ROOT, ".git"), "update-ref", "refs/x", "HEAD"], None))
+        reads = ((["git", "-C", ROOT, "rev-parse", "HEAD"], None), (["git", "status"], ROOT),
+                 (["git", "-C", tempfile.gettempdir(), "fetch"], None), ([sys.executable, "fetch"], ROOT),
+                 (["git", "init", "-q", os.path.join(tempfile.gettempdir(), "x")], ROOT))
+        for table, want in ((writes, True), (reads, False)):
+            for args, cwd in table:
+                for form in (args, subprocess.list2cmdline(args)):   # Windows hands the hook one string
+                    self.assertEqual(safe_home.git_write_to_checkout(form, cwd), want, form)
+
+    def test_a_real_command_is_refused(self):
+        with unittest.mock.patch.dict(os.environ, {"TRACKER_TEST_REFUSED": ""}):
+            with self.assertRaises(PermissionError):   # only lists: harmless should the guard ever not fire
+                subprocess.run(["git", "-C", ROOT, "tag", "--list"], capture_output=True)
         subprocess.run(["git", "-C", ROOT, "rev-parse", "HEAD"], capture_output=True)
 
 

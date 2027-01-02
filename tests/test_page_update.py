@@ -100,6 +100,11 @@ await press("OK"); return [a, b, c, sent()];""")
                       done[0])
         self.assertEqual((done[1], sent), (["OK"], ["later"]))
 
+    def test_what_was_not_updated_is_said_with_the_done_word(self):
+        got = self.run_page('await show(upd({ done: "v3.4.0", note_done: "Run: python tracker.py wsl-setup d u" }));'
+                            ' return barText();')
+        self.assertIn("Run: python tracker.py wsl-setup d u", got)
+
     def test_a_refusal_is_said(self):
         got = self.run_page("""
 await show(upd({ offer: offer() }));

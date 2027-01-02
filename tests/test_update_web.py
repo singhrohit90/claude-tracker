@@ -143,6 +143,15 @@ class Routes(Repo):
         self.assertTrue(web.BACKUP_LOCK.acquire(blocking=False))
         web.BACKUP_LOCK.release()
 
+    def test_files_that_could_not_be_put_back_leave_the_old_page(self):
+        self.release(install=1)
+        self.press("check")
+        with unittest.mock.patch.object(h, "go_back", lambda *a: "the files could not be put back"):
+            self.assertEqual(self.press("now")[0], 200)
+            self.wait(lambda: not self.up.updating)
+        self.assertIn("page", web._FROZEN)
+        web._FROZEN.clear()
+
     def test_while_updating_nothing_else_starts(self):
         self.release()
         self.press("check")
