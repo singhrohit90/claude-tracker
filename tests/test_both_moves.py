@@ -3,6 +3,7 @@ synced folder and a second computer ("laptop") with a folder of its own. Every s
 and the server's workers are stepped by hand."""
 import safe_home  # noqa: F401  first: no test reaches the real ~/.claude
 import contextlib
+import datetime as dt
 import glob
 import json
 import os
@@ -47,6 +48,10 @@ class Both(s.Served):
             p.start()
             self.addCleanup(p.stop)
         self.original = s.read(self.talk(self.per, SID))
+        # started and ended 10 minutes ago, as its transcript: an arrival is noted only over an older start
+        events = os.path.join(self.per, "session-events.jsonl")
+        before = t.stamp(t.now_local() - dt.timedelta(minutes=10))
+        s.write(events, s.lines(*(dict(json.loads(x), at=before) for x in s.read(events).splitlines())))
 
     # ---- the second computer
     @contextlib.contextmanager
