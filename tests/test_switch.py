@@ -884,6 +884,47 @@ class WslMarks(Base):
         self.assertEqual((self.leaves(), "hide" in self.record()["carried"]), (1, True))
 
 
+    def pass_over(self):
+        """One pass of the worker as a new server does it: whether it started a read of WSL's marks."""
+        self.join()
+        self.switches.reader, self.switches._next_read = None, 0
+        self.step()
+        return self.switches.reader is not None
+
+    def test_the_worker_reads_them_for_a_copy_that_waits(self):
+        self.ready()
+        self.assertTrue(self.pass_over())
+
+    def test_and_for_a_refused_or_closed_move_with_the_copy_still_there(self):
+        self.ready()
+        for state in ("refused", "back"):
+            with self.subTest(state=state):
+                self.assertTrue(self.switches._set(self.switches._records[-1], state=state))
+                self.assertTrue(self.pass_over())
+
+    def test_not_for_a_move_without_a_copy(self):
+        self.open(self.per, SID)
+        self.assertTrue(self.press()[0])
+        self.assertFalse(self.pass_over())   # it waits: nothing was copied
+        self.close()
+        self.step()
+        self.assertTrue(self.switches.stop(SID, "per")[0])   # taken back
+        self.assertFalse(self.pass_over())
+
+    def test_once_they_are_read_an_unrelated_session_leaves(self):
+        os.makedirs(self.wsl)
+        self.ready()
+        self.session(self.work, OTHER)
+
+        def leaves():
+            return len(t.may_leave({"x": [self.row("work", OTHER)]}, wsl=False)[0]["x"])
+        t._wsl_seen.clear()   # as after a restart of the server
+        self.assertEqual(leaves(), 0)
+        self.assertTrue(self.pass_over())
+        self.join()
+        self.assertEqual(leaves(), 1)
+
+
 class Memory(Base):
     def setUp(self):
         super().setUp()

@@ -578,6 +578,17 @@ class Switches:
                         self._retry(rec, note, e)
                 except Exception as e:   # one job's surprise must not stop the jobs after it
                     self._retry(rec, note, e)
+        self._read_for_uncarried()
+
+    def _read_for_uncarried(self):
+        """While a move's hide is not settled and WSL's marks are not known, tracker.may_leave keeps back rows that may
+        come from it. Only a done job reads them on its way, so they are read for the others here: also for a move that
+        was refused or closed and has its copy there still."""
+        with self.acting:
+            with self.lock:
+                waiting = not self.closed and any(map(t.switch_uncarried, self._records))
+            if waiting and not t.wsl_marks_known():
+                self._read_wsl()
 
     def _retry(self, rec, note, e):
         t.log(f"profile moves: {rec['state']}: {type(e).__name__}")
