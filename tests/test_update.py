@@ -551,6 +551,19 @@ class Helper(Repo):
         u.write_state({"step": "failed", "to": self.new})
         self.assertIn("ended by the server", self.ended())
 
+    def test_a_new_server_that_answers_counts_while_the_old_one_still_ends(self):
+        self.start(wait=30)
+        self.merge()
+        new = subprocess.Popen([sys.executable, "-c", "import json, os\n" + PINGS])
+        self.addCleanup(lambda: (new.kill(), new.wait(30)))
+        self.assertIn("the new version answers", self.ended(20))   # the old server's process is still there
+        self.assertEqual(self.head(), self.new)
+
+    def test_a_state_file_that_is_gone_ends_the_helper(self):
+        self.start()
+        os.remove(u.state_path())
+        self.assertIn("the state is gone", self.ended(20))
+
     def test_a_failure_the_old_server_dealt_with(self):
         self.start()
         u.write_state(dict(u.read_state(), step="failed"))

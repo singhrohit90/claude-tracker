@@ -2,6 +2,7 @@
 reads as one on github.com (git's insteadOf leads it to the bare repo), and releases as annotated tags. The repo's
 tracker.py is a stand-in whose install, selftest and serve do what a test says; it notes each run in steps.log of the
 data folder."""
+import contextlib
 import os
 import shutil
 import subprocess
@@ -63,12 +64,21 @@ def read(path):
         return f.read()
 
 
+def remove(folder):
+    """rmtree that also removes git's read-only object files (Windows)."""
+    def writable(call, path, _):
+        with contextlib.suppress(OSError):
+            os.chmod(path, 0o700)
+            call(path)
+    shutil.rmtree(folder, onerror=writable)
+
+
 class Repo(unittest.TestCase):
     """self.clone runs v1.0.0. release() publishes on origin what the clone does not have yet."""
 
     def setUp(self):
         tmp = tempfile.mkdtemp(prefix="tracker-update-test-")
-        self.addCleanup(shutil.rmtree, tmp, True)
+        self.addCleanup(remove, tmp)
         self.root = os.path.realpath(tmp)
         self.origin, self.maker, self.clone, self.home = (os.path.join(self.root, n)
                                                           for n in ("origin.git", "maker", "clone", "home"))

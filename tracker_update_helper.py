@@ -208,29 +208,26 @@ def start_server(spec):
 def watch(spec, folder, clock=time.monotonic):
     """Wait for the old server to end and the new one to answer; else put the old version back and start it. Returns
     what happened."""
-    state_file, end, deadline = spec["state"], clock() + GIVE_UP, None
+    state_file, end, deadline, s = spec["state"], clock() + GIVE_UP, None, {}
     while True:
-        s = read_state(state_file)
-        if not s:   # a read can meet a write (Windows): look again
-            if clock() > end:
-                return "gave up: the state cannot be read"
-            time.sleep(LOOK)
-            continue
-        if s.get("to") != spec["to"] or s.get("step") == "failed":
+        fresh = read_state(state_file)
+        if not fresh and not os.path.exists(state_file):
+            return "the state is gone"
+        s = fresh or s   # a read can meet a write (Windows): the last one read counts
+        if s and (s.get("to") != spec["to"] or s.get("step") == "failed"):
             return "ended by the server"
+        run = ping(spec["port"])   # also while the old process is still ending
+        if run and run != spec["old_run"]:
+            return "the new version answers"
         if deadline is None and alive(spec["old_pid"]):
             if clock() > end:
                 return "gave up: the old server did not end"
-            time.sleep(LOOK)
-            continue
-        if deadline is None:
-            if s.get("step") not in ("restart", "done"):
-                return "the server ended during the update: left as it is"   # its next start says which step
+        elif deadline is None and s.get("step") in ("restart", "done"):
             deadline = clock() + spec["wait"]   # counted from the old server's end
-        run = ping(spec["port"])
-        if run and run != spec["old_run"]:
-            return "the new version answers"
-        if clock() > deadline:
+        elif deadline is None:
+            if fresh or clock() > end:
+                return "the server ended during the update: left as it is"   # its next start says which step
+        elif clock() > deadline:
             break
         time.sleep(LOOK)
     log(spec["log"], f"the new version did not answer within {spec['wait']} s: going back")

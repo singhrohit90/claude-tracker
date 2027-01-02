@@ -307,7 +307,7 @@ class EndToEnd(Repo):
         self.old = self.head()
         self.port = free_port()
         user = os.path.join(self.root, "user")
-        os.makedirs(user)
+        os.makedirs(os.path.join(user, ".claude"))
         self.env = dict(os.environ, TRACKER_HOME=self.home, TRACKER_PORT=str(self.port), USERPROFILE=user, HOME=user,
                         TRACKER_BACKUP=os.path.join(self.root, "backup"), TRACKER_UPDATE_CHECK="off",
                         APPDATA=os.path.join(user, "roaming"), LOCALAPPDATA=os.path.join(user, "local"))
@@ -349,15 +349,22 @@ class EndToEnd(Repo):
             got = ready()
             if got:
                 return got
-            self.assertLess(time.monotonic(), end, message + "\n" + self.logs())
+            if time.monotonic() >= end:   # the logs are read only now: a read can meet a write (Windows)
+                self.fail(message + "\n" + self.logs())
             time.sleep(0.2)
 
     def logs(self):
         out = []
         for name in (os.path.join(self.root, "server.log"), os.path.join(self.home, "tracker.log"),
                      os.path.join(self.home, "restart.log"), u.state_path()):
-            if os.path.isfile(name):
-                out.append(f"--- {os.path.basename(name)}\n" + read(name)[-3000:])
+            if not os.path.isfile(name):
+                continue
+            try:
+                text = read(name)[-3000:]
+            except OSError as e:
+                text = f"cannot be read: {e}"
+            out.append(f"--- {os.path.basename(name)}\n" + text)
+        out.append("data folder: " + ", ".join(sorted(os.listdir(self.home))))
         return "\n".join(out)
 
     def publish(self, files):
