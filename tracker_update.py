@@ -349,12 +349,13 @@ def at_start(clone):
     if locked() or (step == "back" and h.alive(s.get("helper"))):
         return   # still going on
     now, where = h.head(clone), ""
+    advice = "Run python tracker.py selftest in the tracker's folder"
     if now == s.get("to"):
         where = " The files are already those of the new version."
+        advice = "Press Finish update (or run python tracker.py update --now)"
     elif now == s.get("from") and s.get("to") and not h.files_are_old(clone, now, s["to"]):
         where = " Not every file is the old one: some are already new or were changed (git status lists them)."
-    reason = (f"it stopped during the step \"{step}\" and nothing was put back by itself.{where} Run python tracker.py "
-              "selftest in the tracker's folder")
+    reason = f"it stopped during the step \"{step}\" and nothing was put back by itself.{where} {advice}"
     write_state(dict(s, step="failed", told=False, reason=reason))
     t.log(f"update: {reason}")
 
@@ -454,7 +455,7 @@ class Updater:
         s = read_state()
         if s.get("step") in ("done", "failed") and s.get("told") is not True:
             s["told"] = True
-            if s["step"] == "failed" and self.offer:
+            if s["step"] == "failed" and self.offer and not self.offer.get("finish"):
                 s["later"] = self.offer["tag"]
         elif self.offer:
             s["later"] = self.offer["tag"]
@@ -494,7 +495,10 @@ class Updater:
             t.log(f"update: cannot write {STATE_FILE}: {type(e).__name__}")
         t.log(f"update to {s.get('tag')} failed: {reason}")
         if self.offer and h.head(self.clone) == self.offer["commit"]:   # the new files are still there
-            self.offer = dict(self.offer, finish=True, cannot="")
+            self.offer = dict(self.offer, finish=True,
+                              cannot=may_update(self.clone, self.offer["commit"], self.offer["tag"]))
+        elif self.offer and self.offer.get("finish"):   # went back: nothing is left to finish
+            self.offer = None
         return False, reason
 
     def _run(self, offer, server):

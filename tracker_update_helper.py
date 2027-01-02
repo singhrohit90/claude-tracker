@@ -183,31 +183,25 @@ def set_up(clone, python, install, wsl, before=0, say_before=True):
     return "", "; ".join(notes)
 
 
-def _blob(clone, commit, path):
-    r = git(clone, "rev-parse", "-q", "--verify", f"{commit}:{path}")
-    return r.stdout.strip() if r.returncode == 0 else ""
-
-
-def _on_disk(clone, path):
-    """The blob the file would be, as git reads it (line ends converted); "" when there is none."""
-    if not os.path.lexists(os.path.join(clone, path)):
-        return ""
-    r = git(clone, "hash-object", f"--path={path}", "--", path)
-    return r.stdout.strip() if r.returncode == 0 else "?"
-
-
 def not_old(clone, old, new):
-    """The files of the step from old to new that are not as in old: [(path, old's blob, whether it is as in new)].
-    None when git cannot say."""
-    r = git(clone, "diff", "--name-only", "--no-renames", "-z", old, new, "--")
+    """The files of the step from old to new that are not as in old: [(path, old's blob, whether it is as in new)],
+    a blob being "" for no file. None when git cannot say. Read as git reads them: line ends converted."""
+    r = git(clone, "diff", "--raw", "--no-abbrev", "--no-renames", "-z", old, new, "--")
     if r.returncode:
         return None
-    found = []
-    for path in filter(None, r.stdout.split("\0")):
-        was, now = _blob(clone, old, path), _on_disk(clone, path)
-        if now != was:
-            found.append((path, was, now == _blob(clone, new, path)))
-    return found
+    parts = r.stdout.split("\0")
+    blobs = {}   # path -> (old's, new's)
+    for info, path in zip(parts[::2], parts[1::2]):
+        _, _, was, now, _ = info.split()
+        blobs[path] = tuple("" if not x.strip("0") else x for x in (was, now))
+    disk = {p: "?" if os.path.lexists(os.path.join(clone, p)) else "" for p in blobs}
+    files = [p for p in blobs if os.path.isfile(os.path.join(clone, p))]
+    for n in range(0, len(files), 100):
+        r = git(clone, "hash-object", "--", *files[n:n + 100])
+        if r.returncode:
+            return None
+        disk.update(zip(files[n:n + 100], r.stdout.split()))
+    return [(p, was, disk[p] == now) for p, (was, now) in blobs.items() if disk[p] != was]
 
 
 def _restore(clone, old, path, was):

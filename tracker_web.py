@@ -2246,7 +2246,14 @@ def press_update(server, up, confirmed):
             return no(RESTART_BUSY["error"])
         server.changed = next(_changes)
     answer = {"ok": True, "message": "Updating", "update": up.view()}
-    threading.Thread(target=_update_run, args=(server, up, offer), daemon=True).start()
+    try:
+        threading.Thread(target=_update_run, args=(server, up, offer), daemon=True).start()
+    except RuntimeError as e:
+        t.log(f"update: cannot start: {type(e).__name__}")
+        up.updating = ""
+        BACKUP_LOCK.release()
+        release_jobs()
+        return 409, {"ok": False, "message": "the update could not be started: see tracker.log", "update": up.view()}
     return 200, answer
 
 
@@ -2262,6 +2269,9 @@ def _update_run(server, up, offer):
         BACKUP_LOCK.release()
         if ok:
             restart_now(server, f" to update to {offer['tag']}")   # the jobs stay held, as for Restart server
+        elif offer.get("finish") and h.head(up.clone) not in ("", old):
+            # finishing failed and went back: this run may be on the newer code, the next one is on the files there are
+            restart_now(server, " after going back")
         else:
             # else the new files, or some of them, are still there: this run keeps its own page
             if h.files_are_old(up.clone, old, offer["commit"]):

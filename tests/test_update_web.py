@@ -12,6 +12,7 @@ import socket
 import subprocess
 import sys
 import threading
+import types
 import time
 import unittest
 import unittest.mock
@@ -163,6 +164,46 @@ class Routes(Repo):
                 self.up.updating = ""
                 web._runs.clear()
                 self.assertEqual((got, started), ((False, web.UPDATE_BUSY["error"]), []))
+
+    def half(self, **release):
+        """The new files are there and the update to them did not finish."""
+        commit = self.release(**release)
+        git(self.clone, "fetch", "-q", "origin", "main")
+        git(self.clone, "merge", "-q", "--ff-only", commit)
+        u.write_state({"step": "failed", "tag": "v1.1.0", "from": self.old, "to": commit, "url": "u", "told": False,
+                       "fails_before": []})
+        return commit
+
+    def test_finish_update(self):
+        commit = self.half()
+        code, answer = self.press("now")
+        self.assertEqual((code, answer["ok"]), (200, True), answer)
+        self.updated()
+        self.assertEqual((self.head(), u.read_state()["step"]), (commit, "restart"))
+        spec, = self.specs
+        self.assertEqual((spec["from"], spec["to"]), (self.old, commit))
+
+    def test_finish_update_that_fails_goes_back_and_restarts_on_those_files(self):
+        self.half(selftest=["FAIL  broken now"])
+        self.assertEqual(self.press("now")[0], 200)
+        self.updated()
+        self.assertEqual((self.head(), u.read_state()["step"]), (self.old, "failed"))
+        self.assertIsNone(self.up.offer)
+
+    def test_an_update_thread_that_does_not_start_leaves_nothing_taken(self):
+        self.release()
+        self.press("check")
+
+        def no_thread(*a, **kw):
+            raise RuntimeError("can't start new thread")
+        with unittest.mock.patch.object(web, "threading", types.SimpleNamespace(Thread=no_thread)):
+            code, answer = self.press("now")
+        self.assertEqual((code, answer["ok"]), (409, False), answer)
+        self.assertEqual(self.up.updating, "")
+        self.assertTrue(web.BACKUP_LOCK.acquire(blocking=False))
+        web.BACKUP_LOCK.release()
+        self.assertIsNone(web.hold_jobs())
+        web.release_jobs()
 
     def test_update_now_restarts_the_server(self):
         commit = self.release()

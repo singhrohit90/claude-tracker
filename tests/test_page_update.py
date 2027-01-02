@@ -144,7 +144,17 @@ return [a, b, names_, sent()];""")
         got = self.run_page("await show(upd({ offer: offer({ finish: true }) })); return [barText(), barButtons()];")
         text, buttons = got
         self.assertIn("The update to v3.4.0 did not finish", text)
+        self.assertNotIn("this computer runs", text)
         self.assertNotIn("New software is available", text)
+        self.assertEqual(buttons, ["Finish update", "Later"])
+
+    def test_a_failure_that_can_be_finished(self):
+        got = self.run_page("await show(upd({ offer: offer({ finish: true }), failed: { tag: 'v3.4.0', url: '',"
+                            " reason: 'it stopped during the step install.' } })); return [barText(), barButtons()];")
+        text, buttons = got
+        self.assertIn("The update to v3.4.0 did not finish: it stopped during the step install.", text)
+        self.assertNotIn("did not work", text)
+        self.assertNotIn("this computer runs", text.lower())
         self.assertEqual(buttons, ["Finish update", "Later"])
 
 

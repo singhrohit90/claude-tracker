@@ -503,6 +503,18 @@ class Finish(Repo):
         with u.update_lock():
             self.assertIsNone(self.no_github().offer)
 
+    def test_after_a_crash_as_the_next_server_shows_it(self):
+        self.half("install")
+        u.at_start(self.clone)
+        up = self.no_github()
+        view = up.view()
+        self.assertEqual((view["offer"]["finish"], view["failed"]["tag"]), (True, "v1.1.0"))
+        self.assertIn("Finish update", view["failed"]["reason"])
+        self.assertNotIn("selftest", view["failed"]["reason"])
+        up.later()   # the word about it is put away, the offer to finish stays
+        view = up.view()
+        self.assertEqual((view["failed"], view["offer"]["later"]), (None, False))
+
     def test_a_finished_one_is_not_offered(self):
         self.half("done")
         self.assertIsNone(self.no_github().offer)
@@ -978,7 +990,7 @@ class Command(Repo):
 
 
 HOLDS = '''import subprocess, sys, time
-g = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"])
+g = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"], stdout=sys.stdout, stderr=sys.stderr)
 open("grandchild.pid", "w").write(str(g.pid))
 time.sleep(float(sys.argv[1]))
 '''
