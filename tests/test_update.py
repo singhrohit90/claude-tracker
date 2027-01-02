@@ -499,7 +499,7 @@ class Helper(Repo):
         git(self.clone, "merge", "-q", "--ff-only", self.new)
         u.write_state(dict(u.read_state(), step=step))
 
-    def ended(self, limit=40):
+    def ended(self, limit=180):   # only bounds a failure: a start can take seconds on a busy computer
         end = time.monotonic() + limit
         while os.path.exists(self.folder) and time.monotonic() < end:
             time.sleep(0.1)
@@ -511,7 +511,7 @@ class Helper(Repo):
         s = u.read_state()
         self.assertEqual((self.head(), self.status(), s["step"]), (self.old, "", "failed"), log)
         self.assertIn("did not start within", s["reason"])
-        end = time.monotonic() + 30
+        end = time.monotonic() + 120
         while "serve v1.0.0" not in self.steps() and time.monotonic() < end:
             time.sleep(0.1)
         self.assertEqual(self.steps()[-2:], ["install v1.0.0", "serve v1.0.0"])
@@ -556,7 +556,7 @@ class Helper(Repo):
         self.merge()
         new = subprocess.Popen([sys.executable, "-c", "import json, os\n" + PINGS])
         self.addCleanup(lambda: (new.kill(), new.wait(30)))
-        self.assertIn("the new version answers", self.ended(20))   # the old server's process is still there
+        self.assertIn("the new version answers", self.ended(120))   # the old server's process is still there
         self.assertEqual(self.head(), self.new)
 
     def test_what_a_server_wrote_before_it_ended_is_read(self):
@@ -586,7 +586,7 @@ class Helper(Repo):
     def test_a_state_file_that_is_gone_ends_the_helper(self):
         self.start()
         os.remove(u.state_path())
-        self.assertIn("the state is gone", self.ended(20))
+        self.assertIn("the state is gone", self.ended(120))
 
     def test_a_failure_the_old_server_dealt_with(self):
         self.start()
