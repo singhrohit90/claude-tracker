@@ -1177,6 +1177,40 @@ class MoveOut(Base):
         with self.assertRaisesRegex(pack.Refused, "session you hid"):
             pack.check(NEW)
 
+    def refusal(self, sid=SID):
+        try:
+            pack.check(sid)
+        except pack.Refused as e:
+            return str(e)
+        return ""
+
+    def test_the_terminal_refuses_in_the_pages_words(self):
+        """Waiting for the other profile, accepted there, and used here again: terminal and page say the same."""
+        def page():
+            return web.Handler._moved_away(self.row())
+
+        self.ready()
+        self.assertEqual(self.refusal(), "it waits to be accepted in work: take it back first")
+        self.assertEqual(page(), self.refusal())
+        with self.assertRaisesRegex(pack.Refused, "waits to be accepted"):
+            self.move_out(SID)
+        self.fork(self.work, SID, NEW)
+        self.step()
+        self.assertEqual(self.refusal(), "it moved to work: use its row there")
+        self.assertEqual(page(), self.refusal())
+        with self.assertRaisesRegex(pack.Refused, "moved to work"):
+            self.move_out(SID)
+        self.assertTrue(os.path.exists(self.talk(self.per, SID)))
+        later = t.stamp(t.now_local() + dt.timedelta(seconds=30))
+        self.events(self.per, dict(self.event(SID, "start", 61, source="resume", entrypoint="cli"), at=later),
+                    dict(self.event(SID, "end", 61, reason="prompt_input_exit"), at=later))
+        self.assertEqual((self.refusal(), page()), ("", ""))
+
+    def test_moved_and_without_hook_lines_it_is_still_refused(self):
+        self.moved()
+        os.remove(os.path.join(self.per, "session-events.jsonl"))
+        self.assertEqual(self.refusal(), "it moved to work: use its row there")
+
     def test_once_in_a_work_profile_it_moves_as_work(self):
         self.moved()
         self.quiet(self.work, NEW)

@@ -1699,7 +1699,8 @@ the button works already. A session never comes in by itself.
 - After the press the server does the rest, also with the page closed: **Moving in: waiting for the files** (with
   **Stop**), then **Moving in now**. After that the session has its own row, with the resume command; what the move in
   has to say (notes changed on both computers or replaced, files left behind, a pack that could not be deleted) is in
-  its opened details as **Move in note**, until **Close** or until you start the session here. The opened row says
+  its opened details as **Move in note**, until **Close**, until you start the session here, or until you press
+  **Move to** another profile on it. The opened row says
   **Moved in** with the time; the arrival is not shown as an end.
 - It waits up to 24 hours for the pack. A pack of the right size with the wrong content may still be syncing: it is
   looked at again for 15 minutes before it is refused.

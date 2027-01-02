@@ -3,12 +3,14 @@
 Run: python -m unittest discover -s tests -p "test_page_switch.py"
 """
 import safe_home  # noqa: F401  first: no test reaches the real ~/.claude
+import json
 import os
 import sys
 import unittest
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from test_page_settings import NODE, run_page  # noqa: E402
+from tracker_switch import COST, COST_LONG  # noqa: E402
 
 SETUP = r"""
 const per = (id, extra) => item(id, Object.assign({ profile: "per", resume: "r" }, extra || {}));
@@ -105,6 +107,18 @@ return [looking, expanded, panel().textContent, htmls(panel()).join(""), sent("/
             self.assertIn(part, text)
         self.assertNotIn("Commands work", text)
         self.assertNotIn("<b>g</b>", text)
+
+    def test_the_long_chat_line_is_in_the_profile_panel_only(self):
+        """It is advice for another account; a move to another computer stays in the same one."""
+        got = self.run_page("""
+serveLook({ cost: [%s, %s] }); showSnap(snap()); await takeMoves({ computers: [{ id: "b", label: "two" }], jobs: [] });
+await show([]); await click("Move to work"); const profile = panel().textContent;
+await click("Move out"); const text = all().find(e => e.className === "mvpick").textContent;
+return [profile, text];""" % (json.dumps(COST), json.dumps(COST_LONG)))
+        profile, computer = got
+        self.assertIn(COST_LONG, profile)
+        self.assertEqual(computer, "Move out to:twoCancel")
+        self.assertNotIn("long chat", computer)
 
     def test_more_names_open_and_close(self):
         got = self.run_page("""

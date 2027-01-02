@@ -797,6 +797,22 @@ def continued_by(sid):
     return sorted(set(out))
 
 
+def _refuse_moved(found, sid, sources):
+    """A session that waits for another profile, or goes on there, is not moved out: the page's words. Asked of the
+    copy in the profile it was in, before the two copies of one that waits are counted; one that went on in both
+    profiles is left to that count."""
+    records = t.read_switches()[0]
+    alive = any(i == sid for i, _ in running(sources))
+    for source, _ in found:
+        start = (t.row_of(source["dir"], sid) or {}).get("start")
+        row = {"id": sid, "profile": source["label"], "prev": _earlier_ids(source["dir"], sid), "start": start,
+               "state": "running" if alive else ""}
+        if len(found) == 1 or t.switch_role(row, records)[0] == "waiting":
+            why = t.switch_refusal(row, records)
+            if why:
+                raise Refused(why)
+
+
 def _look(s, sid, folder):
     """The session as move_out sees it. Refused for what waiting cannot change, apart from the repo's state."""
     store, packs = stores(s)
@@ -807,6 +823,7 @@ def _look(s, sid, folder):
                       + ("; it was moved out before (move-out --cancel brings it back while no other computer has "
                          "taken it)" if put_away_copies(sid, sources) else ""),
                       ["it is not in this computer's list any more"])
+    _refuse_moved(found, sid, sources)
     if len(found) > 1:
         where = sorted({x["label"] for x, _ in found if x["label"]})
         why = f"it is in more than one profile here ({', '.join(where)}), so it cannot be moved out" \

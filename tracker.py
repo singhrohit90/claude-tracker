@@ -4057,6 +4057,15 @@ def switch_role(row, records):
     return "waiting" if x["state"] == "ready" else "moved", x
 
 
+def switch_refusal(row, records):
+    """Why a row is not moved out, or on, after a move to another profile: the one line the page and the terminal say;
+    "" when nothing stands in the way."""
+    role, x = switch_role(row, records)
+    if role == "waiting":
+        return f"it waits to be accepted in {x['to']}: take it back first"
+    return f"it moved to {x['to']}: use its row there" if role == "moved" else ""
+
+
 def switched_from(sid, records):
     """sid and every ID it went by in the profiles it was moved from (never the other way round)."""
     out = {sid}

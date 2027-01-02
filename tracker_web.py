@@ -2926,10 +2926,7 @@ class Handler(BaseHTTPRequestHandler):
     @staticmethod
     def _moved_away(r):
         """Why a row that waits to be accepted in another profile, or has moved there, is not moved again; else ""."""
-        role, x = t.switch_role(r, t.read_switches()[0])
-        if role == "waiting":
-            return f"it waits to be accepted in {x['to']}: take it back first"
-        return f"it moved to {x['to']}: use its row there" if role == "moved" else ""
+        return t.switch_refusal(r, t.read_switches()[0])
 
     # ---- Move to another profile (tracker_switch): as above, the request only asks
     def _switch_body(self, raw, more=()):
@@ -2980,6 +2977,9 @@ class Handler(BaseHTTPRequestHandler):
         if any(set(x["ids"]) & set(ids) and not x["accepted_by"] and not x["taken_back"] for x in moved_lines()):
             return 409, {"ok": False, "message": "it is offered to another computer: take it back first"}
         ok, message = SWITCHING.press(r, body["to"], body.get("memory", False), body.get("checked", False))
+        if ok:   # what a move between computers left to read is about the copy that stays: its command must go
+            for i in ids:
+                MOVING.stop(i)
         return 200 if ok else 409, {"ok": ok, "message": message}
 
     def _switch_stop(self, raw):
