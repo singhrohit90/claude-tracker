@@ -65,7 +65,7 @@ if not os.environ.get("TRACKER_TEST_HOME"):
 # 3. A git command that writes to the checkout under test (or to the clone a worktree belongs to) is refused the same
 # way: the update code runs git on a folder it is given, and a test must give it a made-up one. A process the test
 # starts is not covered; such a child gets TRACKER_UPDATE_CHECK=off, so no page server of a test looks for releases.
-_GIT_READS = {"blame", "cat-file", "check-ignore", "describe", "diff", "for-each-ref", "grep", "log", "ls-files",
+_GIT_READS = {"archive", "blame", "cat-file", "check-ignore", "describe", "diff", "for-each-ref", "grep", "log", "ls-files",
               "ls-remote", "ls-tree", "merge-base", "rev-list", "rev-parse", "show", "status", "symbolic-ref",
               "--version", "version"}
 
@@ -93,10 +93,16 @@ def git_write_to_checkout(args, cwd):
     if os.path.basename(argv[0]).lower() not in ("git", "git.exe"):
         return False
     folder, rest = os.fsdecode(cwd) if cwd else os.getcwd(), argv[1:]
-    while rest and rest[0] in ("-C", "-c"):
-        if rest[0] == "-C":
-            folder = os.path.join(folder, rest[1])
-        rest = rest[2:]
+    while rest and rest[0].startswith("-") and rest[0] != "--version":   # git's own options, before the command
+        if rest[0] in ("-C", "--git-dir", "--work-tree", "-c"):
+            if rest[0] != "-c" and len(rest) > 1:
+                folder = os.path.join(folder, rest[1])
+            rest = rest[2:]
+        else:
+            name, _, value = rest[0].partition("=")
+            if name in ("--git-dir", "--work-tree"):
+                folder = os.path.join(folder, value)
+            rest = rest[1:]
     if not rest or rest[0] in _GIT_READS or rest[0] == "config" and any(a.startswith("--get") for a in rest):
         return False
     if rest[0] in ("init", "clone"):   # they write where their last word says

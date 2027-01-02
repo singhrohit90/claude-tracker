@@ -22,8 +22,9 @@ some take a minute.
 one line each to a file in your `.claude` folder. The page reads those files, Claude Code's own status files,
 and the sessions' transcripts (for titles and artifact links). `/park` and `/close` rename the session the
 same way `/rename` does. No database, no account, and no network unless you configure a hub
-([Hubs (v2)](#hubs-v2)). The page server listens on the network only in hub mode ([Hub mode](#hub-mode)).
-Network use, all optional: the daily backup pushes to a private Git repo of yours; the
+([Hubs (v2)](#hubs-v2)), except that a clone from GitHub looks for a newer release ([Update](#update);
+`TRACKER_UPDATE_CHECK=off` stops it). The page server listens on the network only in hub mode ([Hub mode](#hub-mode)).
+Other network use, all optional: the daily backup pushes to a private Git repo of yours; the
 **diff** button and `git pushdiff` fetch from your remotes; with a hub configured, the page server sends this machine's session list to that hub;
 in hub mode, other machines send their session lists to this machine's page server, and browsers with the viewer
 key read its `/all` page.
@@ -2324,7 +2325,7 @@ opening a browser.
   - the service worker caches nothing (the page holds a per-run token);
   - the diff button knows only [docs/diff-provider.md](docs/diff-provider.md); a change to what it runs or reads
     changes that page, `tracker_web.py` and the `ShowDiff` tests together;
-  - only `tracker_push.post` connects out, only to a hub in `"hubs"` with a token on this machine, directly (no
+  - apart from git and the look for a release, only `tracker_push.post` connects out, only to a hub in `"hubs"` with a token on this machine, directly (no
     proxy, no redirect, 10 s timeout); it also connects once to the address typed into Join hub (a check with a
     throwaway token, 5 s timeout, before anything is stored); the push thread starts at server start or when Join hub
     stores a token (one per server run, joined before a restart); with no tokened hub and no Join hub the page server

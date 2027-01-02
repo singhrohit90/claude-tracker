@@ -587,7 +587,8 @@ class Guard(unittest.TestCase):
     def test_writes_are_refused_and_reads_are_not(self):
         for args, cwd in ((["git", "-C", ROOT, "fetch", "origin"], None), (["git", "merge", "--ff-only", "x"], ROOT),
                           (["git", "-C", os.path.join(ROOT, "tests"), "-c", "a.b=c", "reset", "--keep", "x"], None),
-                          (["git", "-C", ROOT, "tag", "v9.9.9"], None)):
+                          (["git", "-C", ROOT, "tag", "v9.9.9"], None),
+                          (["git", "--git-dir", os.path.join(ROOT, ".git"), "update-ref", "refs/x", "HEAD"], None)):
             with self.subTest(args[-2:]), self.assertRaises(PermissionError):
                 with unittest.mock.patch.dict(os.environ, {"TRACKER_TEST_REFUSED": ""}):
                     subprocess.run(args, cwd=cwd, capture_output=True)

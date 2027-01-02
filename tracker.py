@@ -88,10 +88,11 @@ Data (all in ~/.claude, override the folder with env TRACKER_HOME):
 Each session's next step and pending count are read from the HANDOFF*.md in its folder whose
 first line is "Owner: <session id> (...)".
 
-Standard library only. Your sessions leave this computer only when you configure a hub (README "Hubs (v2)"): then the
-page server sends this machine's snapshot to each hub in "hubs" that has a token here (tracker_push.py). In a clone
-whose origin is on github.com, the page server (and `update`) also asks GitHub for the newest release and fetches its
-tag; nothing about this computer is sent (tracker_update.py; TRACKER_UPDATE_CHECK=off stops the looking by itself).
+Standard library only. There is no network unless you configure a hub (README "Hubs (v2)"), with one exception, below:
+with a hub, the page server sends this machine's snapshot to each hub in "hubs" that has a token here
+(tracker_push.py). The exception: in a clone whose origin is on github.com, the page server (and `update`) asks GitHub
+for the newest release and fetches its tag; nothing about this computer or its sessions is sent (tracker_update.py;
+TRACKER_UPDATE_CHECK=off stops the looking by itself).
 The page server listens on the network only in hub mode (README "Hub mode": Create hub on the page, or at least one
 machine added, decided when the server starts). Then other machines reach only POST /api/push, and with the viewer key the read-only
 /all and /api/all.
