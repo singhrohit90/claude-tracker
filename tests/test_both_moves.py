@@ -48,8 +48,12 @@ class Both(s.Served):
             p.start()
             self.addCleanup(p.stop)
         self.original = s.read(self.talk(self.per, SID))
-        # started and ended 10 minutes ago, as its transcript: an arrival is noted only over an older start
-        events = os.path.join(self.per, "session-events.jsonl")
+        self.aged(self.per)
+
+    def aged(self, folder):
+        """Everything noted in that profile so far happened 10 minutes ago. A test does within one second what takes
+        minutes, and what arrives is taken for the newer only with a later time."""
+        events = os.path.join(folder, "session-events.jsonl")
         before = t.stamp(t.now_local() - dt.timedelta(minutes=10))
         s.write(events, s.lines(*(dict(json.loads(x), at=before) for x in s.read(events).splitlines())))
 
@@ -248,6 +252,7 @@ class Together(Both):
         self.profile_move(SID, self.per, self.work, "per", "work", NEW)
         self.profile_move(NEW, self.work, self.per, "work", "per", NEWER)
         there = s.read(self.talk(self.per, NEWER))
+        self.aged(self.per)
         self.moved_out(NEWER, "per")
         self.assertEqual(self.offered(), ["work"])
         self.assertEqual(self.row_kinds()[("per", NEWER)], ("moved", "computer", "laptop"))
@@ -255,6 +260,7 @@ class Together(Both):
         self.come_back(NEWER)
         # it is work now, so it comes back into the work profile, not into the one it left from
         self.assertEqual(self.usable(), [("work", NEWER)], self.row_kinds())
+        self.assertEqual([os.path.exists(self.talk(d, NEWER)) for d in (self.per, self.work)], [False, True])
         self.assertEqual(len([k for k in self.listed() if k[1] == NEWER]), 1, self.row_kinds())
         self.kept(NEWER, there)
         self.hide(SID)
