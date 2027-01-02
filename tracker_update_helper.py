@@ -161,12 +161,99 @@ def set_up(clone, python, install, wsl):
     return "", ""
 
 
+def _blob(clone, commit, path):
+    r = git(clone, "rev-parse", "-q", "--verify", f"{commit}:{path}")
+    return r.stdout.strip() if r.returncode == 0 else ""
+
+
+def _on_disk(clone, path):
+    """The blob the file would be, as git reads it (line ends converted); "" when there is none."""
+    if not os.path.lexists(os.path.join(clone, path)):
+        return ""
+    r = git(clone, "hash-object", f"--path={path}", "--", path)
+    return r.stdout.strip() if r.returncode == 0 else "?"
+
+
+def not_old(clone, old, new):
+    """The files of the step from old to new that are not as in old: [(path, old's blob, whether it is as in new)].
+    None when git cannot say."""
+    r = git(clone, "diff", "--name-only", "--no-renames", "-z", old, new, "--")
+    if r.returncode:
+        return None
+    found = []
+    for path in filter(None, r.stdout.split("\0")):
+        was, now = _blob(clone, old, path), _on_disk(clone, path)
+        if now != was:
+            found.append((path, was, now == _blob(clone, new, path)))
+    return found
+
+
+def _restore(clone, old, path, was):
+    """Write path as it was in old (was: its blob; "" when old has none), without git's index. True when done."""
+    file = os.path.join(clone, path)
+    try:
+        if not was:
+            os.remove(file)
+            return True
+        r = git(clone, "cat-file", "--filters", f"{old}:{path}", binary=True)
+        if r.returncode:
+            return False
+        os.makedirs(os.path.dirname(file), exist_ok=True)
+        with open(file, "wb") as f:
+            f.write(r.stdout)
+        return True
+    except FileNotFoundError:
+        return not was
+    except OSError:
+        return False
+
+
+def put_back(clone, old, new):
+    """With HEAD still old: git writes files before it moves HEAD, so a merge that failed or was killed can leave new
+    ones. A file that is exactly new's is put back to old's; anything else is not touched. Returns "" or what is left."""
+    found = not_old(clone, old, new)
+    if found is None:
+        return "git cannot tell whether the files are those from before: run git status in the tracker's folder"
+    locked = os.path.exists(os.path.join(clone, ".git", "index.lock"))
+    left, restored = [], []
+    for path, was, is_new in found:
+        if is_new and _restore(clone, old, path, was):
+            restored.append(path)
+        else:
+            left.append((path, was))
+    if restored or any(was for _, was in left):   # else: only files old has none of, where git refused to write
+        mixed = [path for path, _ in left]
+    else:
+        mixed = []
+    r = git(clone, "diff", "--cached", "--name-only", "--no-renames", "-z", old, "--")
+    staged = [p for p in r.stdout.split("\0") if p and p not in mixed] if r.returncode == 0 else []
+    if staged and not locked:
+        git(clone, "reset", "-q", old, "--", *staged)
+    says = []
+    if mixed:
+        says.append(f"the files are mixed: {', '.join(mixed[:3])}{' and more' if len(mixed) > 3 else ''}: neither the "
+                    "old nor the new version, left as found (git status lists them)")
+    if locked:
+        says.append("git left .git/index.lock: delete it when no git runs in the tracker's folder")
+    return "; ".join(says)
+
+
+def files_are_old(clone, old, new):
+    """Whether HEAD is old and every file of the step to new is as in old."""
+    if head(clone) != old:
+        return False
+    found = not_old(clone, old, new)
+    return found is not None and not any(was for _, was, _ in found) and not any(x for _, _, x in found)
+
+
 def go_back(clone, old, new, python, install, wsl):
-    """Put commit old back where new was merged. git reset --keep refuses rather than overwrites a changed file. Returns
-    "" or what is left to do."""
+    """Put commit old back where new was merged, or partly. git reset --keep refuses rather than overwrites a changed
+    file. Returns "" or what is left to do."""
     now = head(clone)
     if now == old:
-        pass   # nothing was merged
+        left = put_back(clone, old, new)
+        if left:
+            return left
     elif now != new:
         return "the clone is on another commit than expected, so nothing was put back"
     else:

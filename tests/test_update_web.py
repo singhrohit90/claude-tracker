@@ -252,6 +252,24 @@ class Routes(Repo):
         self.assertEqual((self.head(), self.up.updating), (self.old, ""))
 
 
+    def test_a_merge_that_left_new_files_keeps_the_old_page(self):
+        self.release(files={"notes.txt": "two\n"})
+        self.press("check")
+        real = h.git
+
+        def git_that_dies(clone, *args, **kw):
+            if args[0] == "merge" and "--ff-only" in args:
+                put(os.path.join(clone, "notes.txt"), "half\n")
+                return subprocess.CompletedProcess(args, -1, "", "git did not run: TimeoutExpired")
+            return real(clone, *args, **kw)
+        with unittest.mock.patch.object(h, "git", git_that_dies):
+            self.press("now")
+            self.wait(lambda: not self.up.updating)
+        self.assertEqual(self.head(), self.old)
+        self.assertIn("page", web._FROZEN)
+        self.assertIn("mixed", u.read_state()["reason"])
+
+
 class RestartPath(unittest.TestCase):
     def test_the_new_server_is_started_through_the_updaters_popen(self):
         """_serve hands restart_self the popen that tells the helper the new process."""

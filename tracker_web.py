@@ -2251,7 +2251,8 @@ def _update_run(server, up, offer):
         if ok:
             restart_now(server, f" to update to {offer['tag']}")   # the jobs stay held, as for Restart server
         else:
-            if h.head(up.clone) == old:   # else the new files could not be put back: this run keeps its own page
+            # else the new files, or some of them, are still there: this run keeps its own page
+            if h.files_are_old(up.clone, old, offer["commit"]):
                 _FROZEN.clear()
             up.updating = ""
             release_jobs()

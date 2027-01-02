@@ -396,6 +396,67 @@ class Run(Repo):
         self.assertEqual(u.console_python("/usr/bin/python3"), "/usr/bin/python3")
 
 
+class HalfMerged(Repo):
+    """git writes files before it moves HEAD: a merge that failed or was killed leaves some new ones behind."""
+
+    def setUp(self):
+        super().setUp()
+        self.new = self.release(files={"notes.txt": "two\n", "extra.txt": "added\n"})
+        git(self.clone, "fetch", "-q", "origin", "main")
+
+    def back(self):
+        return h.go_back(self.clone, self.old, self.new, sys.executable, False, None)
+
+    def all_files(self):
+        return git(self.clone, "status", "--porcelain")
+
+    def write(self, name, text):
+        with open(os.path.join(self.clone, name), "w", encoding="utf-8", newline="") as f:
+            f.write(text)
+
+    def test_the_new_files_are_put_back(self):
+        self.write("notes.txt", "two\n")
+        self.write("extra.txt", "added\n")
+        self.assertEqual(self.back(), "")
+        self.assertEqual((self.all_files(), read(os.path.join(self.clone, "notes.txt"))), ("", "one\n"))
+        self.assertFalse(os.path.exists(os.path.join(self.clone, "extra.txt")))
+
+    def test_also_when_the_index_has_them(self):
+        git(self.clone, "checkout", "-q", self.new, "--", "notes.txt", "extra.txt")
+        self.assertEqual((self.back(), self.all_files()), ("", ""))
+
+    def test_with_windows_line_ends(self):
+        git(self.clone, "config", "core.autocrlf", "true")
+        self.write("notes.txt", "two\r\n")
+        self.assertEqual(self.back(), "")
+        with open(os.path.join(self.clone, "notes.txt"), "rb") as f:
+            self.assertEqual(f.read(), b"one\r\n")
+
+    def test_what_is_neither_is_left_and_named(self):
+        self.write("notes.txt", "mine\n")
+        self.write("extra.txt", "added\n")
+        left = self.back()
+        self.assertIn("mixed", left)
+        self.assertIn("notes.txt", left)
+        self.assertEqual(read(os.path.join(self.clone, "notes.txt")), "mine\n")
+        self.assertFalse(os.path.exists(os.path.join(self.clone, "extra.txt")))
+        self.assertFalse(h.files_are_old(self.clone, self.old, self.new))
+
+    def test_a_file_of_yours_where_git_refused_the_merge_is_not_called_mixed(self):
+        self.write("extra.txt", "mine\n")
+        self.assertEqual(self.back(), "")
+        self.assertEqual(read(os.path.join(self.clone, "extra.txt")), "mine\n")
+
+    def test_a_lock_git_left_is_named_and_kept(self):
+        self.write("notes.txt", "two\n")
+        lock = os.path.join(self.clone, ".git", "index.lock")
+        put(lock, "")
+        left = self.back()
+        self.assertIn("index.lock", left)
+        self.assertTrue(os.path.isfile(lock))
+        self.assertEqual(read(os.path.join(self.clone, "notes.txt")), "one\n")
+
+
 class Later(Repo):
     def test_later_hides_the_offer_until_the_next_release(self):
         self.release()
