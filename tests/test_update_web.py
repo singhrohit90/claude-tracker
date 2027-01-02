@@ -1,0 +1,414 @@
+"""The page server's update routes, the restart after an update, and updates of a real page server run from a made-up
+clone of this code (the last class: processes of their own, with their own home folder)."""
+import safe_home  # noqa: F401  first: no test reaches the real ~/.claude
+import glob
+import json
+import os
+import re
+import shutil
+import socket
+import subprocess
+import sys
+import threading
+import time
+import unittest
+import unittest.mock
+import urllib.error
+import urllib.request
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path[:0] = [HERE, os.path.dirname(HERE)]
+import tracker as t  # noqa: E402
+import tracker_update as u  # noqa: E402
+import tracker_update_helper as h  # noqa: E402
+import tracker_web as web  # noqa: E402
+from update_fixtures import Repo, git, put, read  # noqa: E402
+
+ROOT = os.path.dirname(HERE)
+
+
+def free_port():
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        return s.getsockname()[1]
+
+
+def call(port, path, body=None, token=None, headers=None, timeout=60):
+    """(status, answer) of one request."""
+    head = dict(headers or {})
+    if token:
+        head["X-Tracker-Token"] = token
+    data = None if body is None else body if isinstance(body, bytes) else json.dumps(body).encode()
+    req = urllib.request.Request(f"http://127.0.0.1:{port}{path}", data=data, headers=head,
+                                 method="GET" if body is None else "POST")
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    try:
+        with opener.open(req, timeout=timeout) as r:
+            raw, code = r.read(), r.status
+    except urllib.error.HTTPError as e:
+        raw, code = e.read(), e.code
+    try:
+        return code, json.loads(raw)
+    except ValueError:
+        return code, raw.decode("utf-8", "replace")
+
+
+class Routes(Repo):
+    """A Server of this process on a made-up clone."""
+
+    def setUp(self):
+        super().setUp()
+        self.port = free_port()
+        patch = unittest.mock.patch.object(web, "PORT", self.port)
+        patch.start()
+        self.addCleanup(patch.stop)
+        self.up = self.updater()
+        web.UPDATES = self.up
+        self.addCleanup(setattr, web, "UPDATES", None)
+        self.server = web.Server(("127.0.0.1", self.port), web.Handler)
+        self.served = threading.Thread(target=self.server.serve_forever, daemon=True)
+        self.served.start()
+        self.addCleanup(self.close)
+        # the helper is its own test (test_update.Helper): here no process waits for a server that never restarts
+        self.specs = []
+        helper = unittest.mock.patch.object(u, "start_helper", lambda spec: self.specs.append(spec) or self.root)
+        helper.start()
+        self.addCleanup(helper.stop)
+
+    def close(self):
+        self.wait(lambda: not self.up.updating or getattr(self.server, "restart", False))
+        self.server.shutdown()
+        self.server.server_close()
+        self.served.join(10)
+        web._FROZEN.clear()
+        if getattr(self.server, "restart", False):
+            web.release_jobs()
+
+    def wait(self, ready, limit=60):
+        end = time.monotonic() + limit
+        while not ready():
+            self.assertLess(time.monotonic(), end, "timed out")
+            time.sleep(0.02)
+
+    def press(self, do, **kw):
+        kw.setdefault("token", web.TOKEN)
+        return call(self.port, "/api/update", {"do": do} if isinstance(do, str) else do, **kw)
+
+    def view(self):
+        return call(self.port, "/api/status?wsl=0", token=web.TOKEN)[1]["update"]
+
+    def updated(self):
+        self.wait(lambda: getattr(self.server, "restart", False))
+        self.served.join(30)
+        self.assertFalse(self.served.is_alive(), "the server was not shut down")
+
+    def test_check_now_and_later(self):
+        self.release()
+        self.assertIsNone(self.view()["offer"])
+        code, answer = self.press("check")
+        self.assertEqual((code, answer["ok"], answer["update"]["offer"]["tag"]), (200, True, "v1.1.0"))
+        self.assertEqual(self.view()["offer"]["later"], False)
+        self.assertEqual(self.press("later")[0], 200)
+        self.assertTrue(self.view()["offer"]["later"])
+        self.assertEqual(self.head(), self.old)
+
+    def test_update_now_restarts_the_server(self):
+        commit = self.release()
+        self.press("check")
+        code, answer = self.press("now")
+        self.assertEqual((code, answer["ok"], answer["update"]["updating"]), (200, True, "v1.1.0"), answer)
+        self.updated()
+        self.assertEqual(self.head(), commit)
+        s = u.read_state()
+        self.assertEqual((s["step"], s["tag"]), ("restart", "v1.1.0"))
+        spec, = self.specs
+        self.assertEqual((spec["old_run"], spec["old_pid"], spec["port"], spec["wait"], spec["from"], spec["to"]),
+                         (web.RUN, os.getpid(), self.port, 60, self.old, commit))
+
+    def test_update_now_looks_first_when_nothing_is_known(self):
+        commit = self.release()
+        self.assertEqual(self.press("now")[0], 200)
+        self.updated()
+        self.assertEqual(self.head(), commit)
+
+    def test_a_failed_update_leaves_the_server_running(self):
+        self.release(install=1)
+        self.assertEqual(self.press("now")[0], 200)
+        self.wait(lambda: not self.up.updating)
+        view = self.view()
+        self.assertIn("install failed", view["failed"]["reason"])
+        self.assertEqual((self.head(), getattr(self.server, "restart", False), web._FROZEN), (self.old, False, {}))
+        self.assertIsNone(web.hold_jobs())   # Restart and moves work again
+        web.release_jobs()
+        self.assertTrue(web.BACKUP_LOCK.acquire(blocking=False))
+        web.BACKUP_LOCK.release()
+
+    def test_while_updating_nothing_else_starts(self):
+        self.release()
+        self.press("check")
+        gate, reached = threading.Event(), threading.Event()
+        real = h.set_up
+
+        def set_up(*a):
+            reached.set()
+            gate.wait(30)
+            return real(*a)
+        with unittest.mock.patch.object(h, "set_up", set_up):
+            page = call(self.port, "/")[1]
+            self.assertEqual(self.press("now")[0], 200)
+            try:
+                self.assertTrue(reached.wait(30))
+                # the page of the run that is going on, not the one just merged
+                put(os.path.join(self.clone, "tracker_page.html"), "new")
+                self.assertEqual(len(call(self.port, "/")[1]), len(page))
+                self.assertEqual(self.view()["updating"], "v1.1.0")
+                for path in ("/api/restart", "/api/stop"):
+                    self.assertEqual(call(self.port, path, {}, token=web.TOKEN),
+                                     (409, web.UPDATE_BUSY), path)
+                self.assertEqual(self.press("now")[0], 409)
+                code, answer = call(self.port, "/api/diff", {"id": "x"}, token=web.TOKEN)
+                self.assertEqual((code, answer["message"]), (400, web.UPDATE_BUSY["error"]))
+                self.assertFalse(web.BACKUP_LOCK.acquire(blocking=False))
+            finally:
+                gate.set()
+            self.updated()
+
+    def test_busy_waits(self):
+        self.release()
+        self.press("check")
+
+        def refused(part):
+            code, answer = self.press("now")
+            self.assertEqual((code, answer["ok"]), (409, False), answer)
+            self.assertIn(part, answer["message"])
+            self.assertEqual((self.head(), self.up.updating, self.steps()), (self.old, "", []))
+
+        with unittest.mock.patch.object(web, "_runs", {"x": object()}):
+            refused("diff")
+        with unittest.mock.patch.object(web.MOVING, "hold", lambda: False):
+            refused("being moved")
+        with web.BACKUP_LOCK:
+            refused("backup")
+        # nothing was left held
+        self.assertIsNone(web.hold_jobs())
+        web.release_jobs()
+
+    def test_a_copy_that_may_not_update_says_why(self):
+        self.release()
+        git(self.clone, "switch", "-q", "-c", "mine")
+        self.press("check")
+        code, answer = self.press("now")
+        self.assertEqual(code, 409)
+        self.assertIn("on branch mine", answer["message"])
+        git(self.clone, "switch", "-q", "main")
+        self.assertEqual(self.press("now")[0], 200)   # put right since the look
+        self.updated()
+
+    def test_a_release_that_breaks_the_link_wants_a_second_press(self):
+        commit = self.release(files={"link-version": "2\n"})
+        self.press("check")
+        self.assertTrue(self.view()["offer"]["breaks"])
+        code, answer = self.press("now")
+        self.assertEqual((code, answer["confirm"], self.head()), (409, True, self.old))
+        self.assertIn("Update all your computers together", answer["message"])
+        self.assertEqual(self.press("now-all")[0], 200)
+        self.updated()
+        self.assertEqual(self.head(), commit)
+
+    def test_only_the_words_the_page_knows(self):
+        self.release()
+        for body in (b"", b"[", b"[" * 5000, [1], {}, {"do": "NOW"}, {"do": ["now"]}, {"do": "now", "tag": "v9.9.9"},
+                     {"url": "https://example.invalid"}):
+            self.assertEqual(self.press(body if not isinstance(body, str) else body)[0], 400, body)
+        self.assertEqual((self.head(), self.up.checked), (self.old, ""))
+
+    def test_only_this_computers_own_page(self):
+        self.release()
+        self.up.check(manual=True)
+        self.assertEqual(self.press("now", token="wrong")[0], 403)
+        self.assertEqual(self.press("now", token=None)[0], 403)
+        self.assertEqual(self.press("now", headers={"Host": "evil.example"})[0], 403)
+        for headers, token in (({}, None), ({}, "wrong"), ({"Host": "evil.example"}, web.TOKEN)):
+            code, answer = call(self.port, "/api/status?wsl=0", token=token, headers=headers)
+            self.assertNotIn("update", answer if isinstance(answer, dict) else {})
+        with unittest.mock.patch.object(web, "HUB_ON", True), \
+                unittest.mock.patch.object(web.Handler, "_client_ip", lambda self: "192.0.2.7"):
+            self.assertEqual(self.press("now")[0], 403)
+            self.assertEqual(self.press("check")[0], 403)
+            self.assertEqual(call(self.port, "/api/status", token=web.TOKEN)[0], 403)
+        for text in (json.dumps(web.all_answer()), json.dumps(web.setup_state(False))):
+            self.assertNotIn("v1.1.0", text)
+        self.assertEqual((self.head(), self.up.updating), (self.old, ""))
+
+
+class RestartPath(unittest.TestCase):
+    def test_the_new_server_is_started_through_the_updaters_popen(self):
+        """_serve hands restart_self the popen that tells the helper the new process."""
+        source = read(os.path.join(ROOT, "tracker_web.py"))
+        self.assertIn("restart_self(popen=UPDATES.restarting())", source)
+
+    def test_the_helper_learns_the_new_process(self):
+        with unittest.mock.patch.object(u, "link_here", lambda clone: 1):
+            up = u.Updater("x", "v1.0.0")
+        import tempfile
+        with tempfile.TemporaryDirectory() as d:
+            up.helper_dir = d
+            proc = unittest.mock.Mock(pid=4321)
+            self.assertIs(up.restarting(popen=lambda *a, **k: proc)("cmd"), proc)
+            self.assertEqual(read(os.path.join(d, h.PID_FILE)), "4321")
+
+
+CHILD = '''import json, os, sys
+sys.path.insert(0, sys.argv[1])
+import tracker_update as u
+u.NEW_SERVER_WAIT = int(sys.argv[2])
+answer = json.loads(sys.argv[3])
+u.latest = lambda owner, repo: answer
+u.LOOK_FIRST = 3600
+import tracker_web
+os.environ.pop("TRACKER_UPDATE_CHECK_OFF", None)
+sys.exit(tracker_web.serve(["--no-browser"]))
+'''
+
+BROKEN = "raise RuntimeError('a release that does not load')\n"
+
+# a release whose install and selftest pass, and whose server does not start
+NO_SERVER = '''import sys
+if sys.argv[1] == "serve":
+    raise RuntimeError("does not start")
+'''
+
+
+class EndToEnd(Repo):
+    """A real page server from a clone holding this code, updated by pressing its own button."""
+
+    def setUp(self):
+        super().setUp()
+        names = [os.path.basename(p) for p in glob.glob(os.path.join(ROOT, "*.py")) + glob.glob(os.path.join(ROOT, "*.html"))]
+        names += ["link-version", "notify.ps1", "tracker-config.default.json", "CHANGELOG.md", "docs/session-rules.md"]
+        names += ["commands/" + n for n in os.listdir(os.path.join(ROOT, "commands"))]
+        os.remove(os.path.join(self.maker, "tracker.py"))
+        for name in names:
+            target = os.path.join(self.maker, name)
+            os.makedirs(os.path.dirname(target), exist_ok=True)
+            shutil.copyfile(os.path.join(ROOT, name), target)
+        self.modules = [n for n in names if n.startswith("tracker") and n.endswith(".py")]
+        self.commit("v1.0.1", stub=False)
+        git(self.maker, "push", "-q", "origin", "main")
+        git(self.clone, "pull", "-q", "origin", "main")
+        self.old = self.head()
+        self.port = free_port()
+        user = os.path.join(self.root, "user")
+        os.makedirs(user)
+        self.env = dict(os.environ, TRACKER_HOME=self.home, TRACKER_PORT=str(self.port), USERPROFILE=user, HOME=user,
+                        TRACKER_BACKUP=os.path.join(self.root, "backup"), TRACKER_UPDATE_CHECK="off",
+                        APPDATA=os.path.join(user, "roaming"), LOCALAPPDATA=os.path.join(user, "local"))
+        self.env.pop("CLAUDE_CONFIG_DIR", None)
+        self.child = None
+        self.addCleanup(self.stop_servers)
+
+    def start(self, wait=8):
+        with open(os.path.join(self.root, "server.log"), "w") as log:
+            self.child = subprocess.Popen([sys.executable, "-c", CHILD, self.clone, str(wait),
+                                           json.dumps(self.answer)], env=self.env, stdout=log, stderr=log,
+                                          stdin=subprocess.DEVNULL)
+        self.run_id = self.wait(lambda: h.ping(self.port), "the server did not start")
+        page = call(self.port, "/")[1]
+        self.token = re.search(r'TOKEN="([^"]+)"', page).group(1)
+
+    def stop_servers(self):
+        """The server this test started, and what came after it (only those answering on this test's port)."""
+        if h.ping(self.port):
+            try:
+                page = call(self.port, "/", timeout=10)[1]
+                token = re.search(r'TOKEN="([^"]+)"', page).group(1)
+                call(self.port, "/api/stop", {}, token=token, timeout=10)
+            except (OSError, AttributeError):
+                pass
+        if self.child and self.child.poll() is None:
+            try:
+                self.child.wait(30)
+            except subprocess.TimeoutExpired:
+                self.child.kill()
+                self.child.wait(30)
+        end = time.monotonic() + 30
+        while h.ping(self.port) and time.monotonic() < end:
+            time.sleep(0.2)
+
+    def wait(self, ready, message, limit=240):
+        end = time.monotonic() + limit
+        while True:
+            got = ready()
+            if got:
+                return got
+            self.assertLess(time.monotonic(), end, message + "\n" + self.logs())
+            time.sleep(0.2)
+
+    def logs(self):
+        out = []
+        for name in (os.path.join(self.root, "server.log"), os.path.join(self.home, "tracker.log"),
+                     os.path.join(self.home, "restart.log"), u.state_path()):
+            if os.path.isfile(name):
+                out.append(f"--- {os.path.basename(name)}\n" + read(name)[-3000:])
+        return "\n".join(out)
+
+    def publish(self, files):
+        for name, text in files.items():
+            put(os.path.join(self.maker, name), text)
+        commit = self.release(stub=False)
+        return commit
+
+    def press(self):
+        code, answer = call(self.port, "/api/update", {"do": "now"}, token=self.token)
+        self.assertEqual(code, 200, answer)
+
+    def state(self, *steps):
+        return self.wait(lambda: u.read_state().get("step") in steps and u.read_state(), f"no step {steps}")
+
+    def helpers_gone(self):
+        spec = u.read_state()
+        self.wait(lambda: not h.alive(spec.get("helper")), "the helper is still there", 60)
+
+    def test_a_good_release_restarts_into_the_new_version(self):
+        commit = self.publish({"notes.txt": "two\n"})
+        self.start(wait=60)
+        self.press()
+        self.state("done", "failed")
+        new = self.wait(lambda: h.ping(self.port) not in ("", self.run_id) and h.ping(self.port), "no new server")
+        self.assertTrue(new)
+        self.assertEqual((u.read_state()["step"], self.head()), ("done", commit), self.logs())
+        page = call(self.port, "/")[1]
+        token = re.search(r'TOKEN="([^"]+)"', page).group(1)
+        view = call(self.port, "/api/status?wsl=0", token=token)[1]["update"]
+        self.assertEqual((view["done"], view["failed"]), ("v1.1.0", None))
+
+    def test_a_release_that_does_not_load_leaves_the_old_server_running(self):
+        self.publish({name: BROKEN for name in self.modules})
+        self.start()
+        self.press()
+        s = self.state("failed")
+        self.assertIn("The version from before is in place.", s["reason"], self.logs())
+        self.assertEqual((self.head(), self.status()), (self.old, ""))
+        self.assertEqual(h.ping(self.port), self.run_id)
+        self.assertEqual(call(self.port, "/api/status?wsl=0", token=self.token)[0], 200)
+
+    def test_a_new_server_that_does_not_start_is_undone_by_the_helper(self):
+        files = {name: BROKEN for name in self.modules}
+        files["tracker.py"] = NO_SERVER
+        self.publish(files)
+        self.start()
+        self.press()
+        s = self.state("failed")
+        self.assertIn("did not start within", s["reason"], self.logs())
+        new = self.wait(lambda: h.ping(self.port) not in ("", self.run_id) and h.ping(self.port),
+                        "the old version was not started again")
+        self.assertTrue(new)
+        self.assertEqual((self.head(), self.status()), (self.old, ""))
+        page = call(self.port, "/")[1]
+        token = re.search(r'TOKEN="([^"]+)"', page).group(1)
+        view = call(self.port, "/api/status?wsl=0", token=token)[1]["update"]
+        self.assertIn("did not start within", view["failed"]["reason"])
+
+
+if __name__ == "__main__":
+    unittest.main()
