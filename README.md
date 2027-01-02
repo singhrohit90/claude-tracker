@@ -1942,8 +1942,8 @@ or refuse their rows. On another laptop only read it: enter its `hubs` and `prof
 laptop gets its own id and backs up into a new `machines/<id>/` folder.
 
 Which session a [move to another profile](#move-a-session-to-another-profile) came from is only in
-`session-switches.json`, which is not in the backup. So if you hid such a session only after its move was accepted, on
-its old row, it is not hidden in its new profile after a restore, and it can be sent to a hub and shown in the phone
+`session-switches.json`, which is not in the backup. So a session that you moved to another profile and hid only
+afterwards may no longer be hidden in its new profile after a restore, and can be sent to a hub and shown in the phone
 view. Hide it in the new profile too: after step 5, before you join a hub and before step 6, which backs up at once. The
 mark that a session was once in a work profile is lost in the same way, so such a session, now in a personal profile,
 moves to another computer as a personal one.
@@ -1970,12 +1970,14 @@ it. Restart open Claude Code sessions afterwards.
   start and every 6 hours, and fetches that release's tag. No token, computer name or user name is sent. Only a clone
   whose origin is on github.com looks; set `TRACKER_UPDATE_CHECK=off` to stop the looking by itself (**Check now**
   still looks).
-- **When it will not update** the bar says why in one line: the copy is on another branch than `main` or `master` or on
-  a pinned version, a file of the tracker was changed, or it has commits of its own. Your files are never overwritten.
-  A copy that is not a git clone (a downloaded ZIP, for example) gets no bar: only **Check now** in Settings says why.
+- **When it will not update** the bar says why in one line: the copy is not a git clone of its own, it is on another
+  branch than `main` or `master` or on a pinned version, a file of the tracker was changed, or it has commits of its own.
+  Your files are never overwritten. A copy with no `.git` at all (a downloaded ZIP, for example) gets no bar: only
+  **Check now** in Settings says why.
 - **It waits** while a diff viewer is open, a session is being moved or copied, or a backup runs; and while it updates,
-  those and **Restart server** and **Stop server** wait. A scheduled backup that starts during an update does not wait:
-  it is skipped (`backup failed: another backup is running` in `tracker.log`), and the next one runs as usual.
+  those and **Restart server** and **Stop server** wait. A scheduled backup that starts while an update is installing
+  does not wait: it is skipped (`backup failed: another backup is running` in `tracker.log`), and the next one runs as
+  usual.
 - **When something fails** (the merge, `install`, a new `FAIL` line of `selftest`, or the new page server not
   answering within 60 seconds, or Ctrl+C) the version from before is put back. The bar says what failed and which files
   are there now: the version from before, the new version, or mixed. A `FAIL` line that was there before does not
@@ -2060,10 +2062,10 @@ look. Your comments and settings are kept: they live in the browser and in `~/.c
 hidden rows: a release before v3.1.0 shows none of them, and they are back when you return to the latest. A setting added after that release is ignored by it until you return to the latest.
 
 v3.3.0 and older do not read `session-switches.json`, the only place that says which session a
-[move to another profile](#move-a-session-to-another-profile) came from. So if you hid such a session only after its
-move was accepted, on its old row, such a version does not hide it in its new profile and can send it to a hub: hide it
-in the new profile too, before you go back. The mark that a session was once in a work profile is lost in the same way,
-so such a version moves it from a personal profile to another computer as a personal one.
+[move to another profile](#move-a-session-to-another-profile) came from. So a session that you moved to another profile
+and hid only afterwards may not be hidden in its new profile with such a version, and can be sent to a hub: hide it in
+the new profile too, before you go back. The mark that a session was once in a work profile is lost in the same way, so
+such a version moves it from a personal profile to another computer as a personal one.
 
 To use another port than 47321, set it for your user:
 `[Environment]::SetEnvironmentVariable('TRACKER_PORT', '47400', 'User')`. Sign out and in again.
