@@ -373,6 +373,15 @@ class Switches:
         """What else was made from the copy by now: saved with the state, so no session of it is ever unknown."""
         return t.switch_forks(rec, new_id, self._note(rec).setdefault("seen", {}))
 
+    def _note_forks(self, rec, **more):
+        """Note what else was made from the copy, in one write with more. One noted for the first time may have to be
+        hidden, so a hide that was settled is open again (_carry)."""
+        forks = self._forks(rec, rec["new_id"])
+        if set(forks) - set(rec.get("forks") or ()):
+            more["carried"] = [c for c in more.get("carried", rec["carried"]) if c != "hide"]
+        if more or forks != rec.get("forks", []):
+            self._set(rec, forks=forks, **more)
+
     # -------- what the page asks
 
     def _relabel(self):
@@ -709,7 +718,10 @@ class Switches:
                 self._carry(rec)
         elif os.path.isfile(t.switch_copy(rec)) and t.typed_in_copy(rec) and not _open_in_target(rec, rec["id"]):
             # one account for both profiles: one ID in two of them, so there is nothing to carry or put away
-            self._set(rec, state="done", new_id=rec["id"], carried=list(CARRY), forks=self._forks(rec, rec["id"]))
+            forks = self._forks(rec, rec["id"])
+            carried = [c for c in CARRY if c != "hide" or not forks]   # what else was made of it may need the hide
+            if self._set(rec, state="done", new_id=rec["id"], carried=carried, forks=forks) and forks:
+                self._carry(rec)
         else:
             copied = t.parse_time(rec["copied_at"])
             fresh = copied and self.clock() - copied.timestamp() < FRESH
@@ -719,14 +731,15 @@ class Switches:
         """Each thing once, safe to repeat: saved after each, and each looks first whether it is done."""
         known = t.wsl_marks_known()   # asked before the marks are read
         if rec["copy"] == "there":   # the resume command may have been used again; not once the copy is away
-            forks = self._forks(rec, rec["new_id"])
-            if forks != rec.get("forks", []):
-                self._set(rec, forks=forks)
+            self._note_forks(rec)
         for mark, ids in (("hide", rec["hide_ids"]), ("pin", rec["ids"])):
             if mark not in rec["carried"]:
                 # unreadable: nothing is settled, so hides keep counting for the new one
-                if mark in _marks(ids) and mark not in _marks([rec["new_id"]]):
-                    t.append_json(t.shared_path(t.MARKS_FILE), t.mark_line(mark, "session:" + rec["new_id"], True))
+                if mark in _marks(ids):
+                    # a hide is for every session made from the copy: a hide only in WSL's file must reach them too
+                    for sid in [rec["new_id"]] + (rec.get("forks", []) if mark == "hide" else []):
+                        if mark not in _marks([sid]):
+                            t.append_json(t.shared_path(t.MARKS_FILE), t.mark_line(mark, "session:" + sid, True))
                 if mark == "hide" and not known:   # "not hidden" would be a guess: settled in a later pass
                     self._read_wsl()
                 else:
@@ -745,7 +758,7 @@ class Switches:
             elif not open_there:
                 _put_away_copy(rec)
                 # the last look: with the copy gone, no other session can be made from it
-                self._set(rec, copy="away", forks=self._forks(rec, rec["new_id"]))
+                self._note_forks(rec, copy="away")
                 self._done(rec, "away")
         if open_there and set(CARRY) - set(rec["carried"]) <= {"name", "away"}:
             self._note(rec)["not_before"] = self.clock() + OPEN_LOOK

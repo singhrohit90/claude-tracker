@@ -848,6 +848,70 @@ class WslMarks(Base):
         self.step(switch.RETRY)
         self.assertEqual(self.record()["forks"], [])
 
+    def restart(self):
+        """A new server: WSL's marks are not read yet."""
+        self.join()
+        for kept in (t._wsl_marks, t._wsl_bad, t._wsl_seen):
+            kept.clear()
+        self.switches = self.new_switches()
+
+    def both_leave(self):
+        return [len(t.may_leave({"x": [self.row("work", i)]}, wsl=False)[0]["x"]) for i in (NEW, NEWER)]
+
+    def test_a_hide_only_in_wsl_reaches_every_session_made_from_the_copy(self):
+        write(os.path.join(self.wsl, t.MARKS_FILE), lines(t.mark_line("hide", "session:" + SID, True)))
+        self.ready()
+        self.fork(self.work, SID, NEW)
+        self.fork(self.work, SID, NEWER, pid=60)
+        self.restart()
+        with unittest.mock.patch.object(switch, "_read_marks", lambda: None):
+            self.step()
+            self.join()
+        self.assertEqual(self.both_leave(), [0, 0])
+        self.step(switch.WSL_RETRY)
+        self.join()
+        self.step(switch.RETRY)
+        self.assertIn("hide", self.record()["carried"])
+        self.restart()
+        self.assertEqual(self.both_leave(), [0, 0])
+
+    def test_one_noted_late_is_kept_back_until_a_hide_only_in_wsl_reaches_it(self):
+        write(os.path.join(self.wsl, t.MARKS_FILE), lines(t.mark_line("hide", "session:" + SID, True)))
+        self.ready()
+        self.join()
+        self.fork(self.work, SID, NEW)
+        self.open(self.work, NEW)
+        self.step()
+        self.assertEqual(("hide" in self.record()["carried"], self.marked(NEW)), (True, True))
+        self.restart()
+        self.fork(self.work, SID, NEWER, pid=60)
+        with unittest.mock.patch.object(switch, "_read_marks", lambda: None):
+            self.step(switch.OPEN_LOOK)
+            self.join()
+        self.assertEqual((self.both_leave(), "hide" in self.record()["carried"]), ([0, 0], False))
+        self.step(switch.WSL_RETRY)
+        self.join()
+        self.step(switch.RETRY)
+        self.assertEqual(("hide" in self.record()["carried"], self.marked(NEWER)), (True, True))
+        self.restart()
+        self.assertEqual(self.both_leave(), [0, 0])
+
+    def test_the_same_id_goes_on_and_the_other_ones_hide_waits_for_wsl(self):
+        write(os.path.join(self.wsl, t.MARKS_FILE), lines(t.mark_line("hide", "session:" + SID, True)))
+        self.ready()
+        self.fork(self.work, SID, NEW)
+        os.remove(self.talk(self.work, NEW))
+        self.typed(self.work, SID)
+        self.restart()
+        with unittest.mock.patch.object(switch, "_read_marks", lambda: None):
+            self.step()
+            self.join()
+        self.assertEqual((self.record()["forks"], "hide" in self.record()["carried"]), ([NEW], False))
+        self.step(switch.WSL_RETRY)
+        self.join()
+        self.step(switch.RETRY)
+        self.assertEqual((self.marked(NEW), "hide" in self.record()["carried"]), (True, True))
+
     def test_a_hide_that_waits_for_wsl_blocks_nothing_and_move_out_says_why(self):
         shared = os.path.join(self.root, "shared")
         os.makedirs(shared)
@@ -1526,6 +1590,61 @@ class SecondSession(Base):
         with unittest.mock.patch.object(switch, "_put_away_copy", late):
             self.step()
         self.assertEqual((self.record()["copy"], self.record()["forks"]), ("away", [NEWER]))
+
+    def carried(self):
+        return sorted(self.record()["carried"])
+
+    def test_one_noted_after_the_hide_was_carried_is_hidden_too(self):
+        self.ready()
+        self.hide(SID)
+        self.fork(self.work, SID, NEW)
+        self.open(self.work, NEW)
+        self.step()
+        self.assertIn("hide", self.carried())
+        self.fork(self.work, SID, NEWER, pid=60)
+        self.step(switch.OPEN_LOOK)
+        self.assertEqual((self.marked(NEWER), "hide" in self.carried()), (True, True))
+
+    def test_one_noted_as_the_copy_goes_away_opens_the_hide_again_and_it_is_settled(self):
+        real = switch._put_away_copy
+
+        def late(rec):
+            self.fork(self.work, SID, NEWER, pid=60)
+            real(rec)
+        self.ready()
+        self.hide(SID)
+        self.fork(self.work, SID, NEW)
+        with unittest.mock.patch.object(switch, "_put_away_copy", late):
+            self.step()
+        self.assertEqual((self.record()["forks"], "hide" in self.carried()), ([NEWER], False))
+        self.step(switch.RETRY)
+        self.assertEqual((self.marked(NEWER), self.carried()), (True, sorted(switch.CARRY)))
+
+    def test_without_a_new_one_the_hide_is_not_opened_again(self):
+        self.ready()
+        self.hide(SID)
+        self.fork(self.work, SID, NEW)
+        self.fork(self.work, SID, NEWER, pid=60)
+        self.open(self.work, NEW, pid=8)
+        self.open(self.work, NEWER, pid=9)
+        self.step()
+        new = self.record()["new_id"]
+        self.assertTrue(web.set_marks({"set": [{"key": "session:" + new, "mark": "hide", "on": False}]})[0])   # by hand
+        for _ in range(3):
+            self.step(switch.OPEN_LOOK)
+        self.assertEqual((self.marked(new), "hide" in self.carried()), (False, True))
+
+    def test_the_same_id_goes_on_and_the_other_one_is_hidden_too(self):
+        self.ready()
+        self.hide(SID)
+        self.fork(self.work, SID, NEW)
+        os.remove(self.talk(self.work, NEW))   # no conversation yet
+        self.typed(self.work, SID)
+        self.step()
+        self.assertEqual((self.record()["new_id"], self.marked(NEW), self.carried()),
+                         (SID, True, sorted(switch.CARRY)))
+        self.assertTrue(os.path.isfile(self.talk(self.work, SID)))
+        self.assertEqual(self.put_away(self.work), [])
 
     def test_an_unrelated_new_session_is_not_noted(self):
         self.ready()
