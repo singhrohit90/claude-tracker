@@ -400,7 +400,12 @@ def watch(spec, folder, clock=time.monotonic):
     left = go_back(spec["clone"], spec["from"], spec["to"], spec["python"], spec["install"], spec["wsl"],
                    spec.get("install_before", 0))
     reason = f"the new version did not start within {spec['wait']} s"
-    reason += f"; {left}" if left else "; the version from before was put back"
+    if left:
+        reason += f"; {left}"
+    elif spec["from"] == spec["to"]:   # finishing, with no earlier commit known
+        reason += "; the files are those of the new version"
+    else:
+        reason += "; the version from before was put back"
     note(step="failed", reason=reason, told=False)
     log(spec["log"], reason)
     start_server(spec)

@@ -4367,6 +4367,7 @@ def start_updates(stop):
     try:
         UPDATES = tu.Updater(clone, ts.tracker_version())
         tu.at_start(clone)
+        UPDATES.offer = tu.unfinished(clone, UPDATES.link)   # needs no look, which may be off or fail
         if tu.looks_by_itself():
             threading.Thread(target=UPDATES.loop, args=(stop,), daemon=True).start()
     except Exception as e:   # never keeps the page from starting

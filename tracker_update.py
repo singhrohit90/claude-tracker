@@ -199,11 +199,31 @@ def may_update(clone, commit, tag):
     return ""
 
 
+def unfinished(clone, link):
+    """The offer to finish an update whose new files are here, or None. Needs no network. "restart" is left out: that is
+    the hand-over to the new page server, whose start turns it into done or failed."""
+    s = read_state()
+    step, tag, to = s.get("step"), s.get("tag"), s.get("to")
+    if step not in ("checking", "merge", "install", "selftest", "back", "failed") or not parse_tag(tag) \
+            or not to or h.head(clone) != to:
+        return None
+    if locked() or (step == "back" and h.alive(s.get("helper"))):
+        return None   # still going on
+    theirs = link_at(clone, to)
+    return {"tag": tag, "commit": to, "url": str(s.get("url") or ""), "finish": True,
+            "breaks": link is not None and theirs is not None and theirs != link,
+            "cannot": may_update(clone, to, tag)}
+
+
 def look(clone, version, link, get=None):
-    """The release to offer, or None when this copy has the newest: {"tag", "commit", "url", "breaks", "cannot"}.
+    """The release to offer, or None when this copy has the newest: {"tag", "commit", "url", "breaks", "cannot"},
+    and "finish" for one whose update did not finish (unfinished), which comes first.
     version is that of the running code, link its link version. Raises Refused."""
     if not os.path.exists(os.path.join(clone, ".git")):   # in another repo git would answer, and fetch, for that one
         raise Refused("This copy is not a git clone, so it cannot look for releases: get new ones as you got this one.")
+    half = unfinished(clone, link)
+    if half:
+        return half
     src = origin(clone)
     if not src:
         raise Refused("This copy has no address on github.com as its origin, so it cannot look for releases.")
@@ -405,7 +425,7 @@ class Updater:
             done = str(s.get("tag") or "")
         o = self.offer
         offer = None if not o else {"tag": o["tag"], "url": o["url"], "breaks": o["breaks"], "cannot": o["cannot"],
-                                    "later": s.get("later") == o["tag"]}
+                                    "later": s.get("later") == o["tag"], "finish": bool(o.get("finish"))}
         return {"running": self.version, "checked": self.checked, "checking": self.checking, "note": self.note,
                 "updating": self.updating, "offer": offer, "failed": failed, "done": done or "",
                 "note_done": str(s.get("note") or "") if done else ""}
@@ -448,11 +468,15 @@ class Updater:
 
     def _failed(self, s, reason):
         try:
-            later = read_state().get("later")
-            write_state(dict(s, step="failed", reason=reason, told=False, later=later))
+            now = read_state()
+            if s.get("to") is None and self.offer and now.get("to") == self.offer["commit"]:
+                s = now   # the run's own state: it says where the update started
+            write_state(dict(s, step="failed", reason=reason, told=False, later=now.get("later")))
         except OSError as e:
             t.log(f"update: cannot write {STATE_FILE}: {type(e).__name__}")
         t.log(f"update to {s.get('tag')} failed: {reason}")
+        if self.offer and h.head(self.clone) == self.offer["commit"]:   # the new files are still there
+            self.offer = dict(self.offer, finish=True, cannot="")
         return False, reason
 
     def _run(self, offer, server):
@@ -460,8 +484,15 @@ class Updater:
         old = h.head(clone)
         python = console_python()
         wsl = self.wsl_pair()
+        finish, last = bool(offer.get("finish")), read_state()
+        if finish:   # the files are the new ones already: go back to where that update started, when git knows it
+            start = _commit(clone, str(last.get("from") or ""))
+            if start and not h.git(clone, "merge-base", "--is-ancestor", start, "HEAD").returncode:
+                old = start
         s = {"step": "checking", "tag": tag, "url": offer["url"], "from": old, "to": new,
-             "old_version": self.version, "later": read_state().get("later")}
+             "old_version": self.version, "later": last.get("later")}
+        if finish:   # what was measured before the new files came
+            s.update({k: last[k] for k in ("install_before", "fails_before", "broken_before") if k in last})
 
         def step(name, **more):
             s.update(more, step=name)
@@ -469,17 +500,25 @@ class Updater:
 
         step("checking")
         why = may_update(clone, new, tag) or ("" if old else "git cannot read the version of this copy")
-        if not why and fetch_release(clone, tag) != new:
+        if not why and finish and h.head(clone) != new:
+            why = "the files are no longer those of the update that did not finish: press Check now"
+        if not why and not finish and fetch_release(clone, tag) != new:
             why = f"the tag {tag} was moved since it was offered: press Check now"
         if why:
             return self._failed(s, why)
         preimport()
-        before, was_broken = selftest(clone, python)
-        install_before = 0   # what install already says with the code from before the update
-        if self.install:
-            code, _, err = h.tracker(clone, python, ["install"])
-            if code > 0 and "Traceback" not in err:
-                install_before = code
+        if isinstance(s.get("fails_before"), list):
+            before, was_broken = set(s["fails_before"]), bool(s.get("broken_before"))
+        else:
+            before, was_broken = selftest(clone, python)
+        install_before = s.get("install_before")   # what install already says with the code from before the update
+        if not isinstance(install_before, int):
+            install_before = 0
+            if self.install and not finish:
+                code, _, err = h.tracker(clone, python, ["install"])
+                if code > 0 and "Traceback" not in err:
+                    install_before = code
+        s.update(install_before=install_before, fails_before=sorted(before), broken_before=was_broken)
         if server:
             self.helper_dir = start_helper({
                 "clone": clone, "state": state_path(), "from": old, "to": new, "python": python,
@@ -491,7 +530,9 @@ class Updater:
 
         def back(reason):
             left = h.go_back(clone, old, new, python, self.install, wsl, install_before)
-            return self._failed(s, f"{reason}. " + (left or "The version from before is in place."))
+            there = (f"The files are those of {tag}; the update is not finished." if old == new
+                     else "The version from before is in place.")
+            return self._failed(s, f"{reason}. " + (left or there))
         try:
             step("merge")
             r = h.git(clone, "merge", "--ff-only", "--no-stat", new)
@@ -579,14 +620,16 @@ def command(args, clone=HERE, get=None, running=None, install=None):
             ok = up.note == NO_RELEASE
             say("OK" if ok else "FAIL", up.note)
             return 0 if ok else 1
-        say("INFO", f"New software is available: {offer['tag']}  {offer['url']}")
+        say("INFO", (f"The update to {offer['tag']} did not finish" if offer.get("finish")
+                     else f"New software is available: {offer['tag']}") + f"  {offer['url']}")
         if offer["breaks"]:
             say("WARN", BREAKS)
         if offer["cannot"]:
             say("FAIL" if now else "WARN", offer["cannot"])
             return 1 if now else 0
         if not now:
-            say("OK", "to update: python tracker.py update --now" + (" --all" if offer["breaks"] else ""))
+            say("OK", f"to {'finish' if offer.get('finish') else 'update'}: python tracker.py update --now"
+                      + (" --all" if offer["breaks"] else ""))
             return 0
         if offer["breaks"] and "--all" not in args:
             say("FAIL", "nothing was changed: to update this computer now, add --all")

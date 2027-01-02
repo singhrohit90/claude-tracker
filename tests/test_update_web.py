@@ -270,6 +270,17 @@ class Routes(Repo):
         self.assertIn("mixed", u.read_state()["reason"])
 
 
+class Start(Repo):
+    def test_a_starting_server_offers_to_finish_without_looking(self):
+        stop = threading.Event()
+        stop.set()
+        self.addCleanup(setattr, web, "UPDATES", None)
+        with unittest.mock.patch.object(u, "unfinished", lambda clone, link: {"tag": "v1.1.0"}), \
+                unittest.mock.patch.dict(os.environ, {"TRACKER_UPDATE_CHECK": "off"}):
+            web.start_updates(stop)
+        self.assertEqual(web.UPDATES.offer, {"tag": "v1.1.0"})
+
+
 class RestartPath(unittest.TestCase):
     def test_the_new_server_is_started_through_the_updaters_popen(self):
         """_serve hands restart_self the popen that tells the helper the new process."""

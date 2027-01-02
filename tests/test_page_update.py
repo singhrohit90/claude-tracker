@@ -140,6 +140,13 @@ return [a, b, names_, sent()];""")
         self.assertEqual(sent, ["check"])
         self.assertNotIn("automatically", first + second)
 
+    def test_an_update_that_did_not_finish(self):
+        got = self.run_page("await show(upd({ offer: offer({ finish: true }) })); return [barText(), barButtons()];")
+        text, buttons = got
+        self.assertIn("The update to v3.4.0 did not finish", text)
+        self.assertNotIn("New software is available", text)
+        self.assertEqual(buttons, ["Finish update", "Later"])
+
 
 if __name__ == "__main__":
     unittest.main()

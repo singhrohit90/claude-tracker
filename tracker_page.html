@@ -2132,7 +2132,8 @@ async function postUpdate(word){if(updSending)return;updSending=true;updAsk=fals
  updSending=false;drawUpdate();if(settingsOpen)renderSettings();await freshPoll()}
 // The buttons of an offered release, for the bar and for Settings
 function offerButtons(o){if(updAsk)return[updBtn("Update this computer now",()=>postUpdate("now-all")),updBtn("Cancel",()=>askUpdate(false))];
- return[o.cannot?updBtn("Check now",()=>postUpdate("check")):updBtn("Update now",updateNow),updLink(o.url)].filter(Boolean)}
+ return[o.cannot?updBtn("Check now",()=>postUpdate("check")):updBtn(o.finish?"Finish update":"Update now",updateNow),updLink(o.url)].filter(Boolean)}
+const updTitle=o=>o.finish?"The update to "+o.tag+" did not finish":"New software is available: "+o.tag;
 function offerLines(o){return[o.breaks?updLine(UPD_BREAKS,true):null,o.cannot?updLine(String(o.cannot),true):null].filter(Boolean)}
 function drawUpdate(){const box=$("#update"),u=upd;
  const sig=JSON.stringify([u&&[u.running,u.updating,u.offer,u.failed,u.done,u.note_done],updAsk,updSending]);if(sig===updSig)return;updSig=sig;
@@ -2143,7 +2144,7 @@ function drawUpdate(){const box=$("#update"),u=upd;
  else if(f){bad=true;parts.push(updLine("The update to "+f.tag+" did not work: "+f.reason,true),updLine("This computer runs "+verOf(u.running)+"."));
   if(o)parts.push(...offerLines(o),...offerButtons(o));else{parts.push(updBtn("Update now",()=>postUpdate("now")));const a=updLink(f.url);if(a)parts.push(a)}
   parts.push(updBtn("Later",()=>postUpdate("later")))}
- else if(o&&(!o.later||updAsk)){parts.push(updLine("New software is available: "+o.tag+" (this computer runs "+verOf(u.running)+")"),...offerLines(o),...offerButtons(o));
+ else if(o&&(!o.later||updAsk)){parts.push(updLine(updTitle(o)+" (this computer runs "+verOf(u.running)+")"),...offerLines(o),...offerButtons(o));
   if(!updAsk)parts.push(updBtn("Later",()=>postUpdate("later")))}
  const was=document.activeElement&&document.activeElement.dataset?document.activeElement.dataset.uk:"";
  box.replaceChildren(...parts);box.hidden=!parts.length;box.className=bad?"bad":"";
@@ -2153,7 +2154,7 @@ function updateSection(p){const u=upd;if(!u)return;const o=sObj(u.offer)?u.offer
   sl(u.checked?"Last looked for a new release: "+new Date(u.checked).toLocaleString():"Not looked for a new release yet."));
  if(u.updating){p.append(sl("Updating to "+u.updating+"…"));return}
  const check=cbtn("Check now",()=>postUpdate("check"),updSending||u.checking===true);
- if(o){p.append(sl("New software is available: "+o.tag),...offerLines(o));
+ if(o){p.append(sl(updTitle(o)),...offerLines(o));
   p.append(sb(...(o.cannot||updAsk?[]:[check]),...offerButtons(o)))}
  else p.append(sb(check));
  if(u.note)p.append(sl(String(u.note)))}

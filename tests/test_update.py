@@ -470,6 +470,95 @@ class CutOff(Repo):
         self.assertEqual((self.head(), len(started)), (self.old, 1))
 
 
+class Finish(Repo):
+    """The new files are there and the update to them did not finish: finishing it is offered, without GitHub."""
+
+    def half(self, step="failed", selftest=(), **state):
+        commit = self.release(selftest=selftest)
+        git(self.clone, "fetch", "-q", "origin", "main")
+        git(self.clone, "merge", "-q", "--ff-only", commit)
+        u.write_state(dict({"step": step, "tag": "v1.1.0", "from": self.old, "to": commit, "url": "u",
+                            "told": False}, **state))
+        return commit
+
+    def no_github(self):
+        def get(*a):
+            raise u.Refused("GitHub could not be reached (TimeoutError).")
+        up = u.Updater(self.clone, "v1.1.0", get=get, install=True)
+        up.check(manual=True)
+        return up
+
+    def test_it_is_offered_and_taking_it_finishes(self):
+        commit = self.half()
+        up = self.no_github()
+        offer = up.view()["offer"]
+        self.assertEqual((offer["tag"], offer["finish"], offer["cannot"], offer["url"]), ("v1.1.0", True, "", "u"))
+        self.assertEqual(up.run(up.offer), (True, ""))
+        self.assertEqual((self.head(), u.read_state()["step"]), (commit, "done"))
+        self.assertIn("install v1.1.0", self.steps())
+
+    def test_also_for_a_step_it_stopped_in(self):
+        self.half("install")
+        self.assertTrue(self.no_github().offer["finish"])
+        with u.update_lock():
+            self.assertIsNone(self.no_github().offer)
+
+    def test_a_finished_one_is_not_offered(self):
+        self.half("done")
+        self.assertIsNone(self.no_github().offer)
+
+    def test_not_while_the_helper_goes_back(self):
+        self.half("back", helper=os.getpid())
+        self.assertIsNone(self.no_github().offer)
+
+    def test_finishing_that_fails_goes_back_to_where_the_update_started(self):
+        self.half(fails_before=[], selftest=["FAIL  broken now"])
+        up = self.no_github()
+        ok, message = up.run(up.offer)
+        self.assertFalse(ok)
+        self.assertIn("FAIL  broken now", message)
+        self.assertIn("The version from before is in place.", message)
+        self.assertEqual(self.head(), self.old)
+
+    def test_without_a_start_to_go_back_to_the_files_stay(self):
+        commit = self.half(selftest=["FAIL  broken now"], fails_before=[], **{"from": "f" * 40})
+        up = self.no_github()
+        ok, message = up.run(up.offer)
+        self.assertFalse(ok)
+        self.assertIn("is not finished", message)
+        self.assertEqual(self.head(), commit)
+        self.assertTrue(up.offer["finish"])
+
+    def test_a_changed_file_is_said(self):
+        self.half()
+        put(os.path.join(self.clone, "tracker.py"), "# mine\n")
+        self.assertIn("never overwritten", self.no_github().offer["cannot"])
+
+    def test_a_failure_that_left_the_new_files_turns_the_offer_into_finish(self):
+        commit = self.release(files={"notes.txt": "two\n"}, install=1)
+        up = self.offered()
+        real = h.set_up
+
+        def set_up(clone, *args, **kw):
+            if h.head(clone) == commit:
+                put(os.path.join(clone, "notes.txt"), "mine\n")   # reset --keep refuses
+            return real(clone, *args, **kw)
+        with unittest.mock.patch.object(h, "set_up", set_up):
+            self.assertFalse(up.run(up.offer)[0])
+        self.assertTrue(up.view()["offer"]["finish"])
+        self.assertEqual(u.read_state()["fails_before"], [])
+
+    def test_the_command(self):
+        commit = self.half()
+        out = io.StringIO()
+        with unittest.mock.patch("sys.stdout", out), \
+                unittest.mock.patch("tracker_snapshot.running_version", lambda folder: "v1.1.0"):
+            self.assertEqual(u.command([], clone=self.clone, get=lambda *a: None, install=True), 0)
+            self.assertIn("The update to v1.1.0 did not finish", out.getvalue())
+            self.assertEqual(u.command(["--now"], clone=self.clone, get=lambda *a: None, install=True), 0)
+        self.assertEqual((self.head(), u.read_state()["step"]), (commit, "done"), out.getvalue())
+
+
 class OldInstallProblem(Repo):
     """install already exits non-zero, for a reason that was there before the update."""
 
