@@ -837,6 +837,17 @@ class WslMarks(Base):
         self.assertTrue(self.marked(NEW))
         self.assertEqual(self.leaves(), 0)
 
+    def test_an_older_one_is_not_noted_once_the_copy_is_away(self):
+        self.session(self.work, OTHER)   # there before the copy, and it says it was made from this session
+        write(self.talk(self.work, OTHER), lines({"type": "user", "forkedFrom": {"sessionId": SID}}), "a")
+        self.ready()
+        self.fork(self.work, SID, NEW)
+        self.step()
+        self.join()
+        self.assertEqual((self.record()["copy"], "hide" in self.record()["carried"]), ("away", False))
+        self.step(switch.RETRY)
+        self.assertEqual(self.record()["forks"], [])
+
     def test_a_hide_that_waits_for_wsl_blocks_nothing_and_move_out_says_why(self):
         shared = os.path.join(self.root, "shared")
         os.makedirs(shared)
@@ -1265,6 +1276,16 @@ class MoveOut(Base):
         with open(t.shared_path(t.SWITCH_FILE), encoding="utf-8") as f:
             self.assertEqual(json.load(f)["switches"][-1]["copy"], "away")
 
+    def test_a_second_session_from_a_copy_of_work_moves_as_work(self):
+        self.session(self.work, OTHER)
+        self.ready(sid=OTHER, profile="work", to="per")
+        self.fork(self.per, OTHER, NEW)
+        self.fork(self.per, OTHER, NEWER, pid=60)
+        self.step()
+        second = ({NEW, NEWER} - {self.record()["new_id"]}).pop()
+        self.quiet(self.per, second)
+        self.assertEqual(self.move_out(second), "work")
+
     def test_not_while_a_move_between_profiles_is_on(self):
         self.open(self.per, SID)
         self.press()
@@ -1384,6 +1405,86 @@ class Lineage(Base):
                         print(kind, clear, got)
                     # packed as work, or refused because the move is not over or its new session is not known
                     self.assertRegex(got, "^work$|may be a session made from a copy|it is being moved to the profile")
+
+
+class SecondSession(Base):
+    """A second session made from one copy (the resume command used in two windows) is tied to the original too."""
+
+    def twice(self):
+        self.fork(self.work, SID, NEW)
+        self.fork(self.work, SID, NEWER, pid=60)
+
+    def known(self):
+        return {self.record()["new_id"], *self.record()["forks"]} - {""}
+
+    def leaves(self, sid):
+        return bool(t.may_leave({"x": [self.row("work", sid)]}, wsl=False)[0]["x"])
+
+    def test_both_are_noted_when_the_move_is_done_and_a_later_hide_keeps_both_back(self):
+        self.ready()
+        self.twice()
+        self.step()
+        self.assertEqual((self.record()["state"], self.known()), ("done", {NEW, NEWER}))
+        self.hide(SID)
+        self.assertEqual((self.leaves(NEW), self.leaves(NEWER)), (False, False))
+
+    def test_one_made_while_the_copy_is_still_there_is_noted_and_an_older_one_is_not(self):
+        self.session(self.work, OTHER)   # there before the copy, and it says it was made from this session
+        write(self.talk(self.work, OTHER), lines({"type": "user", "forkedFrom": {"sessionId": SID}}), "a")
+        self.ready()
+        self.fork(self.work, SID, NEW)
+        self.open(self.work, NEW)
+        self.step()
+        self.assertEqual((self.record()["state"], self.record()["copy"], self.record()["forks"]), ("done", "there", []))
+        self.fork(self.work, SID, NEWER, events=False)
+        self.step(switch.OPEN_LOOK)
+        self.assertEqual((self.record()["copy"], self.record()["forks"]), ("there", [NEWER]))
+        self.close()
+        self.step(switch.OPEN_LOOK)
+        self.assertEqual((self.record()["copy"], self.record()["forks"], self.record()["before"]),
+                         ("away", [NEWER], []))
+
+    def test_one_made_just_before_the_copy_goes_away_is_noted(self):
+        self.ready()
+        self.fork(self.work, SID, NEW)
+        self.open(self.work, NEW)
+        self.step()
+        self.fork(self.work, SID, NEWER, pid=60)
+        self.close()
+        self.step(switch.OPEN_LOOK)
+        self.assertEqual((self.record()["copy"], self.record()["forks"]), ("away", [NEWER]))
+
+    def test_the_same_id_goes_on_and_one_the_hook_lines_name_is_noted(self):
+        self.ready()
+        self.fork(self.work, SID, NEW)
+        os.remove(self.talk(self.work, NEW))   # no conversation yet
+        self.typed(self.work, SID)
+        self.step()
+        self.assertEqual((self.record()["new_id"], self.record()["forks"]), (SID, [NEW]))
+
+    def test_one_made_between_the_last_pass_look_and_the_putting_away_is_noted(self):
+        real = switch._put_away_copy
+
+        def late(rec):
+            self.fork(self.work, SID, NEWER, pid=60)
+            real(rec)
+        self.ready()
+        self.fork(self.work, SID, NEW)
+        with unittest.mock.patch.object(switch, "_put_away_copy", late):
+            self.step()
+        self.assertEqual((self.record()["copy"], self.record()["forks"]), ("away", [NEWER]))
+
+    def test_an_unrelated_new_session_is_not_noted(self):
+        self.ready()
+        self.fork(self.work, SID, NEW)
+        self.open(self.work, NEW)
+        self.step()
+        self.session(self.work, OTHER)
+        self.hide(SID)
+        self.close()
+        self.step(switch.OPEN_LOOK)
+        self.assertEqual((self.record()["copy"], self.record()["forks"]), ("away", []))
+        self.assertTrue(self.leaves(OTHER))
 
 
 class Served(Base):

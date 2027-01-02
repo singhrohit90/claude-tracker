@@ -117,25 +117,12 @@ def _new_id(rec, seen):
     """The session Claude Code made from the copy, or "": never one that was there before the copy. The earliest of
     several. seen: {path: (size, time)} of the transcripts found to be no such session, not read again until they
     change."""
-    folder = os.path.dirname(t.switch_copy(rec))
     events = t.fork_events(rec)
     found = []
-    try:
-        names = os.listdir(folder)
-    except OSError:
-        return ""
-    for n in names:
-        sid, ext = os.path.splitext(n)
-        if ext != ".jsonl" or sid == rec["id"] or sid in rec["before"] or not tracker_move._SESSION.fullmatch(sid):
-            continue
-        path = os.path.join(folder, n)
-        with contextlib.suppress(OSError):
-            stat = os.stat(path)
-            as_read = (stat.st_size, stat.st_mtime_ns)
-            if sid in events or seen.get(path) != as_read and t.made_from(path, rec["id"]):
-                found.append((events.get(sid, float("inf")), stat.st_ctime, sid))
-            else:
-                seen[path] = as_read
+    for sid, path in t.made_from_copy(rec, events, seen).items():
+        if tracker_move._SESSION.fullmatch(sid):
+            with contextlib.suppress(OSError):
+                found.append((events.get(sid, float("inf")), os.stat(path).st_ctime, sid))
     return min(found)[2] if found else ""
 
 
@@ -375,12 +362,16 @@ class Switches:
         """Change a record, on disk too. False when it could not be saved."""
         with self.lock:
             rec.update(new)
-            if rec["state"] == "done" and "hide" in rec["carried"] or rec["copy"] == "away":
-                rec["before"] = []   # nothing asks for it any more
+            if rec["copy"] == "away":
+                rec["before"] = []   # nothing can be made from the copy any more, so nothing asks for it
             return self._save()
 
     def _note(self, rec):
         return self._live.setdefault(rec["key"], {})
+
+    def _forks(self, rec, new_id):
+        """What else was made from the copy by now: saved with the state, so no session of it is ever unknown."""
+        return t.switch_forks(rec, new_id, self._note(rec).setdefault("seen", {}))
 
     # -------- what the page asks
 
@@ -703,11 +694,11 @@ class Switches:
         """The copy is there: has Claude Code made a session of it, or has it gone on under the same ID?"""
         new = _new_id(rec, self._note(rec).setdefault("seen", {}))
         if new:
-            if self._set(rec, state="done", new_id=new):
+            if self._set(rec, state="done", new_id=new, forks=self._forks(rec, new)):
                 self._carry(rec)
         elif os.path.isfile(t.switch_copy(rec)) and t.typed_in_copy(rec) and not _open_in_target(rec, rec["id"]):
             # one account for both profiles: one ID in two of them, so there is nothing to carry or put away
-            self._set(rec, state="done", new_id=rec["id"], carried=list(CARRY))
+            self._set(rec, state="done", new_id=rec["id"], carried=list(CARRY), forks=self._forks(rec, rec["id"]))
         else:
             copied = t.parse_time(rec["copied_at"])
             fresh = copied and self.clock() - copied.timestamp() < FRESH
@@ -716,6 +707,10 @@ class Switches:
     def _carry(self, rec):
         """Each thing once, safe to repeat: saved after each, and each looks first whether it is done."""
         known = t.wsl_marks_known()   # asked before the marks are read
+        if rec["copy"] == "there":   # the resume command may have been used again; not once the copy is away
+            forks = self._forks(rec, rec["new_id"])
+            if forks != rec.get("forks", []):
+                self._set(rec, forks=forks)
         for mark, ids in (("hide", rec["hide_ids"]), ("pin", rec["ids"])):
             if mark not in rec["carried"]:
                 # unreadable: nothing is settled, so hides keep counting for the new one
@@ -738,7 +733,8 @@ class Switches:
                 self._done(rec, "away")
             elif not open_there:
                 _put_away_copy(rec)
-                self._set(rec, copy="away")
+                # the last look: with the copy gone, no other session can be made from it
+                self._set(rec, copy="away", forks=self._forks(rec, rec["new_id"]))
                 self._done(rec, "away")
         if open_there and set(CARRY) - set(rec["carried"]) <= {"name", "away"}:
             self._note(rec)["not_before"] = self.clock() + OPEN_LOOK

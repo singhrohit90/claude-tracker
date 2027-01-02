@@ -21,6 +21,7 @@ import tracker
 import tracker_backup
 import tracker_history
 import tracker_snapshot as ts
+import tracker_switch
 import tracker_web as web
 
 NOW = dt.datetime.now().astimezone()
@@ -549,6 +550,25 @@ class WaysOut(unittest.TestCase):
                 self.assertNotIn("secret-src", text)
                 self.assertNotIn("secret-fork", text)
                 self.assertIn("open-before", text)
+
+    def test_a_second_session_made_from_one_copy(self):
+        work = self.switched(hide=False)
+        talk = os.path.join(work, "projects", tracker.project_key(self.tmp))
+        os.makedirs(talk)
+        self.write(talk, "secret-src.jsonl", dict(type="user", cwd=self.tmp))
+        both = ("11111111-0000-4000-8000-000000000000", "22222222-0000-4000-8000-000000000000")
+        for n, sid in zip((180, 190), both):
+            self.session(work, sid, n)
+            self.write(talk, sid + ".jsonl", dict(type="user", cwd=self.tmp, forkedFrom=dict(sessionId="secret-src")))
+        switches = tracker_switch.Switches()
+        switches.load()
+        switches.step()
+        if switches.reader:
+            switches.reader.join(20)
+        self.assertEqual(tracker.read_switches()[0][0]["state"], "done")
+        self.check(secrets=(), shown=self.SHOWN + both)
+        self.hide(self.home, "secret-src")   # after the move is done
+        self.check(secrets=("secret-src",) + both, shown=self.SHOWN + ("secret-fork",))
 
     # ---- this computer's own page still works
     def test_the_page_keeps_what_it_can_read_and_says_so(self):

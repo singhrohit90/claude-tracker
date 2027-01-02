@@ -4004,6 +4004,34 @@ def fork_events(x):
     return out
 
 
+def made_from_copy(x, events, seen):
+    """{ID: transcript} of the sessions in the target's project folder that were made from the copy of move x: named by
+    the hook lines (events: fork_events(x)), or saying so themselves. Never the copy, nor one that was there before it.
+    seen: {path: (size, time)} of the transcripts found to be no such session, not read again until they change."""
+    out = {}
+    folder = os.path.dirname(switch_copy(x))
+    for path in glob.glob(os.path.join(glob.escape(folder), "*.jsonl")):
+        sid = os.path.splitext(os.path.basename(path))[0]
+        if sid == x["id"] or sid in x["before"] or not _SWITCH_ID.match(sid):
+            continue
+        with contextlib.suppress(OSError):
+            stat = os.stat(path)
+            as_read = (stat.st_size, stat.st_mtime_ns)
+            if sid in events or seen.get(path) != as_read and made_from(path, x["id"]):
+                out[sid] = path
+            else:
+                seen[path] = as_read
+    return out
+
+
+def switch_forks(x, new_id, seen):
+    """The sessions made from the copy of move x besides its new session new_id: those noted already and those there
+    are now, also one the hook lines show that has no conversation yet. For x["forks"] (switch_origins)."""
+    events = fork_events(x)
+    made = set(events) | set(made_from_copy(x, events, seen))
+    return sorted(set(x.get("forks") or ()) | made - {x["id"], new_id, *x["before"]})
+
+
 def settle_switch(x):
     """A move that is over with nothing of its copy there any more: what was made from the copy is noted ("forks") and
     no other session counts as maybe made from it. True when the record changed."""
@@ -4012,12 +4040,7 @@ def settle_switch(x):
     dest = switch_copy(x)
     if os.path.lexists(dest) or os.path.lexists(os.path.splitext(dest)[0]):
         return False
-    made = set(x.get("forks") or ()) | set(fork_events(x))
-    for f in glob.glob(os.path.join(glob.escape(os.path.dirname(dest)), "*.jsonl")):
-        sid = os.path.splitext(os.path.basename(f))[0]
-        if sid not in x["before"] and _SWITCH_ID.match(sid) and made_from(f, x["id"]):
-            made.add(sid)
-    x.update(forks=sorted(made - {x["id"], *x["before"]}), copy="away", before=[])
+    x.update(forks=switch_forks(x, x["new_id"], {}), copy="away", before=[])
     return True
 
 
