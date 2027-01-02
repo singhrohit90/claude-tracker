@@ -280,7 +280,7 @@ def put_back(clone, old, new):
     touched. Returns "" or what is in the way."""
     found = changed(clone, old, new)
     if found is None:
-        return ""   # files_are says that it cannot tell
+        return "git cannot say which files are new, so nothing was put back and install was not run."
     locked = os.path.exists(os.path.join(clone, ".git", "index.lock"))
     left = []
     for path, was, becomes, disk in found:

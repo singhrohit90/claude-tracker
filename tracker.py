@@ -3103,11 +3103,6 @@ def cmd_install(args):
         print(f"Not moved to {machine_path()}: {problem}")
     if with_profiles:
         print("New Claude Code sessions are tracked from now on; restart open ones to include them.")
-    try:   # an update that did not finish may just have been finished by hand
-        import tracker_update
-        tracker_update.installed(_repo(), 1 if failed else 0)
-    except Exception as e:
-        log(f"install: {type(e).__name__} noting it for the update")
     return 1 if failed else 0
 
 

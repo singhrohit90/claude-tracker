@@ -22,7 +22,7 @@ import tracker_update_helper as h  # noqa: E402
 OLD, NEW, NEWER = "a" * 40, "b" * 40, "c" * 40
 FILES = {"a.txt": ("a0", "a1"), "b.txt": ("", "b1")}   # path: (old's content, new's); "" is no file
 EXITS = ("checking", "install before", "selftest before", "helper start", "merge", "merge done", "install",
-         "wsl-setup", "selftest", "last write", "back: reset", "back: install", "back: wsl-setup")
+         "wsl-setup", "selftest", "last write", "state unwritable", "back: reset", "back: install", "back: wsl-setup")
 KINDS = ("error", "ctrl-c", "kill")
 
 
@@ -51,7 +51,8 @@ class World:
         self.head = NEW if finish else OLD
         self.files = {p: v[1 if finish else 0] for p, v in FILES.items()}
         self.installed = "new" if finish else "old"   # whose install the computer has
-        self.going_back = self.dead = self.fired = self.selftested = False
+        self.going_back = self.dead = self.fired = self.selftested = self.fail_now = False
+        self.unwritable = False   # set when the cell's update starts
 
     def hit(self, name):
         """The exit this cell is about: True for an error to be answered as a failure; else raises."""
@@ -126,7 +127,7 @@ class World:
                 raise OSError("made up")
             return set(), False
         self.selftested = True
-        if self.hit("selftest"):
+        if self.fail_now or self.hit("selftest"):
             return {"FAIL made up"}, False
         if self.exit.startswith("back:"):   # something must start the way back
             return {"FAIL made up"}, False
@@ -149,6 +150,11 @@ class Table(unittest.TestCase):
             if w.dead:
                 return
             if data.get("step") in ("done", "restart") and w.hit("last write"):
+                raise PermissionError("made up")
+            if w.unwritable and data.get("step") in ("done", "restart", "failed"):   # how it ended is not taken
+                w.fired = True
+                if w.owner:
+                    w.files["a.txt"] = "mine"
                 raise PermissionError("made up")
             real_write(data)
 
@@ -199,6 +205,7 @@ class Table(unittest.TestCase):
                                "left": "new", "merged": True, "fails_before": [], "broken_before": False})
             up = u.Updater(self.clone, "v1.0.0", get=lambda *a: None, install=True)
             up.offer = offer
+            w.unwritable = w.exit == "state unwritable" and w.kind == "error"
             server = {"run": "r", "pid": 1, "port": 1, "python": sys.executable} if w.exit == "helper start" else None
             try:
                 up.run(offer, server)
@@ -206,10 +213,29 @@ class Table(unittest.TestCase):
                 pass
             if not w.fired:
                 return None
+            bad = []
             if w.dead:
                 w.dead = False
                 u.at_start(self.clone)
-            return self.wrong(w, up)
+            elif w.unwritable:   # the page still says it; then a server starts that can write
+                said = (up.view()["failed"] or {}).get("reason", "")
+                if not said:
+                    bad.append("the failure is not said")
+                w.unwritable = False
+                u.at_start(self.clone)
+            bad += self.wrong(w, up)
+            if w.exit == "merge done" and w.kind == "kill" and u.unfinished(self.clone, 1):
+                bad += self.finish_that_fails(w)
+            return bad
+
+    def finish_that_fails(self, w):
+        """Killed right after the merge; finishing then fails: back to where that update started."""
+        w.fail_now, w.going_back = True, False
+        up = u.Updater(self.clone, "v1.0.0", get=lambda *a: None, install=True)
+        up.offer = u.unfinished(self.clone, 1)
+        up.run(up.offer)
+        expected = ("mixed" if w.owner else "new") if w.refused or w.owner else "old"
+        return [] if w.truth() == expected else [f"after a failed finish the files are {w.truth()}, not {expected}"]
 
     def wrong(self, w, up):
         bad = []
@@ -237,14 +263,20 @@ class Table(unittest.TestCase):
         if bool(half) != finishable:
             bad.append(f"finish offered: {bool(half)}, expected {finishable}")
         kept = bool(up.offer and up.offer.get("finish"))
-        if not w.dead and w.kind == "error" and step == "failed" and kept != finishable:
+        if not w.dead and w.kind == "error" and w.exit != "state unwritable" and step == "failed" and kept != finishable:
             bad.append(f"the page's offer is finish: {kept}, expected {finishable}")
         looked = u.look(self.clone, "v1.0.0", 1, get=lambda *a: None)
         if bool(looked and looked.get("finish")) != finishable:
             bad.append(f"a new look offers finish: {bool(looked and looked.get('finish'))}, expected {finishable}")
-        newer = u.look(self.clone, "v1.0.0", 1, get=lambda *a: {"tag_name": "v1.2.0"})
-        if not newer or newer["tag"] != "v1.2.0":
-            bad.append(f"a newer release is not offered: {newer and newer['tag']}")
+        def offered():
+            o = u.look(self.clone, "v1.0.0", 1, get=lambda *a: {"tag_name": "v1.2.0"})
+            return o and o["tag"]
+        if offered() != ("v1.1.0" if finishable else "v1.2.0"):
+            bad.append(f"with a newer release out, {offered()} is offered")
+        if finishable:
+            u.write_state(dict(u.read_state(), later="v1.1.0"))
+            if offered() != "v1.2.0":
+                bad.append(f"finishing put away: a newer release is not offered: {offered()}")
         if w.owner and w.files["a.txt"] != "mine":
             bad.append(f"the owner's edit is gone: {w.files['a.txt']!r}")
         return bad
@@ -273,7 +305,7 @@ class Table(unittest.TestCase):
         print(f"\n{cells} cells, {len(failed)} wrong", file=sys.stderr)
         for name, bad in failed.items():
             print(f"WRONG {name}: {'; '.join(bad)}", file=sys.stderr)
-        self.assertEqual((cells, len(unreached)), (252, 60), "the exits reached changed")
+        self.assertEqual((cells, len(unreached)), (260, 76), "the exits reached changed")
         self.assertEqual(len(failed), 0, f"{len(failed)} of {cells} cells are wrong (listed above)")
 
 

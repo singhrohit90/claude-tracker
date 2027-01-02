@@ -210,6 +210,32 @@ class Routes(Repo):
         self.wait(lambda: not self.up.updating)
         self.assertEqual((self.head(), web._FROZEN, getattr(self.server, "restart", False)), (self.old, {}, False))
 
+    def unwritable_end(self):
+        """The state takes the steps, not how the update ended."""
+        real = u.write_state
+
+        def write(data):
+            if data.get("step") in ("done", "restart", "failed"):
+                raise PermissionError("held")
+            real(data)
+        return unittest.mock.patch.object(u, "write_state", write)
+
+    def test_going_back_restarts_also_when_the_state_cannot_be_written(self):
+        self.up.started = self.half(selftest=["FAIL  broken now"])
+        with self.unwritable_end():
+            self.assertEqual(self.press("now")[0], 200)
+            self.updated()
+        self.assertEqual(self.head(), self.old)
+
+    def test_a_failure_that_cannot_be_written_is_still_said(self):
+        self.release(install=1)
+        with self.unwritable_end():
+            self.assertEqual(self.press("now")[0], 200)
+            self.wait(lambda: not self.up.updating)
+        self.assertIn("install failed", self.view()["failed"]["reason"])
+        self.assertEqual(self.press("later")[0], 200)
+        self.assertIsNone(self.view()["failed"])
+
     def test_an_update_thread_that_does_not_start_leaves_nothing_taken(self):
         self.release()
         self.press("check")

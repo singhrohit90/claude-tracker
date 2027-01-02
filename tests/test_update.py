@@ -598,30 +598,66 @@ class Finish(Repo):
         self.assertNotIn("from before is in place", message)
         self.assertTrue(up.offer["finish"])
 
-    def newer(self):
+    def newer(self, **state):
         """half(), and then a release after the one that did not finish."""
-        self.half()
+        self.half(told=True, **state)
         commit = self.release("v1.2.0", files={"notes.txt": "three\n"})
         up = u.Updater(self.clone, "v1.1.0", get=lambda *a: self.answer, install=True)
         up.check(manual=True)
         return up, commit
 
-    def test_a_newer_release_comes_before_finishing(self):
+    def shown(self, up):
+        o = up.view()["offer"]
+        return o["tag"], o["finish"], o["later"]
+
+    def test_finishing_comes_first_until_it_is_put_away(self):
         up, commit = self.newer()
-        self.assertEqual((up.offer["tag"], bool(up.offer.get("finish"))), ("v1.2.0", False))
+        self.assertEqual(self.shown(up), ("v1.1.0", True, False))
         self.assertTrue(up.later())
         up.check(manual=True)
-        self.assertEqual(up.offer["tag"], "v1.2.0")
+        self.assertEqual(self.shown(up), ("v1.2.0", False, False))
+        self.assertTrue(up.later())   # the newer one put away: finishing is shown again
+        up.check(manual=True)
+        self.assertEqual(self.shown(up), ("v1.1.0", True, False))
+
+    def test_put_away_with_nothing_newer_or_no_github_it_stays_the_offer(self):
+        self.half(told=True, later="v1.1.0")
+        self.assertEqual(self.shown(self.no_github()), ("v1.1.0", True, True))
+        up = u.Updater(self.clone, "v1.1.0", get=lambda *a: None, install=True)
+        up.check(manual=True)
+        self.assertEqual(self.shown(up), ("v1.1.0", True, True))
+
+    def test_the_newer_one_can_be_taken(self):
+        up, commit = self.newer(later="v1.1.0")
         self.assertEqual(up.run(up.offer), (True, ""))
         self.assertEqual((self.head(), u.read_state()["step"]), (commit, "done"))
 
     def test_a_newer_one_that_fails_goes_back_to_the_files_that_were_here(self):
-        half = self.half()
+        half = self.half(told=True, later="v1.1.0")
         self.release("v1.2.0", selftest=["FAIL  broken now"])
         up = u.Updater(self.clone, "v1.1.0", get=lambda *a: self.answer, install=True)
         up.check(manual=True)
         self.assertFalse(up.run(up.offer)[0])
         self.assertEqual(self.head(), half)
+
+    # C
+    def test_killed_right_after_the_merge_a_finish_that_fails_goes_back(self):
+        self.half("merge", merged=False, selftest=["FAIL  broken now"], fails_before=[])
+        u.at_start(self.clone)
+        up = self.no_github()
+        self.assertFalse(up.run(up.offer)[0])
+        self.assertEqual(self.head(), self.old)
+
+    def test_merged_is_written_right_after_the_merge(self):
+        self.release()
+        up, seen, real = self.offered(), [], u.write_state
+
+        def write(data):
+            seen.append((data.get("step"), data.get("merged")))
+            real(data)
+        with unittest.mock.patch.object(u, "write_state", write):
+            self.assertTrue(up.run(up.offer)[0])
+        self.assertIn(("merge", True), seen)
 
     def test_after_a_clean_way_back_an_update_by_hand_is_not_called_unfinished(self):
         commit = self.release(selftest=["FAIL  broken now"])
@@ -632,21 +668,6 @@ class Finish(Repo):
         self.assertIsNone(u.unfinished(self.clone, 1))
         u.at_start(self.clone)
         self.assertIsNone(self.no_github().offer)
-
-    def test_finished_by_hand_is_not_asked_for_again(self):
-        self.half()
-        u.installed(self.clone, 0)
-        u.at_start(self.clone)
-        self.assertEqual((u.read_state()["step"], self.no_github().offer), ("done", None))
-
-    def test_not_finished_by_hand(self):
-        for name, selftest, code in (("selftest says more", ["FAIL  broken now"], 0), ("install failed", [], 1)):
-            with self.subTest(name):
-                self.setUp()
-                self.half(selftest=selftest, fails_before=[])
-                u.installed(self.clone, code)
-                u.at_start(self.clone)
-                self.assertTrue(self.no_github().offer["finish"])
 
     def test_an_update_to_files_already_here_is_refused(self):
         commit = self.release()
@@ -775,6 +796,13 @@ class HalfMerged(Repo):
         self.assertEqual(read(os.path.join(self.clone, "notes.txt")), "one\n")
         self.assertEqual(h.files_are(self.clone, self.old, self.new), "old")
 
+    def test_when_git_cannot_say_which_files_are_new_nothing_is_run(self):
+        with unittest.mock.patch.object(h, "changed", lambda *a: None), unittest.mock.patch.object(h, "set_up") as ran:
+            detail, setup = h.go_back(self.clone, self.old, self.new, sys.executable, True, None)
+        self.assertIn("git cannot say", detail)
+        self.assertIsNone(setup)
+        ran.assert_not_called()
+
     def test_also_when_the_index_has_them(self):
         git(self.clone, "checkout", "-q", self.new, "--", "notes.txt", "extra.txt")
         self.assertEqual((self.back(), self.all_files()), ("", ""))
@@ -900,6 +928,13 @@ class AtStart(Repo):
         self.assertEqual(s["left"], "mixed")
         self.assertIn("The files are mixed", s["reason"])
         self.assertEqual(read(os.path.join(self.clone, "notes.txt")), "two\n")   # it only says
+
+    def test_what_cannot_be_written_is_handed_back(self):
+        u.write_state({"step": "install", "tag": "v1.1.0", "from": self.old, "to": "f" * 40})
+        with unittest.mock.patch.object(u, "write_state", side_effect=PermissionError):
+            said = u.at_start(self.clone)
+        self.assertEqual(said["tag"], "v1.1.0")
+        self.assertIn('during the step "install"', said["reason"])
 
     def test_an_update_still_going_on_is_left_alone(self):
         with u.update_lock():

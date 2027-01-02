@@ -233,11 +233,14 @@ def unfinished(clone, link):
 
 def look(clone, version, link, get=None):
     """The release to offer, or None when this copy has the newest: {"tag", "commit", "url", "breaks", "cannot"},
-    and "finish" for one whose update did not finish (unfinished). A release newer than that one comes first.
+    and "finish" for one whose update did not finish (unfinished). That one comes first; once it was put away (Later),
+    a newer release is offered instead, when there is one.
     version is that of the running code, link its link version. Raises Refused."""
     if not os.path.exists(os.path.join(clone, ".git")):   # in another repo git would answer, and fetch, for that one
         raise Refused("This copy is not a git clone, so it cannot look for releases: get new ones as you got this one.")
     half = unfinished(clone, link)
+    if half and read_state().get("later") != half["tag"]:
+        return half
     try:
         newer = _newer(clone, link, get, parse_tag(half["tag"]) if half else base_of(version) or (0, 0, 0))
     except Refused:
@@ -356,51 +359,37 @@ def preimport(folder=HERE):
             t.log(f"update: cannot load {name} before the update: {type(e).__name__}")
 
 
+def _said(s):
+    return {k: str(s.get(k) or "") for k in ("tag", "reason", "url")}
+
+
 def at_start(clone):
-    """What the update that was under way came to, decided by a page server that starts now. It only notes it."""
+    """What the update that was under way came to, decided by a page server that starts now. It only notes it. Returns
+    what the page has to say when the state could not be written, else None."""
     s = read_state()
     step = s.get("step")
-    if step in _UNFINISHED:
-        if step == "restart" and h.head(clone) == s.get("to"):
-            write_state(dict(s, step="done", told=False))
-            t.log(f"update: updated to {s.get('tag')}")
-            return
+    if step not in _UNFINISHED:
+        return None
+    if step == "restart" and h.head(clone) == s.get("to"):
+        data = dict(s, step="done", told=False)
+        t.log(f"update: updated to {s.get('tag')}")
+    else:
         if step == "restart":
             data = h.ended(clone, s, "the files are not those of the new version after the restart")
         elif locked() or (step == "back" and h.alive(s.get("helper"))):
-            return   # still going on
+            return None   # still going on
         else:
             data = h.ended(clone, s, f"it stopped during the step \"{step}\"")
             data["reason"] += (" Press Finish update (or run python tracker.py update --now)."
                                if finish_offer(clone, data, None) else
                                " Run python tracker.py selftest in the tracker's folder.")
-        write_state(data)
         t.log(f"update: {data['reason']}")
-    _done_by_hand(clone)
-
-
-def installed(clone, code):
-    """`tracker.py install` ran to its end (exit code): noted for an update that did not finish, whose new files are
-    here, so that the next page server does not ask to finish what was finished by hand."""
-    s = read_state()
-    if s.get("step") not in (*_CUT_OFF, "failed") or h.head(clone) != s.get("to") or locked() \
-            or (s.get("step") == "back" and h.alive(s.get("helper"))):
-        return   # no such update, or this install is an update's own
-    before = s.get("install_before")
-    if code == 0 or (before and code == before[0]):
-        write_state(dict(s, installed_by_hand=True))
-
-
-def _done_by_hand(clone):
-    """install was run by hand on the new files (README "Update") and selftest says nothing new: it is done."""
-    s = read_state()
-    if s.get("step") != "failed" or not s.get("installed_by_hand") or not finish_offer(clone, s, None):
-        return
-    fails, broken = selftest(clone, console_python())
-    if fails - set(s.get("fails_before") or ()) or (broken and not s.get("broken_before")):
-        return
-    write_state(dict(s, step="done", told=True))
-    t.log(f"update: {s.get('tag')} was finished by hand")
+    try:
+        write_state(data)
+    except OSError as e:
+        t.log(f"update: cannot write {STATE_FILE}: {type(e).__name__}")
+        return _said(data) if data["step"] == "failed" else None
+    return None
 
 
 # ---------------------------------------------------------------- the steps
@@ -443,6 +432,8 @@ class Updater:
         self.link = link_here(clone)
         self.started = h.head(clone)   # the commit this run's code is from
         self.offer, self.checked, self.note = None, "", ""
+        self.before = ""   # the commit the last update run here started from
+        self.unsaved = None   # a failure that the state file did not take: said from here
         self.checking, self.updating = False, ""
         self.working = threading.Lock()   # one look or update at a time: both fetch
         self.helper_dir = ""
@@ -478,10 +469,9 @@ class Updater:
         """What the page shows. Runs no git and touches no network."""
         s = read_state()
         step, told = s.get("step"), s.get("told") is True
-        failed = done = None
-        if step == "failed" and not told:
-            failed = {"tag": str(s.get("tag") or ""), "reason": str(s.get("reason") or ""),
-                      "url": str(s.get("url") or "")}
+        failed, done = self.unsaved, None
+        if not failed and step == "failed" and not told:
+            failed = _said(s)
         if step == "done" and not told:
             done = str(s.get("tag") or "")
         o = self.offer
@@ -496,6 +486,9 @@ class Updater:
         False when a running update holds the state, so nothing was written."""
         if self.updating or locked():
             return False
+        if self.unsaved:
+            self.unsaved = None
+            return True
         s = read_state()
         if s.get("step") in ("done", "failed") and s.get("told") is not True:
             s["told"] = True
@@ -516,6 +509,7 @@ class Updater:
         def mine():   # the state, when it is of this update: it says where the update started and what it did
             s = read_state()
             return s if s.get("to") == offer["commit"] else {"tag": offer["tag"], "url": offer["url"]}
+        self.before, self.unsaved = "", None
         try:
             with self.working, update_lock(), backup_still():
                 return self._run(offer, server)
@@ -537,6 +531,7 @@ class Updater:
             write_state(dict(data, later=read_state().get("later")))
         except OSError as e:
             t.log(f"update: cannot write {STATE_FILE}: {type(e).__name__}")
+            self.unsaved = _said(data)
         t.log(f"update to {data.get('tag')} failed: {data['reason']}")
         half = finish_offer(self.clone, data, self.link)
         if half:   # the page offers at once what the next look would
@@ -551,10 +546,11 @@ class Updater:
         python = console_python()
         wsl = self.wsl_pair()
         finish, last = bool(offer.get("finish")), read_state()
-        if finish and last.get("merged"):   # go back to where that update started; only when it put the files there
+        if finish and _ours(last):   # go back to where that update started: it put the files there, or may have
             start = _commit(clone, str(last.get("from") or ""))
             if start and not h.git(clone, "merge-base", "--is-ancestor", start, "HEAD").returncode:
                 old = start
+        self.before = old
         s = {"step": "checking", "tag": tag, "url": offer["url"], "from": old, "to": new,
              "old_version": self.version, "later": last.get("later"), "wsl": wsl}
         if finish:   # what that update did, and measured before the new files came
@@ -602,7 +598,7 @@ class Updater:
             step("merge")
             r = h.git(clone, "merge", "--ff-only", "--no-stat", new)
             if not finish and h.head(clone) == new:
-                s["merged"] = True
+                step("merge", merged=True)
             if r.returncode or h.head(clone) != new:
                 why = f"git did not take the new files: {_git_why(r.stderr)}"
             if not why:

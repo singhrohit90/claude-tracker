@@ -2270,15 +2270,15 @@ def _update_run(server, up, offer):
         if ok:
             restart_now(server, f" to update to {offer['tag']}")   # the jobs stay held, as for Restart server
         else:
-            s, ran = tu.read_state(), up.started
-            # whether the files are those this run's code was started from
-            same = (h.files_are(up.clone, s.get("from") or ran, ran) == "new" if ran == offer["commit"]
-                    else h.files_are(up.clone, ran, offer["commit"]) == "old")
-            if offer.get("finish") and not same and s.get("left") == "old":
+            # from the files, asked now: the state may not have taken how it ended
+            ran, now = up.started, h.head(up.clone)
+            if ran == offer["commit"] and now not in ("", ran) and h.files_are(up.clone, now, ran) == "old":
                 # finishing went back under a run of the newer code: the next one is on the files there are
                 restart_now(server, " after going back")
             else:
-                if same:   # else this run keeps its own page
+                # else this run keeps its own page: the files are not those its code was started from
+                if (h.files_are(up.clone, up.before or ran, ran) == "new" if ran == offer["commit"]
+                        else h.files_are(up.clone, ran, offer["commit"]) == "old"):
                     _FROZEN.clear()
                 up.updating = ""
                 release_jobs()
@@ -4393,7 +4393,7 @@ def start_updates(stop):
     clone = os.path.dirname(os.path.abspath(__file__))
     try:
         UPDATES = tu.Updater(clone, ts.tracker_version())
-        tu.at_start(clone)
+        UPDATES.unsaved = tu.at_start(clone)
         UPDATES.offer = tu.unfinished(clone, UPDATES.link)   # needs no look, which may be off or fail
         if tu.looks_by_itself():
             threading.Thread(target=UPDATES.loop, args=(stop,), daemon=True).start()
