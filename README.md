@@ -1970,8 +1970,12 @@ it. Restart open Claude Code sessions afterwards.
   those and **Restart server** and **Stop server** wait.
 - **When something fails** (the merge, `install`, a new `FAIL` line of `selftest`, or the new page server not
   answering within 60 seconds) the version from before is put back and the bar says what failed. A `FAIL` line that was
-  there before does not count. If the computer was shut down in the middle, the bar says at which step; nothing is
-  guessed, and `python tracker.py selftest` shows what is left to do.
+  there before does not count, and neither does an `install` that already reported the same kind of problem (same exit
+  code) before the update. A file that is neither the old nor the new version is left as it is and named.
+- **An update that did not finish** (the computer was shut down, or the old files could not be put back) is said, with
+  the step it stopped in. When the files are already the new ones, the bar and `python tracker.py update` offer
+  **Finish update**, also without a connection to GitHub; if that fails too, it goes back to the version the update
+  started from. Otherwise `python tracker.py selftest` shows what is left to do.
 - **Update all your computers together:** the bar says so when a release changes how computers talk to each other (the
   number in the file `link-version`), and asks a second time.
 
