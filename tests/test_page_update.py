@@ -157,6 +157,14 @@ return [a, b, names_, sent()];""")
         self.assertNotIn("this computer runs", text.lower())
         self.assertEqual(buttons, ["Finish update", "Later"])
 
+    def test_a_newer_release_keeps_its_buttons_beside_a_failure(self):
+        got = self.run_page("await show(upd({ offer: offer({ tag: 'v3.5.0' }), failed: { tag: 'v3.4.0', url: '',"
+                            " reason: 'it stopped.' } })); return [barText(), barButtons()];")
+        text, buttons = got
+        self.assertIn("The update to v3.4.0 did not work: it stopped.", text)
+        self.assertIn("New software is available: v3.5.0", text)
+        self.assertEqual(buttons, ["Update now", "Later"])
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -199,31 +199,55 @@ def may_update(clone, commit, tag):
     return ""
 
 
-def unfinished(clone, link):
-    """The offer to finish an update whose new files are here, or None. Needs no network. "restart" is left out: that is
+_CUT_OFF = ("checking", "merge", "install", "selftest", "back")
+
+
+def _ours(s):
+    """Whether the update of state s put the new files there, or may have: it merged, or it stopped in the merge."""
+    return bool(s.get("merged")) or "merge" in (s.get("step"), s.get("cut"))
+
+
+def finish_offer(clone, s, link):
+    """The offer to finish the update of state s, or None: the update put the new files there, HEAD is still on them,
+    and it did not end well. Not after a way back that left the old files (whatever is there now was put there by
+    someone else). A changed file is no reason to hide the offer: "cannot" names it. "restart" is not offered: that is
     the hand-over to the new page server, whose start turns it into done or failed."""
-    s = read_state()
     step, tag, to = s.get("step"), s.get("tag"), s.get("to")
-    if step not in ("checking", "merge", "install", "selftest", "back", "failed") or not parse_tag(tag) \
-            or not to or h.head(clone) != to:
+    if not (step in _CUT_OFF or step == "failed" and s.get("left") != "old") or not _ours(s) or not parse_tag(tag) \
+            or not to or not s.get("from") or h.head(clone) != to \
+            or h.files_are(clone, s["from"], to) not in ("new", "mixed"):
         return None
-    if locked() or (step == "back" and h.alive(s.get("helper"))):
-        return None   # still going on
     theirs = link_at(clone, to)
     return {"tag": tag, "commit": to, "url": str(s.get("url") or ""), "finish": True,
             "breaks": link is not None and theirs is not None and theirs != link,
             "cannot": may_update(clone, to, tag)}
 
 
+def unfinished(clone, link):
+    """finish_offer of the state as it is, when no update is going on. Needs no network."""
+    s = read_state()
+    if not s or locked() or (s.get("step") == "back" and h.alive(s.get("helper"))):
+        return None
+    return finish_offer(clone, s, link)
+
+
 def look(clone, version, link, get=None):
     """The release to offer, or None when this copy has the newest: {"tag", "commit", "url", "breaks", "cannot"},
-    and "finish" for one whose update did not finish (unfinished), which comes first.
+    and "finish" for one whose update did not finish (unfinished). A release newer than that one comes first.
     version is that of the running code, link its link version. Raises Refused."""
     if not os.path.exists(os.path.join(clone, ".git")):   # in another repo git would answer, and fetch, for that one
         raise Refused("This copy is not a git clone, so it cannot look for releases: get new ones as you got this one.")
     half = unfinished(clone, link)
-    if half:
-        return half
+    try:
+        newer = _newer(clone, link, get, parse_tag(half["tag"]) if half else base_of(version) or (0, 0, 0))
+    except Refused:
+        if not half:
+            raise
+        return half   # finishing needs no network
+    return newer or half
+
+
+def _newer(clone, link, get, above):
     src = origin(clone)
     if not src:
         raise Refused("This copy has no address on github.com as its origin, so it cannot look for releases.")
@@ -232,7 +256,7 @@ def look(clone, version, link, get=None):
         return None
     tag = data.get("tag_name")
     number = parse_tag(tag)
-    if not number or number <= (base_of(version) or (0, 0, 0)):
+    if not number or number <= above:
         return None
     commit = fetch_release(clone, tag)
     if h.git(clone, "merge-base", "--is-ancestor", commit, "HEAD").returncode == 0:
@@ -336,28 +360,47 @@ def at_start(clone):
     """What the update that was under way came to, decided by a page server that starts now. It only notes it."""
     s = read_state()
     step = s.get("step")
-    if step not in _UNFINISHED:
-        return
-    if step == "restart":
-        if h.head(clone) == s.get("to"):
+    if step in _UNFINISHED:
+        if step == "restart" and h.head(clone) == s.get("to"):
             write_state(dict(s, step="done", told=False))
             t.log(f"update: updated to {s.get('tag')}")
+            return
+        if step == "restart":
+            data = h.ended(clone, s, "the files are not those of the new version after the restart")
+        elif locked() or (step == "back" and h.alive(s.get("helper"))):
+            return   # still going on
         else:
-            write_state(dict(s, step="failed", told=False,
-                             reason="the files are not those of the new version after the restart"))
+            data = h.ended(clone, s, f"it stopped during the step \"{step}\"")
+            data["reason"] += (" Press Finish update (or run python tracker.py update --now)."
+                               if finish_offer(clone, data, None) else
+                               " Run python tracker.py selftest in the tracker's folder.")
+        write_state(data)
+        t.log(f"update: {data['reason']}")
+    _done_by_hand(clone)
+
+
+def installed(clone, code):
+    """`tracker.py install` ran to its end (exit code): noted for an update that did not finish, whose new files are
+    here, so that the next page server does not ask to finish what was finished by hand."""
+    s = read_state()
+    if s.get("step") not in (*_CUT_OFF, "failed") or h.head(clone) != s.get("to") or locked() \
+            or (s.get("step") == "back" and h.alive(s.get("helper"))):
+        return   # no such update, or this install is an update's own
+    before = s.get("install_before")
+    if code == 0 or (before and code == before[0]):
+        write_state(dict(s, installed_by_hand=True))
+
+
+def _done_by_hand(clone):
+    """install was run by hand on the new files (README "Update") and selftest says nothing new: it is done."""
+    s = read_state()
+    if s.get("step") != "failed" or not s.get("installed_by_hand") or not finish_offer(clone, s, None):
         return
-    if locked() or (step == "back" and h.alive(s.get("helper"))):
-        return   # still going on
-    now, where = h.head(clone), ""
-    advice = "Run python tracker.py selftest in the tracker's folder"
-    if now == s.get("to"):
-        where = " The files are already those of the new version."
-        advice = "Press Finish update (or run python tracker.py update --now)"
-    elif now == s.get("from") and s.get("to") and not h.files_are_old(clone, now, s["to"]):
-        where = " Not every file is the old one: some are already new or were changed (git status lists them)."
-    reason = f"it stopped during the step \"{step}\" and nothing was put back by itself.{where} {advice}"
-    write_state(dict(s, step="failed", told=False, reason=reason))
-    t.log(f"update: {reason}")
+    fails, broken = selftest(clone, console_python())
+    if fails - set(s.get("fails_before") or ()) or (broken and not s.get("broken_before")):
+        return
+    write_state(dict(s, step="done", told=True))
+    t.log(f"update: {s.get('tag')} was finished by hand")
 
 
 # ---------------------------------------------------------------- the steps
@@ -398,6 +441,7 @@ class Updater:
         self.clone, self.version, self.get = clone, version, get
         self.install = os.name == "nt" if install is None else install
         self.link = link_here(clone)
+        self.started = h.head(clone)   # the commit this run's code is from
         self.offer, self.checked, self.note = None, "", ""
         self.checking, self.updating = False, ""
         self.working = threading.Lock()   # one look or update at a time: both fetch
@@ -455,7 +499,8 @@ class Updater:
         s = read_state()
         if s.get("step") in ("done", "failed") and s.get("told") is not True:
             s["told"] = True
-            if s["step"] == "failed" and self.offer and not self.offer.get("finish"):
+            if s["step"] == "failed" and self.offer and not self.offer.get("finish") \
+                    and self.offer["tag"] == s.get("tag"):   # another, newer release stays offered
                 s["later"] = self.offer["tag"]
         elif self.offer:
             s["later"] = self.offer["tag"]
@@ -468,38 +513,37 @@ class Updater:
         """Take the release in offer. server: {"run", "pid", "port", "python"} of the page server that will restart
         afterwards, else None. Returns (ok, message). With server and ok, the state is "restart": the caller restarts
         now, and the helper watches."""
+        def mine():   # the state, when it is of this update: it says where the update started and what it did
+            s = read_state()
+            return s if s.get("to") == offer["commit"] else {"tag": offer["tag"], "url": offer["url"]}
         try:
             with self.working, update_lock(), backup_still():
                 return self._run(offer, server)
         except KeyboardInterrupt:
-            s = read_state()
-            if s.get("to") == offer["commit"] and s.get("step") in _UNFINISHED:
-                self._failed(s, "stopped (KeyboardInterrupt): nothing was changed")
+            if mine().get("step") in _UNFINISHED:
+                self._failed(mine(), "stopped (KeyboardInterrupt)")
             raise
         except Refused as e:
             if str(e) == BUSY_UPDATE:   # the state is the other update's
                 return False, BUSY_UPDATE
-            return self._failed({"tag": offer["tag"], "url": offer["url"]}, str(e))
+            return self._failed(mine(), str(e))
         except Exception as e:
             t.log(f"update: {type(e).__name__}: {e}")
-            return self._failed({"tag": offer["tag"], "url": offer["url"]},
-                                f"it failed ({type(e).__name__}): see tracker.log")
+            return self._failed(mine(), f"it failed ({type(e).__name__}): see tracker.log")
 
-    def _failed(self, s, reason):
+    def _failed(self, s, why, detail="", setup=None):
+        data = h.ended(self.clone, s, why, detail, setup)
         try:
-            now = read_state()
-            if s.get("to") is None and self.offer and now.get("to") == self.offer["commit"]:
-                s = now   # the run's own state: it says where the update started
-            write_state(dict(s, step="failed", reason=reason, told=False, later=now.get("later")))
+            write_state(dict(data, later=read_state().get("later")))
         except OSError as e:
             t.log(f"update: cannot write {STATE_FILE}: {type(e).__name__}")
-        t.log(f"update to {s.get('tag')} failed: {reason}")
-        if self.offer and h.head(self.clone) == self.offer["commit"]:   # the new files are still there
-            self.offer = dict(self.offer, finish=True,
-                              cannot=may_update(self.clone, self.offer["commit"], self.offer["tag"]))
-        elif self.offer and self.offer.get("finish"):   # went back: nothing is left to finish
-            self.offer = None
-        return False, reason
+        t.log(f"update to {data.get('tag')} failed: {data['reason']}")
+        half = finish_offer(self.clone, data, self.link)
+        if half:   # the page offers at once what the next look would
+            self.offer = half
+        elif self.offer and (self.offer.get("finish") or h.head(self.clone) == self.offer["commit"]):
+            self.offer = None   # a normal update to where the copy already is would measure the new code against itself
+        return False, data["reason"]
 
     def _run(self, offer, server):
         clone, tag, new = self.clone, offer["tag"], offer["commit"]
@@ -507,14 +551,16 @@ class Updater:
         python = console_python()
         wsl = self.wsl_pair()
         finish, last = bool(offer.get("finish")), read_state()
-        if finish:   # the files are the new ones already: go back to where that update started, when git knows it
+        if finish and last.get("merged"):   # go back to where that update started; only when it put the files there
             start = _commit(clone, str(last.get("from") or ""))
             if start and not h.git(clone, "merge-base", "--is-ancestor", start, "HEAD").returncode:
                 old = start
         s = {"step": "checking", "tag": tag, "url": offer["url"], "from": old, "to": new,
-             "old_version": self.version, "later": last.get("later")}
-        if finish:   # what was measured before the new files came
-            s.update({k: last[k] for k in ("install_before", "fails_before", "broken_before") if k in last})
+             "old_version": self.version, "later": last.get("later"), "wsl": wsl}
+        if finish:   # what that update did, and measured before the new files came
+            s.update({k: last[k] for k in ("merged", "installed_new", "install_before", "fails_before",
+                                           "broken_before") if k in last})
+            s["cut"] = last.get("cut") or last.get("step")
 
         def step(name, **more):
             s.update(more, step=name)
@@ -522,6 +568,8 @@ class Updater:
 
         step("checking")
         why = may_update(clone, new, tag) or ("" if old else "git cannot read the version of this copy")
+        if not why and not finish and old == new:
+            why = f"this copy is already on the files of {tag}: run python tracker.py install"
         if not why and finish and h.head(clone) != new:
             why = "the files are no longer those of the update that did not finish: press Check now"
         if not why and not finish and fetch_release(clone, tag) != new:
@@ -534,12 +582,10 @@ class Updater:
         else:
             before, was_broken = selftest(clone, python)
         install_before = s.get("install_before")   # what install already says with the code from before the update
-        if not isinstance(install_before, int):
-            install_before = 0
-            if self.install and not finish:
-                code, _, err = h.tracker(clone, python, ["install"])
-                if code > 0 and "Traceback" not in err:
-                    install_before = code
+        if not finish and self.install:
+            code, out, err = h.tracker(clone, python, ["install"])
+            if code > 0 and "Traceback" not in err:
+                install_before = [code, h.norm(h.problem_line(out, err) or "exit code %s" % code)]
         s.update(install_before=install_before, fails_before=sorted(before), broken_before=was_broken)
         if server:
             self.helper_dir = start_helper({
@@ -551,17 +597,16 @@ class Updater:
         note = ""
 
         def back(reason):
-            left = h.go_back(clone, old, new, python, self.install, wsl, install_before)
-            there = (f"The files are those of {tag}; the update is not finished." if old == new
-                     else "The version from before is in place.")
-            return self._failed(s, f"{reason}. " + (left or there))
+            return self._failed(s, reason, *h.go_back(clone, old, new, python, self.install, wsl, install_before))
         try:
             step("merge")
             r = h.git(clone, "merge", "--ff-only", "--no-stat", new)
+            if not finish and h.head(clone) == new:
+                s["merged"] = True
             if r.returncode or h.head(clone) != new:
                 why = f"git did not take the new files: {_git_why(r.stderr)}"
             if not why:
-                step("install")
+                step("install", installed_new=True)
                 why, note = h.set_up(clone, python, self.install, wsl, install_before)
             if not why:
                 step("selftest")

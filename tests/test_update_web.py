@@ -171,7 +171,7 @@ class Routes(Repo):
         git(self.clone, "fetch", "-q", "origin", "main")
         git(self.clone, "merge", "-q", "--ff-only", commit)
         u.write_state({"step": "failed", "tag": "v1.1.0", "from": self.old, "to": commit, "url": "u", "told": False,
-                       "fails_before": []})
+                       "left": "new", "merged": True, "fails_before": []})
         return commit
 
     def test_finish_update(self):
@@ -184,11 +184,31 @@ class Routes(Repo):
         self.assertEqual((spec["from"], spec["to"]), (self.old, commit))
 
     def test_finish_update_that_fails_goes_back_and_restarts_on_those_files(self):
-        self.half(selftest=["FAIL  broken now"])
+        self.up.started = self.half(selftest=["FAIL  broken now"])   # this server's code is the new one
         self.assertEqual(self.press("now")[0], 200)
         self.updated()
         self.assertEqual((self.head(), u.read_state()["step"]), (self.old, "failed"))
         self.assertIsNone(self.up.offer)
+
+    def test_finishing_that_fails_under_the_old_code_without_a_way_back_keeps_the_old_page(self):
+        self.half(selftest=["FAIL  broken now"])   # the files came after this server started
+        real = h.git
+
+        def refused(clone, *args, **kw):
+            if args[0] == "reset" and "--keep" in args:
+                return subprocess.CompletedProcess(args, 1, "", "error: held")
+            return real(clone, *args, **kw)
+        with unittest.mock.patch.object(h, "git", refused):
+            self.assertEqual(self.press("now")[0], 200)
+            self.wait(lambda: not self.up.updating)
+        self.assertIn("page", web._FROZEN)
+        self.assertFalse(getattr(self.server, "restart", False))
+
+    def test_finishing_that_goes_back_to_the_running_code_needs_no_restart(self):
+        self.half(selftest=["FAIL  broken now"])
+        self.assertEqual(self.press("now")[0], 200)
+        self.wait(lambda: not self.up.updating)
+        self.assertEqual((self.head(), web._FROZEN, getattr(self.server, "restart", False)), (self.old, {}, False))
 
     def test_an_update_thread_that_does_not_start_leaves_nothing_taken(self):
         self.release()
@@ -239,7 +259,7 @@ class Routes(Repo):
     def test_files_that_could_not_be_put_back_leave_the_old_page(self):
         self.release(install=1)
         self.press("check")
-        with unittest.mock.patch.object(h, "go_back", lambda *a: "the files could not be put back"):
+        with unittest.mock.patch.object(h, "go_back", lambda *a: ("the files could not be put back", None)):
             self.assertEqual(self.press("now")[0], 200)
             self.wait(lambda: not self.up.updating)
         self.assertIn("page", web._FROZEN)

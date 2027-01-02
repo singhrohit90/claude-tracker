@@ -418,6 +418,24 @@ class CutOff(Repo):
         self.assertIn("stopped", s["reason"])
         self.assertIn("The version from before is in place.", s["reason"])
 
+    def test_ctrl_c_while_going_back(self):
+        self.release(selftest=["FAIL  broken now"])
+        up = self.offered()
+        real = h.set_up
+
+        def set_up(clone, *args, **kw):
+            if h.head(clone) == self.old:
+                raise KeyboardInterrupt
+            return real(clone, *args, **kw)
+        with unittest.mock.patch.object(h, "set_up", set_up), self.assertRaises(KeyboardInterrupt):
+            up.run(up.offer)
+        s = u.read_state()
+        self.assertEqual((self.head(), s["step"], s["left"]), (self.old, "failed", "old"))
+        self.assertIn("The version from before is in place.", s["reason"])
+        self.assertIn("install may still be that of the new version", s["reason"])
+        self.assertNotIn("nothing was changed", s["reason"])
+        self.assertIsNone(u.unfinished(self.clone, 1))
+
     def test_ctrl_c_before_the_merge(self):
         self.release()
         up = self.offered()
@@ -425,8 +443,8 @@ class CutOff(Repo):
                 self.assertRaises(KeyboardInterrupt):
             up.run(up.offer)
         s = u.read_state()
-        self.assertEqual((self.head(), s["step"]), (self.old, "failed"))
-        self.assertIn("nothing was changed", s["reason"])
+        self.assertEqual((self.head(), s["step"], s["left"]), (self.old, "failed", "old"))
+        self.assertIn("The version from before is in place.", s["reason"])
 
     def test_the_command_says_what_is_left(self):
         commit = self.release()
@@ -478,7 +496,7 @@ class Finish(Repo):
         git(self.clone, "fetch", "-q", "origin", "main")
         git(self.clone, "merge", "-q", "--ff-only", commit)
         u.write_state(dict({"step": step, "tag": "v1.1.0", "from": self.old, "to": commit, "url": "u",
-                            "told": False}, **state))
+                            "told": False, "left": "new", "merged": True}, **state))
         return commit
 
     def no_github(self):
@@ -533,7 +551,9 @@ class Finish(Repo):
         self.assertEqual(self.head(), self.old)
 
     def test_without_a_start_to_go_back_to_the_files_stay(self):
-        commit = self.half(selftest=["FAIL  broken now"], fails_before=[], **{"from": "f" * 40})
+        commit = self.half(selftest=["FAIL  broken now"], fails_before=[])
+        aside = git(self.clone, "commit-tree", "HEAD^{tree}", "-m", "a commit that is not behind HEAD")
+        u.write_state(dict(u.read_state(), **{"from": aside}))
         up = self.no_github()
         ok, message = up.run(up.offer)
         self.assertFalse(ok)
@@ -559,6 +579,84 @@ class Finish(Repo):
             self.assertFalse(up.run(up.offer)[0])
         self.assertTrue(up.view()["offer"]["finish"])
         self.assertEqual(u.read_state()["fails_before"], [])
+
+    def test_what_a_failed_update_leaves_in_the_state(self):
+        commit = self.release(selftest=["FAIL  broken now"])
+        up = self.offered()
+        real = h.git
+
+        def refused(clone, *args, **kw):
+            if args[0] == "reset" and "--keep" in args:
+                return subprocess.CompletedProcess(args, 1, "", "error: held")
+            return real(clone, *args, **kw)
+        with unittest.mock.patch.object(h, "git", refused):
+            ok, message = up.run(up.offer)
+        s = u.read_state()
+        self.assertEqual((ok, self.head(), s["step"], s["left"], s["merged"]), (False, commit, "failed", "new", True))
+        self.assertIn("The files are those of v1.1.0", message)
+        self.assertIn("git reset --keep", message)
+        self.assertNotIn("from before is in place", message)
+        self.assertTrue(up.offer["finish"])
+
+    def newer(self):
+        """half(), and then a release after the one that did not finish."""
+        self.half()
+        commit = self.release("v1.2.0", files={"notes.txt": "three\n"})
+        up = u.Updater(self.clone, "v1.1.0", get=lambda *a: self.answer, install=True)
+        up.check(manual=True)
+        return up, commit
+
+    def test_a_newer_release_comes_before_finishing(self):
+        up, commit = self.newer()
+        self.assertEqual((up.offer["tag"], bool(up.offer.get("finish"))), ("v1.2.0", False))
+        self.assertTrue(up.later())
+        up.check(manual=True)
+        self.assertEqual(up.offer["tag"], "v1.2.0")
+        self.assertEqual(up.run(up.offer), (True, ""))
+        self.assertEqual((self.head(), u.read_state()["step"]), (commit, "done"))
+
+    def test_a_newer_one_that_fails_goes_back_to_the_files_that_were_here(self):
+        half = self.half()
+        self.release("v1.2.0", selftest=["FAIL  broken now"])
+        up = u.Updater(self.clone, "v1.1.0", get=lambda *a: self.answer, install=True)
+        up.check(manual=True)
+        self.assertFalse(up.run(up.offer)[0])
+        self.assertEqual(self.head(), half)
+
+    def test_after_a_clean_way_back_an_update_by_hand_is_not_called_unfinished(self):
+        commit = self.release(selftest=["FAIL  broken now"])
+        up = self.offered()
+        self.assertFalse(up.run(up.offer)[0])
+        self.assertEqual((self.head(), u.read_state()["left"]), (self.old, "old"))
+        git(self.clone, "merge", "-q", "--ff-only", commit)
+        self.assertIsNone(u.unfinished(self.clone, 1))
+        u.at_start(self.clone)
+        self.assertIsNone(self.no_github().offer)
+
+    def test_finished_by_hand_is_not_asked_for_again(self):
+        self.half()
+        u.installed(self.clone, 0)
+        u.at_start(self.clone)
+        self.assertEqual((u.read_state()["step"], self.no_github().offer), ("done", None))
+
+    def test_not_finished_by_hand(self):
+        for name, selftest, code in (("selftest says more", ["FAIL  broken now"], 0), ("install failed", [], 1)):
+            with self.subTest(name):
+                self.setUp()
+                self.half(selftest=selftest, fails_before=[])
+                u.installed(self.clone, code)
+                u.at_start(self.clone)
+                self.assertTrue(self.no_github().offer["finish"])
+
+    def test_an_update_to_files_already_here_is_refused(self):
+        commit = self.release()
+        up = self.offered()
+        git(self.clone, "merge", "-q", "--ff-only", commit)
+        before = self.steps()
+        ok, message = up.run(up.offer)
+        self.assertFalse(ok)
+        self.assertIn("already on the files of v1.1.0", message)
+        self.assertEqual((self.steps(), up.offer), (before, None))
 
     def test_the_command(self):
         commit = self.half()
@@ -610,6 +708,13 @@ class OldInstallProblem(Repo):
                 self.assertIn(part, message)
                 self.assertEqual(self.head(), self.old)
 
+    def test_the_same_exit_code_for_another_problem_fails(self):
+        self.release(install=[1, "tracker-config.json: cannot be read"])
+        ok, message = self.take()
+        self.assertFalse(ok)
+        self.assertIn("tracker-config.json", message)
+        self.assertEqual(self.head(), self.old)
+
     def test_going_back_does_not_call_it_left_to_do(self):
         self.release(install=self.GONE, selftest=["FAIL  broken now"])
         ok, message = self.take()
@@ -623,7 +728,7 @@ class OldInstallProblem(Repo):
             up = self.offered()
             ok, message = up.run(up.offer, {"run": "r", "pid": 1, "port": 1, "python": sys.executable})
         self.assertTrue(ok, message)
-        self.assertEqual(specs[0]["install_before"], 1)
+        self.assertEqual(specs[0]["install_before"], [1, h.norm(self.GONE[1])])
 
 
 class ProblemLine(unittest.TestCase):
@@ -647,7 +752,7 @@ class HalfMerged(Repo):
         git(self.clone, "fetch", "-q", "origin", "main")
 
     def back(self):
-        return h.go_back(self.clone, self.old, self.new, sys.executable, False, None)
+        return h.go_back(self.clone, self.old, self.new, sys.executable, False, None)[0]
 
     def all_files(self):
         return git(self.clone, "status", "--porcelain")
@@ -662,6 +767,13 @@ class HalfMerged(Repo):
         self.assertEqual(self.back(), "")
         self.assertEqual((self.all_files(), read(os.path.join(self.clone, "notes.txt"))), ("", "one\n"))
         self.assertFalse(os.path.exists(os.path.join(self.clone, "extra.txt")))
+
+    def test_a_file_git_had_removed_but_not_yet_written_is_restored(self):
+        os.remove(os.path.join(self.clone, "notes.txt"))
+        self.assertEqual(h.files_are(self.clone, self.old, self.new), "mixed")
+        self.assertEqual(self.back(), "")
+        self.assertEqual(read(os.path.join(self.clone, "notes.txt")), "one\n")
+        self.assertEqual(h.files_are(self.clone, self.old, self.new), "old")
 
     def test_also_when_the_index_has_them(self):
         git(self.clone, "checkout", "-q", self.new, "--", "notes.txt", "extra.txt")
@@ -678,11 +790,11 @@ class HalfMerged(Repo):
         self.write("notes.txt", "mine\n")
         self.write("extra.txt", "added\n")
         left = self.back()
-        self.assertIn("mixed", left)
+        self.assertIn("Left as found", left)
         self.assertIn("notes.txt", left)
+        self.assertEqual(h.files_are(self.clone, self.old, self.new), "mixed")
         self.assertEqual(read(os.path.join(self.clone, "notes.txt")), "mine\n")
         self.assertFalse(os.path.exists(os.path.join(self.clone, "extra.txt")))
-        self.assertFalse(h.files_are_old(self.clone, self.old, self.new))
 
     def test_a_file_of_yours_where_git_refused_the_merge_is_not_called_mixed(self):
         self.write("extra.txt", "mine\n")
@@ -762,22 +874,31 @@ class AtStart(Repo):
         s = self.start("restart")
         self.assertEqual(s["step"], "failed")
 
-    def test_a_crash_says_which_step_and_changes_nothing(self):
+    def test_a_crash_says_which_step_and_what_is_here(self):
+        commit = self.release()
+        git(self.clone, "fetch", "-q", "origin", "main")
         for step in ("checking", "merge", "install", "selftest", "back"):
             with self.subTest(step):
-                s = self.start(step)
-                self.assertEqual(s["step"], "failed")
+                s = self.start(step, to=commit)
+                self.assertEqual((s["step"], s["left"]), ("failed", "old"))
                 self.assertIn(f'during the step "{step}"', s["reason"])
-                self.assertIn("nothing was put back", s["reason"])
-        self.assertIn("already those of the new version", self.start("install", to=self.old)["reason"])
+                self.assertIn("The version from before is in place.", s["reason"])
         self.assertEqual(self.head(), self.old)
+        git(self.clone, "merge", "-q", "--ff-only", commit)
+        s = self.start("install", to=commit, merged=True)
+        self.assertIn("The files are those of v1.1.0", s["reason"])
+        self.assertIn("Press Finish update", s["reason"])
+        s = self.start("install")   # a commit nobody has
+        self.assertEqual(s["left"], "unknown")
+        self.assertIn("cannot be told", s["reason"])
 
     def test_a_crash_inside_the_merge_says_that_files_are_mixed(self):
         commit = self.release(files={"notes.txt": "two\n"})
         git(self.clone, "fetch", "-q", "origin", "main")
         put(os.path.join(self.clone, "notes.txt"), "two\n")
         s = self.start("merge", to=commit)
-        self.assertIn("some are already new", s["reason"])
+        self.assertEqual(s["left"], "mixed")
+        self.assertIn("The files are mixed", s["reason"])
         self.assertEqual(read(os.path.join(self.clone, "notes.txt")), "two\n")   # it only says
 
     def test_an_update_still_going_on_is_left_alone(self):

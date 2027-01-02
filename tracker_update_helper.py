@@ -9,6 +9,7 @@ Run: python -I tracker_update_helper.py <spec.json>
 """
 import json
 import os
+import re
 import shutil
 import signal
 import subprocess
@@ -147,6 +148,11 @@ def tracker(clone, python, args, timeout=STEP_TIMEOUT):
     return r.returncode, r.stdout or "", r.stderr or ""
 
 
+def norm(line):
+    """A problem line as two runs of install are compared: numbers left out."""
+    return re.sub(r"\d+", "#", line)
+
+
 def problem_line(out, err):
     """The line of install's output that names what is wrong (tracker.cmd_install): not simply its last one, which is
     most often about something that went well."""
@@ -162,17 +168,17 @@ def problem_line(out, err):
     return last_line(err) or last_line(out)
 
 
-def set_up(clone, python, install, wsl, before=0, say_before=True):
+def set_up(clone, python, install, wsl, before=None, say_before=True):
     """install, and wsl-setup when WSL is set up here, with the code now in the clone. (problem, note): a problem means
-    the install failed; a note something that does not make an update fail. before: the exit code install already had
-    with the code from before the update (0: none), which the same code does not make a failure; say_before: whether
-    the note names it."""
+    the install failed; a note something that does not make an update fail. before: [exit code, problem line] install
+    already had with the code from before the update (None: none); only the same two are not a failure. say_before:
+    whether the note names it."""
     notes = []
     if install:
         code, out, err = tracker(clone, python, ["install"])
         if code:
             why = problem_line(out, err) or "exit code %s" % code
-            if code != before or code < 0 or "Traceback" in err:
+            if not before or [code, norm(why)] != list(before) or "Traceback" in err:
                 return f"install failed: {why}", ""
             if say_before:
                 notes.append(f"install reports the same problem as before the update: {why}")
@@ -183,17 +189,19 @@ def set_up(clone, python, install, wsl, before=0, say_before=True):
     return "", "; ".join(notes)
 
 
-def not_old(clone, old, new):
-    """The files of the step from old to new that are not as in old: [(path, old's blob, whether it is as in new)],
-    a blob being "" for no file. None when git cannot say. Read as git reads them: line ends converted."""
+# ---------------------------------------------------------------- what is here now
+
+def changed(clone, old, new):
+    """The files that differ between the commits old and new, and what is on disk: [(path, old's blob, new's blob, the
+    disk's)], "" for no file. None when git cannot say. The disk is read as git reads it: line ends converted."""
     r = git(clone, "diff", "--raw", "--no-abbrev", "--no-renames", "-z", old, new, "--")
     if r.returncode:
         return None
     parts = r.stdout.split("\0")
-    blobs = {}   # path -> (old's, new's)
+    blobs = {}
     for info, path in zip(parts[::2], parts[1::2]):
-        _, _, was, now, _ = info.split()
-        blobs[path] = tuple("" if not x.strip("0") else x for x in (was, now))
+        _, _, was, becomes, _ = info.split()
+        blobs[path] = tuple("" if not x.strip("0") else x for x in (was, becomes))
     disk = {p: "?" if os.path.lexists(os.path.join(clone, p)) else "" for p in blobs}
     files = [p for p in blobs if os.path.isfile(os.path.join(clone, p))]
     for n in range(0, len(files), 100):
@@ -201,7 +209,49 @@ def not_old(clone, old, new):
         if r.returncode:
             return None
         disk.update(zip(files[n:n + 100], r.stdout.split()))
-    return [(p, was, disk[p] == now) for p, (was, now) in blobs.items() if disk[p] != was]
+    return [(p, was, becomes, disk[p]) for p, (was, becomes) in blobs.items()]
+
+
+def files_are(clone, old, new):
+    """The one rule for what the files of the clone are, in an update from old to new: "old", "new", "mixed", or
+    "unknown" (git cannot say, or HEAD is another commit). "new" when old is new. Asked after the last thing that touched
+    the files. A file of the owner's where new would add one does not make the old version mixed."""
+    now = head(clone)
+    if not now or now not in (old, new):
+        return "unknown"
+    found = changed(clone, old, new)
+    if found is None:
+        return "unknown"
+    if now == new and all(disk == becomes for _, _, becomes, disk in found):
+        return "new"
+    if now == old and all(disk == was if was else disk != becomes for _, was, becomes, disk in found):
+        return "old"
+    return "mixed"
+
+
+FILES_ARE = {"old": "The version from before is in place.",
+             "new": "The files are those of {tag}; the update is not finished.",
+             "mixed": "The files are mixed: not all are of one version, or some were changed since (git status lists them).",
+             "unknown": "Which version's files are here cannot be told: this copy is on another commit, or git does not "
+                        "answer (see git status)."}
+
+
+def ended(clone, s, why, detail="", setup=None):
+    """The one end of a failed update: the state to write. What the files are is asked now, kept as "left" and said.
+    s: the update's state (from, to, tag, and what it did). why: the reason. detail: what the way back could not do.
+    setup: what install said on the way back (None: it did not run; "": all well)."""
+    old, new = s.get("from"), s.get("to")
+    left = files_are(clone, old, new) if old and new else None
+    says = [FILES_ARE[left].format(tag=s.get("tag"))] if left else []
+    says += [x for x in (detail, setup) if x]
+    # install ran with the new files and has not run well since
+    stale = bool(s.get("installed_new")) and (setup is None or setup.startswith("install failed"))
+    if left == "old" and stale:
+        wsl = s.get("wsl")
+        says.append("install may still be that of the new version: run python tracker.py install"
+                    + (f", then python tracker.py wsl-setup {wsl[0]} {wsl[1]}" if wsl else ""))
+    return dict(s, step="failed", cut=s.get("cut") or s.get("step"), left=left, installed_new=stale, told=False,
+                reason=why.rstrip(".") + ". " + " ".join(says) if says else why)
 
 
 def _restore(clone, old, path, was):
@@ -225,60 +275,48 @@ def _restore(clone, old, path, was):
 
 
 def put_back(clone, old, new):
-    """With HEAD still old: git writes files before it moves HEAD, so a merge that failed or was killed can leave new
-    ones. A file that is exactly new's is put back to old's; anything else is not touched. Returns "" or what is left."""
-    found = not_old(clone, old, new)
+    """With HEAD still old: git unlinks and writes files before it moves HEAD, so a merge that failed or was killed can
+    leave new ones, or none. A file that is exactly new's, or that is missing, is put back to old's; anything else is not
+    touched. Returns "" or what is in the way."""
+    found = changed(clone, old, new)
     if found is None:
-        return "git cannot tell whether the files are those from before: run git status in the tracker's folder"
+        return ""   # files_are says that it cannot tell
     locked = os.path.exists(os.path.join(clone, ".git", "index.lock"))
-    left, restored = [], []
-    for path, was, is_new in found:
-        if is_new and _restore(clone, old, path, was):
-            restored.append(path)
-        else:
-            left.append((path, was))
-    if restored or any(was for _, was in left):   # else: only files old has none of, where git refused to write
-        mixed = [path for path, _ in left]
-    else:
-        mixed = []
+    left = []
+    for path, was, becomes, disk in found:
+        if disk == was or (not was and disk != becomes):
+            continue   # as it was, or the owner's own file where new would add one
+        if not ((disk == becomes or not disk) and _restore(clone, old, path, was)):
+            left.append(path)
     r = git(clone, "diff", "--cached", "--name-only", "--no-renames", "-z", old, "--")
-    staged = [p for p in r.stdout.split("\0") if p and p not in mixed] if r.returncode == 0 else []
+    staged = [p for p in r.stdout.split("\0") if p and p not in left] if r.returncode == 0 else []
     if staged and not locked:
         git(clone, "reset", "-q", old, "--", *staged)
     says = []
-    if mixed:
-        says.append(f"the files are mixed: {', '.join(mixed[:3])}{' and more' if len(mixed) > 3 else ''}: neither the "
-                    "old nor the new version, left as found (git status lists them)")
+    if left:
+        says.append(f"Left as found, neither old nor new: {', '.join(left[:3])}{' and more' if len(left) > 3 else ''}.")
     if locked:
-        says.append("git left .git/index.lock: delete it when no git runs in the tracker's folder")
-    return "; ".join(says)
+        says.append("git left .git/index.lock: delete it when no git runs in the tracker's folder.")
+    return " ".join(says)
 
 
-def files_are_old(clone, old, new):
-    """Whether HEAD is old and every file of the step to new is as in old."""
-    if head(clone) != old:
-        return False
-    found = not_old(clone, old, new)
-    return found is not None and not any(was for _, was, _ in found) and not any(x for _, _, x in found)
-
-
-def go_back(clone, old, new, python, install, wsl, before=0):
+def go_back(clone, old, new, python, install, wsl, before=None):
     """Put commit old back where new was merged, or partly. git reset --keep refuses rather than overwrites a changed
-    file. Returns "" or what is left to do."""
+    file. Returns (what is in the way or "", what install said with the old files; None when it was not run)."""
     now = head(clone)
     if now == old:
-        left = put_back(clone, old, new)
-        if left:
-            return left
+        detail = put_back(clone, old, new)
+        if detail:
+            return detail, None
     elif now != new:
-        return "the clone is on another commit than expected, so nothing was put back"
+        return "", None
     else:
         r = git(clone, "reset", "--keep", old)
         if r.returncode:
-            return (f"the files could not be put back ({last_line(r.stderr)}). In the tracker's folder run: "
-                    f"git reset --keep {old[:12]}")
+            return (f"git would not put the old files back ({last_line(r.stderr)}). In the tracker's folder run: "
+                    f"git reset --keep {old[:12]}"), None
     problem, note = set_up(clone, python, install, wsl, before, say_before=False)
-    return problem or note
+    return "", problem or note
 
 
 def alive(pid):
@@ -391,17 +429,11 @@ def watch(spec, folder, clock=time.monotonic):
         except OSError as e:
             log(spec["log"], f"cannot write the state: {type(e).__name__}")
     note(step="back", helper=os.getpid())
-    left = go_back(spec["clone"], spec["from"], spec["to"], spec["python"], spec["install"], spec["wsl"],
-                   spec.get("install_before", 0))
-    reason = f"the new version did not start within {spec['wait']} s"
-    if left:
-        reason += f"; {left}"
-    elif spec["from"] == spec["to"]:   # finishing, with no earlier commit known
-        reason += "; the files are those of the new version"
-    else:
-        reason += "; the version from before was put back"
-    note(step="failed", reason=reason, told=False)
-    log(spec["log"], reason)
+    detail, setup = go_back(spec["clone"], spec["from"], spec["to"], spec["python"], spec["install"], spec["wsl"],
+                            spec.get("install_before"))
+    data = ended(spec["clone"], s, f"the new version did not start within {spec['wait']} s", detail, setup)
+    note(**data)
+    log(spec["log"], data["reason"])
     start_server(spec)
     return "went back"
 

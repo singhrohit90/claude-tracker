@@ -2143,6 +2143,7 @@ function drawUpdate(){const box=$("#update"),u=upd;
  else if(u.done){parts.push(updLine("Updated to "+u.done+". Restart open Claude Code sessions"+UPD_DONE));if(u.note_done)parts.push(updLine(String(u.note_done),true));parts.push(updBtn("OK",()=>postUpdate("later")))}
  else if(f&&o&&o.finish){bad=true;parts.push(updLine(updTitle(o)+": "+f.reason,true),...offerLines(o),...offerButtons(o),updBtn("Later",()=>postUpdate("later")))}
  else if(f){bad=true;parts.push(updLine("The update to "+f.tag+" did not work: "+f.reason,true),updLine("This computer runs "+verOf(u.running)+"."));
+  if(o&&o.tag!==f.tag)parts.push(updLine(updTitle(o)));
   if(o)parts.push(...offerLines(o),...offerButtons(o));else{parts.push(updBtn("Update now",()=>postUpdate("now")));const a=updLink(f.url);if(a)parts.push(a)}
   parts.push(updBtn("Later",()=>postUpdate("later")))}
  else if(o&&(!o.later||updAsk)){parts.push(updLine(updTitle(o)+(o.finish?"":" (this computer runs "+verOf(u.running)+")")),...offerLines(o),...offerButtons(o));

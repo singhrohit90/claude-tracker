@@ -5,7 +5,7 @@
 - New: **Update from the page.** A bar says **New software is available** with the version; **Update now** merges the
   release, runs `install`, `wsl-setup` and `selftest`, and restarts the page server. Anything that fails puts the
   version from before back, your changed files are never overwritten, and an update that did not finish is offered as
-  **Finish update**. **⚙ Settings > Server** has the running
+  **Finish update**. The bar says which version's files are there. **⚙ Settings > Server** has the running
   version and **Check now**; `python tracker.py update [--now]` does the same from a terminal. A release that changes
   how computers talk to each other says **Update all your computers together** and asks twice (the new file
   `link-version`). The page server now asks GitHub for the newest release every 6 hours

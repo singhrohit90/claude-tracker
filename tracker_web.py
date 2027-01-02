@@ -2258,7 +2258,7 @@ def press_update(server, up, confirmed):
 
 
 def _update_run(server, up, offer):
-    ok, old = False, h.head(up.clone)
+    ok = False
     try:
         # the page of this run, until it ends or the files are back
         _FROZEN.update(page=page(), all=all_page(), ps1=notify_script())
@@ -2269,16 +2269,20 @@ def _update_run(server, up, offer):
         BACKUP_LOCK.release()
         if ok:
             restart_now(server, f" to update to {offer['tag']}")   # the jobs stay held, as for Restart server
-        elif offer.get("finish") and h.head(up.clone) not in ("", old):
-            # finishing failed and went back: this run may be on the newer code, the next one is on the files there are
-            restart_now(server, " after going back")
         else:
-            # else the new files, or some of them, are still there: this run keeps its own page
-            if h.files_are_old(up.clone, old, offer["commit"]):
-                _FROZEN.clear()
-            up.updating = ""
-            release_jobs()
-            server.changed = next(_changes)
+            s, ran = tu.read_state(), up.started
+            # whether the files are those this run's code was started from
+            same = (h.files_are(up.clone, s.get("from") or ran, ran) == "new" if ran == offer["commit"]
+                    else h.files_are(up.clone, ran, offer["commit"]) == "old")
+            if offer.get("finish") and not same and s.get("left") == "old":
+                # finishing went back under a run of the newer code: the next one is on the files there are
+                restart_now(server, " after going back")
+            else:
+                if same:   # else this run keeps its own page
+                    _FROZEN.clear()
+                up.updating = ""
+                release_jobs()
+                server.changed = next(_changes)
 
 
 class Handler(BaseHTTPRequestHandler):

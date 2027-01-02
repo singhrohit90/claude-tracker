@@ -982,6 +982,11 @@ class Install(unittest.TestCase):
         with open(os.path.join(self.home, *parts), encoding="utf-8") as f:
             return f.read()
 
+    def test_tells_the_update_that_it_ran(self):
+        with unittest.mock.patch("tracker_update.installed") as told:
+            self.assertEqual(self.run_install(), 0)
+        told.assert_called_once_with("C:/tools/claude-tracker", 0)
+
     def test_writes_commands_rules_and_hooks_once(self):
         for _ in range(2):
             self.assertEqual(self.run_install(), 0)
