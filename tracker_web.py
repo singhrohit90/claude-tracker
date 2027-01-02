@@ -2272,7 +2272,7 @@ def _update_run(server, up, offer):
         else:
             # from the files, asked now: the state may not have taken how it ended
             ran, now = up.started, h.head(up.clone)
-            if ran == offer["commit"] and now not in ("", ran) and h.files_are(up.clone, now, ran) == "old":
+            if ran == offer["commit"] and now == up.before != ran and h.files_are(up.clone, now, ran) == "old":
                 # finishing went back under a run of the newer code: the next one is on the files there are
                 restart_now(server, " after going back")
             else:

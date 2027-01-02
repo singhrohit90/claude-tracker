@@ -359,6 +359,11 @@ def preimport(folder=HERE):
             t.log(f"update: cannot load {name} before the update: {type(e).__name__}")
 
 
+def _kept(later, tag):
+    """The tag that stays put away once tag is taken: what was put away as an offer is not the unfinished update."""
+    return None if later == tag else later
+
+
 def _said(s):
     return {k: str(s.get(k) or "") for k in ("tag", "reason", "url")}
 
@@ -472,7 +477,7 @@ class Updater:
         failed, done = self.unsaved, None
         if not failed and step == "failed" and not told:
             failed = _said(s)
-        if step == "done" and not told:
+        if not failed and step == "done" and not told:
             done = str(s.get("tag") or "")
         o = self.offer
         offer = None if not o else {"tag": o["tag"], "url": o["url"], "breaks": o["breaks"], "cannot": o["cannot"],
@@ -492,8 +497,8 @@ class Updater:
         s = read_state()
         if s.get("step") in ("done", "failed") and s.get("told") is not True:
             s["told"] = True
-            if s["step"] == "failed" and self.offer and not self.offer.get("finish") \
-                    and self.offer["tag"] == s.get("tag"):   # another, newer release stays offered
+            # the failed release itself is put away with the word about it; another, newer one stays offered
+            if s["step"] == "failed" and self.offer and self.offer["tag"] == s.get("tag"):
                 s["later"] = self.offer["tag"]
         elif self.offer:
             s["later"] = self.offer["tag"]
@@ -528,7 +533,7 @@ class Updater:
     def _failed(self, s, why, detail="", setup=None):
         data = h.ended(self.clone, s, why, detail, setup)
         try:
-            write_state(dict(data, later=read_state().get("later")))
+            write_state(dict(data, later=_kept(read_state().get("later"), data.get("tag"))))
         except OSError as e:
             t.log(f"update: cannot write {STATE_FILE}: {type(e).__name__}")
             self.unsaved = _said(data)
@@ -550,9 +555,8 @@ class Updater:
             start = _commit(clone, str(last.get("from") or ""))
             if start and not h.git(clone, "merge-base", "--is-ancestor", start, "HEAD").returncode:
                 old = start
-        self.before = old
         s = {"step": "checking", "tag": tag, "url": offer["url"], "from": old, "to": new,
-             "old_version": self.version, "later": last.get("later"), "wsl": wsl}
+             "old_version": self.version, "later": _kept(last.get("later"), tag), "wsl": wsl}
         if finish:   # what that update did, and measured before the new files came
             s.update({k: last[k] for k in ("merged", "installed_new", "install_before", "fails_before",
                                            "broken_before") if k in last})
@@ -572,6 +576,7 @@ class Updater:
             why = f"the tag {tag} was moved since it was offered: press Check now"
         if why:
             return self._failed(s, why)
+        self.before = old
         preimport()
         if isinstance(s.get("fails_before"), list):
             before, was_broken = set(s["fails_before"]), bool(s.get("broken_before"))

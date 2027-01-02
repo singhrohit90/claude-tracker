@@ -529,9 +529,9 @@ class Finish(Repo):
         self.assertEqual((view["offer"]["finish"], view["failed"]["tag"]), (True, "v1.1.0"))
         self.assertIn("Finish update", view["failed"]["reason"])
         self.assertNotIn("selftest", view["failed"]["reason"])
-        up.later()   # the word about it is put away, the offer to finish stays
+        up.later()   # one press puts away the word about it and the offer
         view = up.view()
-        self.assertEqual((view["failed"], view["offer"]["later"]), (None, False))
+        self.assertEqual((view["failed"], view["offer"]["later"]), (None, True))
 
     def test_a_finished_one_is_not_offered(self):
         self.half("done")
@@ -639,6 +639,38 @@ class Finish(Repo):
         up.check(manual=True)
         self.assertFalse(up.run(up.offer)[0])
         self.assertEqual(self.head(), half)
+
+    def test_a_release_put_away_then_taken_and_cut_off_is_offered_to_finish(self):
+        self.release()
+        up = self.offered()
+        self.assertTrue(up.later())
+        with unittest.mock.patch.object(h, "set_up", side_effect=SystemExit), \
+                unittest.mock.patch.object(h, "go_back", side_effect=SystemExit), self.assertRaises(SystemExit):
+            up.run(up.offer)   # cut off: nothing says how it ended
+        u.at_start(self.clone)
+        self.release("v1.2.0", files={"notes.txt": "three\n"})
+        up = u.Updater(self.clone, "v1.1.0", get=lambda *a: self.answer, install=True)
+        up.check(manual=True)
+        self.assertEqual(self.shown(up), ("v1.1.0", True, False))
+
+    def test_a_refusal_does_not_keep_it_put_away(self):
+        self.half(told=True, later="v1.1.0")
+        up = self.no_github()
+        with unittest.mock.patch.object(u, "backup_still", side_effect=u.Refused("a backup is running")):
+            self.assertFalse(up.run(up.offer)[0])
+        self.assertIsNone(u.read_state().get("later"))
+
+    def test_a_failure_the_state_did_not_take_comes_before_an_older_done(self):
+        self.release()
+        up = self.offered()
+        u.write_state({"step": "done", "tag": "v1.0.0", "told": False})
+        with unittest.mock.patch.object(u, "write_state", side_effect=PermissionError("held")):
+            self.assertFalse(up.run(up.offer)[0])
+        view = up.view()
+        self.assertEqual((view["failed"]["tag"], view["done"]), ("v1.1.0", ""))
+        self.assertTrue(up.later())
+        view = up.view()
+        self.assertEqual((view["failed"], view["done"]), (None, "v1.0.0"))
 
     # C
     def test_killed_right_after_the_merge_a_finish_that_fails_goes_back(self):

@@ -210,6 +210,14 @@ class Routes(Repo):
         self.wait(lambda: not self.up.updating)
         self.assertEqual((self.head(), web._FROZEN, getattr(self.server, "restart", False)), (self.old, {}, False))
 
+    def test_a_refused_finish_after_the_clone_was_switched_does_not_restart(self):
+        self.up.started = self.half()   # this server's code is the new one
+        self.press("check")
+        git(self.clone, "reset", "-q", "--hard", self.old)
+        self.assertEqual(self.press("now")[0], 200)
+        self.wait(lambda: not self.up.updating or getattr(self.server, "restart", False))
+        self.assertFalse(getattr(self.server, "restart", False))
+
     def unwritable_end(self):
         """The state takes the steps, not how the update ended."""
         real = u.write_state

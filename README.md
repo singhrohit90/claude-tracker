@@ -1976,8 +1976,9 @@ it. Restart open Claude Code sessions afterwards.
 - **An update that did not finish** (the computer was shut down, or the old files could not be put back) is said, with
   the step it stopped in. When the new files are there, the bar and `python tracker.py update` offer **Finish update**,
   also without a connection to GitHub; if that fails too, it goes back to the version the update started from.
-  Otherwise `python tracker.py selftest` shows what is left to do. **Later** puts it away, and then a newer
-  release is offered, when there is one. An update that you completed by hand may still show "did not finish" until you
+  Otherwise `python tracker.py selftest` shows what is left to do. After **Later** on it, a newer release, when there
+  is one, is offered at the next look (or with **Check now**), and **Later** on that one brings the unfinished update
+  back at the next look. An update that you completed by hand may still show "did not finish" until you
   press **Finish update** or **Later**.
 - **Update all your computers together:** the bar says so when a release changes how computers talk to each other (the
   number in the file `link-version`), and asks a second time.
