@@ -1,0 +1,264 @@
+"""The part of an update that must run on the code from before it (tracker_update.py).
+
+The page server copies this one file into a temp folder outside the clone BEFORE the update touches the clone, and starts
+it there. It then waits for the updated page server and, when that does not answer, puts the version from before back and
+starts it. So it uses the standard library only and never imports anything from the clone: everything it needs is
+imported here, at its start. tracker_update imports it too, so the steps exist once.
+
+Run: python -I tracker_update_helper.py <spec.json>
+"""
+import json
+import os
+import shutil
+import signal
+import subprocess
+import sys
+import time
+import urllib.request
+
+GIT_TIMEOUT = 120       # seconds per git call
+STEP_TIMEOUT = 300      # seconds for install and wsl-setup
+LOOK = 0.5              # seconds between two looks of the helper
+GIVE_UP = 1800          # seconds the helper waits for the old server to end
+READY_FILE = "ready"    # in the helper's folder: it has imported everything and read its orders
+PID_FILE = "new.pid"    # in the helper's folder: the process the old server started after itself
+_NO_WINDOW = 0x08000000 if os.name == "nt" else 0
+_REPLACE_TRIES = 20
+
+
+def no_window():
+    return {"creationflags": _NO_WINDOW} if os.name == "nt" else {}
+
+
+def git_env():
+    """Without every GIT_* variable, which could point git away from the clone or change what it does; never a prompt."""
+    env = {k: v for k, v in os.environ.items() if not k.upper().startswith("GIT_")}
+    env.update(GIT_TERMINAL_PROMPT="0", GCM_INTERACTIVE="never", GIT_EDITOR="true")
+    return env
+
+
+def git(clone, *args, timeout=GIT_TIMEOUT):
+    """`git -C clone <args>`: a list, no shell, no prompt, no window, stdin closed, a time limit. The CompletedProcess,
+    its output as text; a git that cannot run or takes too long gives returncode -1 and the reason in stderr."""
+    argv = ["git", "-C", clone, "-c", "gc.autoDetach=false", *args]
+    try:
+        return subprocess.run(argv, stdin=subprocess.DEVNULL, capture_output=True, env=git_env(), timeout=timeout,
+                              encoding="utf-8", errors="replace", **no_window())
+    except (OSError, ValueError, subprocess.SubprocessError) as e:
+        return subprocess.CompletedProcess(argv, -1, "", f"git did not run: {type(e).__name__}")
+
+
+def head(clone):
+    r = git(clone, "rev-parse", "HEAD")
+    return r.stdout.strip() if r.returncode == 0 else ""
+
+
+def last_line(text):
+    lines = [x.strip() for x in (text or "").splitlines() if x.strip()]
+    return lines[-1][:200] if lines else ""
+
+
+def read_state(path):
+    try:
+        with open(path, encoding="utf-8") as f:
+            d = json.load(f)
+    except (OSError, ValueError, RecursionError):
+        return {}
+    return d if isinstance(d, dict) else {}
+
+
+def write_state(path, data):
+    """Through a temp file and os.replace, tried again while a reader holds the old file open (Windows)."""
+    tmp = f"{path}.{os.getpid()}.tmp"
+    with open(tmp, "w", encoding="utf-8", newline="\n") as f:
+        json.dump(data, f)
+    for left in range(_REPLACE_TRIES - 1, -1, -1):
+        try:
+            os.replace(tmp, path)
+            return
+        except PermissionError:
+            if not left:
+                os.remove(tmp)
+                raise
+            time.sleep(0.05)
+
+
+def step_env():
+    """The environment of install, wsl-setup and selftest: as a plain terminal's. The two session variables would make
+    selftest of a server started from Claude Code differ from one started at log-on."""
+    env = dict(os.environ, PYTHONIOENCODING="utf-8", NO_COLOR="1")
+    for name in ("CLAUDE_CODE_SESSION_ID", "CLAUDE_PID"):
+        env.pop(name, None)
+    return env
+
+
+def tracker(clone, python, args, timeout=STEP_TIMEOUT):
+    """`python <clone>/tracker.py <args>` in a process of its own: (exit code, stdout, stderr); code -1 when it did not
+    run or took too long."""
+    try:
+        r = subprocess.run([python, os.path.join(clone, "tracker.py"), *args], stdin=subprocess.DEVNULL,
+                           capture_output=True, cwd=clone, env=step_env(), timeout=timeout, encoding="utf-8",
+                           errors="replace", **no_window())
+    except (OSError, ValueError, subprocess.SubprocessError) as e:
+        return -1, "", type(e).__name__
+    return r.returncode, r.stdout or "", r.stderr or ""
+
+
+def set_up(clone, python, install, wsl):
+    """install, and wsl-setup when WSL is set up here, with the code now in the clone. (problem, note): a problem means
+    the install failed; a note that WSL did not answer, which does not make an update fail."""
+    if install:
+        code, out, err = tracker(clone, python, ["install"])
+        if code:
+            return f"install failed: {last_line(err) or last_line(out) or 'exit code %s' % code}", ""
+    if wsl:
+        code, out, err = tracker(clone, python, ["wsl-setup", *wsl])
+        if code:
+            return "", f"WSL was not updated. Run: python tracker.py wsl-setup {wsl[0]} {wsl[1]}"
+    return "", ""
+
+
+def go_back(clone, old, new, python, install, wsl):
+    """Put commit old back where new was merged. git reset --keep refuses rather than overwrites a changed file. Returns
+    "" or what is left to do."""
+    now = head(clone)
+    if now == old:
+        pass   # nothing was merged
+    elif now != new:
+        return "the clone is on another commit than expected, so nothing was put back"
+    else:
+        r = git(clone, "reset", "--keep", old)
+        if r.returncode:
+            return (f"the files could not be put back ({last_line(r.stderr)}). In the tracker's folder run: "
+                    f"git reset --keep {old[:12]}")
+    problem, note = set_up(clone, python, install, wsl)
+    return problem or note
+
+
+def alive(pid):
+    """Whether process pid still runs."""
+    if not pid:
+        return False
+    if os.name == "nt":
+        import ctypes
+        kernel = ctypes.windll.kernel32
+        kernel.OpenProcess.restype = ctypes.c_void_p
+        h = kernel.OpenProcess(0x00100000, False, int(pid))   # SYNCHRONIZE
+        if not h:
+            return False
+        try:
+            return kernel.WaitForSingleObject(ctypes.c_void_p(h), 0) == 0x102   # WAIT_TIMEOUT
+        finally:
+            kernel.CloseHandle(ctypes.c_void_p(h))
+    try:
+        with open(f"/proc/{int(pid)}/stat", encoding="ascii", errors="replace") as f:
+            return f.read().rsplit(")", 1)[1].split()[0] != "Z"   # ended, and nobody has asked for it yet
+    except (OSError, IndexError):
+        pass
+    try:
+        os.kill(int(pid), 0)
+    except OSError:
+        return False
+    return True
+
+
+def stop(pid):
+    """End the server the old one started, which does not answer, and what it started."""
+    if not alive(pid):
+        return
+    try:
+        if os.name == "nt":
+            subprocess.run(["taskkill", "/T", "/F", "/PID", str(int(pid))], capture_output=True, timeout=30,
+                           stdin=subprocess.DEVNULL, **no_window())
+        else:
+            os.kill(int(pid), signal.SIGKILL)
+    except (OSError, ValueError, subprocess.SubprocessError):
+        pass
+
+
+def ping(port):
+    """The run of the page server on port, or ""."""
+    try:
+        opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+        with opener.open(f"http://127.0.0.1:{port}/ping", timeout=2) as r:
+            d = json.loads(r.read(4096))
+        return d["run"] if d.get("app") == "claude-tracker" else ""
+    except Exception:
+        return ""
+
+
+def log(file, text):
+    try:
+        with open(file, "a", encoding="utf-8") as f:
+            f.write(time.strftime("%Y-%m-%dT%H:%M:%S") + " update helper: " + text + "\n")
+    except OSError:
+        pass
+
+
+def start_server(spec):
+    """The page server from the clone, as Restart server starts it; its stderr goes to restart.log."""
+    script = os.path.join(spec["clone"], "tracker.py")
+    with open(spec["restart_log"], "w", encoding="utf-8") as err:
+        subprocess.Popen([spec["server_python"], script, "serve", "--no-browser"], stdin=subprocess.DEVNULL,
+                         stdout=subprocess.DEVNULL, stderr=err, close_fds=True, cwd=spec["clone"], **no_window())
+
+
+def watch(spec, folder, clock=time.monotonic):
+    """Wait for the old server to end and the new one to answer; else put the old version back and start it. Returns
+    what happened."""
+    state_file, end, deadline = spec["state"], clock() + GIVE_UP, None
+    while True:
+        s = read_state(state_file)
+        if s.get("to") != spec["to"] or s.get("step") == "failed":
+            return "ended by the server"
+        if deadline is None and alive(spec["old_pid"]):
+            if clock() > end:
+                return "gave up: the old server did not end"
+            time.sleep(LOOK)
+            continue
+        if deadline is None:
+            if s.get("step") not in ("restart", "done"):
+                return "the server ended during the update: left as it is"   # its next start says which step
+            deadline = clock() + spec["wait"]   # counted from the old server's end
+        run = ping(spec["port"])
+        if run and run != spec["old_run"]:
+            return "the new version answers"
+        if clock() > deadline:
+            break
+        time.sleep(LOOK)
+    log(spec["log"], f"the new version did not answer within {spec['wait']} s: going back")
+    try:
+        with open(os.path.join(folder, PID_FILE), encoding="ascii") as f:
+            stop(int(f.read()))
+    except (OSError, ValueError):
+        pass
+    write_state(state_file, dict(s, step="back", helper=os.getpid()))
+    left = go_back(spec["clone"], spec["from"], spec["to"], spec["python"], spec["install"], spec["wsl"])
+    reason = f"the new version did not start within {spec['wait']} s"
+    reason += f"; {left}" if left else "; the version from before was put back"
+    write_state(state_file, dict(s, step="failed", reason=reason, told=False))
+    log(spec["log"], reason)
+    start_server(spec)
+    return "went back"
+
+
+def main(argv):
+    with open(argv[0], encoding="utf-8") as f:
+        spec = json.load(f)
+    folder = os.path.dirname(os.path.abspath(argv[0]))
+    os.chdir(folder)
+    with open(os.path.join(folder, READY_FILE), "w") as f:
+        f.write("ready")
+    try:
+        log(spec["log"], watch(spec, folder))
+    except Exception as e:
+        log(spec["log"], f"stopped: {type(e).__name__}")
+        return 1
+    finally:
+        os.chdir(os.path.dirname(folder))
+        shutil.rmtree(folder, ignore_errors=True)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

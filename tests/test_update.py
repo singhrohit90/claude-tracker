@@ -1,0 +1,598 @@
+"""Updating the clone to a newer release (tracker_update, tracker_update_helper): made-up repos in temp folders and a
+stand-in for GitHub's answer (update_fixtures). Nothing here asks the real GitHub or touches this checkout."""
+import safe_home  # noqa: F401  first: no test reaches the real ~/.claude
+import io
+import json
+import os
+import shutil
+import socket
+import subprocess
+import sys
+import tempfile
+import time
+import unittest
+import unittest.mock
+import urllib.error
+import urllib.request
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path[:0] = [HERE, os.path.dirname(HERE)]
+import tracker as t  # noqa: E402
+import tracker_backup  # noqa: E402
+import tracker_update as u  # noqa: E402
+import tracker_update_helper as h  # noqa: E402
+from update_fixtures import ADDRESS, Repo, git, put, read  # noqa: E402
+
+ROOT = os.path.dirname(HERE)
+
+
+def free_port():
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        return s.getsockname()[1]
+
+
+class Names(unittest.TestCase):
+    def test_only_a_plain_release_tag_counts(self):
+        self.assertEqual(u.parse_tag("v3.10.0"), (3, 10, 0))
+        for bad in ("3.4.0", "v3.4", "v3.4.0-rc1", "v3.4.0\n", " v3.4.0", "v3.4.0;x", "v3.4.0.1", "V3.4.0", None, 7):
+            self.assertIsNone(u.parse_tag(bad), bad)
+
+    def test_the_release_a_running_version_is_based_on(self):
+        for version in ("v3.3.0", "v3.3.0 build 38 (abc1234)", "v3.3.0+unreleased", "v3.3.0+unreleased (abc1234)"):
+            self.assertEqual(u.base_of(version), (3, 3, 0), version)
+        for version in ("unknown", "unreleased", ""):
+            self.assertIsNone(u.base_of(version), version)
+
+    def test_only_a_github_address_of_the_clone_is_used(self):
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
+            subprocess.run(["git", "init", "-q", d], check=True)
+            for address, want in (("https://github.com/o/r.git", ("o", "r")), ("https://github.com/o/r", ("o", "r")),
+                                  ("https://user@github.com/o/r.git", ("o", "r")), ("git@github.com:o/r.git", ("o", "r")),
+                                  ("ssh://git@github.com/o/r.git", ("o", "r")), ("https://example.org/o/r.git", None),
+                                  ("https://github.com.example.org/o/r", None), ("https://github.com/o/r/x", None),
+                                  ("https://github.com/o/..", None), ("C:/folder/r.git", None)):
+                git(d, "config", "remote.origin.url", address)
+                self.assertEqual(u.origin(d), want, address)
+
+
+class Ask(unittest.TestCase):
+    """latest(): what is sent to GitHub and what of the answer is accepted."""
+
+    def ask(self, result):
+        seen = []
+
+        def urlopen(req, timeout=None):
+            seen.append((req.full_url, dict(req.header_items()), timeout))
+            if isinstance(result, Exception):
+                raise result
+            return io.BytesIO(result)
+        with unittest.mock.patch.object(u.urllib.request, "urlopen", urlopen):
+            return u.latest("o", "r"), seen
+
+    def test_one_question_with_a_plain_name_and_nothing_of_this_computer(self):
+        got, seen = self.ask(b'{"tag_name": "v1.2.3"}')
+        self.assertEqual(got, {"tag_name": "v1.2.3"})
+        (url, headers, timeout), = seen
+        self.assertEqual(url, "https://api.github.com/repos/o/r/releases/latest")
+        self.assertEqual(headers, {"User-agent": "claude-tracker", "Accept": "application/vnd.github+json"})
+        self.assertEqual(timeout, 15)
+
+    def test_no_release_and_failures(self):
+        def http(code):
+            return urllib.error.HTTPError("u", code, "x", {}, None)
+        self.assertIsNone(self.ask(http(404))[0])
+        for result, part in ((http(403), "403"), (urllib.error.URLError("down"), "could not be reached"),
+                             (TimeoutError(), "could not be reached"), (b"x" * (u.API_MAX + 1), "could not be read"),
+                             (b"<html>", "could not be read"), (b"[1]", "could not be read"),
+                             (b"[" * 100000, "could not be read")):
+            with self.assertRaises(u.Refused) as e:
+                self.ask(result)
+            self.assertIn(part, str(e.exception))
+
+
+class Look(Repo):
+    def test_a_newer_release_is_offered_as_its_commit(self):
+        commit = self.release()
+        up = self.offered()
+        self.assertEqual(up.offer, {"tag": "v1.1.0", "commit": commit, "breaks": False, "cannot": "",
+                                    "url": "https://github.com/some-owner/some-repo/releases/tag/v1.1.0"})
+        self.assertNotEqual(git(self.clone, "rev-parse", "v1.1.0"), commit)   # annotated: the tag's own id
+        self.assertEqual((self.head(), up.note, bool(up.checked)), (self.old, "", True))
+
+    def test_a_plain_tag_works_too(self):
+        commit = self.release(annotated=False)
+        self.assertEqual(self.offered().offer["commit"], commit)
+
+    def test_what_is_not_offered(self):
+        self.release()
+        answer = self.answer
+        for change in ({"tag_name": "v1.0.0"}, {"tag_name": "v0.9.0"}, {"prerelease": True}, {"draft": True},
+                       {"tag_name": "v1.1.0-rc1"}, {"tag_name": "v1.1"}, {"tag_name": "v1.1.0;x"},
+                       {"tag_name": None}):
+            self.answer = dict(answer, **change)
+            up = self.offered()
+            self.assertEqual((up.offer, up.note), (None, u.NO_RELEASE), change)
+        self.answer = None
+        self.assertEqual(self.offered().note, u.NO_RELEASE)
+
+    def test_a_build_past_the_release_is_not_offered_it(self):
+        self.release()
+        git(self.clone, "fetch", "-q", "origin", "main")
+        git(self.clone, "merge", "-q", "--ff-only", "origin/main")
+        self.assertIsNone(self.offered(version="v1.0.0 build 1 (abc1234)").offer)
+
+    def test_a_tag_that_points_elsewhere_here_is_refused(self):
+        self.release()
+        git(self.clone, "tag", "v1.1.0", "HEAD")
+        up = self.offered()
+        self.assertIsNone(up.offer)
+        self.assertIn("another commit than on origin", up.note)
+        self.assertEqual(git(self.clone, "rev-parse", "v1.1.0^{commit}"), self.old)
+
+    def test_a_tag_origin_does_not_have(self):
+        self.answer = {"tag_name": "v9.0.0"}
+        self.assertIn("origin has no tag v9.0.0", self.offered().note)
+
+    def test_a_look_by_itself_says_nothing_when_it_fails(self):
+        self.release()
+        up = self.offered()
+
+        def down(owner, repo):
+            raise u.Refused("GitHub could not be reached (URLError).")
+        up.get = down
+        up.check()
+        self.assertEqual((up.note, up.offer["tag"]), ("", "v1.1.0"))
+        up.check(manual=True)
+        self.assertEqual(up.note, "GitHub could not be reached (URLError).")
+
+    def test_git_variables_do_not_reach_git(self):
+        self.release()
+        with unittest.mock.patch.dict(os.environ, {"GIT_DIR": self.root, "GIT_WORK_TREE": self.root}):
+            self.assertEqual(self.offered().offer["tag"], "v1.1.0")
+            env = h.git_env()
+        self.assertEqual(sorted(k for k in env if k.startswith("GIT_")),
+                         ["GIT_EDITOR", "GIT_TERMINAL_PROMPT"])
+        self.assertEqual((env["GIT_TERMINAL_PROMPT"], env["GCM_INTERACTIVE"]), ("0", "never"))
+
+    def test_git_runs_with_no_input_no_window_and_a_limit(self):
+        with unittest.mock.patch.object(h.subprocess, "run") as run, \
+                unittest.mock.patch.object(h, "no_window", lambda: {"creationflags": 0x08000000}):
+            h.git("folder", "status")
+        args, kw = run.call_args
+        self.assertEqual(args[0][:3], ["git", "-C", "folder"])
+        self.assertEqual((kw["stdin"], kw["timeout"], kw["creationflags"]), (subprocess.DEVNULL, 120, 0x08000000))
+        self.assertNotIn("shell", kw)
+
+
+class MayUpdate(Repo):
+    def why(self):
+        return self.offered().offer["cannot"]
+
+    def test_every_reason(self):
+        self.release(files={"notes.txt": "two\n"})
+        table = (("another branch", lambda: git(self.clone, "switch", "-q", "-c", "mine"), "on branch mine"),
+                 ("detached", lambda: git(self.clone, "checkout", "-q", "v1.0.0"), "a pinned version"),
+                 ("a changed file", lambda: put(os.path.join(self.clone, "notes.txt"), "mine\n"), "never overwritten"),
+                 ("a staged file", lambda: (put(os.path.join(self.clone, "new.txt"), "x\n"),
+                                            git(self.clone, "add", "new.txt")), "never overwritten"),
+                 ("own commits", lambda: git(self.clone, "commit", "-q", "--allow-empty", "-m", "mine"),
+                  "commits that v1.1.0 does not have"))
+        for name, change, part in table:
+            with self.subTest(name):
+                change()
+                self.assertIn(part, self.why())
+                self.assertNotIn("\n", self.why())
+                git(self.clone, "reset", "-q", "--hard")
+                git(self.clone, "switch", "-q", "main")
+                git(self.clone, "reset", "-q", "--hard", self.old)
+
+    def test_untracked_files_are_fine(self):
+        self.release()
+        put(os.path.join(self.clone, "mine.txt"), "x\n")
+        self.assertEqual(self.why(), "")
+
+    def test_master_is_fine(self):
+        self.release()
+        git(self.clone, "branch", "-q", "-m", "master")
+        self.assertEqual(self.why(), "")
+
+    def test_a_worktree_is_not_a_clone_of_its_own(self):
+        self.release()
+        other = os.path.join(self.root, "worktree")
+        git(self.clone, "worktree", "add", "-q", "-b", "master", other)
+        up = u.Updater(other, "v1.0.0", get=lambda *a: self.answer)
+        up.check(manual=True)
+        self.assertIn("not a git clone of its own", up.offer["cannot"])
+
+
+class Link(Repo):
+    def test_the_link_version(self):
+        for number, here, breaks, cannot in ((None, None, False, False), ("1\n", None, False, False),
+                                             ("2\n", None, True, False), ("2\r\n", "2\n", False, False),
+                                             ("1\n", "2\n", True, False), ("many\n", None, False, True),
+                                             ("0\n", None, False, True)):
+            with self.subTest(release=number, here=here):
+                self.setUp()
+                self.release(files={"link-version": number} if number else None)
+                if here:
+                    put(os.path.join(self.clone, "link-version"), here)
+                up = self.offered()
+                self.assertEqual((up.offer["breaks"], "link-version cannot be read" in up.offer["cannot"]),
+                                 (breaks, cannot))
+
+    def test_this_repo_says_one(self):
+        self.assertEqual(u.link_here(ROOT), 1)
+
+
+class Run(Repo):
+    """The update without a page server (the command line): every step that can fail ends with the files as before."""
+
+    def take(self, **kw):
+        up = self.offered(**kw)
+        return up.run(up.offer)
+
+    def assertBefore(self):
+        self.assertEqual((self.head(), self.status()), (self.old, ""))
+        self.assertIn("VERSION, INSTALL, SELFTEST, WSL, SERVE = 'v1.0.0'", read(os.path.join(self.clone, "tracker.py")))
+
+    def test_it_merges_the_checked_commit_installs_and_tests(self):
+        commit = self.release()
+        self.assertEqual(self.take(), (True, ""))
+        self.assertEqual(self.head(), commit)
+        self.assertEqual(self.steps(), ["selftest v1.0.0", "install v1.1.0", "selftest v1.1.0"])
+        s = u.read_state()
+        self.assertEqual((s["step"], s["tag"], s["from"], s["to"], s["told"]), ("done", "v1.1.0", self.old, commit,
+                                                                               False))
+
+    def test_every_failing_step_ends_with_the_version_from_before(self):
+        table = (("install", {"install": 1}, "install failed"),
+                 ("a new FAIL", {"selftest": ["FAIL  broken now"]}, "FAIL  broken now"),
+                 ("selftest crashes", {"selftest": None}, "does not run to its end"))
+        for name, release, part in table:
+            with self.subTest(name):
+                self.setUp()
+                self.release(**release)
+                ok, message = self.take()
+                self.assertFalse(ok)
+                self.assertIn(part, message)
+                self.assertIn("The version from before is in place.", message)
+                self.assertBefore()
+                self.assertEqual(self.steps()[-1], "install v1.0.0")
+                s = u.read_state()
+                self.assertEqual((s["step"], s["reason"], s["told"]), ("failed", message, False))
+
+    def test_a_fail_that_was_there_before_does_not_stop_it(self):
+        git(self.maker, "tag", "-d", "v1.0.0")
+        self.commit("v1.0.0", selftest=["FAIL  3 lines unreadable"])
+        git(self.maker, "push", "-q", "origin", "main")
+        git(self.clone, "pull", "-q")
+        commit = self.release(selftest=["FAIL  4 lines unreadable", "OK    fine"])
+        self.assertTrue(self.take()[0])
+        self.assertEqual(self.head(), commit)
+
+    def test_git_refusing_an_untracked_file_keeps_it(self):
+        self.release(files={"extra.txt": "theirs\n"})
+        put(os.path.join(self.clone, "extra.txt"), "mine\n")
+        ok, message = self.take()
+        self.assertFalse(ok)
+        self.assertIn("git did not take the new files", message)
+        self.assertIn("extra.txt", message)
+        self.assertBefore()
+        self.assertEqual(read(os.path.join(self.clone, "extra.txt")), "mine\n")
+
+    def test_a_file_changed_after_the_look_is_kept(self):
+        self.release(files={"notes.txt": "two\n"})
+        up = self.offered()
+        put(os.path.join(self.clone, "notes.txt"), "mine\n")
+        ok, message = up.run(up.offer)
+        self.assertFalse(ok)
+        self.assertIn("never overwritten", message)
+        self.assertEqual((self.head(), read(os.path.join(self.clone, "notes.txt"))), (self.old, "mine\n"))
+
+    def test_a_file_changed_during_the_update_is_not_overwritten_on_the_way_back(self):
+        commit = self.release(files={"notes.txt": "two\n"}, install=1)
+        real = h.set_up
+
+        def set_up(clone, python, install, wsl):
+            if h.head(clone) == commit:
+                put(os.path.join(clone, "notes.txt"), "mine\n")
+            return real(clone, python, install, wsl)
+        with unittest.mock.patch.object(h, "set_up", set_up):
+            ok, message = self.take()
+        self.assertFalse(ok)
+        self.assertIn("git reset --keep " + self.old[:12], message)
+        self.assertEqual(read(os.path.join(self.clone, "notes.txt")), "mine\n")
+
+    def test_a_tag_moved_since_the_look(self):
+        self.release()
+        up = self.offered()
+        git(self.maker, "commit", "-q", "--allow-empty", "-m", "moved")
+        git(self.maker, "tag", "-f", "-a", "-m", "v1.1.0", "v1.1.0")
+        git(self.maker, "push", "-q", "-f", "origin", "main", "refs/tags/v1.1.0")
+        ok, message = up.run(up.offer)
+        self.assertFalse(ok)
+        self.assertIn("another commit than on origin", message)
+        self.assertBefore()
+
+    def test_wsl_that_does_not_answer_does_not_fail_the_update(self):
+        commit = self.release(wsl=1, selftest=["FAIL  WSL commands differ"])
+        with unittest.mock.patch.object(u.Updater, "wsl_pair", staticmethod(lambda: ["Distro", "someone"])):
+            ok, message = self.take()
+        self.assertTrue(ok, message)
+        self.assertEqual(message, "WSL was not updated. Run: python tracker.py wsl-setup Distro someone")
+        self.assertEqual(self.head(), commit)
+        self.assertIn("wsl-setup v1.1.0", self.steps())
+
+    def test_one_update_at_a_time_and_none_during_a_backup(self):
+        self.release()
+        up = self.offered()
+        with u.update_lock():
+            self.assertEqual(up.run(up.offer), (False, u.BUSY_UPDATE))
+        backup = os.path.join(self.root, "backup")
+        os.makedirs(os.path.join(backup, ".git"))
+        with tracker_backup.lock(backup):
+            self.assertEqual(up.run(up.offer), (False, u.BUSY_BACKUP))
+        self.assertBefore()
+        self.assertEqual(self.steps(), [])
+
+    def test_the_update_holds_the_backup_lock(self):
+        backup = os.path.join(self.root, "backup")
+        os.makedirs(os.path.join(backup, ".git"))
+        self.release()
+        held = []
+
+        def set_up(*a):
+            try:
+                with tracker_backup.lock(backup):
+                    held.append(False)
+            except RuntimeError:
+                held.append(True)
+            return "", ""
+        with unittest.mock.patch.object(h, "set_up", set_up):
+            self.take()
+        self.assertEqual(held, [True])
+
+    def test_the_session_variables_do_not_reach_the_steps(self):
+        with unittest.mock.patch.dict(os.environ, {"CLAUDE_CODE_SESSION_ID": "x", "CLAUDE_PID": "1"}):
+            env = h.step_env()
+        self.assertFalse({"CLAUDE_CODE_SESSION_ID", "CLAUDE_PID"} & set(env))
+
+    def test_install_runs_with_the_console_python(self):
+        self.assertEqual(u.console_python(os.path.join("d", "pythonw.exe")), os.path.join("d", "python.exe"))
+        self.assertEqual(u.console_python("/usr/bin/python3"), "/usr/bin/python3")
+
+
+class Later(Repo):
+    def test_later_hides_the_offer_until_the_next_release(self):
+        self.release()
+        up = self.offered()
+        up.later()
+        self.assertTrue(up.view()["offer"]["later"])
+        self.assertTrue(self.offered().view()["offer"]["later"])   # also for the next server run
+        self.release("v1.2.0")
+        self.assertFalse(self.offered().view()["offer"]["later"])
+
+    def test_the_word_about_an_update_is_said_until_it_is_put_away(self):
+        u.write_state({"step": "done", "tag": "v1.1.0", "told": False})
+        up = self.updater()
+        self.assertEqual((up.view()["done"], up.view()["done"]), ("v1.1.0", "v1.1.0"))
+        up.later()
+        self.assertEqual(up.view()["done"], "")
+
+    def test_a_failure_put_away_takes_the_offer_with_it(self):
+        self.release()
+        up = self.offered()
+        u.write_state({"step": "failed", "tag": "v1.1.0", "reason": "why", "url": "u", "told": False})
+        self.assertEqual(up.view()["failed"], {"tag": "v1.1.0", "reason": "why", "url": "u"})
+        up.later()
+        self.assertEqual((up.view()["failed"], up.view()["offer"]["later"]), (None, True))
+
+    def test_a_state_file_that_is_nonsense(self):
+        put(u.state_path(), "[1")
+        self.assertEqual(self.updater().view()["failed"], None)
+
+
+class AtStart(Repo):
+    """The state an update left, as the next page server finds it."""
+
+    def start(self, step, **more):
+        u.write_state({"step": step, "tag": "v1.1.0", "from": self.old, "to": "f" * 40, **more})
+        u.at_start(self.clone)
+        return u.read_state()
+
+    def test_after_the_restart(self):
+        s = self.start("restart", to=self.old)
+        self.assertEqual((s["step"], s["told"]), ("done", False))
+        s = self.start("restart")
+        self.assertEqual(s["step"], "failed")
+
+    def test_a_crash_says_which_step_and_changes_nothing(self):
+        for step in ("checking", "merge", "install", "selftest", "back"):
+            with self.subTest(step):
+                s = self.start(step)
+                self.assertEqual(s["step"], "failed")
+                self.assertIn(f'during the step "{step}"', s["reason"])
+                self.assertIn("nothing was put back", s["reason"])
+        self.assertIn("already those of the new version", self.start("install", to=self.old)["reason"])
+        self.assertEqual(self.head(), self.old)
+
+    def test_an_update_still_going_on_is_left_alone(self):
+        with u.update_lock():
+            self.assertEqual(self.start("install")["step"], "install")
+        self.assertEqual(self.start("back", helper=os.getpid())["step"], "back")
+
+    def test_a_finished_one_stays(self):
+        for step in ("done", "failed"):
+            self.assertEqual(self.start(step)["step"], step)
+
+
+PINGS = '''
+import http.server
+class P(http.server.BaseHTTPRequestHandler):
+    def do_GET(self):
+        self.send_response(200); self.end_headers()
+        self.wfile.write(json.dumps({"app": "claude-tracker", "run": "new"}).encode())
+    def log_message(self, *a):
+        pass
+http.server.HTTPServer(("127.0.0.1", int(os.environ["TRACKER_PORT"])), P).serve_forever()
+'''
+
+
+class Helper(Repo):
+    """The process that waits for the new page server, run as the server runs it: from a temp folder."""
+
+    def setUp(self):
+        super().setUp()
+        self.new = self.release(files={"notes.txt": "two\n"})
+        git(self.clone, "fetch", "-q", "origin", "main")
+        self.port = free_port()
+        env = unittest.mock.patch.dict(os.environ, {"TRACKER_PORT": str(self.port)})
+        env.start()
+        self.addCleanup(env.stop)
+        self.server = subprocess.Popen([sys.executable, "-c", "import sys; sys.stdin.read()"], stdin=subprocess.PIPE)
+        self.addCleanup(self.end_server)
+        u.write_state({"step": "merge", "tag": "v1.1.0", "from": self.old, "to": self.new})
+
+    def end_server(self):
+        if self.server.poll() is None:
+            self.server.stdin.close()
+            self.server.wait(30)
+
+    def start(self, wait=2):
+        spec = {"clone": self.clone, "state": u.state_path(), "from": self.old, "to": self.new,
+                "python": sys.executable, "server_python": sys.executable, "install": True, "wsl": None,
+                "port": self.port, "old_run": "old", "old_pid": self.server.pid, "wait": wait,
+                "log": os.path.join(self.home, "tracker.log"), "restart_log": os.path.join(self.home, "restart.log")}
+        self.folder = u.start_helper(spec)
+        self.assertNotIn(os.path.normcase(self.clone), os.path.normcase(self.folder))
+
+    def merge(self, step="restart"):
+        git(self.clone, "merge", "-q", "--ff-only", self.new)
+        u.write_state(dict(u.read_state(), step=step))
+
+    def ended(self, limit=40):
+        end = time.monotonic() + limit
+        while os.path.exists(self.folder) and time.monotonic() < end:
+            time.sleep(0.1)
+        self.assertFalse(os.path.exists(self.folder), "the helper did not end")
+        return read(os.path.join(self.home, "tracker.log"))
+
+    def went_back(self):
+        log = self.ended()
+        s = u.read_state()
+        self.assertEqual((self.head(), self.status(), s["step"]), (self.old, "", "failed"), log)
+        self.assertIn("did not start within", s["reason"])
+        end = time.monotonic() + 30
+        while "serve v1.0.0" not in self.steps() and time.monotonic() < end:
+            time.sleep(0.1)
+        self.assertEqual(self.steps()[-2:], ["install v1.0.0", "serve v1.0.0"])
+
+    def test_no_new_server_puts_the_old_one_back_and_starts_it(self):
+        self.start()
+        self.merge()
+        time.sleep(3)
+        self.assertEqual(self.head(), self.new)   # the old server is still there: nothing is done yet
+        self.end_server()
+        self.went_back()
+
+    def test_a_new_server_that_hangs_is_ended(self):
+        self.start()
+        self.merge()
+        hung = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(120)"])
+        self.addCleanup(lambda: (hung.poll() is None and hung.kill(), hung.wait(30)))
+        put(os.path.join(self.folder, h.PID_FILE), str(hung.pid))
+        self.end_server()
+        self.went_back()
+        self.assertIsNotNone(hung.wait(30))
+
+    def test_a_new_server_that_answers(self):
+        self.start(wait=30)
+        self.merge()
+        new = subprocess.Popen([sys.executable, "-c", "import json, os\n" + PINGS])
+        self.addCleanup(lambda: (new.kill(), new.wait(30)))
+        self.end_server()
+        self.assertIn("the new version answers", self.ended())
+        self.assertEqual((self.head(), u.read_state()["step"]), (self.new, "restart"))
+
+    def test_a_failure_the_old_server_dealt_with(self):
+        self.start()
+        u.write_state(dict(u.read_state(), step="failed"))
+        self.assertIn("ended by the server", self.ended())
+        self.assertEqual(self.steps(), [])
+
+    def test_a_server_that_ends_during_the_update_is_not_guessed_at(self):
+        self.start()
+        self.merge(step="install")
+        self.end_server()
+        self.assertIn("left as it is", self.ended())
+        self.assertEqual((self.head(), self.steps()), (self.new, []))
+
+
+class Command(Repo):
+    def run_command(self, *args, running=lambda: False, version="v1.0.0"):
+        out = io.StringIO()
+        with unittest.mock.patch("sys.stdout", out), unittest.mock.patch("tracker_snapshot.running_version",
+                                                                         lambda folder: version):
+            code = u.command(list(args), clone=self.clone, get=lambda *a: self.answer, running=running, install=True)
+        return code, out.getvalue()
+
+    def test_it_says_and_changes_nothing(self):
+        self.release()
+        code, out = self.run_command()
+        self.assertEqual(code, 0, out)
+        for part in ("this computer runs v1.0.0", "New software is available: v1.1.0",
+                     "releases/tag/v1.1.0", "python tracker.py update --now"):
+            self.assertIn(part, out)
+        self.assertEqual(self.head(), self.old)
+        self.answer = None
+        self.assertEqual(self.run_command(), (0, out.split("INFO")[0] + "INFO  this computer runs v1.0.0\nOK    "
+                                              + u.NO_RELEASE + "\n"))
+
+    def test_now(self):
+        commit = self.release()
+        code, out = self.run_command("--now")
+        self.assertEqual((code, self.head()), (0, commit), out)
+        self.assertIn("OK    Updated to v1.1.0. Restart open Claude Code sessions", out)
+
+    def test_now_with_a_page_server_running_is_refused(self):
+        self.release()
+        code, out = self.run_command("--now", running=lambda: True)
+        self.assertEqual((code, self.head()), (1, self.old))
+        self.assertIn("press Update now on the sessions page", out)
+
+    def test_a_release_that_breaks_the_link_wants_all(self):
+        commit = self.release(files={"link-version": "2\n"})
+        code, out = self.run_command("--now")
+        self.assertEqual((code, self.head()), (1, self.old), out)
+        self.assertIn("Update all your computers together", out)
+        self.assertEqual(self.run_command("--now", "--all")[0], 0)
+        self.assertEqual(self.head(), commit)
+
+    def test_failures_exit_1(self):
+        self.release(install=1)
+        code, out = self.run_command("--now")
+        self.assertEqual(code, 1)
+        self.assertIn("FAIL  install failed", out)
+        git(self.clone, "switch", "-q", "-c", "mine")
+        self.assertEqual(self.run_command("--now")[0], 1)
+
+    def test_other_words(self):
+        self.assertEqual(self.run_command("now")[0], 2)
+
+
+class Guard(unittest.TestCase):
+    """safe_home: a git write aimed at the checkout under test is refused, whatever folder the command names."""
+
+    def test_writes_are_refused_and_reads_are_not(self):
+        for args, cwd in ((["git", "-C", ROOT, "fetch", "origin"], None), (["git", "merge", "--ff-only", "x"], ROOT),
+                          (["git", "-C", os.path.join(ROOT, "tests"), "-c", "a.b=c", "reset", "--keep", "x"], None),
+                          (["git", "-C", ROOT, "tag", "v9.9.9"], None)):
+            with self.subTest(args[-2:]), self.assertRaises(PermissionError):
+                with unittest.mock.patch.dict(os.environ, {"TRACKER_TEST_REFUSED": ""}):
+                    subprocess.run(args, cwd=cwd, capture_output=True)
+        subprocess.run(["git", "-C", ROOT, "rev-parse", "HEAD"], capture_output=True)
+
+
+if __name__ == "__main__":
+    unittest.main()
