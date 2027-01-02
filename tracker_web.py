@@ -139,6 +139,8 @@ import tracker_pagelist
 import tracker_push as tp
 import tracker_snapshot as ts
 import tracker_hub as th
+import tracker_update as tu
+import tracker_update_helper as h
 
 DEFAULT_PORT = 47321
 SETUP_ALREADY_HUB = "This machine is already a hub."
@@ -234,6 +236,11 @@ CHECK_SLOW = "the synced folder is answering slowly: try again in a moment"
 MOVE_OFF = "session move is not set up here (Settings > Session move)"
 SWITCH_OFF = "this needs two or more profiles in the settings"
 SWITCH_BUSY = {"error": "a session is being copied to another profile: wait until that is done, then try again"}
+UPDATE_BUSY = {"error": "an update is running: wait until it is done"}
+UPDATES = None                        # this run's releases and updates (tracker_update.Updater); _serve makes it
+_update_press = threading.Lock()      # two presses of Update now are one update
+_FROZEN = {}                          # the page files as they were, while an update changes them
+UPDATE_BODY = 'The request must be {"do": "check", "now", "now-all" or "later"}.'
 _hub_state = {"busy": 0, "closed": False}   # pushes inside HUB.receive; closed: no more are let in
 _hub_cv = threading.Condition()             # guards _hub_state
 
@@ -643,6 +650,8 @@ def switch_view():
 def hold_jobs():
     """For Restart and Stop: the answer that says why not, while a session is being packed or copied; else None, and
     nothing new is begun from here on (release_jobs)."""
+    if UPDATES and UPDATES.updating:
+        return UPDATE_BUSY
     if not MOVING.hold():
         return MOVE_BUSY
     if SWITCHING and not SWITCHING.hold():
@@ -1893,6 +1902,8 @@ def show_diff(body):
     """Show diff: `<diff command> --plan` in the session's folder (or the clicked child repo) decides; only when
     there is something to show does the real `<diff command>` start, not waited on. Windows rows run it hidden (it
     opens its own viewer); WSL rows run it in a Windows Terminal tab in that folder. Contract: docs/diff-provider.md."""
+    if UPDATES and UPDATES.updating:   # the restart at its end would lose the run's stop and warnings
+        return False, UPDATE_BUSY["error"]
     cwd, host = row_of(body)
     cfg = t.wsl_config() if host == "wsl" else None
     if host == "wsl" and not cfg:
@@ -1928,6 +1939,8 @@ def show_diff(body):
         argv, where = base + ["--plan"], run_cwd
         fkey = folder_key(run_cwd)
         with _runs_lock:
+            if UPDATES and UPDATES.updating:
+                return False, UPDATE_BUSY["error"]
             if fkey in _runs:
                 return False, "a diff of this repo is still open: close its viewer first"
             _runs[fkey] = None
@@ -1974,8 +1987,11 @@ def _diff_run(host, cfg, cmd, argv, run_cwd, where, base, linux, cwd, repo, fkey
         if not wt:
             raise FileNotFoundError("wt.exe")
         if host == "wsl":
-            subprocess.Popen(run, cwd=start_cwd, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                             stderr=subprocess.DEVNULL, creationflags=NO_WINDOW)
+            with _runs_lock:   # an update may have started while the plan ran
+                if UPDATES and UPDATES.updating:
+                    return False, UPDATE_BUSY["error"]
+                subprocess.Popen(run, cwd=start_cwd, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                                 stderr=subprocess.DEVNULL, creationflags=NO_WINDOW)
         else:
             # Windows: stderr goes to a file, not a pipe (a viewer that outlives the provider would keep a pipe
             # open), and a daemon thread waits for the run, which lasts as long as the viewer is open.
@@ -2185,6 +2201,88 @@ class _NetReader(io.RawIOBase):
         if self._room is not None:
             self._room -= n
         return n
+
+
+def restart_now(server, note=""):
+    """The one way a running server restarts itself, the jobs held (hold_jobs): _serve starts the new one once this
+    one has closed its port."""
+    t.log("page server restarting from the page" + note)
+    server.restart = True
+    threading.Thread(target=server.shutdown, daemon=True).start()
+
+
+def press_update(server, up, confirmed):
+    """(code, answer) of Update now. The update itself runs on a thread; this answers at once. confirmed: the second
+    press, for a release that the other computers must take too."""
+    with _update_press:
+        def no(message, **more):
+            return 409, dict({"ok": False, "message": message, "update": up.view()}, **more)
+        if up.updating:
+            return no(tu.BUSY_UPDATE)
+        if not up.offer or up.offer["cannot"]:   # nothing known yet, or it may have been put right since
+            up.check(manual=True)
+        offer = up.offer
+        if not offer:
+            return no(up.note or tu.NO_RELEASE)
+        if offer["cannot"]:
+            return no(offer["cannot"])
+        if offer["breaks"] and not confirmed:
+            return no(tu.BREAKS, confirm=True)
+        # Lock order, everywhere: _update_press, the jobs (hold_jobs), BACKUP_LOCK, _runs_lock. Nothing that holds
+        # _runs_lock takes another of them.
+        busy = hold_jobs()
+        if busy:
+            return no(busy["error"])
+        if not BACKUP_LOCK.acquire(blocking=False):
+            release_jobs()
+            return no(tu.BUSY_BACKUP)
+        with _runs_lock:   # looked at and claimed in one: show_diff asks again under this lock
+            running = bool(_runs)
+            if not running:
+                up.updating = offer["tag"]
+        if running:
+            BACKUP_LOCK.release()
+            release_jobs()
+            return no(RESTART_BUSY["error"])
+        server.changed = next(_changes)
+    answer = {"ok": True, "message": "Updating", "update": up.view()}
+    try:
+        threading.Thread(target=_update_run, args=(server, up, offer), daemon=True).start()
+    except RuntimeError as e:
+        t.log(f"update: cannot start: {type(e).__name__}")
+        up.updating = ""
+        BACKUP_LOCK.release()
+        release_jobs()
+        return 409, {"ok": False, "message": "the update could not be started: see tracker.log", "update": up.view()}
+    return 200, answer
+
+
+def _update_run(server, up, offer):
+    ok = False
+    try:
+        # the page of this run, until it ends or the files are back
+        _FROZEN.update(page=page(), all=all_page(), ps1=notify_script())
+        ok, _ = up.run(offer, {"run": RUN, "pid": os.getpid(), "port": PORT, "python": pythonw() or sys.executable})
+    except Exception as e:
+        t.log(f"update: {type(e).__name__}")
+    finally:
+        BACKUP_LOCK.release()
+        if ok:
+            restart_now(server, f" to update to {offer['tag']}")   # the jobs stay held, as for Restart server
+        else:
+            # from the files, asked now: the state may not have taken how it ended
+            ran, now = up.started, h.head(up.clone)
+            if ran == offer["commit"] and now == up.before != ran and h.files_are(up.clone, now, ran) == "old":
+                # finishing went back under a run of the newer code: the next one is on the files there are
+                restart_now(server, " after going back")
+            else:
+                # else this run keeps its own page: the files are not those its code was started from
+                if (h.files_are(up.clone, up.before or ran, ran) == "new" if ran == offer["commit"]
+                        else h.files_are(up.clone, ran, offer["commit"]) == "old"):
+                    _FROZEN.clear()
+                up.updating = ""
+                release_jobs()
+                server.changed = next(_changes)
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -2462,6 +2560,9 @@ class Handler(BaseHTTPRequestHandler):
             if start_switches():
                 name_status_profiles(status)
                 status = dict(status, switches=SWITCHING.view())
+            # this computer's own page only, as the update routes are
+            if UPDATES and self._host_ok() and self.headers.get("X-Tracker-Token") == TOKEN:
+                status = dict(status, update=UPDATES.view())
             return self._send(200, json.dumps(status))
         if self.path == "/ping":
             return self._send(200, json.dumps({"app": "claude-tracker", "run": RUN}))
@@ -2501,7 +2602,8 @@ class Handler(BaseHTTPRequestHandler):
                    "/api/session-move-stop": "_move_stop", "/api/session-move-back": "_move_back",
                    "/api/session-move-in": "_move_in", "/api/session-move-check": "_move_check",
                    "/api/session-move-look": "_move_look", "/api/profile-move-look": "_switch_look",
-                   "/api/profile-move": "_switch_press", "/api/profile-move-stop": "_switch_stop"}
+                   "/api/profile-move": "_switch_press", "/api/profile-move-stop": "_switch_stop",
+                   "/api/update": "_update"}
 
     def _restart(self, change=None, note=""):
         """(code, answer) of a restart request, shared by Restart server and the hub flag routes. An open diff run
@@ -2523,10 +2625,27 @@ class Handler(BaseHTTPRequestHandler):
                     release_jobs()
             if not restarting:
                 return code, answer
-        t.log("page server restarting from the page" + note)
-        self.server.restart = True
-        threading.Thread(target=self.server.shutdown, daemon=True).start()
+        restart_now(self.server, note)
         return 200, {"ok": True, "message": "Restarting", "restart": True}
+
+    def _update(self, raw):
+        """Check now, Update now, Later: {"do": <one of four words>}. Nothing else of the request is used: the release
+        is the one this server found itself."""
+        body = self._body(raw)
+        do = body.get("do") if body is not None and len(body) == 1 else None
+        if do not in ("check", "now", "now-all", "later"):
+            return 400, {"ok": False, "message": UPDATE_BODY}
+        up = UPDATES
+        if up is None:
+            return 409, {"ok": False, "message": "updates are not available in this run"}
+        if do == "check":
+            up.check(manual=True)
+            return 200, {"ok": True, "message": up.note, "update": up.view()}
+        if do == "later":
+            if not up.later():
+                return 409, {"ok": False, "message": tu.BUSY_UPDATE, "update": up.view()}
+            return 200, {"ok": True, "message": "", "update": up.view()}
+        return press_update(self.server, up, do == "now-all")
 
     def _setup_post(self, raw):
         try:
@@ -3786,6 +3905,11 @@ def toast_icon():
     return pathlib.Path(os.path.abspath(p)).as_uri()
 
 
+def notify_script():
+    with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "notify.ps1"), encoding="utf-8-sig") as f:
+        return f.read()
+
+
 def toast(title, line2, attribution, tag, run=subprocess.run):
     """Show one Windows notification through notify.ps1 (Windows PowerShell 5.1, text in environment variables,
     never on the command line), with the app icon when it can be written. Raises OSError when it fails."""
@@ -3793,8 +3917,7 @@ def toast(title, line2, attribution, tag, run=subprocess.run):
                       "powershell.exe")
     # sent as -EncodedCommand, not -File: a machine's execution policy (Group Policy) or a downloaded file's
     # mark would block a script file, not a command
-    with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "notify.ps1"), encoding="utf-8-sig") as f:
-        script = base64.b64encode(f.read().encode("utf-16-le")).decode("ascii")
+    script = base64.b64encode((_FROZEN.get("ps1") or notify_script()).encode("utf-16-le")).decode("ascii")
     env = dict(os.environ, CT_APP=APP_ID, CT_TITLE=_plain(title, 120), CT_BODY=_plain(line2, 240),
                CT_ATTR=_plain(attribution, 120), CT_TAG=_plain(tag, 64),
                CT_URL=SCHEME + ":open" if _scheme_ok[0] and PORT == DEFAULT_PORT else f"http://127.0.0.1:{PORT}/")
@@ -4264,8 +4387,22 @@ def serve(args):
         return 1
 
 
+def start_updates(stop):
+    """This run's Updater: notes what an update that was under way came to, and looks for releases."""
+    global UPDATES
+    clone = os.path.dirname(os.path.abspath(__file__))
+    try:
+        UPDATES = tu.Updater(clone, ts.tracker_version())
+        UPDATES.unsaved = tu.at_start(clone)
+        UPDATES.offer = tu.unfinished(clone, UPDATES.link)   # needs no look, which may be off or fail
+        if tu.looks_by_itself():
+            threading.Thread(target=UPDATES.loop, args=(stop,), daemon=True).start()
+    except Exception as e:   # never keeps the page from starting
+        t.log(f"page server: updates not available: {type(e).__name__}")
+
+
 def _serve(args):
-    global HUB_ON, FIRST_RUN, _pusher
+    global HUB_ON, FIRST_RUN, _pusher, UPDATES
     _setup_firewall.clear()   # the hub screen asks the firewall once per run
     HUB_ON = th.hub_mode()   # once, before the bind: a machine added or removed later needs a restart
     ts.tracker_version()   # now, so it names the code that was started: a later pull changes the files, not this run
@@ -4342,6 +4479,7 @@ def _serve(args):
     except Exception as e:
         FIRST_RUN = False
         t.log(f"page server: first-run check failed: {type(e).__name__}")
+    start_updates(stop)   # last: a start that got here has loaded, so an update counts as done
     try:
         server.serve_forever()
     except KeyboardInterrupt:
@@ -4384,7 +4522,11 @@ def _serve(args):
             t.index_close()   # after the join, so what a send in flight got is saved; before restart_self
             save_sent(state)
         finally:
-            restart_self()
+            if UPDATES and UPDATES.helper_dir:   # the helper learns which process it waits for
+                restart_self(popen=UPDATES.restarting())
+            else:
+                restart_self()
+    UPDATES = None   # no later run or test inherits it
     return 0
 
 
@@ -4405,11 +4547,15 @@ def _join_sends(run, push_state, who):
 
 def page():
     """The page template (tracker_page.html next to this file), read on each request."""
+    if "page" in _FROZEN:
+        return _FROZEN["page"]
     with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "tracker_page.html"), encoding="utf-8") as f:
         return f.read()
 
 
 def all_page():
     """The merged page (tracker_all.html next to this file) as bytes, read on each request and served unchanged."""
+    if "all" in _FROZEN:
+        return _FROZEN["all"]
     with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "tracker_all.html"), "rb") as f:
         return f.read()

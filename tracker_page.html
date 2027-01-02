@@ -63,6 +63,9 @@ button.primary{background:var(--accent);border-color:var(--accent);color:#fff}
 #footbackup,#foothub{display:flex;flex-direction:column;gap:6px;align-items:flex-start;align-self:stretch;min-width:0;max-width:100%}#footbackup[hidden],#foothub[hidden]{display:none}
 #side .foot2{min-width:0;max-width:100%}#hubinfo{align-self:stretch;min-width:0;max-width:100%;font-size:11px;line-height:16px;color:var(--muted)}.hubline{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:100%}.hubline.err{color:var(--warn)}
 .hubline.chk{white-space:normal;overflow-wrap:anywhere}#hubhint{min-width:0;max-width:100%;font-size:11px;line-height:16px;color:var(--muted);overflow-wrap:anywhere}#alllink{font-size:12px;font-weight:600;color:var(--accent);text-decoration:none;max-width:100%;overflow-wrap:anywhere}#alllink:hover{text-decoration:underline}#hubnote{min-width:0;max-width:100%;font-size:11px;line-height:16px;color:var(--park);overflow-wrap:anywhere}
+#update{margin:8px auto 0;width:calc(100% - 48px);max-width:1552px;padding:8px 12px;border:1px solid var(--line);border-left:3px solid var(--accent);border-radius:8px;background:var(--card);font-size:13px;overflow-wrap:anywhere;display:flex;flex-wrap:wrap;gap:6px 12px;align-items:center}
+#update[hidden]{display:none}#update.bad{border-left-color:var(--warn)}#update .ul{flex:1 1 100%}#update button.btn{min-height:26px}#update a{color:var(--accent)}
+@media (pointer:coarse){#update button.btn{min-height:44px}}
 #banner{display:none;background:var(--warn);color:#fff;padding:8px 24px;font-size:13px}#banner.show{display:block}
 main{padding:4px 24px 48px;max-width:1600px}
 section h2{font-size:12px;text-transform:uppercase;letter-spacing:.06em;color:var(--muted);margin:20px 0 6px}
@@ -279,6 +282,7 @@ border-right:0;border-bottom:1px solid var(--line);flex-flow:row wrap;gap:8px 24
 <div id="setraw" hidden></div>
 </div></div></div>
 <div id="banner"></div>
+<div id="update" hidden role="status" aria-label="Software update"></div>
 <div id="diffwarn"></div>
 <main id="main"></main>
 </div></div>
@@ -804,6 +808,7 @@ async function pollNow(){let got=false;
   live=d.sessions;for(const id in leaving)if(live[id]||Date.now()-leaving[id]>30000)delete leaving[id];
   await takeMoves(d.moves);
   await takeSwitches(d.switches);
+  takeUpdate(d.update);updateInSettings();
   if(Array.isArray(d.hubs)&&data&&JSON.stringify(d.hubs)!==JSON.stringify(data.hubs)){data.hubs=d.hubs;if(pending)pending.hubs=d.hubs;
    if(setupOpen)renderSetup();else footRedraw()}
   const ids=Object.keys(live).sort();let dirty=false;
@@ -822,7 +827,9 @@ async function pollNow(){let got=false;
   // wait for the reload, so the ending label uses the newest mark
   const moved=idKey!==null&&k!==idKey;idKey=k;if(late||moved)await load(true);
   if(wk!==waitKey&&data){waitKey=wk;if(onlyWaiting)waitDue=true;else{rebuild();patch()}}else patch();
- }catch(e){if(got)stackError(e);live={};waitKey="";setNote(" · live status not reachable");patch()}
+ }catch(e){if(got)stackError(e);live={};waitKey="";setNote(" · live status not reachable");patch();
+  // the page server goes away for the restart at the end of an update, or to be put back: wait for whichever answers
+  if(upd&&upd.updating){polling=false;waitForNewRun("Updating to "+upd.updating+"… this page reloads when it is back.",300000,true);return}}
  polling=false;clearTimeout(pollTimer);if(!stopped)pollTimer=setTimeout(poll,2000)}
 window.addEventListener("storage",e=>{if(e.key==="seen"||e.key==="seenAsk"){try{const v=JSON.parse(e.newValue||"{}")||{};
  if(e.key==="seen")seen=v;else seenAsk=v}catch(x){}patch()}
@@ -1520,11 +1527,12 @@ function loadFailed(e,my){if(my<newestSeq)return;clearTimeout(retry);if(++loadFa
 // Server items of Settings (issue #25): Restart server, or Stop server.
 const STOPPED="Server stopped. Start it again with the claude-session-tracker shortcut (Start menu); this page reloads by itself when it is back.";
 // After a stop or a restart: halt load()/poll(), show the banner, and ask /ping every second until another run
-// answers; load() then reloads the page. A restart that is not back within 20 s shows the stopped text.
-function waitForNewRun(text,giveUpMs){stopped=true;live={};patch();const b=$("#banner");b.textContent=text;b.classList.add("show");
+// answers; load() then reloads the page. A restart that is not back within 20 s shows the stopped text. orSame: the
+// same run answering again ends the wait too (an update that only looked gone).
+function waitForNewRun(text,giveUpMs,orSame){stopped=true;live={};patch();const b=$("#banner");b.textContent=text;b.classList.add("show");
  const t0=Date.now();const back=setInterval(async()=>{if(giveUpMs&&Date.now()-t0>giveUpMs){b.textContent=STOPPED;giveUpMs=0}
   try{const r=await fetch("/ping",{cache:"no-store"});const run=r.ok&&(await r.json()).run;
-  if(run&&run!==RUN){clearInterval(back);stopped=false;load();poll();if(settingsOpen)loadSetup()}}catch(e){}},1000)}   // load() reloads the page, or holds it: then the live dots and Hubs go on
+  if(run&&(orSame||run!==RUN)){clearInterval(back);stopped=false;b.classList.remove("show");load();poll();if(settingsOpen)loadSetup()}}catch(e){}},1000)}   // load() reloads the page, or holds it: then the live dots and Hubs go on
 async function serverPost(path,verb){try{const r=await fetch(path,{method:"POST",headers:{"X-Tracker-Token":TOKEN}});
   if(r.ok)return true;let why="";try{why=(await r.json()).error||""}catch(e){}
   toast(r.status===403?"Not "+verb+". Server was restarted: reload this page first":r.status===409&&why?"Not "+verb+": "+why:
@@ -1977,6 +1985,9 @@ function keyControls(root,ctx,n){for(const c of root.children){if(typeof c==="st
 function findControl(root,fk){for(const c of root.children){if(typeof c==="string"||!c.dataset)continue;
   if(c.dataset.fk===fk)return c;const x=findControl(c,fk);if(x)return x}return null}
 function settingsSigOf(){return JSON.stringify([notifyOf(data),data&&data.areas||null,region,ZONE,timeFmt,theme])}
+// Settings is drawn again when what it says about updates changes
+let updShown="";
+function updateInSettings(){const s=JSON.stringify(upd);if(s!==updShown){updShown=s;if(settingsOpen)renderSettings()}}
 function renderSettings(){inStep("settings",drawSettings)}
 function drawSettings(){if(!settingsOpen)return;const head=$("#sethead"),main=$("#setmain"),raw=$("#setraw"),fa=document.activeElement;
  // a disabled button (a write on its way) loses the focus: the key is kept until the control is back
@@ -2099,9 +2110,60 @@ function moveSection(p,reg){const m=moveState,d=cfgDrafts.get(MOVE)||{},busy=cfg
  if(typeof m.check==="string"&&m.check){const code=el("code",null,m.check);
   p.append(sl("Forgot where a moved session is, or what to do next? This command says it, also with the page server off:"),
    code,sb(cbtn("Copy check command",()=>copy(m.check))))}}
+// Updating the tracker (tracker_update): a quiet bar at the top of the list and lines under Settings > Server, both from
+// the "update" of /api/status. The page sends one word to /api/update, never a version or an address. Text of the server
+// is never HTML, and its address is linked only when it is one on GitHub.
+let upd=null,updSig="",updAsk=false,updSending=false;
+const UPD_BREAKS="Update all your computers together: this release changes how they talk to each other, so sends to a hub and session moves between an updated computer and one that is not do not work.";
+const UPD_DONE=": they still use the old commands and tools.";
+const verOf=s=>String(s||"").split(" ")[0];
+function takeUpdate(u){if(!sObj(u))return;upd=u;if(!sObj(u.offer))updAsk=false;drawUpdate()}
+function updLink(url){if(!String(url||"").startsWith("https://github.com/"))return null;const a=el("a",null,"What's new");
+ a.href=url;a.target="_blank";a.rel="noopener noreferrer";return a}
+function updBtn(text,fn){const b=el("button","btn",text);b.type="button";b.dataset.uk=text;b.onclick=()=>fn();b.disabled=updSending;return b}
+const updLine=(text,err)=>el("div","ul"+(err?" sl err":""),text);
+function askUpdate(yes){updAsk=yes;drawUpdate();if(settingsOpen)renderSettings()}
+function updateNow(){return upd&&upd.offer&&upd.offer.breaks?askUpdate(true):postUpdate("now")}
+async function postUpdate(word){if(updSending)return;updSending=true;updAsk=false;drawUpdate();
+ try{const r=await fetch("/api/update",{method:"POST",headers:{"Content-Type":"application/json","X-Tracker-Token":TOKEN},body:JSON.stringify({do:word})});
+  if(r.status===403)toast("Server was restarted: reload this page first");else{const j=await r.json();if(sObj(j.update))upd=j.update;
+   if(j.confirm===true)updAsk=true;else if(j.ok!==true)toast(String(j.message||"error "+r.status))}}
+ catch(e){toast("Page server not reachable")}
+ updSending=false;drawUpdate();if(settingsOpen)renderSettings();await freshPoll()}
+// The buttons of an offered release, for the bar and for Settings
+function offerButtons(o){if(updAsk)return[updBtn("Update this computer now",()=>postUpdate("now-all")),updBtn("Cancel",()=>askUpdate(false))];
+ return[o.cannot?updBtn("Check now",()=>postUpdate("check")):updBtn(o.finish?"Finish update":"Update now",updateNow),updLink(o.url)].filter(Boolean)}
+const updTitle=o=>o.finish?"The update to "+o.tag+" did not finish":"New software is available: "+o.tag;
+function offerLines(o){return[o.breaks?updLine(UPD_BREAKS,true):null,o.cannot?updLine(String(o.cannot),true):null].filter(Boolean)}
+function drawUpdate(){const box=$("#update"),u=upd;
+ const sig=JSON.stringify([u&&[u.running,u.updating,u.offer,u.failed,u.done,u.note_done],updAsk,updSending]);if(sig===updSig)return;updSig=sig;
+ const o=u&&sObj(u.offer)?u.offer:null,f=u&&sObj(u.failed)?u.failed:null,parts=[];let bad=false;
+ if(!u){}
+ else if(u.updating)parts.push(updLine("Updating to "+u.updating+"…"),updLine("The page reloads by itself when the new version answers. Leave this computer on."));
+ else if(u.done){parts.push(updLine("Updated to "+u.done+". Restart open Claude Code sessions"+UPD_DONE));if(u.note_done)parts.push(updLine(String(u.note_done),true));parts.push(updBtn("OK",()=>postUpdate("later")))}
+ else if(f&&o&&o.finish){bad=true;parts.push(updLine(updTitle(o)+": "+f.reason,true),...offerLines(o),...offerButtons(o),updBtn("Later",()=>postUpdate("later")))}
+ else if(f){bad=true;parts.push(updLine("The update to "+f.tag+" did not work: "+f.reason,true),updLine("This computer runs "+verOf(u.running)+"."));
+  if(o&&o.tag!==f.tag)parts.push(updLine(updTitle(o)));
+  if(o)parts.push(...offerLines(o),...offerButtons(o));else{parts.push(updBtn("Update now",()=>postUpdate("now")));const a=updLink(f.url);if(a)parts.push(a)}
+  parts.push(updBtn("Later",()=>postUpdate("later")))}
+ else if(o&&(!o.later||updAsk)){parts.push(updLine(updTitle(o)+(o.finish?"":" (this computer runs "+verOf(u.running)+")")),...offerLines(o),...offerButtons(o));
+  if(!updAsk)parts.push(updBtn("Later",()=>postUpdate("later")))}
+ const was=document.activeElement&&document.activeElement.dataset?document.activeElement.dataset.uk:"";
+ box.replaceChildren(...parts);box.hidden=!parts.length;box.className=bad?"bad":"";
+ if(was){const b=parts.find(x=>x.dataset&&x.dataset.uk===was);if(b&&b.focus)b.focus({preventScroll:true})}}
+function updateSection(p){const u=upd;if(!u)return;const o=sObj(u.offer)?u.offer:null;
+ p.append(el("h3","sg","Software update"),sl("Running version: "+u.running),
+  sl(u.checked?"Last looked for a new release: "+new Date(u.checked).toLocaleString():"Not looked for a new release yet."));
+ if(u.updating){p.append(sl("Updating to "+u.updating+"…"));return}
+ const check=cbtn("Check now",()=>postUpdate("check"),updSending||u.checking===true);
+ if(o){p.append(sl(updTitle(o)),...offerLines(o));
+  p.append(sb(...(o.cannot||updAsk?[]:[check]),...offerButtons(o)))}
+ else p.append(sb(check));
+ if(u.note)p.append(sl(String(u.note)))}
 // Server: restart and stop (issue #25); Stop asks first.
 function serverSection(p){p.append(el("h3","sg","Server"),sl("The local page server behind this page."));
- for(const[label,fn,tip]of SERVER_ITEMS){const b=cbtn(label,fn);b.title=tip;p.append(sb(b),sl(tip+"."))}}
+ for(const[label,fn,tip]of SERVER_ITEMS){const b=cbtn(label,fn);b.title=tip;p.append(sb(b),sl(tip+"."))}
+ updateSection(p)}
 // Every other key of tracker-config.json (D-15, D-16, D-40): the /api/config `keys` in their order, without the notify
 // keys (Notifications) and without hubs and profiles (Connections only, even when an older file still holds a copy). When a
 // change takes effect was checked per key in the code: the notifier reads the config at every look; areas, ignore,

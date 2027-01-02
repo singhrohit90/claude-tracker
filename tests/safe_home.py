@@ -7,7 +7,9 @@
    server and real sessions write there too; they are other processes, so nothing of theirs is noted.
 """
 import atexit
+import contextlib
 import os
+import shlex
 import shutil
 import sys
 import tempfile
@@ -61,7 +63,75 @@ if not os.environ.get("TRACKER_TEST_HOME"):
     os.environ["TRACKER_TEST_HOME"] = os.environ["TRACKER_HOME"] = _home
     os.environ.pop("CLAUDE_CONFIG_DIR", None)   # a run inside a work session
 
+# 3. A git command that writes to the checkout under test (or to the clone a worktree belongs to) is refused the same
+# way: the update code runs git on a folder it is given, and a test must give it a made-up one. A process the test
+# starts is not covered; such a child gets TRACKER_UPDATE_CHECK=off, so no page server of a test looks for releases.
+_GIT_READS = {"archive", "blame", "cat-file", "check-ignore", "describe", "diff", "for-each-ref", "grep", "log", "ls-files",
+              "ls-remote", "ls-tree", "merge-base", "rev-list", "rev-parse", "show", "status", "symbolic-ref",
+              "--version", "version"}
+
+
+def _checkouts():
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    found = [root]
+    try:   # in a worktree .git is a file that points into the clone it belongs to, whose tags and refs are shared
+        with open(os.path.join(root, ".git"), encoding="utf-8") as f:
+            git_dir = f.read().partition("gitdir:")[2].strip()
+        found.append(git_dir.replace("\\", "/").partition("/.git/")[0])
+    except OSError:
+        pass
+    return [os.path.normcase(os.path.realpath(p)) for p in found if p]
+
+
+CHECKOUTS = _checkouts()
+
+
+def git_write_to_checkout(args, cwd):
+    """True when argv args, run in cwd, is a git command that writes to a checkout of CHECKOUTS."""
+    if isinstance(args, str):   # on Windows the audit event has the one command line, quoted
+        try:
+            args = shlex.split(args.replace(os.sep, "/"))
+        except ValueError:
+            return False
+    if not isinstance(args, (list, tuple)) or not args:
+        return False
+    argv = [os.fsdecode(a) if isinstance(a, (bytes, os.PathLike)) else str(a) for a in args]
+    if os.path.basename(argv[0]).lower() not in ("git", "git.exe"):
+        return False
+    folder, rest = os.fsdecode(cwd) if cwd else os.getcwd(), argv[1:]
+    while rest and rest[0].startswith("-") and rest[0] != "--version":   # git's own options, before the command
+        if rest[0] in ("-C", "--git-dir", "--work-tree", "-c"):
+            if rest[0] != "-c" and len(rest) > 1:
+                folder = os.path.join(folder, rest[1])
+            rest = rest[2:]
+        else:
+            name, _, value = rest[0].partition("=")
+            if name in ("--git-dir", "--work-tree"):
+                folder = os.path.join(folder, value)
+            rest = rest[1:]
+    if not rest or rest[0] in _GIT_READS or rest[0] == "config" and any(a.startswith("--get") for a in rest):
+        return False
+    if rest[0] in ("init", "clone"):   # they write where their last word says
+        folder = os.path.join(folder, rest[-1])
+    folder = os.path.normcase(os.path.realpath(folder))
+    # a folder below a checkout counts, unless it is a clone or a worktree of its own
+    while not os.path.exists(os.path.join(folder, ".git")) and os.path.dirname(folder) != folder:
+        folder = os.path.dirname(folder)
+    return folder in CHECKOUTS
+
+
+def _git_hook(event, args):
+    if event == "subprocess.Popen" and git_write_to_checkout(args[1], args[2]):
+        record = os.environ.get(REFUSED)
+        if record:
+            with contextlib.suppress(OSError), open(record, "a", encoding="utf-8") as f:
+                f.write(f"git write: {args[1]}\n")
+        raise PermissionError(f"a test may not run this git command on the real checkout: {args[1]}")
+
+
 sys.addaudithook(_hook)
+sys.addaudithook(_git_hook)
+os.environ["TRACKER_UPDATE_CHECK"] = "off"   # no test server asks GitHub for releases
 
 import tracker  # noqa: E402
 
