@@ -760,6 +760,14 @@ class AtStart(Repo):
         self.assertIn("already those of the new version", self.start("install", to=self.old)["reason"])
         self.assertEqual(self.head(), self.old)
 
+    def test_a_crash_inside_the_merge_says_that_files_are_mixed(self):
+        commit = self.release(files={"notes.txt": "two\n"})
+        git(self.clone, "fetch", "-q", "origin", "main")
+        put(os.path.join(self.clone, "notes.txt"), "two\n")
+        s = self.start("merge", to=commit)
+        self.assertIn("some are already new", s["reason"])
+        self.assertEqual(read(os.path.join(self.clone, "notes.txt")), "two\n")   # it only says
+
     def test_an_update_still_going_on_is_left_alone(self):
         with u.update_lock():
             self.assertEqual(self.start("install")["step"], "install")

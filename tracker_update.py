@@ -348,7 +348,11 @@ def at_start(clone):
         return
     if locked() or (step == "back" and h.alive(s.get("helper"))):
         return   # still going on
-    where = " The files are already those of the new version." if h.head(clone) == s.get("to") else ""
+    now, where = h.head(clone), ""
+    if now == s.get("to"):
+        where = " The files are already those of the new version."
+    elif now == s.get("from") and s.get("to") and not h.files_are_old(clone, now, s["to"]):
+        where = " Not every file is the old one: some are already new or were changed (git status lists them)."
     reason = (f"it stopped during the step \"{step}\" and nothing was put back by itself.{where} Run python tracker.py "
               "selftest in the tracker's folder")
     write_state(dict(s, step="failed", told=False, reason=reason))
