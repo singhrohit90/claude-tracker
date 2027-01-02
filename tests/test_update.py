@@ -559,6 +559,16 @@ class Helper(Repo):
         self.assertIn("the new version answers", self.ended(20))   # the old server's process is still there
         self.assertEqual(self.head(), self.new)
 
+    def test_what_a_server_wrote_before_it_ended_is_read(self):
+        spec = {"state": u.state_path(), "to": self.new, "old_pid": 1, "old_run": "old", "port": 1, "wait": 30}
+
+        def ends(pid):   # it writes its last step and ends, at the moment it is asked about
+            u.write_state(dict(u.read_state(), step="restart"))
+            return False
+        with unittest.mock.patch.object(h, "alive", ends), \
+                unittest.mock.patch.object(h, "ping", side_effect=["", "new"]):
+            self.assertEqual(h.watch(spec, self.home), "the new version answers")
+
     def test_a_state_file_that_is_gone_ends_the_helper(self):
         self.start()
         os.remove(u.state_path())

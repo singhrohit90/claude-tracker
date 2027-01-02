@@ -210,6 +210,7 @@ def watch(spec, folder, clock=time.monotonic):
     what happened."""
     state_file, end, deadline, s = spec["state"], clock() + GIVE_UP, None, {}
     while True:
+        running = deadline is None and alive(spec["old_pid"])   # asked first: then the state has its last words
         fresh = read_state(state_file)
         if not fresh and not os.path.exists(state_file):
             return "the state is gone"
@@ -219,16 +220,16 @@ def watch(spec, folder, clock=time.monotonic):
         run = ping(spec["port"])   # also while the old process is still ending
         if run and run != spec["old_run"]:
             return "the new version answers"
-        if deadline is None and alive(spec["old_pid"]):
+        if deadline is not None:
+            if clock() > deadline:
+                break
+        elif running:
             if clock() > end:
                 return "gave up: the old server did not end"
-        elif deadline is None and s.get("step") in ("restart", "done"):
+        elif s.get("step") in ("restart", "done"):
             deadline = clock() + spec["wait"]   # counted from the old server's end
-        elif deadline is None:
-            if fresh or clock() > end:
-                return "the server ended during the update: left as it is"   # its next start says which step
-        elif clock() > deadline:
-            break
+        elif fresh or clock() > end:
+            return "the server ended during the update: left as it is"   # its next start says which step
         time.sleep(LOOK)
     log(spec["log"], f"the new version did not answer within {spec['wait']} s: going back")
     try:
