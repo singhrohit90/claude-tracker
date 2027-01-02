@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+- New: **Move to** another [profile](README.md#move-a-session-to-another-profile) on the same computer, on a session's
+  opened row: it says what comes along, what stays behind, what it costs and whose account the chat will be in, copies
+  the conversation, and follows it to the new session Claude Code makes, with its name, pin and comments. As for another
+  computer, it is under **Moved out** and **Moved in** until accepted there (**Take back** until then), and afterwards only
+  the new row can be used. The original conversation is not changed. A session you hid is refused. A session that was ever in a
+  work profile goes to another computer as work. Windows only; needs two or more profiles and no session move set-up.
+
 ## v3.3.0 (2027-01-01)
 
 Tested on Windows 11; test suite also run in WSL (Ubuntu 24.04). Moving a session was tested in both directions between two

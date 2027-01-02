@@ -26,6 +26,7 @@ sys.path[:0] = [HERE, os.path.dirname(HERE)]
 import tracker  # noqa: E402
 import tracker_history  # noqa: E402
 import tracker_pagelist as pagelist  # noqa: E402
+import tracker_switch  # noqa: E402
 import tracker_web as web  # noqa: E402
 
 WAIT = 0.15     # the patched WSL_WAIT
@@ -176,7 +177,7 @@ class Hang(unittest.TestCase):
         for cache in (tracker._found, tracker._artifacts, web._repos_cache, web._diff_cache, tracker._last_good_by,
                       tracker._ask_files, tracker._ask_text):
             cache.clear()
-        tracker._wsl_marks[:], tracker._wsl_bad[:] = [], []
+        tracker._wsl_marks[:], tracker._wsl_bad[:], tracker._wsl_seen[:] = [], [], []
 
     def build(self, wsl):
         """page_list in a thread: the list, or None when it did not come."""
@@ -276,6 +277,67 @@ class Hang(unittest.TestCase):
 
     def test_the_windows_rows_come_wherever_wsl_stops_answering_a_later_build(self):
         self.every_access(warm=True)
+
+    def test_a_move_between_profiles_never_waits_for_wsl(self):
+        """Its routes and its job use the lines read last. Only "not hidden" is not settled from none: a thread of its
+        own reads them, and until it has, the new session does not leave."""
+        work = os.path.join(self.tmp, "win", "work")
+        os.makedirs(work)
+        file = tracker.machine_path()
+        with open(file, encoding="utf-8") as f:
+            info = json.load(f)
+        info["profiles"] = [{"dir": self.home, "label": "per"}, {"dir": work, "label": "work"}]
+        info["session_move"] = {"personal": ["per"]}
+        with open(file, "w", encoding="utf-8") as f:
+            json.dump(info, f)
+        proj = os.path.join(self.home, "projects", tracker.project_key(self.proj))
+        self.text(os.path.join(proj, uid(20) + ".jsonl"), json.dumps(
+            {"type": "user", "cwd": self.proj, "message": {"content": "hello"}}) + "\n")
+        self.session(self.home, 20, self.proj)
+        os.utime(os.path.join(proj, uid(20) + ".jsonl"), (1767225600, 1767225600))
+        now = [tracker_switch.time.time()]
+        switches = tracker_switch.Switches(web.copy_comments, clock=lambda: now[0])
+        handler = object.__new__(web.Handler)
+        body = {"id": uid(20), "profile": "per", "to": "work"}
+
+        def post(route, **more):
+            return route(json.dumps(dict(body, **more)).encode())
+
+        def work_done():
+            got = [post(handler._switch_look)[0], post(handler._switch_press, checked=True)[0]]
+            switches.step()
+            got.append(tracker.read_switches()[0][-1]["state"])
+            del body["to"]
+            got.append(post(handler._switch_stop)[0])
+            body["to"] = "work"
+            got.append(post(handler._switch_press, checked=True)[0])
+            switches.step()
+            # Claude Code makes its new session of the copy: the job carries the marks and comments to it
+            self.text(os.path.join(work, "projects", tracker.project_key(self.proj), uid(21) + ".jsonl"),
+                      json.dumps({"forkedFrom": {"sessionId": uid(20)}}) + "\n")
+            switches.step()
+            got.append(tracker.read_switches()[0][-1]["carried"])
+            return got
+        with unittest.mock.patch.object(web, "SWITCHING", switches), \
+                unittest.mock.patch.object(web, "start_switches", lambda: True), self.fake() as fake:
+            self.cold()
+            fake.reset(1)
+            done, got = self.within(work_done)
+            self.assertTrue(done)
+            self.assertTrue(fake.hanging.wait(GIVE_UP))
+            rest = [x for x in tracker_switch.CARRY if x != "hide"]
+            self.assertEqual(got, [200, 200, "ready", 200, 200, rest])
+            new = {"id": uid(21), "profile": "work", "source_dir": work, "host": "", "cwd": self.proj}
+            done, left = self.within(lambda: tracker.may_leave({"x": [new]}, wsl=False)[0]["x"])
+            self.assertEqual((done, left), (True, []))
+            self.assertEqual(self.within(self.others), (True, (True, True)))
+            self.assertEqual(len(fake.seen), 1, fake.seen)   # the one read, in its own thread
+            fake.release.set()
+            switches.reader.join(GIVE_UP)
+            now[0] += tracker_switch.RETRY
+            switches.step()
+            self.assertIn("hide", tracker.read_switches()[0][-1]["carried"])
+            self.assertEqual(tracker.may_leave({"x": [new]}, wsl=False)[0]["x"], [new])
 
     def test_a_status_poll_that_hangs_in_wsl_does_not_hold_up_one_without(self):
         with self.fake() as fake:

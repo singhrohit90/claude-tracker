@@ -283,9 +283,8 @@ def _session_id(text):
 
 
 def folder_key(path):
-    """The name of a folder's project folder in Claude Code: every character that is not a letter or digit as "-"
-    (seen in trial T2). A longer name than MAX_KEY is cut and hashed by Claude Code in a way we do not know."""
-    key = "".join(c if c.isascii() and c.isalnum() else "-" * (2 if ord(c) > 0xFFFF else 1) for c in path)
+    """tracker.project_key. A longer name than MAX_KEY is cut and hashed by Claude Code in a way we do not know."""
+    key = t.project_key(path)
     if len(key) > MAX_KEY:
         raise Refused(f"the folder path is too long to move a session to or from: {path}")
     return key
@@ -640,13 +639,13 @@ def _earlier_ids(claude, sid, resumed=False):
             if tracker_move._SESSION.fullmatch(i) and (resumed or i not in s or s[i]["hidden"])]
 
 
-def _marks(ids):
+def _marks(ids, wsl=True):
     """(the marks "hide" and "pin" on this session, a line to print or ""), as tracker.may_leave sees them: also under
     any ID it had before /clear, and in the WSL user's file. Refuses when they cannot be read: a session you hid must
     not arrive visible, and be sent to a hub from there."""
     missed = []
     try:
-        state = t.mark_state(t.read_marks(missed=missed))
+        state = t.mark_state(t.read_marks(wsl=wsl, missed=missed))
     except OSError as e:
         raise Refused(f"it is not known whether you hid this session: {e}") from None
     marks = [m for m in ("hide", "pin") if any("session:" + i in state[m] for i in ids)]
@@ -798,6 +797,22 @@ def continued_by(sid):
     return sorted(set(out))
 
 
+def _refuse_moved(found, sid, sources):
+    """A session that waits for another profile, or goes on there, is not moved out: the page's words. Asked of the
+    copy in the profile it was in, before the two copies of one that waits are counted; one that went on in both
+    profiles is left to that count."""
+    records = t.read_switches()[0]
+    alive = any(i == sid for i, _ in running(sources))
+    for source, _ in found:
+        start = (t.row_of(source["dir"], sid) or {}).get("start")
+        row = {"id": sid, "profile": source["label"], "prev": _earlier_ids(source["dir"], sid), "start": start,
+               "state": "running" if alive else ""}
+        if len(found) == 1 or t.switch_role(row, records)[0] == "waiting":
+            why = t.switch_refusal(row, records)
+            if why:
+                raise Refused(why)
+
+
 def _look(s, sid, folder):
     """The session as move_out sees it. Refused for what waiting cannot change, apart from the repo's state."""
     store, packs = stores(s)
@@ -808,8 +823,12 @@ def _look(s, sid, folder):
                       + ("; it was moved out before (move-out --cancel brings it back while no other computer has "
                          "taken it)" if put_away_copies(sid, sources) else ""),
                       ["it is not in this computer's list any more"])
+    _refuse_moved(found, sid, sources)
     if len(found) > 1:
-        raise Refused("there are several copies of this session: " + ", ".join(f for _, f in found))
+        where = sorted({x["label"] for x, _ in found if x["label"]})
+        why = f"it is in more than one profile here ({', '.join(where)}), so it cannot be moved out" \
+            if len(where) > 1 else "there are several copies of this session here"
+        raise Refused("there are several copies of this session: " + ", ".join(f for _, f in found), [why])
     source, transcript = found[0]
     claude, project = source["dir"], os.path.dirname(transcript)
     # one that never ran here: its conversation names only the other computer's folder
@@ -821,6 +840,7 @@ def _look(s, sid, folder):
         raise Refused(f"the session does not belong to {cwd}")
 
     ids = [sid] + _earlier_ids(claude, sid)
+    work = _was_work(s, source, transcript, ids)
     h = store.holder(ids)
     if h["record"]:
         ids += [i for i in h["record"]["ids"] if i not in ids]
@@ -833,7 +853,98 @@ def _look(s, sid, folder):
 
     every = ids + _earlier_ids(claude, sid, resumed=True)   # its window, and a hide, may go by any of them
     return types.SimpleNamespace(store=store, packs=packs, sources=sources, source=source, transcript=transcript,
-                                 claude=claude, project=project, cwd=cwd, ids=ids, holder=h, every=every)
+                                 claude=claude, project=project, cwd=cwd, ids=ids, holder=h, every=every, work=work)
+
+
+def _born(transcript):
+    """When the conversation began, for one the hook lines do not have; None when that cannot be told. One made from a
+    copy begins with the old one's lines and their times."""
+    if t.made_from(transcript):
+        return None
+    for line in t.transcript_head(transcript):
+        if b'"timestamp"' in line:
+            with contextlib.suppress(ValueError, RecursionError, AttributeError):
+                at = json.loads(line).get("timestamp")
+                if isinstance(at, str):
+                    return t.parse_time(at)
+    return None
+
+
+def _lineage_row(source, sid, transcript):
+    """The session as tracker.switch_origins asks about it."""
+    r = t.row_of(source["dir"], sid) or {}
+    return {"id": sid, "prev": _earlier_ids(source["dir"], sid, resumed=True), "source_dir": source["dir"],
+            "project": os.path.basename(os.path.dirname(transcript)), "first": r.get("first") or _born(transcript)}
+
+
+def _was_work(s, source, transcript, ids):
+    """Whether a session in a personal profile was ever in one that is not, by the moves between profiles
+    (tracker.switch_origins): it then moves as work. Refused while such a move of it is not over, when you hid it or
+    where it came from, and when it cannot be known."""
+    records, unreadable = t.read_switches()
+    personal = source["label"].casefold() in s["personal"]
+    if unreadable:   # then neither where it has been nor whether it came from a hidden session is known
+        if personal or source["label"] and _hides():
+            raise Refused(f"{unreadable}, so it is not known whether this session was in a work profile or came from "
+                          "one you hid")
+        return False
+    busy = next((x for x in records if t.switch_active(x) and {x["id"], x["new_id"]} & set(ids)), None)
+    if busy:
+        why = f"it is being moved to the profile {busy['to']}: finish or stop that first"
+        raise Refused(why)
+    row = _lineage_row(source, ids[0], transcript)
+    origins = t.switch_origins(row, records)
+    if not origins:
+        return False
+    _refuse_hidden(row, origins)
+    maybe = [x for x, sure in origins if not sure]
+    if personal and maybe:
+        raise Refused(_unknown_origin(_doubtful(origins)))
+    return personal and any(x[k].casefold() not in s["personal"] for x, _ in origins for k in ("from", "to"))
+
+
+def _hides():
+    try:
+        return set(t.mark_state(t.read_marks())["hide"])
+    except OSError as e:
+        raise Refused(f"it is not known whether you hid this session: {e}") from None
+
+
+def _refuse_hidden(row, origins):
+    """A session that was moved between profiles, or may have been, and is hidden does not go on to another computer:
+    under the ID it has here there may be no hide to take along."""
+    hidden = _hides()
+    own = t.is_hidden_row(row, hidden)
+    if not own and not t.hidden_source(origins, hidden):
+        if not t.wsl_marks_known() and any(t.switch_uncarried(x) for x, _ in origins):
+            raise Refused("WSL's hides cannot be read, so it is not known whether you hid this session in the profile "
+                          "it came from: start WSL and try again")
+        return
+    sure = [x for x, sure in origins if sure]
+    if sure:
+        what = "you hid this session" if own else "it goes on from a session you hid"
+        raise Refused(f"{what} (moved from the profile {sure[0]['from']}): show it first")
+    what = "you hid this session" if own else "it may be the continuation of a session you hid"
+    raise Refused(f"{what}: {_way_on(_doubtful(origins))} first, and show what is hidden")
+
+
+def _doubtful(origins):
+    """The move that causes the doubt, of tracker.switch_origins' answer: the one whose new session is still looked for,
+    not one before it that is over."""
+    unsure = [x for x, sure in origins if not sure]
+    return next((x for x in reversed(unsure) if not x["new_id"] and x["copy"] == "there"), unsure[-1])
+
+
+def _way_on(x):
+    """What ends the doubt about the move x."""
+    if x["state"] in ("refused", "back"):
+        return f"remove the copy left in the profile {x['to']} ({t.switch_copy(x)} and the folder of that name)"
+    return f"let the move to {x['to']} finish on the sessions page, or take it back there,"
+
+
+def _unknown_origin(x):
+    return (f"it may be a session made from a copy that was moved to {x['to']}, so it is not known whether it moves as "
+            f"work: {_way_on(x)} first")
 
 
 def _repo_and_marks(x):
@@ -899,7 +1010,7 @@ def move_out(sid, folder="", to="", to_label=""):
     items += shared
     _check_names([n for n, _ in items], sid)
     name = _clean(t.shown_name(claude, sid, transcript, cwd), 200)
-    kind = "personal" if source["label"].casefold() in s["personal"] else "work"
+    kind = "personal" if source["label"].casefold() in s["personal"] and not x.work else "work"
     manifest = {"format": FORMAT, "packed": _pack_time(), "id": sid, "name": name, "kind": kind,
                 "label": source["label"],
                 "claude": claude_version(), "path": top, "rel": rel, "sub": sub, "git": facts, "marks": marks,

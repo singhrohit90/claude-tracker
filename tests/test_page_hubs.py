@@ -161,6 +161,27 @@ def run_page(body, page=None):
     return json.loads(r.stdout)
 
 
+def drop_countdown(node):
+    """(a copy of a dump without the footer's countdown element and without the old fixed words for the same, how many
+    of the two were removed): the footer counts down to the next refresh now."""
+    if isinstance(node, str):
+        return node.replace(" \u00b7 refreshes every 30 s", ""), int(" \u00b7 refreshes every 30 s" in node)
+    if not isinstance(node, dict):
+        return node, 0
+    out, n = dict(node), 0
+    if "kids" in node:
+        kids = []
+        for k in node["kids"]:
+            if isinstance(k, dict) and k.get("cls") == "nextin":
+                n += 1
+                continue
+            c, m = drop_countdown(k)
+            kids.append(c)
+            n += m
+        out["kids"] = kids
+    return out, n
+
+
 def drop_zone_note(node):
     """(a copy of a dump without every kid whose cls is "zonenote", how many were removed): the footer zone note is
     the one element the new page adds to #main (plan 05-03, D-19)."""
@@ -691,6 +712,8 @@ class NoHubsGolden(unittest.TestCase):
         self.assertEqual(hid["title"], "Show only the rows you hid (\U0001F648). Hide a row with the \U0001F648 after "
                                        "its name, or Hide in its details")
         hid["title"] = was["#hids"]["kids"][0]["title"]
+        (new["#main"], removed), (was["#main"], old_removed) = drop_countdown(new["#main"]), drop_countdown(was["#main"])
+        self.assertEqual((removed, old_removed), (1, 1), "the footer says once when it refreshes")
         (new["#main"], rows), (was["#main"], old_rows) = drop_details(new["#main"]), drop_details(was["#main"])
         self.assertEqual(rows, old_rows)
         self.assertGreater(rows, 0)

@@ -159,12 +159,24 @@ button.tfb:hover{color:var(--ink)}button.tfb:focus-visible{outline:2px solid var
 .mv li{white-space:pre-wrap}.mv button.btn,.mvpick button.btn{max-width:100%;text-align:left;overflow-wrap:anywhere}
 .what{flex-basis:100%;display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px;min-width:0;font-size:13px;overflow-wrap:anywhere}
 .what p{flex-basis:100%;margin:0}.what code{font-family:var(--mono);font-size:12px;min-width:0;overflow-wrap:anywhere}
+/* Move to another profile: the line under a row, and what the move means (in the details). Skill, command and profile
+   names are the person's own, so a long one breaks */
+.swword{font-weight:600}.mv ol{flex-basis:100%;min-width:0;margin:0;padding-left:20px;display:flex;flex-direction:column;gap:4px}
+.mv ol code{font-family:var(--mono);font-size:12px;overflow-wrap:anywhere;margin-right:8px}
+.swp{display:flex;flex-direction:column;gap:8px;min-width:0;border:1px solid var(--line);border-radius:8px;padding:8px 12px;font-size:13px;overflow-wrap:anywhere}
+.swp p{margin:0}.swh{font-weight:600}.swp .kv{grid-template-columns:110px minmax(0,1fr)}.swp .v{display:flex;flex-direction:column;gap:4px;min-width:0}
+.swp label.swt{display:flex;align-items:center;gap:8px;min-height:24px;cursor:pointer}.swt input{flex:none;width:16px;height:16px;margin:0}
+.swp button.lnk{display:inline-block;min-height:24px}.swgo{display:flex;flex-wrap:wrap;align-items:center;gap:8px}.swgo button{max-width:100%;overflow-wrap:anywhere}
+.swgo button:disabled{opacity:.5;cursor:default}.swwhy{color:var(--muted)}.swp .swerr{color:var(--warn);font-weight:600}
+@media (max-width:600px){.swp .kv{grid-template-columns:minmax(0,1fr);gap:0}.swp .kv .v{margin-bottom:6px}}
 /* Move in, under a row of "Moved in": names and labels come from another computer, so a long one breaks */
 .mv.inc>*{min-width:0;max-width:100%}.mv.inc .arr{color:var(--muted)}.mv.inc code{flex-basis:100%;font-family:var(--mono);font-size:12px}
 /* Where a moved session is, in the State column: said in full, on more lines when the column is narrow */
 .sig.where{white-space:normal;overflow-wrap:anywhere;overflow:visible;line-height:1.35}
 .empty{color:var(--muted);font-size:13px;padding:8px 12px}
-.foot{color:var(--muted);font-size:12px;margin-top:24px}
+.foot{color:var(--muted);font-size:12px;margin-top:24px}.nextin{font-variant-numeric:tabular-nums}
+#main .row button.btn:disabled,#main .row button.rcp:disabled{opacity:.4;cursor:default}#main .row button.rcp:disabled:hover{color:var(--muted)}
+#main .row button.hidebtn:disabled{cursor:default}#main .row .line:hover button.hidebtn:disabled{opacity:.3}
 .zonenote{overflow-wrap:anywhere}
 #pill{position:fixed;bottom:58px;left:50%;transform:translateX(-50%);z-index:60;background:var(--accent);color:#fff;border-color:var(--accent);box-shadow:0 4px 14px #0005}#pill[hidden]{display:none}
 #askpanel{margin:8px auto 0;width:calc(100% - 48px);padding:10px 12px;border:1px solid var(--line);border-radius:8px;background:var(--card);max-width:1552px;font-size:13px}
@@ -245,7 +257,7 @@ border-right:0;border-bottom:1px solid var(--line);flex-flow:row wrap;gap:8px 24
   <input type="search" id="q" placeholder="Filter by name, folder, comment or ID  ( / )" title="Press / or Ctrl+E to jump here, Esc to clear">
   </div><div>
   <label class="small" title="Sessions closed with /close or dismissed"><input type="checkbox" id="done"> done</label>
-  <label class="small" id="movedbox" hidden title="Sessions moved to another computer. A move nobody has accepted yet shows without the tick."><input type="checkbox" id="moved"> moved out</label>
+  <label class="small" id="movedbox" hidden title="Sessions moved to another computer or profile. A move nobody has accepted yet shows without the tick."><input type="checkbox" id="moved"> moved out</label>
   <label class="small" title="Automated runs (claude -p), and session IDs left behind by /clear"><input type="checkbox" id="headless"> headless</label>
   <label class="small" id="wslbox" hidden title="Show Claude sessions running in WSL. Reading them starts WSL if it has stopped, and keeps it running while this page is open."><input type="checkbox" id="wsl"> WSL</label>
   <button class="btn" id="settings" aria-expanded="false" aria-controls="settingsp" title="Settings: display, notifications, projects, profiles, Hub setup, and Restart or Stop the local page server">⚙ Settings</button>
@@ -686,6 +698,8 @@ async function showDiff(i,repo){const k=key(i)+"|"+repo;if(diffing.has(k))return
 function diffWarnings(){const box=$("#diffwarn");box.replaceChildren();
  if(data.older)box.append(el("p","reading","From "+clock(data.older)+", refreshing…"));
  if(data.wsl_slow)box.append(el("p","reading","WSL is slow to answer: its rows are from the last read."));
+ if(data.switches_problem){const d=el("div","dw");d.append(el("h3",null,"⚠ Moves between profiles: their file cannot be read"),
+  el("div","small","Until it is fixed no move works, and while you have hidden sessions no row of a profile is sent."),el("pre",null,data.switches_problem));box.append(d)}
  if(data.marks_problem){const d=el("div","dw");d.append(el("h3",null,"⚠ Sessions are held back: some pins or hides cannot be read"),
   el("div","small","Until it is fixed nothing is sent (a WSL file: no WSL session), and hidden rows may show here."),el("pre",null,data.marks_problem));box.append(d)}
  for(const w of data.diff_warnings||[]){const d=el("div","dw");
@@ -709,9 +723,13 @@ function status(i){if(i.kind==="legacy")return"old Notion row";if(i.state==="inc
  case"parked":return(i.stale?"Park (stale) ":"parked ")+when(i.marked);
  case"done":return(i.stale?"Done (stale) ":"done ")+when(i.marked);
  case"exited":return(i.end_reason==="moved_in"?"moved in ":"exited ")+when(i.end);default:return"no exit (crash/reboot)"}}
+// A row that waits to be accepted in another profile, or has moved there ("moved": {to, at, accepted, profile, id,
+// new_id}). The row under "Moved in" that carries the steps meanwhile has "steps": {id, profile} of the job.
+function movedProfile(i){return i.state==="moved"&&!!i.moved&&!!i.moved.profile}
 // What the colour of a row's dot means. Red: aborted, in whatever group the row is.
 function dotTitle(i){if(i.state==="incoming")return"Waiting to be moved in here";if(i.aborted)return"Aborted: never exited (crash, restart or closed window)";
  if(i.state==="exited"&&i.end_reason==="moved_in")return"Moved in from another computer, not resumed here yet";
+ if(movedProfile(i))return"Moved to another profile";
  return{running:"Running",parked:"Parked with /park",done:"Closed with /close or dismissed",moved:"Moved to another computer",
   exited:"Ended with /exit, without /park or /close",crashed:"No exit recorded",legacy:"Old Notion row"}[i.state||"legacy"]||""}
 // The "Aborted" view: rows of every group that never exited and can be resumed, newest activity first.
@@ -743,7 +761,10 @@ function look(id){if(live[id]){seen[id]=Date.now();if(live[id].asks){delete seen
 // Needs me: blocked on a permission prompt, or idle after a reply that asks something (until its row is clicked).
 function asksNew(id){const v=live[id]||{};return v.status==="idle"&&!!v.asks&&seenAsk[id]!==v.asks}
 function needsMe(id){return(live[id]||{}).status==="waiting"||asksNew(id)}
-function isWaiting(i){return i.kind==="session"&&i.state!=="moved"&&i.state!=="incoming"&&(needsMe(i.id)||opened.has(i.id))}
+// After a move between profiles one ID can be in two: the status is one profile's session's, not the other row's.
+function othersStatus(i){const v=live[i.id];return!!(v&&v.profile&&i.profile&&v.profile!==i.profile)}
+function rowNeedsMe(i){return!othersStatus(i)&&needsMe(i.id)}
+function isWaiting(i){return i.kind==="session"&&i.state!=="moved"&&i.state!=="incoming"&&!othersStatus(i)&&(needsMe(i.id)||opened.has(i.id))}
 // A session that just ended stays in Running for a few seconds, so its closing label can be read: its end line is
 // often written before its status goes away, and then the row would leave Running without any label.
 const HOLD=4000;
@@ -757,9 +778,9 @@ function sigOf(id){const v=live[id];if(!v)return endingSig(id);switch(v.status){
  case"waiting":return["waiting","✋ "+(v.waitingFor||"waiting")];case"busy":return["working","working"];
  case"idle":if(v.asks)return asksNew(id)?["waiting","❓ asks you"]:["","❓ asked"];
   return sinceMs(v)>(seen[id]||0)?["fresh","● new reply"]:["","idle"];default:return["",""]}}
-function paint(r){const w=!live[r.dataset.sid]&&stateText(r.item);
+function paint(r){const other=othersStatus(r.item),w=(!live[r.dataset.sid]||other)&&stateText(r.item);
  if(w){const s=r.querySelector(".sig");if(s.textContent!==w)s.textContent=w;s.className="sig where";s.title=w;r.classList.remove("hand");return}
- const g=sigOf(r.dataset.sid);if(!g)return;const[c,t]=g,e=r.querySelector(".sig"),q=(live[r.dataset.sid]||{}).asks;
+ const g=other?["",""]:sigOf(r.dataset.sid);if(!g)return;const[c,t]=g,e=r.querySelector(".sig"),q=!other&&(live[r.dataset.sid]||{}).asks;
  if(e.textContent!==t)e.textContent=t;e.className="sig "+c;r.classList.toggle("hand",c==="waiting");
  e.title=q&&(live[r.dataset.sid]||{}).status==="idle"?q+(c==="waiting"?"\n(click the row once seen)":""):c==="waiting"?"Blocked: answer in its window":c==="fresh"?"Click the row to mark as seen":c==="unmarked"?"Closing without /park or /close":""}
 function patch(){inStep("status",paintAll)}
@@ -768,19 +789,21 @@ function paintAll(){document.querySelectorAll(".row[data-sid]").forEach(paint);w
 function waitingCount(){return Object.keys(live).filter(needsMe).length}
 // The chip's count follows the other groups' ticks like every count; the title and the badge count all of them.
 function waitingShown(){if(!data||!(only.size||onlyEnv.size||onlyArea.size||onlyProfile.size||onlyMachine.size))return waitingCount();
- return sets(true).flatMap(([g,items])=>inGroup(g[0])?items.filter(i=>i.kind==="session"&&needsMe(i.id)&&inArea(i)):[]).length}
+ return sets(true).flatMap(([g,items])=>inGroup(g[0])?items.filter(i=>i.kind==="session"&&rowNeedsMe(i)&&inArea(i)):[]).length}
 function waitChip(){const n=waitingShown(),box=$("#waits");if(!box.firstChild){const ch=el("label","chip"),c=el("input");
   c.type="checkbox";c.onchange=()=>{onlyWaiting=c.checked;opened.clear();redraw()};ch.append(c,"✋ Waiting for me",el("b",null,0));box.append(ch);$("#viewbtns").append(askChip())}
  const ch=box.firstChild;ch.querySelector("b").textContent=n;ch.classList.toggle("on",onlyWaiting);ch.classList.toggle("zero",!n&&!onlyWaiting);
  ch.querySelector("input").checked=onlyWaiting}
 function setNote(t){liveNote=t;const f=$("#livenote");if(f)f.textContent=t}
-let pollTimer=0,polling=false;
-async function poll(){clearTimeout(pollTimer);if(stopped||polling)return;polling=true;let got=false;
+let pollTimer=0,polling=false,pollRun=null;
+function poll(){clearTimeout(pollTimer);if(stopped||polling)return Promise.resolve();polling=true;return pollRun=pollNow()}
+async function pollNow(){let got=false;
  try{const r=await fetch("/api/status"+($("#wsl").checked?"":"?wsl=0"),{cache:"no-store",headers:{"X-Tracker-Token":TOKEN,"X-Tracker-Page":PAGEID+(document.hidden?" h":" v")}});if(!r.ok)throw new Error(r.status);
   const d=await r.json();got=true;if(stopped){polling=false;return}
   for(const id in live)if(d.available&&!d.sessions[id]){leaving[id]=Date.now();fresh.delete(id);setTimeout(rebuild,HOLD+50)}
   live=d.sessions;for(const id in leaving)if(live[id]||Date.now()-leaving[id]>30000)delete leaving[id];
   await takeMoves(d.moves);
+  await takeSwitches(d.switches);
   if(Array.isArray(d.hubs)&&data&&JSON.stringify(d.hubs)!==JSON.stringify(data.hubs)){data.hubs=d.hubs;if(pending)pending.hubs=d.hubs;
    if(setupOpen)renderSetup();else footRedraw()}
   const ids=Object.keys(live).sort();let dirty=false;
@@ -864,8 +887,9 @@ function rebuild(){if(data&&holding())later();else show()}   // every automatic 
 // ---- Move out, Take back and Move in: jobs of the page server. It waits and moves; the page only asks, and shows what
 // the 2 s poll says (mv: {computers:[{id,label}], jobs:[...], incoming:[...]}, null while session move is not set up).
 let mv=null,mvSig="null";const moveOpen=new Set();   // rows whose choice of computers is shown
+const moveSending=new Set();   // rows whose Move out is on its way to the server
 function jobFor(i){return mv&&i.kind==="session"&&i.id&&env(i)!=="wsl"&&mv.jobs.find(j=>j.kind!=="in"&&(j.id===i.id||(i.prev||[]).includes(j.id)))||null}
-function canMove(i){return!!mv&&i.kind==="session"&&!!i.id&&env(i)!=="wsl"&&!i.headless&&i.state!=="moved"&&i.state!=="incoming"&&!i.no_conversation&&!jobFor(i)}
+function canMove(i){return!!mv&&i.kind==="session"&&!!i.id&&env(i)!=="wsl"&&!i.headless&&i.state!=="moved"&&i.state!=="incoming"&&!i.no_conversation}
 function moveText(j){if(j.kind==="back")return j.state==="lost"?"Taking back: the server restarted during it, looking at the synced folder…":"Taking back…";
  const head=moveHead(j);switch(j.state){case"checking":return head+": checking…";
  case"lost":return head+": the server restarted during it, looking at the synced folder…";default:return head+" now"}}
@@ -881,8 +905,9 @@ function moveWait(t,j){t.clock=null;
  if(left){t.clock=el("span","mvt",left);t.replaceChildren(moveHead(j)+" in ",t.clock)}else t.textContent=moveText(j)}
 async function postMove(path,body){try{const r=await fetch(path,{method:"POST",headers:{"Content-Type":"application/json","X-Tracker-Token":TOKEN},body:JSON.stringify(body)});
   if(r.status===403)return toast("Server was restarted: reload this page first");const j=await r.json();toast(j.message||"failed")}
- catch(e){return toast("Page server not reachable")}await poll()}
-const moveOut=(i,to)=>{moveOpen.delete(rowKey(i));return postMove("/api/session-move-out",{id:i.id,profile:i.profile,to})};
+ catch(e){return toast("Page server not reachable")}await freshPoll()}
+async function moveOut(i,to){const k=rowKey(i);moveSending.add(k);redrawMoves();
+ try{await postMove("/api/session-move-out",{id:i.id,profile:i.profile,to})}finally{moveSending.delete(k);moveOpen.delete(k);redrawMoves()}}
 const takeBack=i=>postMove("/api/session-move-back",{id:i.id,profile:i.profile});
 function moveBtn(text,fn,title){const b=el("button","btn",text);b.type="button";if(title)b.title=title;b.onclick=e=>{e.stopPropagation();fn()};return b}
 // "What happened?": the answers the owner has open, by session ID: null while looking, {answer} or {error}.
@@ -927,8 +952,8 @@ function live_text(r,cls,text){const s=el("span",cls,text());s.tick=()=>{const v
 // The line under a row: Move in for one that waits here, else a job's: what it is waiting for, or every reason why it
 // was refused.
 // A move in that is done has no line under the session's own row: its note is in the opened details (movedInNote).
-function moveLine(i){const x=entryFor(i);if(x&&(i.state==="incoming"||!x.job||x.job.state!=="note"))return inLine(x);const j=jobFor(i);
- const waits=!!mv&&i.state==="moved"&&!!i.moved&&!i.moved.accepted&&env(i)!=="wsl";   // moved out, nobody has accepted
+function moveLine(i){if(i.steps)return null;const x=entryFor(i);if(x&&(i.state==="incoming"||!x.job||x.job.state!=="note"))return inLine(x);const j=jobFor(i);
+ const waits=!!mv&&i.state==="moved"&&!!i.moved&&!i.moved.profile&&!i.moved.accepted&&env(i)!=="wsl";   // moved out, nobody has accepted
  if(!j){if(!waits)return null;const b=el("div","mv");lookParts(i.id,b);return b}const done=j.state==="refused"||j.state==="note",back=j.kind==="back",
   box=el("div","mv"+(j.state==="refused"?" bad":""));
  const t=el("span","mvtx",!done?"":j.state==="note"?(back?"Taken back, but:":"Moved out to "+j.to+", but:"):back?"Not taken back:":"Not moved out to "+j.to+":");
@@ -938,7 +963,7 @@ function moveLine(i){const x=entryFor(i);if(x&&(i.state==="incoming"||!x.job||x.
   if(j.state==="refused")   // put away but not offered: only Take back can work then
    box.append(j.take_back&&!back?moveBtn("Take back",()=>takeBack(i),"Bring the session back into this computer's list"):
     moveBtn("Try again",()=>back?takeBack(i):moveOut(i,j.to_id)))}
- if(j.state!=="work"&&j.state!=="lost")box.append(moveBtn(done?"Close":"Stop",()=>postMove("/api/session-move-stop",{id:j.id})));
+ if(j.state!=="work"&&j.state!=="lost"){const b=moveBtn(done?"Close":"Stop",()=>postMove("/api/session-move-stop",{id:j.id}));b.dataset.f=rowKey(i)+"|mvstop";box.append(b)}
  if(j.state==="refused")box.append(whatBox(j.id,i.profile));
  if(waits)lookParts(i.id,box);
  return box}
@@ -946,23 +971,153 @@ function moveLine(i){const x=entryFor(i);if(x&&(i.state==="incoming"||!x.job||x.
 function movedInNote(i,det){const x=i.arrived&&entryFor(i);if(!x||!x.job||x.job.state!=="note"||!x.job.problems.length)return;
  const box=el("div","dnote"),v=el("div");v.append(el("div","dnh","Move in note"));for(const p of x.job.problems)v.append(el("div",null,p));
  box.append(v,moveBtn("Close",()=>postMove("/api/session-move-stop",{id:x.id})));det.append(box)}
+// ---- Move to another profile: jobs of the page server too (sw: the status's "switches", null with fewer than two
+// profiles). Kept apart from mv: session move may be off. Every lookup is by ID and profile.
+let sw=null,swSig="null",swRev=0,swFocus="";
+const swPanels=new Map();   // by rowKey, what the person opened: {to, look, error, memory, checked, sending, all, rev}
+const RESTARTED="Server was restarted: reload this page first";
+// The row's job. The note of a finished move goes to the new session's row, and stays on the old one only while the
+// new one is not listed.
+const newListed=j=>!!data&&rowsOf(data).some(n=>n.profile===j.to&&idsOf(n).includes(j.new_id));
+function switchFor(i){if(!sw||i.kind!=="session"||!i.id||env(i)==="wsl"||i.steps)return null;
+ const ids=idsOf(i),own=sw.filter(j=>j.profile===i.profile&&ids.includes(j.id)&&!(j.state==="note"&&newListed(j))).pop();
+ return own||sw.filter(j=>j.state==="note"&&j.to===i.profile&&ids.includes(j.new_id)).pop()||null}
+const stepsJob=i=>i.steps&&sw&&sw.find(j=>j.state==="ready"&&j.id===i.steps.id&&j.profile===i.steps.profile)||null;
+const switching=j=>!!j&&j.state!=="refused"&&j.state!=="note";
+function canSwitch(i){return!!sw&&i.kind==="session"&&!!i.id&&!!i.profile&&env(i)!=="wsl"&&!i.headless&&i.state!=="moved"&&i.state!=="incoming"&&
+ !i.no_conversation&&(!i.machine||i.machine===data.machine)}
+// A move that is being prepared or runs on this row: "" for none, else what ends it, for the buttons that would cross
+// it. Until then they all stay off.
+function moveIsOpen(i){const k=rowKey(i),p=canSwitch(i)&&swPanels.get(k);
+ if(moveSending.has(k)||p&&p.sending||switching(switchFor(i))||switching(jobFor(i)))return"Stop the move first";
+ return p||canMove(i)&&moveOpen.has(k)?"Cancel the move first":""}
+function holdOff(b,why){if(why){b.disabled=true;b.title=why}return b}
+// The focus after a row was built again: a button that is off cannot take it, so the way out does.
+function refocus(r,b){if(b&&!b.disabled)return b.focus({preventScroll:true});
+ const all=[...r.querySelectorAll("button")];
+ const t=all.find(x=>/\|(swstop|mvstop)$/.test(x.dataset.f||"")&&!x.disabled)||r.querySelector(".swp")||r.querySelector(".mvpick");
+ if(t)t.focus({preventScroll:true})}
+// A status that was asked for after what was just sent: one already on its way does not know of it yet.
+async function freshPoll(){if(polling)await pollRun;await poll()}
+
+function focusKey(f){const b=[...document.querySelectorAll("#main [data-f]")].find(e=>e.dataset.f===f);if(b)b.focus({preventScroll:true});return!!b}
+function swRedraw(k){const p=swPanels.get(k);swRev++;if(p)p.rev=swRev;redrawMoves()}
+function swClose(k,to){if((swPanels.get(k)||{}).sending)return;swPanels.delete(k);swRedraw(k);focusKey(k+"|sw|"+to)}
+// {j}: the server's answer. {error}: why not, in words.
+async function swPost(path,body){try{const r=await fetch(path,{method:"POST",headers:{"Content-Type":"application/json","X-Tracker-Token":TOKEN},body:JSON.stringify(body)});
+  if(r.status===403)return{error:RESTARTED};const j=await r.json();return j.ok?{j}:{error:j.message||"failed"}}
+ catch(e){return{error:"Page server not reachable"}}}
+async function swLook(i,to){const k=rowKey(i),p={to,look:null,error:"",memory:false,checked:false,sending:false,all:new Set(),rev:0};
+ swPanels.set(k,p);swRedraw(k);const got=await swPost("/api/profile-move-look",{id:i.id,profile:i.profile,to});
+ if(swPanels.get(k)!==p)return;p.look=got.j||null;p.error=got.error||"";swRedraw(k)}
+async function swPress(i,p){const k=rowKey(i);p.sending=true;p.error="";swRedraw(k);
+ const got=await swPost("/api/profile-move",{id:i.id,profile:i.profile,to:p.to,memory:p.memory,checked:p.checked});
+ if(got.error){p.sending=false;p.error=got.error;if(swPanels.get(k)===p)swRedraw(k);else toast(got.error);return}
+ swFocus=k+"|swstop";toast(got.j.message);
+ // the panel stays, sending, until the job is on the row: in between nothing else may be pressed
+ try{await freshPoll()}finally{if(swPanels.get(k)===p)swPanels.delete(k);swRedraw(k)}}
+// What a switch that is not ready yet says into t; as moveWait, only the countdown's element changes each second.
+function switchWait(t,j){t.clock=null;const head="Moving to "+j.to;
+ if(j.state==="open"){const d=el("span","mvdo");d.append("type ",el("code",null,"/exit")," in its window");t.replaceChildren(head+": ",d);return}
+ const left=j.state==="quiet"?moveClock(j):"";
+ if(left){t.clock=el("span","mvt",left);t.replaceChildren(head+" in ",t.clock)}
+ else t.textContent=head+(j.state==="checking"?": checking…":j.state==="lost"?": the server restarted during it, looking at what was copied…":" now")}
+// The line under a row: where it moved to or from, and what a switch waits for, asks of the owner or was refused for.
+// The steps of a copied session are on its row under "Moved in"; the row it was moved from has Take back (in its
+// details, or here when it was used again meanwhile).
+function switchLine(i){let j=i.steps?stepsJob(i):switchFor(i);if(j&&j.state==="ready"&&movedProfile(i))j=null;
+ const went=i.switched_to,came=movedProfile(i)?null:i.switched_from;if(!j&&!went&&!came)return null;
+ const box=el("div","mv swl"+(j&&j.state==="refused"?" bad":"")),done=!!j&&j.state==="note";
+ const words=[went&&!done?"Moved to "+went.to:"",came?"Moved from "+came.from:""].filter(Boolean).join(" · ");
+ if(words)box.append(el("span","swword",words));if(!j)return box;
+ const t=el("span","mvtx"),list=()=>{if(!j.problems.length)return;const u=el("ul");for(const x of j.problems)u.append(el("li",null,x));box.append(u)};
+ const stop=text=>{const b=moveBtn(text,()=>postMove("/api/profile-move-stop",{id:j.id,profile:j.profile}));b.dataset.f=rowKey(i)+"|swstop";box.append(b)};
+ box.append(t);
+ if(j.state==="refused"){t.textContent="Not moved to "+j.to+":";list();stop("Close")}
+ else if(done){t.textContent=j.profile===i.profile?"Moved to "+j.to+". Note:":"Note:";list();stop("Close")}
+ else if(j.state==="ready"&&!i.steps){t.textContent="Moving to "+j.to+": not accepted yet";stop("Take back")}
+ else if(j.state==="ready"){t.textContent="Moving to "+j.to+": ready. Do this:";
+  const o=el("ol"),one=el("li",null,"Copy and run this in PowerShell: "),b=moveBtn("Copy command",()=>copy(j.resume));b.dataset.f=rowKey(i)+"|swcopy";b.classList.add("primary");
+  one.append(el("code",null,j.resume),b);
+  o.append(one,el("li",null,'On the screen "This session belongs to another account" choose "Copy to …". With no such screen, just go on there.'),
+   el("li",null,"Nothing more: this line goes when the new session is found (with no such screen: after you close it)."));
+  box.append(o);list()}
+ else{t.job=j;t.say=switchWait;switchWait(t,j);if(j.state!=="work"&&j.state!=="lost")stop("Stop")}
+ return box}
+// The name the session goes by in the profile "to" under the ID "id", else the one it has here.
+function switchedName(i,to,id){const n=rowsOf(data).find(x=>x.profile===to&&idsOf(x).includes(id));return n&&n.name||i.name||"(no name)"}
+// In the details: a button for each other profile, and under them what the move means, until Move or Cancel.
+function switchActions(i,a,det){const k=rowKey(i),why=moveIsOpen(i);
+ if(switching(switchFor(i))||switching(jobFor(i)))swPanels.delete(k);
+ if(movedProfile(i)&&!i.moved.accepted)a.append(moveBtn("Take back",()=>postMove("/api/profile-move-stop",{id:i.moved.id,profile:i.profile}),
+  "It is not accepted in "+i.moved.to+" yet: bring it back here"));
+ if(!canSwitch(i))return;const p=swPanels.get(k);
+ for(const to of profList(data).filter(x=>x!==i.profile)){const on=!!p&&p.to===to;
+  const b=moveBtn("Move to "+to,()=>on?swClose(k,to):swLook(i,to),"Move this session to the Claude profile "+to+" of this computer");
+  b.setAttribute("aria-expanded",String(on));b.dataset.f=k+"|sw|"+to;a.append(holdOff(b,on&&!p.sending?"":why))}
+ if(p)det.append(switchPanel(i,k,p))}
+const SW_NAMES=[["skills","Skills"],["commands","Commands"],["mcp","MCP servers"],["plugins","Plugins"]],SW_SHOWN=5;
+const swCount=(n,word)=>n+" "+word+(n===1?"":"s");
+function switchPanel(i,k,p){const box=el("div","swp");box.setAttribute("role","group");box.setAttribute("aria-label","Move to "+p.to);
+ box.tabIndex=-1;box.dataset.f=k+"|swbox";
+ box.onkeydown=e=>{if(e.key==="Escape"){e.stopPropagation();swClose(k,p.to)}};
+ const btn=(text,fn,f,into)=>{const b=moveBtn(text,fn);b.dataset.f=k+"|"+f;into.append(b);return b},shut=()=>swClose(k,p.to);
+ const alert=()=>{const e=el("p","swerr",p.error);e.setAttribute("role","alert");box.append(e)};
+ const tick=(text,on,f,change)=>{const l=el("label","swt"),c=el("input");c.type="checkbox";c.checked=on;c.disabled=p.sending;c.dataset.f=k+"|"+f;
+  c.onchange=()=>change(c.checked);l.append(c,el("span",null,text));return l};
+ box.append(el("div","swh","Move to "+p.to));const x=p.look,foot=el("div","swgo");
+ if(!x){if(p.error){alert();btn("Try again",()=>swLook(i,p.to),"swagain",foot);btn("Close",shut,"swno",foot)}
+  else{box.append(el("p",null,"Looking…"));btn("Cancel",shut,"swno",foot)}
+  box.append(foot);return box}
+ const kvb=el("div","kv"),line=(label,...parts)=>{const v=el("div","v");v.append(...parts);kvb.append(el("div","k",label),v)};
+ const comes=["The conversation","its name"].concat(x.comes.pin?["the pin"]:[],x.comes.comments?[swCount(x.comes.comments,"comment")]:[]);
+ line("Comes along",el("div",null,comes.join(", ")),...x.memory?[tick("Also copy "+swCount(x.memory,"memory note")+" of this project",p.memory,"swmem",v=>{p.memory=v})]:[]);
+ line("Not usable there",el("div",null,x.not_usable));
+ const stays=[el("div",null,x.stays.text)];if(x.stays.artifacts)stays.push(el("div",null,"This session has "+swCount(x.stays.artifacts,"artifact")));
+ for(const[key,label]of SW_NAMES){const names=x.stays[key]||[];if(!names.length)continue;const all=p.all.has(key);
+  const d=el("div",null,label+" "+p.to+" does not have: "+(all?names:names.slice(0,SW_SHOWN)).join(", "));
+  if(names.length>SW_SHOWN){const b=el("button","lnk",all?"show fewer":"and "+(names.length-SW_SHOWN)+" more");b.type="button";b.dataset.f=k+"|more|"+key;
+   b.setAttribute("aria-expanded",String(all));b.onclick=e=>{e.stopPropagation();all?p.all.delete(key):p.all.add(key);swRedraw(k)};d.append(" ",b)}
+  stays.push(d)}
+ line("Stays behind",...stays);line("Cost",...x.cost.map(c=>el("div",null,c)));
+ const why=el("span","swwhy","Tick the box under Privacy first"),blocked=()=>!!x.check&&!p.checked;why.id=("swwhy|"+k).replace(/\s/g,"_");let go=null;
+ line("Privacy",el("div",null,x.privacy),...x.check?[tick("I checked: it holds nothing of my company",p.checked,"swcheck",v=>{p.checked=v;
+  go.disabled=blocked();why.hidden=!blocked()})]:[]);
+ box.append(kvb);if(p.error)alert();
+ go=btn(p.sending?"Moving…":"Move to "+p.to,()=>swPress(i,p),"swgo",foot);go.classList.add("primary");
+ go.disabled=p.sending||blocked();why.hidden=!blocked();if(x.check)go.setAttribute("aria-describedby",why.id);
+ holdOff(btn("Cancel",shut,"swno",foot),p.sending?"Stop the move first":"");foot.append(why);box.append(foot);return box}
+async function takeSwitches(s){s=Array.isArray(s)?s:null;const sig=JSON.stringify(s);if(sig===swSig)return;
+ const was=sw||[];sw=s;swSig=sig;const ready=a=>a.filter(j=>j.state==="ready").map(j=>j.profile+"|"+j.id).join();
+ // a switch that is over has changed the rows: read them first
+ if(ready(was)!==ready(s||[])||was.some(j=>switching(j)&&!(s||[]).some(n=>n.id===j.id&&n.profile===j.profile&&switching(n))))await load(true);
+ const before=onScreen(),wasOver=over();redrawMoves();
+ if(onScreen()!==before){movedAt=Date.now();if(wasOver)needMove=true}
+ if(data&&inSig()!==shownIn)rebuild();
+ if(swFocus){const a=document.activeElement;if(!a||a===document.body)focusKey(swFocus);
+  if(!(s||[]).some(j=>j.state==="checking"||j.state==="work"))swFocus=""}}
 // In the details: Move out with the computers to choose from, or Take back.
-function moveActions(i,a,det){if(canMove(i)){const k=rowKey(i),on=moveOpen.has(k);
+function moveActions(i,a,det){const why=moveIsOpen(i);
+ if(switching(switchFor(i))||switching(jobFor(i)))moveOpen.delete(rowKey(i));
+ if(canMove(i)){const k=rowKey(i),on=moveOpen.has(k),sending=moveSending.has(k);
   const b=moveBtn("Move out",()=>{moveOpen.has(k)?moveOpen.delete(k):moveOpen.add(k);redrawMoves()},"Move this session to another computer");
-  b.setAttribute("aria-expanded",String(on));a.append(b);
-  if(on){const c=el("div","mvpick");if(!mv.computers.length)c.append(el("span",null,"No other computer yet: update the tracker there and open its page once"));
-   else{c.append(el("span",null,"Move out to:"));for(const x of mv.computers)c.append(moveBtn(x.label,()=>moveOut(i,x.id)))}det.append(c)}}
- else if(mv&&i.state==="moved"&&i.moved&&!i.moved.accepted&&env(i)!=="wsl"&&!jobFor(i))a.append(moveBtn("Take back",()=>takeBack(i),"No other computer has accepted it yet: bring it back here"))}
+  b.setAttribute("aria-expanded",String(on));b.dataset.f=k+"|mvout";a.append(holdOff(b,on&&!sending?"":why));
+  if(on){const c=el("div","mvpick"),add=(text,fn,f)=>{const x=moveBtn(text,fn);x.dataset.f=k+"|"+f;c.append(holdOff(x,sending?"Stop the move first":""))};
+   c.tabIndex=-1;c.dataset.f=k+"|mvbox";
+   if(!mv.computers.length)c.append(el("span",null,"No other computer yet: update the tracker there and open its page once"));
+   else{c.append(el("span",null,sending?"Moving…":"Move out to:"));for(const x of mv.computers)add(x.label,()=>moveOut(i,x.id),"to|"+x.id)}
+   add("Cancel",()=>{moveOpen.delete(k);redrawMoves();focusKey(k+"|mvout")},"mvno");det.append(c)}}
+ else if(mv&&i.state==="moved"&&i.moved&&!i.moved.profile&&!i.moved.accepted&&env(i)!=="wsl"&&!jobFor(i))a.append(moveBtn("Take back",()=>takeBack(i),"No other computer has accepted it yet: bring it back here"))}
 function moveSig(i){const j=jobFor(i),x=entryFor(i),ids=[i.id,j&&j.id,x&&x.id];
- return JSON.stringify([!!mv,j,x,moveOpen.has(rowKey(i))&&mv&&mv.computers,ids.map(x=>asked.has(x)&&[asked.get(x)]),
-  ids.map(x=>looked.has(x)&&[looked.get(x)])])}
+ return JSON.stringify([!!mv,j,x,stepsJob(i),moveOpen.has(rowKey(i))&&mv&&mv.computers,ids.map(x=>asked.has(x)&&[asked.get(x)]),
+  ids.map(x=>looked.has(x)&&[looked.get(x)]),!!sw,switchFor(i),(swPanels.get(rowKey(i))||{}).rev,moveSending.has(rowKey(i))])}
 // Only the rows whose move part changed are built again, in place, so it shows also while the list is held.
 function redrawMoves(){inStep("moves",drawMoves)}
 function drawMoves(){const newest=new Map(data?rowsOf(pending||data).map(i=>[rowKey(i),i]):[]);
  for(const old of document.querySelectorAll("#main .row[data-k]")){if(!old.item||old.mvSig===moveSig(old.item))continue;
   const a=document.activeElement,had=old.contains(a),text=had&&a.tagName==="BUTTON"?a.textContent:null,f=had&&a.dataset.f,cid=had&&a.tagName==="TEXTAREA"?a.dataset.cid||"":null;
-  const x=old.item.incoming&&entryFor(old.item),n=row(x?offerRow(x,old.item):old.item.incoming?old.item:newest.get(old.rk)||old.item);old.replaceWith(n);
-  if(text!=null){const all=[...n.querySelectorAll("button")],b=f&&all.find(x=>x.dataset.f===f)||all.find(x=>x.textContent===text);if(b)b.focus({preventScroll:true})}
+  const x=old.item.incoming&&!old.item.steps&&entryFor(old.item),n=row(x?offerRow(x,old.item):old.item.incoming?old.item:newest.get(old.rk)||old.item);old.replaceWith(n);
+  if(text!=null||f){const all=[...n.querySelectorAll("button,input")],b=f&&all.find(x=>x.dataset.f===f)||text!=null&&all.find(x=>x.tagName==="BUTTON"&&x.textContent===text);refocus(n,b)}
   if(cid!=null){const t=n.querySelector(cid?`textarea.cmtin[data-cid="${CSS.escape(cid)}"]`:".cmts>textarea");if(t)t.focus({preventScroll:true})}}}
 // "Moved in", the first section: what another computer moved out to this one (mv.incoming), with Move in and its jobs
 // (kind "in"), and the rows that arrived and were never started here ("arrived").
@@ -984,7 +1139,16 @@ function movedIn(){const rows=[],used=new Set();if(!data)return{rows,used};
   if(data.groups.running.some(i=>isOf(x,i))||here.length&&!toCome(x))continue;
   for(const i of here)used.add(i);rows.push(offerRow(x,here[0]))}
  for(const i of all)if(i.arrived&&!used.has(i)&&!held(i)){used.add(i);rows.push(i)}
+ const every=Object.values(data.groups).flat();
+ for(const j of sw||[])if(j.state==="ready"&&!every.some(i=>i.profile===j.to&&idsOf(i).includes(j.id)))
+  rows.push(stepsRow(j,every.find(i=>i.profile===j.profile&&idsOf(i).includes(j.id))));
  return{rows,used}}
+// A copied session that is not accepted in the other profile yet, as a row of that profile: it carries the steps.
+function stepsRow(j,i){return{...(i||{kind:"session",id:j.id,host:"",cwd:"",prev:[],machine:"",comments:[]}),
+ name:i&&i.name||j.name,profile:j.to,state:"incoming",incoming:{from:j.profile,at:j.at},steps:{id:j.id,profile:j.profile},
+ resume:"",aborted:false,stale:false,no_conversation:false,nothing_yet:false,pending:null,cost:undefined,artifacts:[],repos:[],
+ diff:undefined,next:"",mark:"",start:undefined,end:undefined,marked:undefined,arrived:undefined,moved:undefined,
+ switched_to:undefined,switched_from:undefined}}
 let shownIn="";const inSig=()=>JSON.stringify(movedIn().rows.map(i=>[rowKey(i),!!i.incoming,!!(i.incoming&&i.incoming.done)]));
 const moveIn=(id,profile)=>postMove("/api/session-move-in",{id,profile});
 function inLine(x){const j=x.job,r=el("div","mv inc"+(j&&j.state==="refused"?" bad":"")),from=x.from||"another computer";
@@ -1015,25 +1179,28 @@ async function takeMoves(m){m=m&&Array.isArray(m.jobs)?m:null;const sig=JSON.str
  if(data&&inSig()!==shownIn)rebuild()}
 setInterval(()=>{for(const t of document.querySelectorAll("#main .mvago"))if(t.tick)t.tick()},5000);
 setInterval(()=>{for(const t of document.querySelectorAll("#main .mvtx"))if(t.clock){const left=moveClock(t.job);
- if(left)t.clock.textContent=left;else moveWait(t,t.job)}},1000);
+ if(left)t.clock.textContent=left;else(t.say||moveWait)(t,t.job)}},1000);
 function row(i){const r=el("div","row "+(i.state||"legacy")+(i.aborted?" aborted":"")+(open.has(rowKey(i))?" open":"")+(isPinned(i)?" pinned":"")+(isHidden(i)?" hid":""));r.dataset.k=key(i);r.rk=rowKey(i);r.dataset.state=i.state||"legacy";r.item=i;r.mvSig=moveSig(i);
  const l=el("div","line");l.title="Click to expand, drag to select text";
+ const quiet=movedProfile(i)||!!i.steps,noHide=quiet&&(!!i.steps||!isHidden(i)),why=moveIsOpen(i),hideWhy=isHidden(i)?"":why;
  const dot=el("span","dot");dot.title=dotTitle(i);l.append(caret());l.append(dot);
  {const nc=el("span","namec"),p=el("button","pin","📌"),on=isPinned(i);p.type="button";p.title=on?"Unpin: back to its place in the group":"Pin: show first in its group";
   p.setAttribute("aria-label",on?"Unpin":"Pin");p.setAttribute("aria-pressed",String(on));p.onclick=e=>{e.stopPropagation();setPin(i,!isPinned(i))};
-  nc.append(p,nameBox(i));
+  if(!i.steps)nc.append(p);nc.append(nameBox(i));
   const h=el("button","hidebtn",isHidden(i)?"👁":"🙈"),hon=isHidden(i);h.type="button";h.title=hon?"Show this row again":"Hide this row (only on this screen)";
-  h.setAttribute("aria-label",hon?"Unhide":"Hide");h.onclick=e=>{e.stopPropagation();setHidden(i,!isHidden(i))};nc.append(h);
-  if(i.kind==="session")nc.append(muteBtn(i));l.append(nc)}l.append(whereCell(i));l.append(el("span","sig"));
+  h.setAttribute("aria-label",hon?"Unhide":"Hide");h.onclick=e=>{e.stopPropagation();setHidden(i,!isHidden(i))};if(!noHide)nc.append(holdOff(h,hideWhy));
+  if(i.kind==="session"&&!i.steps)nc.append(muteBtn(i));l.append(nc)}l.append(whereCell(i));l.append(el("span","sig"));
  const d=el("span","dir");if(i.cwd)d.append(folderIcon(i));d.append(i.cwd||"(folder unknown)");
  if(i.cwd){d.classList.add("link");d.title="Open in File Explorer: "+i.cwd;let pend;d.onclick=e=>{e.stopPropagation();clearTimeout(pend);if(e.detail===1)pend=setTimeout(()=>{if(!selecting())openDir(i)},300)}}
  // Show diff sits next to the folder, outside .dir (a click inside .dir opens File Explorer).
- const dc=el("span","dirc");if(i.resume&&i.state!=="running"){const b=copyLink(i.resume);b.className="rcp";b.title="Copy resume command: "+i.resume;
-  b.setAttribute("aria-label","Copy resume command");b.onclick=e=>{e.stopPropagation();copy(i.resume)};dc.append(b)}
+ // once the session has moved to another profile, the command is the original's
+ const resumeWord=i.switched_to?"Copy resume command of the original":"Copy resume command";
+ const dc=el("span","dirc");if(i.resume&&i.state!=="running"){const b=copyLink(i.resume);b.className="rcp";b.title=resumeWord+": "+i.resume;
+  b.setAttribute("aria-label",resumeWord);b.onclick=e=>{e.stopPropagation();copy(i.resume)};dc.append(holdOff(b,why))}
  else if(i.no_conversation){const x=el("span","norc","⊘");x.title=NO_CONVO+". "+NO_CONVO_WHY;
   x.setAttribute("aria-label",NO_CONVO);dc.append(x)}dc.append(d);
  dc.append(...rowDiff(i));l.append(dc);
- l.append(el("span","when",status(i)));{const c=el("span","cmt");if(i.kind==="session")fillBubble(c,i);l.append(c)}l.append(el("span","pend",i.pending!=null?i.pending+" pending":""));
+ l.append(el("span","when",status(i)));{const c=el("span","cmt");if(i.kind==="session"&&!i.steps)fillBubble(c,i);l.append(c)}l.append(el("span","pend",i.pending!=null?i.pending+" pending":""));
  {const c=el("span","cost",usd(i.cost));c.title="Claude Code's cost estimate for this session at list price, as the status line shows it (saved by the status line; blank where it never ran)";l.append(c)}
  const arts=(i.artifacts||[]).filter(a=>a.url.startsWith("https://claude.ai/"));
  {const a=el("span","art",arts.length?"↗ "+arts.length:"");if(arts.length)a.title=arts.length+(arts.length>1?" artifacts":" artifact")+" (open the row for the links)";l.append(a)}
@@ -1041,30 +1208,31 @@ function row(i){const r=el("div","row "+(i.state||"legacy")+(i.aborted?" aborted
   r.classList.add("slide");if(on)void r.offsetHeight;   // lay the details out at 0 height first, so opening slides
   r.classList.toggle("open",on);expLabel();clearTimeout(r.slideT);r.slideT=setTimeout(()=>r.classList.remove("slide"),300)};
  // Drag selects text without expanding; a double-click selects a word and undoes its first click.
- l.onclick=e=>{if(!selecting()&&i.id)look(i.id);if(e.detail===2){if(l.flipped)flip();l.flipped=false}
+ l.onclick=e=>{if(!selecting()&&i.id&&!i.steps&&!othersStatus(i))look(i.id);if(e.detail===2){if(l.flipped)flip();l.flipped=false}
   else if(e.detail<2){l.flipped=!selecting();if(l.flipped)flip()}};r.append(l);
  {const m=moveLine(i);if(m)r.append(m)}
+ {const m=switchLine(i);if(m)r.append(m)}
  const det=el("div","detin");
  const a=el("div","actions");detailHead(i,det,a);
- if(i.state!=="running"&&i.state!=="moved"&&i.state!=="incoming"&&!(i.no_conversation&&!i.resume)){const b=el("button","btn primary","Copy resume command");b.onclick=()=>copy(i.resume);a.append(b)}
+ if(i.state!=="running"&&i.state!=="moved"&&i.state!=="incoming"&&!(i.no_conversation&&!i.resume)){const b=el("button",i.switched_to?"btn":"btn primary",resumeWord);b.onclick=()=>copy(i.resume);a.append(holdOff(b,why))}
  if(i.state==="running"&&i.name&&!/^done - /i.test(i.name)){const b=el("button","btn primary","Copy rename to Done");
   b.title="Paste in the session's window, then /close and /exit";b.onclick=()=>copy("/rename Done - "+i.name,"the session's window");a.append(b)}
- moveActions(i,a,det);
- {const rs=i.repos||[];if(rs.length>1){const b=el("button","btn");b.dataset.diff="";
+ moveActions(i,a,det);switchActions(i,a,det);
+ {const rs=quiet?[]:i.repos||[];if(rs.length>1){const b=el("button","btn");b.dataset.diff="";
   b.upd=()=>{const busy=rs.some(r=>diffing.has(key(i)+"|"+r)),warn=rs.some(r=>diffState(i,r)==="warn");
    b.classList.toggle("warn",warn);b.textContent=(warn?"⚠ ":"")+"Show diff ▾ "+rs.length+(busy?"…":"")};b.upd();
   b.title="Show diff: "+rs.length+" repos in this folder ("+rs.join(", ")+")";b.onclick=e=>{e.stopPropagation();repoMenu(i,b)};a.append(b)}
   else for(const repo of rs){const b=diffBtn(i,repo,"Show diff");b.classList.remove("diff");a.append(b)}}
  // comments are in sight where there are some; a row without any has the button that opens the box
- let cp=null;if(i.kind==="session"&&i.id){const k=rowKey(i);cp=cmtPanel(i);if(!cmtCount(i)){
+ let cp=null;if(i.kind==="session"&&i.id&&!i.steps){const k=rowKey(i);cp=cmtPanel(i);if(!cmtCount(i)&&!quiet){
   const b=el("button","btn",openCmt.has(k)?"Hide comments":"💬 Add comment");
   b.title="Notes on this session, kept in ~/.claude/tracker-comments.json; the backup (if set up) also copies them to your private backup repo";
   b.onclick=()=>{openCmt.has(k)?openCmt.delete(k):openCmt.add(k);const on=openCmt.has(k);cp.classList.toggle("on",on);
    b.textContent=on?"Hide comments":"💬 Add comment";if(on)cp.querySelector(".cmts>textarea").focus({preventScroll:true})};a.append(b)}}
  {const b=el("button","btn quiet",isHidden(i)?"👁 Unhide":"🙈 Hide");b.title=isHidden(i)?"Show this row again":"Hide this row from the list on this screen (🙈 Hidden shows it)";
-  b.onclick=()=>setHidden(i,!isHidden(i));a.append(b)}
+  b.onclick=()=>setHidden(i,!isHidden(i));if(!noHide)a.append(holdOff(b,hideWhy))}
  if(i.state!=="running"&&(i.state!=="done"||i.arrived)&&i.state!=="moved"&&i.state!=="incoming"){const b=el("button","btn quiet","Dismiss");
-  b.onclick=()=>dismiss(i.kind==="legacy"?{kind:"legacy",name:i.name,id:i.id}:{kind:"session",id:i.id,profile:i.profile},i.name,i.state==="done");a.append(b)}
+  b.onclick=()=>dismiss(i.kind==="legacy"?{kind:"legacy",name:i.name,id:i.id}:{kind:"session",id:i.id,profile:i.profile},i.name,i.state==="done");a.append(holdOff(b,why))}
  movedInNote(i,det);if(cp)det.append(cp);
  if(arts.length){const box=el("div","kv"),v=el("div","v links");box.append(el("div","k",arts.length>1?"Artifacts":"Artifact"));
   for(const x of arts){const d=el("div"),n=el("a",null,x.title);n.href=x.url;n.target="_blank";n.rel="noopener noreferrer";
@@ -1086,6 +1254,8 @@ function detailHead(i,det,a){const h=el("div","dhead"),t=el("div","dht"),lines=[
   lines.push("Was "+(i.mark==="park"?"parked":"done")+" on "+(i.arrived.from||"another computer")+(c?": "+c.text:""))}
  if(i.next)lines.push("Next: "+i.next);
  if(!lines.length&&i.state!=="incoming"){const s=i.no_conversation&&!i.resume?NO_CONVO:i.nothing_yet?NOTHING_YET:stateText(i)||dotTitle(i);if(s)lines.push(s)}
+ if(i.switched_to)lines.push("It goes on as "+switchedName(i,i.switched_to.to,i.switched_to.new_id)+" in "+i.switched_to.to+". Going on here too makes two versions.");
+ if(movedProfile(i)&&i.moved.accepted)lines.push("It goes on as "+switchedName(i,i.moved.to,i.moved.new_id)+" in "+i.moved.to+".");
  lines.forEach((x,n)=>t.append(el("div",n?"dh2":"dh1",x)));
  const times=[],add=(word,iso)=>{const v=atTime(iso);if(v)times.push(word+" "+v)};
  if(!i.arrived)add("Started",i.start);
@@ -1144,7 +1314,7 @@ function notHiddenAway(i){return showHidden?isHidden(i):!isHidden(i)||onlyWaitin
 // "Aborted" ticked lists Done too, whatever its box says; every (the views' own counts) does not follow that.
 function sets(every){const showDone=$("#done").checked||onlyAborted&&!every,showMoved=$("#moved").checked,mi=movedIn(),
  rest=a=>(a||[]).filter(i=>!held(i)&&!mi.used.has(i));return GROUPS.filter(g=>g[0]!=="done"||showDone).map(g=>{
- const items=g[0]==="movedin"?mi.rows:g[0]==="legacy"?data.legacy:g[0]==="batch"?data.batch:g[0]==="moved"?rest(data.groups.moved).filter(i=>showMoved||!(i.moved||{}).accepted):g[0]!=="running"?rest(data.groups[g[0]]):
+ const items=g[0]==="movedin"?mi.rows:g[0]==="legacy"?data.legacy:g[0]==="batch"?data.batch:g[0]==="moved"?rest(data.groups.moved).filter(i=>showMoved||!(i.moved||{}).accepted||(showHidden||every)&&movedProfile(i)&&isHidden(i)):g[0]!=="running"?rest(data.groups[g[0]]):
   [...data.groups.running,...Object.values(data.groups).flat().filter(held).map(i=>({...i,state:"running",aborted:false}))];
  return[g,(every?[...items]:[...items].filter(notHiddenAway)).sort((a,b)=>onlyAborted&&!every?lastDid(b)-lastDid(a):isPinned(b)-isPinned(a)||(g[0]==="running"?isWaiting(b)-isWaiting(a):0))]})
  .filter(([g,items])=>g[0]==="moved"?!!data.moves&&(showMoved||items.length>0):(g[0]!=="batch"&&g[0]!=="legacy"&&g[0]!=="movedin")||items.length||only.has(g[0]))}
@@ -1152,7 +1322,7 @@ function render(){inStep("draw",renderList)}
 function renderList(){if(!data)return;stale=false;const fa=document.activeElement,fr=fa&&fa.closest&&fa.closest("#main .row[data-k]"),
   fk=fr&&(fa.matches(":focus-visible")||fa.dataset.f)?[fr.dataset.k,fr.rk,[...fr.querySelectorAll("button")].indexOf(fa),fa.dataset.f]:null;
   queueMicrotask(()=>{if(!fk)return;const r=twin(fk[0],fk[1]),all=r?[...r.querySelectorAll("button")]:[],
-  b=fk[3]&&all.find(x=>x.dataset.f===fk[3])||all[fk[2]];if(b)b.focus({preventScroll:true})});
+  b=fk[3]&&r&&[...r.querySelectorAll("button,input")].find(x=>x.dataset.f===fk[3])||all[fk[2]];if(r)refocus(r,b)});
  // a comment box that had the cursor gets it back, at the same place (its text is kept in drafts / edits)
  const ct=fa&&fa.matches&&fa.matches("#main textarea.cmtin")?[fr.dataset.k,fa.dataset.cid||"",fa.selectionStart,fa.selectionEnd,fr.rk]:null;
  if(ct)queueMicrotask(()=>{const r=twin(ct[0],ct[4]);
@@ -1195,8 +1365,8 @@ function renderList(){if(!data)return;stale=false;const fa=document.activeElemen
   if(g[0]==="batch"&&items.length&&list.length===items.length&&!data.batch.some(isHidden)){const b=el("button","btn","Dismiss all batch rows");b.style.marginTop="8px";
    b.onclick=()=>dismiss({kind:"batch"},"all "+items.length+" batch rows");s.append(b)}
   m.append(s)}
- m.append(el("div","foot","Updated "+new Date(data.generated).toLocaleTimeString(undefined,{timeZone:ZONE})+" · refreshes every 30 s"+
-  (data.bad_lines?" · "+data.bad_lines+" unreadable lines skipped":"")+(data.last_error?" · last hook error: "+data.last_error:"")+(data.index_note?" · "+data.index_note:"")));
+ const foot=el("div","foot","Updated "+new Date(data.generated).toLocaleTimeString(undefined,{timeZone:ZONE})),next=el("span","nextin",nextWords());
+ const extra=((data.bad_lines?" · "+data.bad_lines+" unreadable lines skipped":"")+(data.last_error?" · last hook error: "+data.last_error:"")+(data.index_note?" · "+data.index_note:""));foot.append(next);nextEl=next;if(extra)foot.append(extra);m.append(foot);
  const n=el("span",null,liveNote);n.id="livenote";m.lastChild.append(n);m.lastChild.append(el("span","zonenote"," · "+zoneNote));showBackup();showHubs();patch();totals();expLabel();showFirstRun()}
 // Column names above each group's rows: the same grid and cell classes, so the narrow-window rules hide a name
 // with its column. A click on Last active steps through ago / clock time / both.
@@ -1307,7 +1477,17 @@ function expLabel(){$("#expand").textContent=data&&allOpen()?"Collapse all":"Exp
 $("#expand").onclick=()=>{if(allOpen())open.clear();else{shut.clear();saveShut();allItems().forEach(i=>open.add(rowKey(i)))}redraw()};
 // auto: a timed refresh, which must not drop a text selection
 function q(){const p=[];if($("#headless").checked)p.push("all=1");if(!$("#wsl").checked)p.push("wsl=0");return p.length?"?"+p.join("&"):""}
-let loadSeq=0,newestSeq=0;   // replies can overlap: an older one never replaces a newer one
+let loadSeq=0,newestSeq=0,doneSeq=0;   // replies can overlap: an older one never replaces a newer one
+// The timed refresh starts over with every load, so the footer counts down to the real next one.
+const REFRESH=30000;let refreshTimer=0,nextAt=0;
+function schedule(){clearInterval(refreshTimer);nextAt=Date.now()+REFRESH;refreshTimer=setInterval(()=>load(true),REFRESH)}
+// "" while the server is stopped or not reachable: the banner says that.
+function nextWords(){if(stopped||loadFails>1)return"";const s=Math.ceil((nextAt-Date.now())/1000);
+ if(loadFails||doneSeq<loadSeq||s<0||data&&(data.reading||data.older))return" · refreshing…";   // then it reads again in 2 s
+ return" · refreshes in "+String(s).padStart(2,"\u2007")+" s"+(pending||stale?" · list update held":"")}
+let nextEl=null;   // the footer's countdown, once the list is drawn
+function paintNext(){if(!nextEl)return;const t=nextWords();if(nextEl.textContent!==t)nextEl.textContent=t}
+setInterval(paintNext,250);
 let loadFails=0;   // one failed load is retried after 1 s before the banner shows: a window brought back to the
                    // front can lose its first request
 let readTimer;   // while the first read runs, look again soon instead of after 30 s
@@ -1318,12 +1498,13 @@ function waiting(){if(data)return waited();if(!waitSince){waitSince=Date.now();w
  const s=Math.round((Date.now()-waitSince)/1000);
  $("#main").replaceChildren(el("p","reading",s<5?"Reading your sessions…":"This is taking longer than usual ("+s+" s)…"))}
 function waited(){clearInterval(waitTick);waitSince=0}
-async function load(auto){if(stopped)return;const my=++loadSeq;if(!data&&!loadFails)waiting();
+async function load(auto){if(stopped)return;const my=++loadSeq;if(!data&&!loadFails)waiting();schedule();paintNext();
  const more=have?(q()?"&":"?")+"have="+encodeURIComponent(have):"";let got=false;
  try{const r=await fetch("/api/sessions"+q()+more,{cache:"no-store",
   headers:{"X-Tracker-Token":TOKEN,"X-Tracker-Page":PAGEID+(document.hidden?" h":" v")}});
  if(!r.ok)throw new Error(r.status);const d=await r.json();got=true;inStep("list",()=>takeList(d,my,auto))}
- catch(e){if(got)stackError(e);loadFailed(e,my)}}
+ catch(e){if(got)stackError(e);loadFailed(e,my)}
+ finally{if(my>doneSeq){doneSeq=my;schedule()}if(data)paintNext()}}
 function takeList(d,my,auto){fixComments(d,my);if(regionFix&&my<=regionFix[0])d.timezone=regionFix[2];
  if(notifyFix&&my<=notifyFix[0]&&sObj(d))d.notify=JSON.parse(JSON.stringify(notifyFix[1]));loadFails=0;clearTimeout(retry);
  if(my<newestSeq){if(!auto&&pending)show();return}newestSeq=my;waited();$("#banner").classList.remove("show");   // an older reply never replaces a newer one
@@ -2242,7 +2423,7 @@ function setTheme(t,save){const h=document.documentElement;if(t==="light"||t==="
 setTheme(document.documentElement.dataset.theme,false);
 $("#settings").onclick=e=>{e.stopPropagation();closeMenu();if(settingsOpen)closeSettings();else openSettings()};
 try{$("#wsl").checked=localStorage.getItem("wsl")!=="0"}catch(e){$("#wsl").checked=true}
-$("#wsl").onchange=()=>{try{localStorage.setItem("wsl",$("#wsl").checked?"1":"0")}catch(e){}load();poll()};restoreState();load();poll();setInterval(()=>load(true),30000);
+$("#wsl").onchange=()=>{try{localStorage.setItem("wsl",$("#wsl").checked?"1":"0")}catch(e){}load();poll()};restoreState();load();poll();
 // "Settings" on the All machines page opens this page at #settings; the mark goes, so a reload does not open it again.
 if(location.hash==="#settings"){history.replaceState(null,"",location.pathname+location.search);openSettings()}
 document.addEventListener("visibilitychange",()=>{pressAt=0;if(document.hidden){trouble({kind:"hidden"});closeMenu()}else{load(true);poll()}});
