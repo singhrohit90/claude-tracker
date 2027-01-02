@@ -1,6 +1,9 @@
 # Changelog
 
-## Unreleased
+## v3.4.0 (2027-01-03)
+
+Tested on Windows 11; test suite also run in WSL (Ubuntu 24.04). A move between two profiles was tested with real sessions;
+the update button with made-up releases only: this is the first release that has it.
 
 - New: **Update from the page.** A bar says **New software is available** with the version; **Update now** merges the
   release, runs `install`, `wsl-setup` and `selftest`, and restarts the page server. Anything that fails puts the
