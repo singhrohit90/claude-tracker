@@ -396,6 +396,80 @@ class Run(Repo):
         self.assertEqual(u.console_python("/usr/bin/python3"), "/usr/bin/python3")
 
 
+class CutOff(Repo):
+    """Ctrl+C, or a state that cannot be written, after the new files are there."""
+
+    def ctrl_c_at(self, commit):
+        real = h.set_up
+
+        def set_up(clone, *args, **kw):
+            if h.head(clone) == commit:
+                raise KeyboardInterrupt
+            return real(clone, *args, **kw)
+        return unittest.mock.patch.object(h, "set_up", set_up)
+
+    def test_ctrl_c_goes_back_and_is_passed_on(self):
+        commit = self.release()
+        up = self.offered()
+        with self.ctrl_c_at(commit), self.assertRaises(KeyboardInterrupt):
+            up.run(up.offer)
+        s = u.read_state()
+        self.assertEqual((self.head(), self.status(), s["step"]), (self.old, "", "failed"))
+        self.assertIn("stopped", s["reason"])
+        self.assertIn("The version from before is in place.", s["reason"])
+
+    def test_ctrl_c_before_the_merge(self):
+        self.release()
+        up = self.offered()
+        with unittest.mock.patch.object(u, "selftest", side_effect=KeyboardInterrupt), \
+                self.assertRaises(KeyboardInterrupt):
+            up.run(up.offer)
+        s = u.read_state()
+        self.assertEqual((self.head(), s["step"]), (self.old, "failed"))
+        self.assertIn("nothing was changed", s["reason"])
+
+    def test_the_command_says_what_is_left(self):
+        commit = self.release()
+        out = io.StringIO()
+        with self.ctrl_c_at(commit), unittest.mock.patch("sys.stdout", out), \
+                unittest.mock.patch("tracker_snapshot.running_version", lambda folder: "v1.0.0"):
+            code = u.command(["--now"], clone=self.clone, get=lambda *a: self.answer, install=True)
+        self.assertEqual((code, self.head()), (1, self.old), out.getvalue())
+        self.assertIn("FAIL  stopped", out.getvalue())
+        self.assertIn("The version from before is in place.", out.getvalue())
+
+    def test_the_last_state_cannot_be_written(self):
+        self.release()
+        up = self.offered()
+        real = u.write_state
+
+        def write(data):
+            if data.get("step") == "done":
+                raise PermissionError("held")
+            real(data)
+        with unittest.mock.patch.object(u, "write_state", write):
+            ok, message = up.run(up.offer)
+        self.assertFalse(ok)
+        self.assertEqual((self.head(), self.status()), (self.old, ""))
+        self.assertIn("The version from before is in place.", message)
+        self.assertNotIn("the files are those of", read(os.path.join(self.home, "tracker.log")))
+
+    def test_the_helper_starts_the_old_server_also_when_it_cannot_write_the_state(self):
+        commit = self.release()
+        git(self.clone, "fetch", "-q", "origin", "main")
+        git(self.clone, "merge", "-q", "--ff-only", commit)
+        u.write_state({"step": "restart", "to": commit})
+        spec = {"state": u.state_path(), "clone": self.clone, "from": self.old, "to": commit, "python": sys.executable,
+                "install": False, "wsl": None, "old_pid": 0, "old_run": "old", "port": 1, "wait": 0,
+                "log": os.path.join(self.home, "tracker.log")}
+        started = []
+        with unittest.mock.patch.object(h, "write_state", side_effect=PermissionError), \
+                unittest.mock.patch.object(h, "ping", return_value=""), \
+                unittest.mock.patch.object(h, "start_server", started.append):
+            self.assertEqual(h.watch(spec, self.home), "went back")
+        self.assertEqual((self.head(), len(started)), (self.old, 1))
+
+
 class OldInstallProblem(Repo):
     """install already exits non-zero, for a reason that was there before the update."""
 

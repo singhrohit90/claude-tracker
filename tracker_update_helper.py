@@ -391,12 +391,17 @@ def watch(spec, folder, clock=time.monotonic):
             stop(int(f.read()))
     except (OSError, ValueError):
         pass
-    write_state(state_file, dict(s, step="back", helper=os.getpid()))
+    def note(**more):   # a state that cannot be written must not keep the old server from starting
+        try:
+            write_state(state_file, dict(s, **more))
+        except OSError as e:
+            log(spec["log"], f"cannot write the state: {type(e).__name__}")
+    note(step="back", helper=os.getpid())
     left = go_back(spec["clone"], spec["from"], spec["to"], spec["python"], spec["install"], spec["wsl"],
                    spec.get("install_before", 0))
     reason = f"the new version did not start within {spec['wait']} s"
     reason += f"; {left}" if left else "; the version from before was put back"
-    write_state(state_file, dict(s, step="failed", reason=reason, told=False))
+    note(step="failed", reason=reason, told=False)
     log(spec["log"], reason)
     start_server(spec)
     return "went back"

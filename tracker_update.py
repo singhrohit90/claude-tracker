@@ -432,6 +432,11 @@ class Updater:
         try:
             with self.working, update_lock(), backup_still():
                 return self._run(offer, server)
+        except KeyboardInterrupt:
+            s = read_state()
+            if s.get("to") == offer["commit"] and s.get("step") in _UNFINISHED:
+                self._failed(s, "stopped (KeyboardInterrupt): nothing was changed")
+            raise
         except Refused as e:
             if str(e) == BUSY_UPDATE:   # the state is the other update's
                 return False, BUSY_UPDATE
@@ -483,6 +488,10 @@ class Updater:
                 "old_run": server["run"], "old_pid": server["pid"], "wait": NEW_SERVER_WAIT,
                 "log": t.path("tracker.log"), "restart_log": t.path("restart.log")})
         note = ""
+
+        def back(reason):
+            left = h.go_back(clone, old, new, python, self.install, wsl, install_before)
+            return self._failed(s, f"{reason}. " + (left or "The version from before is in place."))
         try:
             step("merge")
             r = h.git(clone, "merge", "--ff-only", "--no-stat", new)
@@ -499,14 +508,17 @@ class Updater:
                     why = "selftest of the new version does not run to its end"
                 elif new_fails:
                     why = f"selftest of the new version: {new_fails[0][:200]}"
+            if not why:
+                step("restart" if server else "done", note=note, told=False)
         except Exception as e:
             t.log(f"update: {type(e).__name__}: {e}")
             why = f"it failed ({type(e).__name__}): see tracker.log"
+        except BaseException as e:   # Ctrl+C in `update --now`
+            back(f"stopped ({type(e).__name__})")
+            raise
         if why:
-            left = h.go_back(clone, old, new, python, self.install, wsl, install_before)
-            return self._failed(s, f"{why}. " + (left or "The version from before is in place."))
+            return back(why)
         t.log(f"update: the files are those of {tag}" + (f"; {note}" if note else ""))
-        step("restart" if server else "done", note=note, told=False)
         return True, note
 
     @staticmethod
@@ -580,7 +592,11 @@ def command(args, clone=HERE, get=None, running=None, install=None):
             say("FAIL", "nothing was changed: to update this computer now, add --all")
             return 1
         say("INFO", f"updating to {offer['tag']}...")
-        ok, message = up.run(offer)
+        try:
+            ok, message = up.run(offer)
+        except KeyboardInterrupt:
+            say("FAIL", read_state().get("reason") or "stopped: run python tracker.py update to see where this copy is")
+            return 1
         if not ok:
             say("FAIL", message)
             return 1
