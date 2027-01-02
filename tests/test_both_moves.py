@@ -134,6 +134,7 @@ class Both(s.Served):
         self.assertTrue(want)
         found = [s.read(f) for f in glob.glob(os.path.join(self.root, "**", "*.jsonl"), recursive=True)
                  + glob.glob(os.path.join(self.per, "**", "*.jsonl"), recursive=True)
+                 + glob.glob(os.path.join(self.b, "**", "*.jsonl"), recursive=True)
                  if os.path.basename(f) == sid + ".jsonl"]
         for z in glob.glob(os.path.join(self.shared, "**", "*.zip"), recursive=True):
             with zipfile.ZipFile(z) as opened:
@@ -195,6 +196,9 @@ class Together(Both):
         self.moved_out()
         self.accept(SID)
         self.assertEqual(self.row_kinds()[("per", SID)], ("moved", "computer", "laptop"))
+        with self.on_laptop():
+            self.assertTrue(glob.glob(os.path.join(self.b, "work", "projects", "*", SID + ".jsonl"))
+                            + glob.glob(os.path.join(self.b, "projects", "*", SID + ".jsonl")), "not on the laptop")
         code, answer = self.move_to()
         self.assertEqual(code, 409, answer)
         self.assertEqual(t.read_switches()[0], [])
@@ -217,7 +221,6 @@ class Together(Both):
         self.assertEqual(self.usable(), [("work", NEW)])
         for key in (("per", SID), ("work", NEW)):
             self.assertNotIn("arrived", self.listed()[key][1], key)
-        self.assertEqual(self.jobs_here.view(), [], "a Move in note is left over")
         self.assertEqual(self.move_out(NEW, "work")[0], 200)
         self.assertTrue(self.jobs_here.stop(NEW)[0])
         self.kept(SID, arrived)
@@ -250,7 +253,8 @@ class Together(Both):
         self.assertEqual(self.row_kinds()[("per", NEWER)], ("moved", "computer", "laptop"))
         self.accept(NEWER)
         self.come_back(NEWER)
-        self.assertEqual([k[1] for k in self.usable()], [NEWER], self.row_kinds())
+        # it is work now, so it comes back into the work profile, not into the one it left from
+        self.assertEqual(self.usable(), [("work", NEWER)], self.row_kinds())
         self.assertEqual(len([k for k in self.listed() if k[1] == NEWER]), 1, self.row_kinds())
         self.kept(NEWER, there)
         self.hide(SID)

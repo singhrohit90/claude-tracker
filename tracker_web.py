@@ -2977,9 +2977,6 @@ class Handler(BaseHTTPRequestHandler):
         if any(set(x["ids"]) & set(ids) and not x["accepted_by"] and not x["taken_back"] for x in moved_lines()):
             return 409, {"ok": False, "message": "it is offered to another computer: take it back first"}
         ok, message = SWITCHING.press(r, body["to"], body.get("memory", False), body.get("checked", False))
-        if ok:   # what a move between computers left to read is about the copy that stays: its command must go
-            for i in ids:
-                MOVING.stop(i)
         return 200 if ok else 409, {"ok": ok, "message": message}
 
     def _switch_stop(self, raw):

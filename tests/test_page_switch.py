@@ -108,6 +108,21 @@ return [looking, expanded, panel().textContent, htmls(panel()).join(""), sent("/
         self.assertNotIn("Commands work", text)
         self.assertNotIn("<b>g</b>", text)
 
+    def test_a_move_in_note_is_not_shown_on_a_row_that_went_to_another_profile(self):
+        """The server keeps the note until Close; the row that moved on shows neither it nor a Moved in row."""
+        got = self.run_page("""
+const note = { id: "here", kind: "in", to: "laptop", to_id: "", state: "note", name: "n", at: T1, until: 0,
+  problems: ["only its notes came along"], resume: "claude --resume here", choices: [] };
+showSnap(movedSnap([away(true)], { groups: { running: [], parked: [], done: [], moved: [away(true)],
+  notparked: [per("new", { profile: "work", name: "n2", switched_from: { from: "per", old_id: "here" } })] } }));
+await takeMoves({ computers: [], jobs: [note], incoming: [] }); await show([]); movedBox(true);
+open.add(rowKey(theRow("here", "per").item)); open.add(rowKey(theRow("new", "work").item)); redraw();
+return [sections().map(s => s[0]), box("main").textContent];""")
+        sections, text = got
+        self.assertNotIn("Moved in", sections)
+        for gone in ("Move in note", "only its notes came along", "claude --resume here"):
+            self.assertNotIn(gone, text)
+
     def test_the_long_chat_line_is_in_the_profile_panel_only(self):
         """It is advice for another account; a move to another computer stays in the same one."""
         got = self.run_page("""
