@@ -1941,6 +1941,13 @@ or refuse their rows. On another laptop only read it: enter its `hubs` and `prof
 **⚙ Settings**, **Profiles** and **Hubs**, with each `dir` changed to that laptop's folders. The new
 laptop gets its own id and backs up into a new `machines/<id>/` folder.
 
+Which session a [move to another profile](#move-a-session-to-another-profile) came from is only in
+`session-switches.json`, which is not in the backup. So a session that you moved to another profile and hid only
+afterwards may no longer be hidden in its new profile after a restore, and can be sent to a hub and shown in the phone
+view. Hide it in the new profile too: after step 5, before you join a hub and before step 6, which backs up at once. The
+mark that a session was once in a work profile is lost in the same way, so such a session, now in a personal profile,
+moves to another computer as a personal one.
+
 A backup made before this version has no `machines` folder; restore it with the old two lines instead of steps 2, 3
 and 7 (the clone command of step 2 first):
 ```powershell
@@ -1965,9 +1972,12 @@ it. Restart open Claude Code sessions afterwards.
   still looks).
 - **When it will not update** the bar says why in one line: the copy is not a git clone of its own, it is on another
   branch than `main` or `master` or on a pinned version, a file of the tracker was changed, or it has commits of its own.
-  Your files are never overwritten.
+  Your files are never overwritten. A copy with no `.git` at all (a downloaded ZIP, for example) gets no bar: only
+  **Check now** in Settings says why.
 - **It waits** while a diff viewer is open, a session is being moved or copied, or a backup runs; and while it updates,
-  those and **Restart server** and **Stop server** wait.
+  those and **Restart server** and **Stop server** wait. A scheduled backup that starts while an update is installing
+  does not wait: it is skipped (`backup failed: another backup is running` in `tracker.log`), and the next one runs as
+  usual.
 - **When something fails** (the merge, `install`, a new `FAIL` line of `selftest`, or the new page server not
   answering within 60 seconds, or Ctrl+C) the version from before is put back. The bar says what failed and which files
   are there now: the version from before, the new version, or mixed. A `FAIL` line that was there before does not
@@ -2050,6 +2060,12 @@ its menu (**⚙ Settings ▾** in 1.10.0). Close any open diff viewer first: Res
 open. If you cannot find it, press **Stop server** and double-click `sessions.cmd`. The page reloads in the old
 look. Your comments and settings are kept: they live in the browser and in `~/.claude`, not in the clone. Pins and
 hidden rows: a release before v3.1.0 shows none of them, and they are back when you return to the latest. A setting added after that release is ignored by it until you return to the latest.
+
+v3.3.0 and older do not read `session-switches.json`, the only place that says which session a
+[move to another profile](#move-a-session-to-another-profile) came from. So a session that you moved to another profile
+and hid only afterwards may not be hidden in its new profile with such a version, and can be sent to a hub: hide it in
+the new profile too, before you go back. The mark that a session was once in a work profile is lost in the same way, so
+such a version moves it from a personal profile to another computer as a personal one.
 
 To use another port than 47321, set it for your user:
 `[Environment]::SetEnvironmentVariable('TRACKER_PORT', '47400', 'User')`. Sign out and in again.

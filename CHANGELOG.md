@@ -1,6 +1,10 @@
 # Changelog
 
-## Unreleased
+## v3.4.0 (2027-01-03)
+
+Tested on Windows 11; the whole test suite run in WSL (Ubuntu 24.04), its full run on Windows not finished at the release. A
+move between two profiles was tested with real sessions; the update button with made-up releases only: this is the first
+release that has it.
 
 - New: **Update from the page.** A bar says **New software is available** with the version; **Update now** merges the
   release, runs `install`, `wsl-setup` and `selftest`, and restarts the page server. Anything that fails puts the
@@ -16,6 +20,7 @@
   computer, it is under **Moved out** and **Moved in** until accepted there (**Take back** until then), and afterwards only
   the new row can be used. The original conversation is not changed. A session you hid is refused. A session that was ever in a
   work profile goes to another computer as work. Windows only; needs two or more profiles and no session move set-up.
+- Claude's tracker answers: `waiting_for_computer` is now `waiting_for`, as it can also name a profile.
 
 ## v3.3.0 (2027-01-01)
 

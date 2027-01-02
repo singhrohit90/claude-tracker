@@ -514,8 +514,8 @@ def brief(r):
         out["aborted"] = True
     if r.get("stale"):     # typed after /park or /close: not stale_sessions' idle, nor a silent machine's "stale"
         out["handoff_stale"] = True
-    if r.get("moving_to"):   # moved out, not accepted yet
-        out["waiting_for_computer"] = r["moving_to"]
+    if r.get("moving_to"):   # moved out, not accepted yet: another computer or a profile (a hub cannot tell which)
+        out["waiting_for"] = clip(r["moving_to"], 100)
     if "machine_stale" in r:   # on a hub
         out.update(machine=r["machine"], machine_stale=r["machine_stale"])
     return out
@@ -524,8 +524,14 @@ def brief(r):
 def full(r):
     out = brief(r)
     arts = r["artifacts"] if isinstance(r["artifacts"], list) else []
-    resume = NOT_COPYABLE if r.get("resume_refused") else r["resume"] or \
-        (t.NOTHING_YET if r["state"] == "running" else t.NO_CONVERSATION)
+    if r.get("resume_refused"):
+        resume = NOT_COPYABLE
+    elif r["resume"]:
+        resume = r["resume"]
+    elif out.get("waiting_for"):
+        resume = f"moved out: waiting to be accepted in {out['waiting_for']}"
+    else:
+        resume = t.NOTHING_YET if r["state"] == "running" else t.NO_CONVERSATION
     out.update(name=clip(r["name"]), project=clip(r["project"]), folder=clip(r["cwd"]), profile=clip(r["profile"]),
                next_step=clip(r["next"]))   # whole, where a list cuts them
     out.update(started=r["start"], ended=r["end"], marked=r["marked"], end_reason=clip(r["end_reason"]),
