@@ -470,10 +470,16 @@ class Updater:
             return self._failed(s, why)
         preimport()
         before, was_broken = selftest(clone, python)
+        install_before = 0   # what install already says with the code from before the update
+        if self.install:
+            code, _, err = h.tracker(clone, python, ["install"])
+            if code > 0 and "Traceback" not in err:
+                install_before = code
         if server:
             self.helper_dir = start_helper({
                 "clone": clone, "state": state_path(), "from": old, "to": new, "python": python,
-                "server_python": server["python"], "install": self.install, "wsl": wsl, "port": server["port"],
+                "server_python": server["python"], "install": self.install, "install_before": install_before,
+                "wsl": wsl, "port": server["port"],
                 "old_run": server["run"], "old_pid": server["pid"], "wait": NEW_SERVER_WAIT,
                 "log": t.path("tracker.log"), "restart_log": t.path("restart.log")})
         note = ""
@@ -484,11 +490,11 @@ class Updater:
                 why = f"git did not take the new files: {_git_why(r.stderr)}"
             if not why:
                 step("install")
-                why, note = h.set_up(clone, python, self.install, wsl)
+                why, note = h.set_up(clone, python, self.install, wsl, install_before)
             if not why:
                 step("selftest")
                 after, broken = selftest(clone, python)
-                new_fails = sorted(x for x in after - before if not (note and "WSL " in x))
+                new_fails = sorted(x for x in after - before if not ("WSL was not updated" in note and "WSL " in x))
                 if broken and not was_broken:
                     why = "selftest of the new version does not run to its end"
                 elif new_fails:
@@ -497,7 +503,7 @@ class Updater:
             t.log(f"update: {type(e).__name__}: {e}")
             why = f"it failed ({type(e).__name__}): see tracker.log"
         if why:
-            left = h.go_back(clone, old, new, python, self.install, wsl)
+            left = h.go_back(clone, old, new, python, self.install, wsl, install_before)
             return self._failed(s, f"{why}. " + (left or "The version from before is in place."))
         t.log(f"update: the files are those of {tag}" + (f"; {note}" if note else ""))
         step("restart" if server else "done", note=note, told=False)

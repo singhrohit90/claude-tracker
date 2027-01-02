@@ -245,7 +245,7 @@ class Run(Repo):
         commit = self.release()
         self.assertEqual(self.take(), (True, ""))
         self.assertEqual(self.head(), commit)
-        self.assertEqual(self.steps(), ["selftest v1.0.0", "install v1.1.0", "selftest v1.1.0"])
+        self.assertEqual(self.steps(), ["selftest v1.0.0", "install v1.0.0", "install v1.1.0", "selftest v1.1.0"])
         s = u.read_state()
         self.assertEqual((s["step"], s["tag"], s["from"], s["to"], s["told"]), ("done", "v1.1.0", self.old, commit,
                                                                                False))
@@ -299,10 +299,10 @@ class Run(Repo):
         commit = self.release(files={"notes.txt": "two\n"}, install=1)
         real = h.set_up
 
-        def set_up(clone, python, install, wsl):
+        def set_up(clone, python, install, wsl, *before, **say):
             if h.head(clone) == commit:
                 put(os.path.join(clone, "notes.txt"), "mine\n")
-            return real(clone, python, install, wsl)
+            return real(clone, python, install, wsl, *before, **say)
         with unittest.mock.patch.object(h, "set_up", set_up):
             ok, message = self.take()
         self.assertFalse(ok)
@@ -394,6 +394,73 @@ class Run(Repo):
     def test_install_runs_with_the_console_python(self):
         self.assertEqual(u.console_python(os.path.join("d", "pythonw.exe")), os.path.join("d", "python.exe"))
         self.assertEqual(u.console_python("/usr/bin/python3"), "/usr/bin/python3")
+
+
+class OldInstallProblem(Repo):
+    """install already exits non-zero, for a reason that was there before the update."""
+
+    GONE = [1, "profile work: folder C:/gone does not exist; skipped (start Claude Code once)", "Session commands already up to date."]
+
+    def setUp(self):
+        super().setUp()
+        git(self.maker, "tag", "-d", "v1.0.0")
+        self.commit("v1.0.0", install=self.GONE)
+        git(self.maker, "push", "-q", "origin", "main")
+        git(self.clone, "pull", "-q")
+        self.old = self.head()
+
+    def take(self):
+        up = self.offered()
+        return up.run(up.offer)
+
+    def test_the_same_exit_as_before_is_a_note(self):
+        commit = self.release(install=self.GONE)
+        ok, message = self.take()
+        self.assertTrue(ok, message)
+        self.assertEqual(self.head(), commit)
+        self.assertIn("folder C:/gone does not exist", message)
+        self.assertNotIn("up to date", message)
+
+    def test_another_exit_code_or_a_crash_still_fails(self):
+        for name, install, part in (("another code", [2, "usage: x"], "usage: x"), ("a crash", None, "install failed")):
+            with self.subTest(name):
+                self.setUp()
+                if install is None:
+                    self.release(files={"tracker.py": "import sys\nif sys.argv[1] == 'install':\n"
+                                        "    raise RuntimeError('broken')\n"}, stub=False)
+                else:
+                    self.release(install=install)
+                ok, message = self.take()
+                self.assertFalse(ok)
+                self.assertIn(part, message)
+                self.assertEqual(self.head(), self.old)
+
+    def test_going_back_does_not_call_it_left_to_do(self):
+        self.release(install=self.GONE, selftest=["FAIL  broken now"])
+        ok, message = self.take()
+        self.assertFalse(ok)
+        self.assertTrue(message.endswith("The version from before is in place."), message)
+
+    def test_the_helper_is_told(self):
+        self.release(install=self.GONE)
+        specs = []
+        with unittest.mock.patch.object(u, "start_helper", lambda spec: specs.append(spec) or self.root):
+            up = self.offered()
+            ok, message = up.run(up.offer, {"run": "r", "pid": 1, "port": 1, "python": sys.executable})
+        self.assertTrue(ok, message)
+        self.assertEqual(specs[0]["install_before"], 1)
+
+
+class ProblemLine(unittest.TestCase):
+    def test_the_line_that_names_it(self):
+        for out, part in (("profile work: folder C:/gone does not exist; skipped (start Claude Code once)\nHook set.", "does not exist"),
+                          ("tracker-machine.json: a profile has no folder\nHook set.", "has no folder"),
+                          ("Cannot read x/settings.json (bad); nothing changed. Fix it.\nWrote.", "Cannot read"),
+                          ("the folder y is a target\nNothing installed or changed.", "is a target"),
+                          ("something else\nthe last", "the last")):
+            with self.subTest(part):
+                self.assertIn(part, h.problem_line(out, ""))
+        self.assertEqual(h.problem_line("x", "Traceback:\nValueError: y"), "ValueError: y")
 
 
 class HalfMerged(Repo):

@@ -147,18 +147,40 @@ def tracker(clone, python, args, timeout=STEP_TIMEOUT):
     return r.returncode, r.stdout or "", r.stderr or ""
 
 
-def set_up(clone, python, install, wsl):
+def problem_line(out, err):
+    """The line of install's output that names what is wrong (tracker.cmd_install): not simply its last one, which is
+    most often about something that went well."""
+    if "Traceback" not in err:
+        lines = [x.strip() for x in out.splitlines() if x.strip()]
+        marks = ("does not exist; skipped", "nothing changed", "Cannot read ", "tracker-machine.json: ",
+                 "tracker-config.json: ", "with a space")
+        for n, x in enumerate(lines):
+            if x.startswith("Nothing installed or changed") and n:
+                return lines[n - 1][:300]
+            if any(m in x for m in marks):
+                return x[:300]
+    return last_line(err) or last_line(out)
+
+
+def set_up(clone, python, install, wsl, before=0, say_before=True):
     """install, and wsl-setup when WSL is set up here, with the code now in the clone. (problem, note): a problem means
-    the install failed; a note that WSL did not answer, which does not make an update fail."""
+    the install failed; a note something that does not make an update fail. before: the exit code install already had
+    with the code from before the update (0: none), which the same code does not make a failure; say_before: whether
+    the note names it."""
+    notes = []
     if install:
         code, out, err = tracker(clone, python, ["install"])
         if code:
-            return f"install failed: {last_line(err) or last_line(out) or 'exit code %s' % code}", ""
+            why = problem_line(out, err) or "exit code %s" % code
+            if code != before or code < 0 or "Traceback" in err:
+                return f"install failed: {why}", ""
+            if say_before:
+                notes.append(f"install reports the same problem as before the update: {why}")
     if wsl:
         code, out, err = tracker(clone, python, ["wsl-setup", *wsl])
         if code:
-            return "", f"WSL was not updated. Run: python tracker.py wsl-setup {wsl[0]} {wsl[1]}"
-    return "", ""
+            notes.insert(0, f"WSL was not updated. Run: python tracker.py wsl-setup {wsl[0]} {wsl[1]}")
+    return "", "; ".join(notes)
 
 
 def _blob(clone, commit, path):
@@ -246,7 +268,7 @@ def files_are_old(clone, old, new):
     return found is not None and not any(was for _, was, _ in found) and not any(x for _, _, x in found)
 
 
-def go_back(clone, old, new, python, install, wsl):
+def go_back(clone, old, new, python, install, wsl, before=0):
     """Put commit old back where new was merged, or partly. git reset --keep refuses rather than overwrites a changed
     file. Returns "" or what is left to do."""
     now = head(clone)
@@ -261,7 +283,7 @@ def go_back(clone, old, new, python, install, wsl):
         if r.returncode:
             return (f"the files could not be put back ({last_line(r.stderr)}). In the tracker's folder run: "
                     f"git reset --keep {old[:12]}")
-    problem, note = set_up(clone, python, install, wsl)
+    problem, note = set_up(clone, python, install, wsl, before, say_before=False)
     return problem or note
 
 
@@ -370,7 +392,8 @@ def watch(spec, folder, clock=time.monotonic):
     except (OSError, ValueError):
         pass
     write_state(state_file, dict(s, step="back", helper=os.getpid()))
-    left = go_back(spec["clone"], spec["from"], spec["to"], spec["python"], spec["install"], spec["wsl"])
+    left = go_back(spec["clone"], spec["from"], spec["to"], spec["python"], spec["install"], spec["wsl"],
+                   spec.get("install_before", 0))
     reason = f"the new version did not start within {spec['wait']} s"
     reason += f"; {left}" if left else "; the version from before was put back"
     write_state(state_file, dict(s, step="failed", reason=reason, told=False))

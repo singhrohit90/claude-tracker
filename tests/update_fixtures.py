@@ -30,6 +30,9 @@ def note(text):
 cmd = sys.argv[1]
 note(cmd + " " + VERSION)
 if cmd == "install":
+    if isinstance(INSTALL, list):   # [exit code, what it prints...]
+        print(*INSTALL[1:], sep="\\n")
+        sys.exit(INSTALL[0])
     sys.exit(INSTALL)
 if cmd == "wsl-setup":
     sys.exit(WSL)
